@@ -150,7 +150,7 @@ export interface ArtifactArgs {
   paths?: string[];
   /** list: only artifacts of this type (id or type_url). quickstart: the type already chosen; no matching. */
   type?: string;
-  /** list: only artifacts whose title contains it. quickstart: same as intent. */
+  /** list: only artifacts whose title (or a page's description) contains it. quickstart: same as intent. */
   query?: string;
   /** list: page size (default 50, at most 200). read (file list): page size (default and at most 400). */
   limit?: number;
@@ -382,7 +382,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       type: 'string',
       description: 'list: only artifacts of this type (an id, or open-artifacts://type/<id>). quickstart: the type already chosen (an id), to get its create call and steps without matching.',
     },
-    query: { type: 'string', description: 'list: only artifacts whose title contains this text.' },
+    query: { type: 'string', description: 'list: only artifacts whose title (or, for a page, its description) contains this text.' },
     limit: { type: 'integer', description: 'list: how many to return (default 50, at most 200). read (file list): how many files (default and at most 400).' },
     cursor: { type: 'string', description: 'list / read (file list): the next_cursor of the previous page.' },
     type_url: {

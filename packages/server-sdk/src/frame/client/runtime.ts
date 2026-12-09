@@ -28,7 +28,7 @@ import type {
   FrameDocRef, FrameDocSnapshot, FrameLease, FrameQuery, FrameQuerySnapshot, FrameSnapshotListener, FrameWhereOp,
 } from '../page-db.ts';
 import type { FrameBoot, Peer } from '../wire.ts';
-import type { FramePageRuntime, PageCapabilities, PageNamespace } from '../page-api.ts';
+import type { FramePageRuntime, PageCapabilities, PageHot, PageHotHandoff, PageHotOrigin, PageHotRestart, PageHotUpdate, PageNamespace } from '../page-api.ts';
 import type { SampleFunction, SampleLimits } from '@openartifactsai/protocol/sample';
 import type { SampleHost, SampleModule } from './sample.ts';
 import type { McpPageHost, McpPageModule } from './mcp.ts';
@@ -276,6 +276,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       return;
     }
     if (d.__frame_room_ev === true) return onRoomEvent(d);
+    if (d.__frame_hot_capture === true) return onHotCapture(d);
+    if (d.__frame_hot_update === true) return onHotUpdate(d);
     if (d.__open_artifacts_comments === true) onCommentsEvent(d);
   });
 
@@ -1472,8 +1474,6 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     );
   }
 
-  // Here: no hot updates; `openArtifacts.hot` is the inert shape a page can feature-test.
-  const hot = Object.freeze({ data: undefined, from: null, gen: 0, signal: undefined, snapshot() {}, ready() {}, accept() {}, restart() {} });
   const namespaces = { db, artifact: self, assets, downloads, user, permissions, room, comments, network } satisfies Omit<PageCapabilities, 'self' | 'hot' | 'sample'>;
   const mounted: Record<string, object> = Object.create(null);
   
@@ -1494,6 +1494,289 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   /** The `/_f/<ver>/` segment of this page: the `ver` of a `__frame_cap_want`. */
   let pageVer = ((/^\/_f\/([^/]{1,128})\//.exec(location.pathname) || [])[1] as string | undefined) || '0';
+
+  // ---- hot: what the page keeps across a reload after its files change ------------------------------------------------
+
+  /**
+   * Before the inner shell loads the page again for a change of its files, it asks for a capture (`__frame_hot_capture`):
+   * the page's `snapshot` runs and its JSON goes into this tab's session storage, which the next view of the same page
+   * reads at its start as `hot.data`. A page that registered `accept` is offered the change first (`__frame_hot_update`)
+   * and answers with a verdict: applied in place, deferred, or reload.
+   */
+  const HOT_MAX_BYTES = 262_144;
+  const HOT_FRESH_MS = 10_000;
+  const HOT_NOTE = /^[a-z0-9._:-]{1,64}$/;
+  const HOT_HANDOFFS: readonly PageHotHandoff[] = ['ok', 'empty', 'snapshot_error', 'snapshot_timeout', 'unclonable', 'oversize', 'unavailable'];
+  const VERSIONED_PATH = /^\/_f\/([^/]{1,128})\//;
+  interface HotRecord {
+    at: number;
+    path: string;
+    gen: number;
+    ver: string;
+    handoff: PageHotHandoff;
+    note?: string;
+    data?: string;
+  }
+  /** Inside another page of the artifact (a frame of the same origin), not straight in the shell's frame. */
+  const nestedFrame = ((): boolean => {
+    try {
+      return window.frameElement !== null;
+    } catch {
+      return true;
+    }
+  })();
+  const hotStore: Storage | null = (() => {
+    try {
+      return window.sessionStorage;
+    } catch {
+      return null;
+    }
+  })();
+  /** Each tab of the shell names this frame's window `{"tab": "<id>"}` and keeps its own handover. */
+  const hotKey = ((): string => {
+    try {
+      const tab: unknown = JSON.parse(window.name)?.tab;
+      if (typeof tab === 'string' && /^[0-9a-z]{1,32}$/.test(tab)) return `open-artifacts:hot:${tab}`;
+    } catch {
+      // not a name the shell gave
+    }
+    return 'open-artifacts:hot';
+  })();
+  /** This page within the artifact: its path under `/_f/<ver>/`, `index.html` left off. */
+  const hotPath = (/^\/_f\/[^/]{1,128}\/(.*)$/.exec(location.pathname)?.[1] ?? location.pathname).replace(/(^|\/)index\.html$/, '$1');
+  const hotNote = (value: unknown): string | undefined => (typeof value === 'string' && HOT_NOTE.test(value) ? value : undefined);
+
+  function isHotRecord(value: unknown): value is HotRecord {
+    return (
+      isRecord(value) && typeof value.at === 'number' && typeof value.path === 'string' && typeof value.gen === 'number' &&
+      typeof value.ver === 'string' && HOT_HANDOFFS.includes(value.handoff as PageHotHandoff) &&
+      (value.data === undefined || typeof value.data === 'string')
+    );
+  }
+
+  /** The handover this view starts from: taken once, and only when it is fresh and for this page. */
+  function takeHandover(): HotRecord | null {
+    if (!framed || nestedFrame || !hotStore) return null;
+    let raw: string | null = null;
+    try {
+      raw = hotStore.getItem(hotKey);
+      hotStore.removeItem(hotKey);
+    } catch {
+      return null;
+    }
+    if (raw === null) return null;
+    try {
+      const value: unknown = JSON.parse(raw);
+      return isHotRecord(value) && value.path === hotPath && Date.now() - value.at <= HOT_FRESH_MS ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const handover = takeHandover();
+  let hotData: unknown = {};
+  let hotFrom: PageHotOrigin | null = null;
+  if (handover) {
+    let handoff = handover.handoff;
+    if (handoff === 'ok' && handover.data !== undefined) {
+      try {
+        hotData = JSON.parse(handover.data);
+      } catch {
+        handoff = 'unclonable';
+      }
+    }
+    hotFrom = Object.freeze({ ver: handover.ver, handoff, ...(handover.note ? { note: handover.note } : {}) });
+  }
+  const hotGen = handover ? handover.gen : 0;
+  /** Made on first use of `hot.signal`; one made after the capture starts aborted. */
+  let hotAbort: AbortController | null = null;
+  let hotLeaving = false;
+  function hotSignal(): AbortSignal {
+    if (!hotAbort) {
+      hotAbort = new AbortController();
+      if (hotLeaving) hotAbort.abort();
+    }
+    return hotAbort.signal;
+  }
+  let snapshotTaker: ((options: { readonly timeoutMs: number }) => unknown) | null = null;
+  let updateHandler: ((update: PageHotUpdate) => unknown) | null = null;
+  let startHandler: ((data: unknown) => unknown) | null = null;
+  /** The note the page gave its own reload, kept for the next view's `from`. */
+  let leavingNote: string | undefined;
+
+  function hotDemand(): void {
+    post({ __frame_hot_demand: true, snapshot: snapshotTaker !== null, accept: updateHandler !== null });
+  }
+
+  function storeHandover(gen: number, handoff: PageHotHandoff, data?: string): PageHotHandoff {
+    if (!hotStore) return 'unavailable';
+    const record: HotRecord = { at: Date.now(), path: hotPath, gen, ver: pageVer, handoff, ...(leavingNote ? { note: leavingNote } : {}), ...(data !== undefined ? { data } : {}) };
+    try {
+      hotStore.setItem(hotKey, JSON.stringify(record));
+      return handoff;
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  /** The shell is about to load the page again: hand over what `snapshot` returns, then say how it went. */
+  function onHotCapture(d: Record<string, unknown>): void {
+    if (nestedFrame) return;
+    const capture = typeof d.gen === 'number' ? d.gen : 0;
+    const timeoutMs = typeof d.timeoutMs === 'number' && d.timeoutMs >= 0 ? Math.min(d.timeoutMs, 60_000) : 1000;
+    try {
+      hotLeaving = true;
+      hotAbort?.abort();
+    } catch {
+      // an abort listener threw
+    }
+    let done = false;
+    const finish = (handoff: PageHotHandoff, data?: string): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      post({ __frame_hot_snapshot: true, gen: capture, handoff: storeHandover(hotGen + 1, handoff, data) });
+    };
+    const take = snapshotTaker;
+    const timer = setTimeout(() => finish('snapshot_timeout'), timeoutMs);
+    if (!take) return finish('empty');
+    Promise.resolve()
+      .then(() => take(Object.freeze({ timeoutMs })))
+      .then(
+        (value) => {
+          let text: string | undefined;
+          try {
+            text = JSON.stringify(value);
+          } catch {
+            return finish('unclonable');
+          }
+          if (typeof text !== 'string') return finish('unclonable');
+          if (new TextEncoder().encode(text).length > HOT_MAX_BYTES) return finish('oversize');
+          finish('ok', text);
+        },
+        () => finish('snapshot_error'),
+      );
+  }
+
+  /** Moves this view's address to `ver`, so its relative URLs load that version's files. */
+  function adoptVersion(ver: string): void {
+    const m = VERSIONED_PATH.exec(location.pathname);
+    if (!m) return;
+    try {
+      history.replaceState(history.state, '', `/_f/${encodeURIComponent(ver)}/${location.pathname.slice(m[0].length)}${location.search}${location.hash}`);
+    } catch {
+      // the address stays; the page still has the change
+    }
+    pageVer = ver;
+  }
+
+  /** The files changed and the page said it decides (`accept`): offer the change and answer with what it chose. */
+  function onHotUpdate(d: Record<string, unknown>): void {
+    const id = d.id;
+    if (typeof id !== 'number') return;
+    const fromVer = isRecord(d.from) && typeof d.from.ver === 'string' ? d.from.ver : pageVer;
+    const toVer = isRecord(d.to) && typeof d.to.ver === 'string' ? d.to.ver : '';
+    const changed = Array.isArray(d.changed) ? Object.freeze(d.changed.filter((p: unknown): p is string => typeof p === 'string')) : null;
+    const timeoutMs = typeof d.timeoutMs === 'number' && d.timeoutMs >= 0 ? Math.min(d.timeoutMs, 60_000) : 1500;
+    const handle = updateHandler;
+    if (!handle || !toVer) return post({ __frame_hot_verdict: true, id, verdict: 'restart' });
+    let verdict: 'applied' | 'deferred' | 'restart' | null = null;
+    let note: string | undefined;
+    let hard = false;
+    let answered = false;
+    const decide = (choice: 'applied' | 'deferred' | 'restart'): boolean => {
+      if (answered || verdict !== null) return false;
+      verdict = choice;
+      return true;
+    };
+    const update: PageHotUpdate = Object.freeze({
+      from: Object.freeze({ ver: fromVer }),
+      to: Object.freeze({ ver: toVer }),
+      changed,
+      adopt(): void {
+        if (decide('applied')) adoptVersion(toVer);
+      },
+      defer(): void {
+        decide('deferred');
+      },
+      restart(options?: PageHotRestart): void {
+        if (!decide('restart')) return;
+        note = hotNote(options?.note);
+        hard = options?.required === 'hard-reload';
+      },
+    });
+    const answer = (): void => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(timer);
+      const chosen = verdict ?? 'restart';
+      if (chosen === 'restart' && note) leavingNote = note;
+      post({ __frame_hot_verdict: true, id, verdict: chosen, ...(chosen === 'restart' && hard ? { required: 'hard-reload' } : {}) });
+    };
+    const timer = setTimeout(answer, timeoutMs);
+    Promise.resolve()
+      .then(() => handle(update))
+      .then(answer, (error: unknown) => {
+        // A handler that threw has not taken the change, whatever it called first.
+        if (verdict === 'applied') adoptVersion(fromVer);
+        verdict = 'restart';
+        note ??= 'accept_error';
+        answer();
+        setTimeout(() => {
+          throw error;
+        });
+      });
+  }
+
+  const hot: PageHot = Object.freeze({
+    get data(): unknown {
+      return hotData;
+    },
+    get from(): PageHotOrigin | null {
+      return hotFrom;
+    },
+    get gen(): number {
+      return hotGen;
+    },
+    get signal(): AbortSignal {
+      return hotSignal();
+    },
+    snapshot(take: (options: { readonly timeoutMs: number }) => unknown): void {
+      if (typeof take !== 'function') return;
+      const first = snapshotTaker === null;
+      snapshotTaker = take;
+      if (first) hotDemand();
+    },
+    ready(start: (data: unknown) => unknown): void {
+      if (typeof start !== 'function' || startHandler !== null) return;
+      startHandler = start;
+      queueMicrotask(() => {
+        const result = start(hotData);
+        if (!result || typeof (result as { then?: unknown }).then !== 'function') return;
+        // Restoring takes a while: the view stays covered until it is done (or a few seconds pass).
+        post({ __frame_reveal_hold: true });
+        let released = false;
+        const release = (): void => {
+          if (released) return;
+          released = true;
+          post({ __frame_reveal_ready: true });
+        };
+        setTimeout(release, 5000);
+        Promise.resolve(result).then(release, release);
+      });
+    },
+    accept(handle: (update: PageHotUpdate) => unknown): void {
+      if (typeof handle !== 'function') return;
+      const first = updateHandler === null;
+      updateHandler = handle;
+      if (first) hotDemand();
+    },
+    restart(options?: PageHotRestart): void {
+      const note = hotNote(options?.note);
+      if (note) leavingNote = note;
+      post({ __frame_hot_restart: true, ...(options?.required === 'hard-reload' ? { required: 'hard-reload' } : {}) });
+    },
+  });
 
   function want(cap: string): Promise<object | null> {
     return new Promise((resolve) => {

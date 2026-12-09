@@ -101,7 +101,7 @@ export interface ListQuery {
   sessionTitle?: (sessionId: string) => string;
 }
 
-/** The artifacts the page lists: filtered, searched (title, session title, folder, project) and sorted. */
+/** The artifacts the page lists: filtered, searched (title, a page's description, session title, folder, project) and sorted. */
 export function visibleArtifacts(list: readonly PageArtifact[], { filters, query, now, locale, sessionTitle }: ListQuery): PageArtifact[] {
   const q = query.trim().toLowerCase();
   const kept = list.filter((a) => {
@@ -113,7 +113,13 @@ export function visibleArtifacts(list: readonly PageArtifact[], { filters, query
     if (!inRange(a.openedAt, filters.date, now)) return false;
     if (!q) return true;
     const session = a.sessionId && sessionTitle ? sessionTitle(a.sessionId) : '';
-    return a.title.toLowerCase().includes(q) || session.toLowerCase().includes(q) || a.root.toLowerCase().includes(q) || (a.project ?? '').toLowerCase().includes(q);
+    return (
+      a.title.toLowerCase().includes(q) ||
+      (a.description ?? '').toLowerCase().includes(q) ||
+      session.toLowerCase().includes(q) ||
+      a.root.toLowerCase().includes(q) ||
+      (a.project ?? '').toLowerCase().includes(q)
+    );
   });
   return sortArtifacts(kept, filters.sort, locale);
 }

@@ -69,6 +69,12 @@ export const INLINE_VIEW_FRAGMENT = '#view-inline';
 /** An element of a whiteboard: `#element=<element id>`. The board shows it when opened at this fragment. */
 export const ELEMENT_FRAGMENT = /^#element=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
 
+/**
+ * A view of a page artifact, `#<name>` in letters, digits and `._~-`. The names the Shell uses itself (`comment-…`,
+ * `sidebar`, `settings`, `customize`, `upgrade`, `downloads`) are not a page's.
+ */
+export const PAGE_FRAGMENT = /^#(?!comment-)(?!(?:sidebar|settings|customize|upgrade|downloads)$)[A-Za-z0-9._~-]{1,128}$/;
+
 /** A Docs tab, optionally followed by a block id or heading slug in that tab. */
 export const DOC_FRAGMENT = /^#[0-9a-f]{8}-[0-9a-f]{4}(?:\.[^\s#]{1,500})?$/;
 
@@ -275,6 +281,8 @@ export type ChromeCommand =
   | { cmd: 'goto_slide'; hash: string }
   /** A whiteboard shows the element with this id. */
   | { cmd: 'goto_element'; id: string }
+  /** A page artifact shows the view its fragment names ({@link PAGE_FRAGMENT}). */
+  | { cmd: 'goto_anchor'; hash: string }
   | { cmd: 'comments_mode'; on?: boolean; anchor?: string }
   | { cmd: 'comments_list'; open?: boolean }
   | { cmd: 'history' }
@@ -418,6 +426,8 @@ export type PageToShell =
   | { openArtifacts: 'design_page'; page: string | null }
   | { openArtifacts: 'doc_place'; hash: string }
   | { openArtifacts: 'current_slide'; hash: string }
+  /** The view a page artifact shows, as its fragment ({@link PAGE_FRAGMENT}), or `''` for its start view. */
+  | { openArtifacts: 'page_anchor'; hash: string }
   | { openArtifacts: 'copy_slide_link'; hash: string }
   /** Copy the link to a whiteboard element (the Shell's address at `#element=<id>`). */
   | { openArtifacts: 'copy_element_link'; id: string }

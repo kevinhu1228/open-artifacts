@@ -8,6 +8,9 @@
 //   shell prints it at the page's full height; once printing ends the page is as it was.
 // - A file change reloads the page where the person was: the window's scroll and a scrolled box's, and what they typed
 //   and pressed while it reloaded, with any fragment in the address.
+// - A page keeps its own state across that reload (`hot.snapshot`, `hot.ready`), or takes a change of one file without
+//   reloading (`hot.accept`, `adopt`).
+// - A page's `#name` view follows into the Shell's address and back, and opening the Shell with it opens that view.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -75,6 +78,31 @@ const FORM =
   '</body></html>';
 
 /** The stand-in for the browser's translator: `mark` before each text it translates. */
+const HOT = (word) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Counter</title></head><body><h1>${word}</h1><p id="count"></p><script>
+var hot = window.openArtifacts && window.openArtifacts.hot;
+var state = { count: 0 };
+if (hot) hot.snapshot(function () { return state; });
+function start(saved) { state = Object.assign({ count: 0 }, saved); document.getElementById('count').textContent = String(state.count); }
+if (hot) hot.ready(start); else start({});
+</script></body></html>`;
+
+const ADOPTS =
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Scores</title></head><body><h1 id="word">…</h1><script>
+function show() { fetch('scores.json').then(function (r) { return r.json(); }).then(function (d) { document.getElementById('word').textContent = d.word; }); }
+window.openArtifacts.hot.accept(function (update) {
+  if (update.changed && update.changed.length === 1 && update.changed[0] === 'scores.json') { update.adopt(); show(); } else update.restart();
+});
+show();
+</script></body></html>`;
+
+const VIEWS =
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Views</title></head><body><h1 id="view"></h1><script>
+function show() { document.getElementById('view').textContent = location.hash.slice(1) || 'start'; }
+addEventListener('hashchange', show);
+show();
+</script></body></html>`;
+
 const translator = (mark) =>
   `({ availability: async () => 'available', create: async () => ({ translate: async (text) => ${JSON.stringify(mark)} + text, destroy() {} }) })`;
 
@@ -261,6 +289,57 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     assert.ok(await until("document.querySelector('h1')?.textContent === 'Fifth' && location.hash === '#zoom=100%' ? true : undefined", 20000), 'the page did not load');
     assert.ok(await until("document.getElementById('list').scrollTop === 420 ? true : undefined", 5000), `the box is at ${await inPage("document.getElementById('list').scrollTop")}`);
     await new Promise(r => setTimeout(r, 500));
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  it("a page hands its own state to the view that replaces it: hot.snapshot, then hot.ready", T, async () => {
+    await write(HOT('One'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'One' && document.getElementById('count').textContent === '0' ? true : undefined", 20000), 'the counter did not load');
+    await inPage('(state.count = 7, true)');
+    await write(HOT('Two'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Two' ? true : undefined", 20000), 'the change did not show');
+    assert.ok(await until("document.getElementById('count').textContent === '7' ? true : undefined", 5000), `the count is ${await inPage("document.getElementById('count').textContent")}`);
+    // gen counts every handover in this tab, the earlier cases' reloads too.
+    assert.deepEqual(await inPage('({ handoff: hot.from?.handoff, counted: hot.gen > 0, data: hot.data })'), { handoff: 'ok', counted: true, data: { count: 7 } });
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  it('a page that accepts a change of one file adopts it in place; a change of its page reloads it', T, async () => {
+    await tool({ action: 'publish', url: ctx.url, files: { 'index.html': ADOPTS, 'scores.json': JSON.stringify({ word: 'Before' }) } });
+    assert.ok(await until("document.getElementById('word')?.textContent === 'Before' ? true : undefined", 20000), 'the page did not load');
+    const was = await inPage('(window.__kept = true, location.pathname)');
+    await tool({ action: 'publish', url: ctx.url, files: { 'scores.json': JSON.stringify({ word: 'After' }) } });
+    assert.ok(await until("document.getElementById('word')?.textContent === 'After' ? true : undefined", 20000), 'the new file was not read');
+    assert.equal(await inPage('window.__kept === true'), true, 'the page reloaded');
+    assert.notEqual(await inPage('location.pathname'), was, 'the address stayed on the old version');
+    await write(ADOPTS.replace('…', '…!'));
+    assert.ok(await until("!window.__kept && document.getElementById('word')?.textContent === 'After' ? true : undefined", 20000), 'a change of the page did not reload it');
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  it("a page's #name view follows into the Shell's address and back, and a link with it opens that view", T, async () => {
+    await write(VIEWS);
+    assert.ok(await until("document.getElementById('view')?.textContent === 'start' ? true : undefined", 20000), 'the page did not load');
+    await inPage("(location.hash = 'costs', true)");
+    const outerHash = async (want) => {
+      const end = Date.now() + 5000;
+      let hash;
+      while (Date.now() < end) {
+        hash = await ctx.page.evaluate('location.hash');
+        if (hash === want) return hash;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return hash;
+    };
+    assert.equal(await outerHash('#costs'), '#costs');
+    await ctx.page.evaluate("(location.hash = '#team', true)");
+    assert.ok(await until("document.getElementById('view')?.textContent === 'team' ? true : undefined", 5000), `the page shows ${await inPage("document.getElementById('view')?.textContent")}`);
+    // A name the Shell keeps for itself is no view of the page: the address shows none.
+    await inPage("(location.hash = 'settings', true)");
+    assert.equal(await outerHash(''), '');
+    const linked = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}#budget`, { ready: `(${IN_PAGE}) && document.getElementById('view')?.textContent === 'budget'`, ignore: [/favicon\.ico/, /open-artifacts\.artifact\.share/] });
+    assert.deepEqual(linked.problems, []);
+    await linked.close();
     assert.deepEqual(ctx.page.problems, []);
   });
 });

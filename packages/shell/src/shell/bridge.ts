@@ -36,7 +36,7 @@
  */
 
 import { copyGivenLink, frameDenied } from './actions.ts';
-import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
+import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
 import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
 import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
@@ -415,6 +415,12 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
         if (url.href !== location.href) history.replaceState(history.state, '', url);
       }
       break;
+    case 'page_anchor':
+      // The view a page shows by its fragment: the address follows, so a reload or a copied link opens it again.
+      if (store.boot?.type === 'page' && typeof message.hash === 'string' && (message.hash === '' || PAGE_FRAGMENT.test(message.hash)) && location.hash !== message.hash) {
+        if (message.hash !== '' || PAGE_FRAGMENT.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search + message.hash);
+      }
+      break;
     case 'current_slide':
       // The inline fragment stays on the address, so a reload shows the inline view again.
       if (store.boot?.type === 'slides' && typeof message.hash === 'string' && SLIDE_FRAGMENT.test(message.hash) && location.hash !== message.hash && !inlineView(store.boot, location.href, embedded)) {
@@ -566,6 +572,7 @@ export function startBridge(): () => void {
     }
     if (useShell.getState().boot?.type === 'slides' && SLIDE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_slide', hash: location.hash });
     if (useShell.getState().boot?.type === 'whiteboard' && ELEMENT_FRAGMENT.test(location.hash)) command({ cmd: 'goto_element', id: location.hash.slice('#element='.length) });
+    if (useShell.getState().boot?.type === 'page' && PAGE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_anchor', hash: location.hash });
   };
   window.addEventListener('hashchange', followPage);
   window.addEventListener('message', onMessage);

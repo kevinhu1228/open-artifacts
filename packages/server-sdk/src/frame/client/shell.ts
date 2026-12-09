@@ -71,6 +71,10 @@ type Any = any;
   const SNAPSHOT_HOLD_MS = 5_000;
   /** How long a reload for a file change waits for the page to take down what it puts back afterwards. */
   const RELOAD_CAPTURE_MS = 250;
+  /** The same, for a page that hands its own state over (`hot.snapshot`): its snapshot has this long. */
+  const HOT_SNAPSHOT_MS = 1500;
+  /** How long a page that decides about a change of its files (`hot.accept`) has to answer. */
+  const HOT_VERDICT_MS = 2000;
   /** The shortest time between two notices that the page could not open something. */
   const BLOCKED_NOTICE_MS = 5000;
   /** Alt+C turns comment mode on and off; the page passes it up while it has focus (outside its fields). */
@@ -182,7 +186,7 @@ type Any = any;
       void refreshThreads();
       // Missed while the stream was down: the server moved on.
       if (typeof m.brokerGen === 'number' && m.brokerGen !== gen) void rewired({ t: 'rewired', brokerGen: m.brokerGen, caps: session?.grants ?? [], reason: 'type' });
-      else if (m.ver && ver && m.ver !== ver) reloadPage(m.ver);
+      else if (m.ver && ver && m.ver !== ver && m.ver !== deferredVer) updatePage(m.ver, null);
     } else if (m.t === 'db') {
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
@@ -197,7 +201,7 @@ type Any = any;
         ver = m.ver;
         return;
       }
-      reloadPage(m.ver);
+      updatePage(m.ver, m.paths);
     } else if (m.t === 'comments') {
       void refreshThreads();
     } else if (m.t === 'rewired') {
@@ -314,18 +318,58 @@ type Any = any;
   }
 
   let reloads = 0;
-  /** A reload waiting for the page's `__frame_hot_state`, by its number. */
-  const captures = new Map<number, () => void>();
+  /** A reload waiting for what the page takes down (`state` from the page module, `snapshot` from `hot`), by its number. */
+  const captures = new Map<number, (part: 'state' | 'snapshot') => void>();
+  /** What the page in the frame registered with `hot`: a snapshot to wait for, a handler that decides about changes. */
+  let hotWants = { snapshot: false, accept: false };
+  let updates = 0;
+  /** A change offered to the page (`__frame_hot_update`) waiting for its verdict, by its number. */
+  const verdicts = new Map<number, (m: Record<string, unknown> | null) => void>();
+  /** The version a page that deferred a change will reload to when it asks (`hot.restart()`). */
+  let deferredVer: string | null = null;
+
+  /**
+   * The artifact's files changed to `nextVer`. A page that decides about changes (`hot.accept`) is asked first: it may
+   * take the change in place, keep its view for now, or have it reloaded. Any other page is reloaded.
+   */
+  function updatePage(nextVer: string, changed: string[] | null): void {
+    if (!frame) return;
+    if (!hotWants.accept || !ready || !pageWin) return reloadPage(nextVer);
+    const id = ++updates;
+    let answered = false;
+    const settle = (m: Record<string, unknown> | null): void => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(timer);
+      verdicts.delete(id);
+      // A later change took over.
+      if (id !== updates) return;
+      if (m?.verdict === 'applied') {
+        ver = nextVer;
+        deferredVer = null;
+      } else if (m?.verdict === 'deferred') {
+        deferredVer = nextVer;
+      } else {
+        reloadPage(nextVer, m?.required === 'hard-reload');
+      }
+    };
+    verdicts.set(id, settle);
+    const timer = setTimeout(() => settle(null), HOT_VERDICT_MS);
+    toPage({ __frame_hot_update: true, id, from: { ver }, to: { ver: nextVer }, changed, timeoutMs: HOT_VERDICT_MS - 250 });
+  }
 
   /**
    * Loads the page again at `nextVer`. A page that is up first takes down what it puts back after the reload (its
-   * scrolled boxes, focus, selection; then the input that comes meanwhile), for at most {@link RELOAD_CAPTURE_MS}.
+   * scrolled boxes, focus, selection; then the input that comes meanwhile; and the state it hands over through
+   * `hot.snapshot`), for at most {@link RELOAD_CAPTURE_MS}, or {@link HOT_SNAPSHOT_MS} with a snapshot. `fresh`: nothing
+   * is taken down.
    */
-  function reloadPage(nextVer: string): void {
+  function reloadPage(nextVer: string, fresh = false): void {
     if (!frame) return;
     ver = nextVer;
+    deferredVer = null;
     const n = ++reloads;
-    if (!ready || !pageWin) return loadPageAgain(n);
+    if (fresh || !ready || !pageWin) return loadPageAgain(n);
     let went = false;
     const go = (): void => {
       if (went) return;
@@ -333,9 +377,13 @@ type Any = any;
       captures.delete(n);
       loadPageAgain(n);
     };
-    captures.set(n, go);
-    toPage({ __frame_hot_capture: true, gen: n });
-    setTimeout(go, RELOAD_CAPTURE_MS);
+    const waiting = new Set<'state' | 'snapshot'>(hotWants.snapshot ? ['state', 'snapshot'] : ['state']);
+    captures.set(n, (part) => {
+      waiting.delete(part);
+      if (!waiting.size) go();
+    });
+    toPage({ __frame_hot_capture: true, gen: n, timeoutMs: HOT_SNAPSHOT_MS - 250 });
+    setTimeout(go, hotWants.snapshot ? HOT_SNAPSHOT_MS : RELOAD_CAPTURE_MS);
   }
 
   function loadPageAgain(n: number): void {
@@ -345,6 +393,9 @@ type Any = any;
     ready = false;
     revealed = false;
     revealHeld = false;
+    hotWants = { snapshot: false, accept: false };
+    // A change still waiting for the old page's verdict is taken by this load.
+    updates++;
     shows(null);
     subs.clear();
     closeCard();
@@ -457,7 +508,23 @@ type Any = any;
     if (m.__frame_cap === true && typeof m.id === 'string') return answerCap(m);
     if (m.__frame_cap_want === true) return answerWant(m);
     if (m.__frame_hot_state === true) {
-      if (typeof m.gen === 'number') captures.get(m.gen)?.();
+      if (typeof m.gen === 'number') captures.get(m.gen)?.('state');
+      return;
+    }
+    if (m.__frame_hot_snapshot === true) {
+      if (typeof m.gen === 'number') captures.get(m.gen)?.('snapshot');
+      return;
+    }
+    if (m.__frame_hot_demand === true) {
+      hotWants = { snapshot: m.snapshot === true, accept: m.accept === true };
+      return;
+    }
+    if (m.__frame_hot_verdict === true) {
+      if (typeof m.id === 'number') verdicts.get(m.id)?.(m);
+      return;
+    }
+    if (m.__frame_hot_restart === true) {
+      reloadPage(deferredVer ?? ver, m.required === 'hard-reload');
       return;
     }
     if (m.__frame_ready === true) {
@@ -480,7 +547,7 @@ type Any = any;
     }
     if (m.__frame_reveal_ready === true) {
       revealHeld = false;
-      reveal();
+      if (ready) reveal();
       return;
     }
     if (m.__frame_flags_ask === true) return toPage({ __frame_flags: true, values: session?.flags ?? {} });
@@ -1569,6 +1636,7 @@ type Any = any;
     else if (c.cmd === 'export') runExport(c.label);
     else if (c.cmd === 'export_format') runExportFormat(c);
     else if (c.cmd === 'action') runAction(c.id);
+    else if (c.cmd === 'goto_anchor') gotoAnchor(c.hash);
   }
 
   async function pollActivity(): Promise<void> {
@@ -1594,7 +1662,10 @@ type Any = any;
   const validFragment = (f: unknown): string => (typeof f === 'string' && /^[A-Za-z0-9._~-]{1,128}$/.test(f) && !f.startsWith('comment-') && !RESERVED_FRAGMENT.test(f) ? f : '');
   let anchorTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** The page reports where it is: this shell's own URL follows (replaceState only; here: no pushState history). */
+  /**
+   * The page reports where it is: this shell's own URL follows (replaceState only; here: no pushState history), and so
+   * does the Shell's address around it (`page_anchor`).
+   */
   function onAnchor(fragment: unknown): void {
     const frag = validFragment(fragment);
     if (anchorTimer) clearTimeout(anchorTimer);
@@ -1602,7 +1673,16 @@ type Any = any;
       const current = location.hash.slice(1);
       if (frag === current || (!frag && current && !validFragment(current))) return;
       history.replaceState(history.state, '', `${location.pathname}${location.search}${frag ? `#${frag}` : ''}`);
+      toOuter({ openArtifacts: 'page_anchor', hash: frag ? `#${frag}` : '' });
     }, 250);
+  }
+
+  /** The Shell's address changed to a view of the page: the page goes there. */
+  function gotoAnchor(hash: string): void {
+    const frag = validFragment(hash.slice(1));
+    if (!frag || frag === location.hash.slice(1)) return;
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${frag}`);
+    toPage({ __frame_anchor_goto: { fragment: frag } });
   }
 
   // ---- keys -------------------------------------------------------------------------------------------------------------

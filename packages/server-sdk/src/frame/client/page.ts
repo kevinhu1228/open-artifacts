@@ -754,14 +754,70 @@ import type { FrameBoot } from '../wire.ts';
     }
   }
 
+  // ---- the page's fragment, mirrored on the shell's address ------------------------------------------------------------
+
+  /**
+   * The artifact's first page names the view it shows in its fragment (`#costs-emea`): it tells the shell each time that
+   * changes, so the address there (and a link copied from it) opens the same view, and it goes to the view the shell
+   * asks for (`__frame_anchor_goto`) when the address changes there.
+   */
+  const ANCHOR = /^[A-Za-z0-9._~-]{1,128}$/;
+  if (!nested && pagePath === '') {
+    const anchorNow = (): string => {
+      const fragment = location.hash.slice(1);
+      return ANCHOR.test(fragment) ? fragment : '';
+    };
+    let reported: string | undefined;
+    const reportAnchor = (): void => {
+      const fragment = anchorNow();
+      const element = fragment !== '' && document.getElementById(fragment) !== null;
+      const said = `${fragment} ${element}`;
+      if (said === reported) return;
+      reported = said;
+      post({ __frame_anchor: true, fragment, ...(element ? { element: true } : {}) });
+    };
+    addEventListener('hashchange', reportAnchor);
+    addEventListener('popstate', reportAnchor);
+    void parsed.then(reportAnchor);
+    // A page that routes with replaceState or pushState changes its fragment without a hashchange.
+    for (const method of ['pushState', 'replaceState'] as const) {
+      try {
+        const original = History.prototype[method];
+        history[method] = function (this: History, ...args: Parameters<History['pushState']>): void {
+          try {
+            original.apply(this, args);
+          } finally {
+            reportAnchor();
+          }
+        };
+      } catch {
+        // a page that froze history
+      }
+    }
+    fromShell.set('__frame_anchor_goto', (m) => {
+      const goto = isRecord(m.__frame_anchor_goto) ? m.__frame_anchor_goto : null;
+      const fragment = typeof goto?.fragment === 'string' && ANCHOR.test(goto.fragment) ? goto.fragment : null;
+      reported = undefined;
+      if (fragment !== null && fragment !== anchorNow()) {
+        try {
+          location.replace(new URL(`#${fragment}`, location.href).href);
+        } catch {
+          // an address this page cannot take
+        }
+      }
+      reportAnchor();
+    });
+  }
+
   // ---- links, forms and files ----------------------------------------------------------------------------------------
 
   /** The artifact's pages are served under `/_f/<version>/`. */
   const VERSIONED = /^\/_f\/[^/]{1,128}\//;
-  const pageRoot = ((): URL | null => {
+  /** Read each time: a page that takes a change of its files in place (`hot.accept`) moves to the new version. */
+  const pageRoot = (): URL | null => {
     const m = VERSIONED.exec(location.pathname);
     return m ? new URL(m[0], location.origin) : null;
-  })();
+  };
   const isChromium = ((): boolean => {
     try {
       const brands = (navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands;
@@ -877,9 +933,10 @@ import type { FrameBoot } from '../wire.ts';
 
   /** Opens another page of the artifact in this frame; what cannot open here is told to the shell. */
   function openInArtifact(url: URL): void {
-    if (!pageRoot) return;
+    const root = pageRoot();
+    if (!root) return;
     const fromRoot = !url.pathname.startsWith('/_');
-    const to = fromRoot ? new URL(`.${url.pathname}${url.search}${url.hash}`, pageRoot) : url;
+    const to = fromRoot ? new URL(`.${url.pathname}${url.search}${url.hash}`, root) : url;
     const toPath = to.pathname.replace(VERSIONED, '').replace(/(^|\/)index\.html$/, '$1');
     const samePage = to.search === '' && VERSIONED.test(to.pathname) && toPath === pagePath;
     if (samePage && (fromRoot || to.hash !== '')) location.assign(new URL(to.hash || '#', location.href).href);
@@ -904,7 +961,7 @@ import type { FrameBoot } from '../wire.ts';
    * artifact, and a link that would open a new tab opens its page here.
    */
   function onArtifactLink(ev: MouseEvent): void {
-    if (prevented(ev) || !pageRoot || nested) return;
+    if (prevented(ev) || !pageRoot() || nested) return;
     const el = linkOf(ev);
     const href = el && hrefOf(el)?.trim();
     if (!el || !href) return;

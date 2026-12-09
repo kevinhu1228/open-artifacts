@@ -58,6 +58,8 @@ describe('filters', () => {
     assert.deepEqual(ids(visibleArtifacts(list, { ...query, query: 'CHAR' })), ['Charlie']);
     assert.deepEqual(ids(visibleArtifacts(list, { ...query, query: '/work/bra' })), ['Bravo']);
     assert.deepEqual(ids(visibleArtifacts(list, { ...query, query: 'landing', sessionTitle: (id) => (id === 's1' ? 'Landing page work' : '') })), ['alpha']);
+    const described = [...list, item('Delta', { type: 'page', description: 'A weekly poll for the team picnic' })];
+    assert.deepEqual(ids(visibleArtifacts(described, { ...query, query: 'Picnic' })), ['Delta']);
   });
 
   it('narrows by project, wherever the folders are, and searches the project too', () => {

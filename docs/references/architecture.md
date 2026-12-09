@@ -1059,6 +1059,17 @@ at a file that exists in this repository.
   `CUSTOM_NO_SITE`; a custom frame type, `isSiteKindType`, goes to a site whose catalog has it: see Site types). The declaration does not travel with files (`.artifact.json` is not `linkSynced`): after a
   publish the daemon sends a changed one by `link.capabilities`, and takes the owner's change on the site from the
   `artifact` event's `capabilities`; `ArtifactRemote.capabilities` is the last agreed one, so neither side echoes.
+  What a page says of itself in its head is read by the daemon (`PageMetaCache`, `daemon/src/page-meta.ts`, again only
+  when `index.html` changes): its `<meta name="description">` becomes `ArtifactView.description`, matched by the
+  library's search and `Artifact list`'s `query` (`ToolsOptions.descriptionOf`), and a `<link rel="artifact-thumbnail">`
+  (PNG or JPEG inside the folder, at most 1 MiB, one more for `prefers-color-scheme: dark`) is served by
+  `artifacts.thumbnail` (`scheme=dark` for the other) under the content stamp, so hosts take no picture of it; a picked
+  thumbnail still wins. Across a reload for a change of files, `window.openArtifacts.hot` hands the page's own state
+  over: the inner shell (`frame/client/shell.ts`) sends `__frame_hot_capture`, the runtime runs the page's `snapshot`
+  and keeps its JSON in the tab's session storage for the next view (`hot.data`, `hot.from`), and a page that
+  registered `accept` is offered the change first (`__frame_hot_update`, answered `applied`, `deferred` or a reload).
+  A page's `#name` (`PAGE_FRAGMENT`) goes up as `page_anchor` to the Shell's address and the host's `place`, and
+  comes back down as the `goto_anchor` chrome command.
 
 - **Page artifacts on the Node site** (`packages/host/src/node/frames.ts`, `core/page-host.ts`): the rooms send
   `/page/…` on an artifact's content host (the inner shell and its API, under the viewer's page token) and every page

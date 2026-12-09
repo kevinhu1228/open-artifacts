@@ -56,10 +56,14 @@ function CellPicture({ cell }: { cell: Cell }) {
   }
   const { artifact } = cell;
   const url = artifact.thumbnail === null ? null : api.thumbnailUrl(artifact.id, artifact.thumbnail);
+  const dark = artifact.thumbnail !== null && artifact.darkThumbnail ? api.thumbnailUrl(artifact.id, artifact.thumbnail, 'dark') : null;
   return (
     <span className="oa-folder-cell" data-kind="artifact" style={typeStyle(artifact.type)}>
       {url !== null && !broken ? (
-        <img src={url} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />
+        <picture>
+          {dark && <source media="(prefers-color-scheme: dark)" srcSet={dark} />}
+          <img src={url} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />
+        </picture>
       ) : (
         <span className="oa-folder-cell-glyph">
           <TypeIcon type={artifact.type} size={16} />

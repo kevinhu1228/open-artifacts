@@ -195,7 +195,8 @@ import { HarnessSources } from './models/harness-sources.ts';
 import { McpSampling } from './models/mcp-sampling.ts';
 import type { CliSource } from './models/cli/index.ts';
 import { Tools, type ShareAccess } from './tools.ts';
-import { BUILTIN_TYPE_IDS, TypeRegistry, isBuiltinPage, isSiteKindType, siteRefusal, typeLocation, type ListedType, type TypeInfo } from './types.ts';
+import { BUILTIN_TYPE_IDS, TypeRegistry, isBuiltinPage, isPageType, isSiteKindType, siteRefusal, typeLocation, type ListedType, type TypeInfo } from './types.ts';
+import { PageMetaCache, type PageMeta, type PageThumbnail } from './page-meta.ts';
 import { checkType, newType, setProjectTrusted, setTypeEnabled, typeFromPage, typeFromSaved } from './type-authoring.ts';
 import { WakeRouter, type WakeItem, type WakeResult } from './wake.ts';
 import { acceptWebSocket, type WebSocketConnection } from '@openartifactsai/server-sdk/ws';
@@ -704,6 +705,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private readonly shellOpens = new Map<string, ShellOpening>();
   private readonly watchers = new Map<string, { watcher: FSWatcher; stop: () => void }>();
   private readonly contentStamps = new Map<string, { at: number; value: string }>();
+  /** What page artifacts say of themselves in their head (description, thumbnails). */
+  readonly pageMeta = new PageMetaCache();
   /** Long actions the agent started, by `<type>:<task>`. */
   private readonly tasks = new Map<string, StartedTask>();
   /** Ends that came before their start was known (a quick task), by `<type>:<task>`. */
@@ -985,6 +988,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       libraryFolder: (id) => this.folders.get(id) !== null,
       folderPathOf: (id) => this.folders.pathOf(this.store.get(id)?.folderId),
       created: (record) => this.folderShares.created(record),
+      descriptionOf: (record) => this.pageMetaOf(record)?.description ?? null,
       snapshotLink: (record) => this.shares.snapshotLink(record),
       // The library page, or the home page when this build has none.
       homeUrl: () => `${this.origin}${existsSync(join(this.homeDir, 'library', 'index.html')) ? LIBRARY_PATH : '/'}`,
@@ -2164,6 +2168,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
    */
   private sharePreview(record: ArtifactRecord): Uint8Array | null {
     const picked = this.pickedAt(record.id) !== null;
+    const declared = picked ? null : this.pageMetaOf(record)?.thumbnail;
+    if (declared) {
+      try {
+        return readFileSync(declared.file);
+      } catch {
+        return null;
+      }
+    }
     if (!picked) {
       const v = this.thumbnailOf(record.id);
       if (!v || v !== this.contentAt(record)) return null;
@@ -2180,13 +2192,32 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return readJson<{ v?: string } | null>(join(files.thumbnails(), `${id}.json`), null)?.v ?? null;
   }
 
+  /** What a page artifact's head says of it; null for an artifact of another type. */
+  pageMetaOf(record: ArtifactRecord): PageMeta | null {
+    return isPageType(this.typeOf(record)) ? this.pageMeta.of(record.root) : null;
+  }
+
+  /**
+   * The picture a page names for its card (`<link rel="artifact-thumbnail">`), when the person has not chosen one:
+   * it stands in for the captured one, which is then not taken. `dark`: the one for the dark scheme, else the other.
+   */
+  private declaredThumbnail(record: ArtifactRecord, dark = false): PageThumbnail | null {
+    if (this.pickedAt(record.id) !== null) return null;
+    const meta = this.pageMetaOf(record);
+    return (dark ? meta?.thumbnailDark : null) ?? meta?.thumbnail ?? null;
+  }
+
   /**
    * The thumbnail's Library API address, or `null` when none exists: the chosen one's carries when it was chosen as
-   * `v=`, the captured one's the content stamp it was taken at.
+   * `v=`, the one a page names the content stamp (so hosts see it is current), the captured one's the content stamp it
+   * was taken at.
    */
-  private thumbnailUrlOf(id: string): string | null {
-    const v = this.pickedAt(id) ?? this.thumbnailOf(id);
-    if (!v || (this.pickedAt(id) === null && !existsSync(this.thumbnailFile(id)))) return null;
+  private thumbnailUrlOf(record: ArtifactRecord): string | null {
+    const id = record.id;
+    const picked = this.pickedAt(id);
+    const declared = picked === null && this.declaredThumbnail(record) !== null;
+    const v = picked ?? (declared ? this.contentAt(record) : this.thumbnailOf(id));
+    if (!v || (picked === null && !declared && !existsSync(this.thumbnailFile(id)))) return null;
     return `/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(v)}`;
   }
 
@@ -2234,6 +2265,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
   /** One artifact as lists show it. */
   artifactView(record: ArtifactRecord): ArtifactView {
     const type = this.typeOf(record);
+    const meta = isPageType(type) ? this.pageMeta.of(record.root) : null;
     const live = this.harnesses.statusOf(record.owner);
     const wakes = !live.live && this.wakesSession(record.owner);
     return {
@@ -2265,8 +2297,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       updatedAt: record.updatedAt,
       openedAt: record.openedAt ?? null,
       contentAt: this.contentAt(record),
-      thumbnail: this.thumbnailUrlOf(record.id),
+      thumbnail: this.thumbnailUrlOf(record),
       ...(this.pickedAt(record.id) !== null ? { thumbnailPicked: true } : {}),
+      ...(meta?.thumbnailDark && this.pickedAt(record.id) === null ? { thumbnailDark: true } : {}),
+      ...(meta?.description ? { description: meta.description } : {}),
       shared: this.sharedOnLan(record),
       shares: this.shares.summaries(record),
       open: this.pages.has(record.id),
@@ -3748,15 +3782,16 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const record = this.store.require(url.searchParams.get('id'));
         if (get) {
           let image: Buffer;
+          const declared = this.declaredThumbnail(record, url.searchParams.get('scheme') === 'dark');
           try {
-            image = readFileSync(this.pickedAt(record.id) !== null ? this.pickedFile(record.id) : this.thumbnailFile(record.id));
+            image = readFileSync(declared ? declared.file : this.pickedAt(record.id) !== null ? this.pickedFile(record.id) : this.thumbnailFile(record.id));
           } catch {
             throw new OpenArtifactsError('not_found', 'No thumbnail yet.');
           }
           // The address carries the content stamp (v=), so a new picture is a new address.
           res
             .writeHead(200, {
-              'Content-Type': 'image/jpeg',
+              'Content-Type': declared ? declared.type : 'image/jpeg',
               'Cache-Control': url.searchParams.get('v') ? 'private, max-age=31536000, immutable' : 'no-store',
               'Content-Length': image.length,
             })

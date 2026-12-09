@@ -413,6 +413,8 @@ export interface ToolsOptions {
   snapshotLink?: (record: ArtifactRecord) => string | null;
   /** The daemon's library (home) page address, shown when `ShowArtifact` is launched with no `url` (e.g. sidebar entrypoint). */
   homeUrl?: () => string;
+  /** What a page artifact says it is (its `<meta name="description">`): `list` and quickstart match it besides the title. */
+  descriptionOf?: (record: ArtifactRecord) => string | null;
   /** Opens (resolves) the artifact's page, starting its type server when needed. */
   openPage: (record: ArtifactRecord) => Promise<unknown>;
   /** Closes the artifact in its type server and opens it again, so it reads its folder anew. */
@@ -924,11 +926,17 @@ export class Tools {
     return this.o.store
       .list()
       .filter((a) => a.type === type.id && this.reachable(a, workspace) && (mine(a) || (reuse === 'workspace' && inProject(a))))
-      .map((a) => ({ a, score: [...significant(a.title)].filter((w) => wanted.has(w)).length }))
+      .map((a) => ({ a, score: [...significant(this.searchText(a))].filter((w) => wanted.has(w)).length }))
       .filter(({ score }) => score > 0)
       .sort((x, y) => y.score - x.score || String(y.a.updatedAt).localeCompare(String(x.a.updatedAt)))
       .slice(0, EXISTING_MAX)
       .map(({ a }) => ({ url: artifactUrl(a.id), title: a.title, type: a.type, updatedAt: a.updatedAt, root: a.root, mine: mine(a) }));
+  }
+
+  /** What search reads of an artifact: its title, and a page's description. */
+  private searchText(a: ArtifactRecord): string {
+    const description = this.o.descriptionOf?.(a);
+    return description ? `${a.title} ${description}` : a.title;
   }
 
   /** The caller's artifacts (theirs, or under their workspace) of the types `type` builds on (`openArtifacts.uses`), newest first. */
@@ -966,13 +974,14 @@ export class Tools {
     const shown = this.o.store
       .list()
       .filter((a) => this.reachable(a, workspace) && (scope === 'all' || mine(a) || inProject(a)))
-      .filter((a) => (!typeId || a.type === typeId) && (!query || a.title.toLowerCase().includes(query)));
+      .filter((a) => (!typeId || a.type === typeId) && (!query || this.searchText(a).toLowerCase().includes(query)));
     const page = shown.slice(offset, offset + limit);
     const anyChanged = page.some(changed);
     return {
       artifacts: page.map((a) => ({
         url: artifactUrl(a.id),
         title: a.title,
+        ...(this.o.descriptionOf?.(a) ? { description: this.o.descriptionOf(a)! } : {}),
         type: a.type,
         root: a.root,
         view_url: this.o.viewUrl(a.id),

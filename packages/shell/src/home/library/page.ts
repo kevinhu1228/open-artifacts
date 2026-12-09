@@ -115,7 +115,7 @@ export function daemonApi(
       const out = (await response.json().catch(() => ({}))) as { thumbnail?: string };
       return response.ok ? (thumbnailStamp(out.thumbnail) ?? version) : null;
     },
-    thumbnailUrl: (id, version) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version }),
+    thumbnailUrl: (id, version, scheme) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version, ...(scheme ? { scheme } : {}) }),
     // The library's folders (`folders*`): a refusal throws a RouteError with the daemon's code.
     folders: {
       list: async () => folderList(await get<{ folders?: FolderView[]; limits?: never }>(LIBRARY_ROUTES.folders)),

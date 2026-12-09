@@ -67,13 +67,17 @@ function typeAbout(t: Translate, id: string, description?: string): string {
 function Preview({ artifact }: { artifact: PageArtifact }) {
   const { api } = usePageEnv();
   const url = artifact.thumbnail === null ? null : api.thumbnailUrl(artifact.id, artifact.thumbnail);
+  const dark = artifact.thumbnail !== null && artifact.darkThumbnail ? api.thumbnailUrl(artifact.id, artifact.thumbnail, 'dark') : null;
   const [broken, setBroken] = useState<string | null>(null);
   const shown = url !== null && broken !== url;
   return (
     <span className="oa-preview" data-stack={shown && artifact.type === 'docs'}>
       {shown ? (
         <span className="oa-sheet">
-          <img src={url} alt="" draggable={false} onError={() => setBroken(url)} />
+          <picture>
+            {dark && <source media="(prefers-color-scheme: dark)" srcSet={dark} />}
+            <img src={url} alt="" draggable={false} onError={() => setBroken(url)} />
+          </picture>
         </span>
       ) : (
         <Drawn type={artifact.type} title={artifact.title} />
