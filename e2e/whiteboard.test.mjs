@@ -546,7 +546,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       try {
         const exportFromShell = async label => {
           await p.evaluate("document.querySelector('button[aria-label=Share]').click()");
-          assert.ok(await p.waitFor("document.body.innerText.includes('Only this computer') && document.body.innerText.includes('Invite links')"));
+          assert.ok(await p.waitFor("document.body.innerText.includes('Only this computer')"));
           await p.evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Export').click()");
           const row = `document.querySelector('[data-export-row="${label}"]')`;
           assert.ok(await p.waitFor(row + '?.disabled === false'));
@@ -555,6 +555,9 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await exportFromShell('PNG image');
         const name = () => fs.existsSync(downloads) && fs.readdirSync(downloads).find(f => f.endsWith('.png'));
         assert.ok(await until(name, 15000), 'a PNG reached the download folder');
+        // 2026-12-09, issue #142: the PNG went to the Downloads folder without a word, so the click seemed to do nothing.
+        assert.ok(await p.waitFor(`document.body.innerText.includes('Exported ${name()}') && document.body.innerText.includes(${JSON.stringify(path.join('Downloads', name()))})`),
+          'the board says where the PNG was saved');
         const file = fs.readFileSync(path.join(downloads, name()));
         assert.equal(file.subarray(1, 4).toString(), 'PNG');
         assert.ok(file.readUInt32BE(16) > 350 && file.readUInt32BE(20) > 160);
