@@ -37,7 +37,7 @@ open-artifacts import https://claude.ai/artifact/<id> --folder ./quiz      # 放
 
 - 副本是这台电脑上的一个新 page 作品，按网页的 `<title>` 命名（没有标题时叫 `claude-page`）；交给 Agent 做的话，它会为你打开。改它不会改动 claude.ai 上的任何东西。
 - 网页必须公开分享，也就是分享给任何拿到链接的人；否则副本会被拒绝（`not_found`）。请它的所有者这样分享一下。
-- 搬过来的：claude.ai 提供的那份文档，作为副本的 `index.html`，但去掉了 claude.ai 塞进去的运行时（紧跟在 `<head>` 后面、从 `<!-- frame-runtime -->` 到 `<!-- /frame-runtime -->` 的那一段）。网页自己没写 `<head>` 时，保留 claude.ai 给它包上的那个。它从 claude.ai 上传素材里加载的图片和文件（`/_blob/<id>`）会变成副本自己的上传；claude.ai 上已经没有的会被略过，答复里会写明是哪个。在这里，网页用的是这台电脑的运行时：`window.claude` 和 `window.openArtifacts` 是同一个对象。
+- 搬过来的：claude.ai 提供的那份文档，作为副本的 `index.html`，但去掉了 claude.ai 塞进去的运行时（紧跟在 `<head>` 后面、从 `<!-- frame-runtime -->` 到 `<!-- /frame-runtime -->` 的那一段；文件没写 `<head>` 时在文件最开头）。Claude 搭的网页如果在 `index.html` 旁边还有别的文件（比如脚本放在 `app.js` 里），这些文件会按原路径一起搬过来；其中每个 HTML 文件同样去掉那段运行时，每个文件都和 claude.ai 列出的大小与 sha256 核对。网页自己没写 `<head>` 时，保留 claude.ai 给它包上的那个。它从 claude.ai 上传素材里加载的图片和文件（`/_blob/<id>`）会变成副本自己的上传；claude.ai 上已经没有的会被略过，答复里会写明是哪个。在这里，网页用的是这台电脑的运行时：`window.claude` 和 `window.openArtifacts` 是同一个对象。
 - 不搬的：网页在 claude.ai 上声明的能力、它存在那里的数据，以及评论。调用 `use()` 的网页，在这里声明能力之前，每个能力拿到的都是 `null`：答复会用一条说明讲清楚，由 Agent 声明网页需要的能力（见 [`capabilities` 参数](#capabilities-参数)）。
 - claude.ai 通过它的运行时提供给网页的字体不会带过来：用这些字体的文字会换成别的字体显示。
 - 能这样复制的有网页、[设计画布](design.zh-CN.md#把-claudeai-上的设计搬过来)、[幻灯片](slides.zh-CN.md#把-claudeai-上的幻灯片搬过来)和[设计系统](design-system.zh-CN.md#把-claudeai-上的设计系统搬过来)。Claude 文档、表格、白板和数据看板会被拒绝（`unsupported`）：它们的内容留在 claude.ai 上，链接分享出来的只是 Claude 的编辑器。答复会说明改用什么办法搬过来（见 [Docs](docs.zh-CN.md)、[Sheets](sheets.zh-CN.md)、[Whiteboard](whiteboard.zh-CN.md)、[Data](data.zh-CN.md)）。别的作品也会被拒绝，答复会说明它是什么。

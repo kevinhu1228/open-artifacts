@@ -1414,7 +1414,9 @@ redirects (302) to `/_f/<ver>/`, the one redirect taken and only to the same ori
 page mean the artifact is not shared publicly (`not_found`, with a fix: ask the owner to share it with anyone who has
 the link), and a Cloudflare challenge (`cf-mitigated: challenge`) is `download_failed`. `/_f/<ver>/_files.json` lists
 the version's files, as a list of paths or an object of `{size, sha256}` per path (then checked,
-`checksum_mismatch`). The table `CLAUDE_COPIES` says which index file makes which copy: `project/canvas.json` a canvas
+`checksum_mismatch`). claude.ai serves every HTML file of a version (`.html`, `.htm`) with its runtime block right after
+`<head>` (at the very start of a file written without one), which the listing does not count: `fileOf` reads an HTML file whole (up to the file limit), leaves the block
+out (`withoutClaudeRuntime`) and checks and copies what is left. The table `CLAUDE_COPIES` says which index file makes which copy: `project/canvas.json` a canvas
 (type `design`, folder `claude-design`), `project/deck.json` a deck (type `slides`, folder `claude-deck`),
 `project/design-system.json` a design system (type `design-system`, folder `claude-design-system`); the first in the
 table that the listing has wins. Of these only `project/` files are read (`/_f/<ver>/<path>`, each path checked by
@@ -1423,10 +1425,11 @@ table that the listing has wins. Of these only `project/` files are read (`/_f/<
 A page is `CLAUDE_PAGE` (type `page`, folder `claude-page`). Claude serves one as a single file: its `_files.json`
 answers 403 or 404 once `/_f/current/` has redirected, and `/_f/<ver>/` itself is the document (HTML only, else
 `download_failed`). `withoutClaudeRuntime` leaves out claude.ai's runtime, exactly the first block from
-`<!-- frame-runtime -->` to `<!-- /frame-runtime -->` when it starts inside `<head>`, and keeps the rest as served (a
+`<!-- frame-runtime -->` to `<!-- /frame-runtime -->` when it starts inside `<head>` or opens the file, and keeps the rest as served (a
 page written as a fragment keeps the head claude.ai wraps it in) as the copy's `index.html`. An untyped artifact whose
-listing can be read (an `index.html`, no `SKILL.md`, no `artifact-type/`) has its listed files copied at the copy's
-top. The copy is named from the page's `<title>` (`titleInHtml`) and declares no capabilities: they are declared on
+listing can be read (an `index.html`, no `SKILL.md`, no `artifact-type/`; a page Claude built with its script beside
+it, such as `index.html` and `app.js`) has its listed files copied at the copy's top, each HTML file without the
+runtime block. The copy is named from the page's `<title>` (`titleInHtml`) and declares no capabilities: they are declared on
 claude.ai apart from what the link serves, and its data stays there. When an HTML or JS file of it calls `use()` on
 `claude` or `openArtifacts`, `notes` carry `CLAUDE_PAGE_CAPABILITIES_NOTE`, which tells an agent to declare the ones
 the page needs with `Artifact {action: "publish", url, capabilities}`.
