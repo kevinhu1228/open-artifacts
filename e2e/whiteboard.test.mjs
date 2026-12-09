@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { cli, run as runCli } from './lib/cli.mjs';
 import { checkFoldCard, clickOn, safariPinch } from './lib/editor.mjs';
+import { clickInFrame, inFrameLayer } from './lib/host-page.mjs';
 import { png, until } from './lib/http.mjs';
 import { browserOff, fixtures, install, removeTmp, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
@@ -791,6 +792,54 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor(`${layer} && !${layer}.querySelector('[data-comment-card]')`), 'the card closes on Resolve');
         const saved = () => JSON.parse(fs.readFileSync(path.join(shellRoot, 'comments.json'), 'utf8')).threads.find(t => t.messages[0]?.text === 'Resolve me');
         assert.ok(await until(() => saved()?.status === 'resolved'));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    // 2026-12-09: Edit and Delete thread in a comment card's ⋯ menu did nothing. The pins' layer lets presses through to
+    // the board (pointer-events: none), its menus inherited that, and a press on a menu item landed on the card under it.
+    it('edits and deletes a thread from its card\'s menu, pressed with the mouse', async () => {
+      const p = await browser.load(shellUrl, { ready });
+      try {
+        const toggle = "document.querySelector('button[aria-label=Comments]')";
+        assert.ok(await p.waitFor(toggle));
+        await p.evaluate(toggle + '.click()');
+        assert.ok(await p.waitFor("document.querySelector('.wb-surface.wb-commenting')"));
+        await p.click(760, 460);
+        const layer = "document.querySelector('[data-comment-layer]')?.shadowRoot";
+        assert.ok(await p.waitFor(layer + "?.querySelector('textarea')"));
+        await p.type('Fix the tpyo');
+        await p.press('Enter');
+        const saved = () => JSON.parse(fs.readFileSync(path.join(shellRoot, 'comments.json'), 'utf8')).threads.find(t => t.messages[0]?.text.startsWith('Fix the'));
+        assert.ok(await until(() => fs.existsSync(path.join(shellRoot, 'comments.json')) && saved()));
+        const more = "layer.querySelector('[data-comment-card] button[aria-label=\"More options\"]')";
+        const item = name => `[...layer.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === '${name}')`;
+        // A menu still opening moves its rows, and the card follows its pin while the board settles: wait until what is
+        // pressed holds still, then press it.
+        const where = selector => inFrameLayer(p, `(e => e ? (r => [r.x, r.y, r.width, r.height].join()) (e.getBoundingClientRect()) : null)(${selector})`);
+        const press = async (selector, what) => {
+          assert.ok(await until(async () => {
+            const was = await where(selector);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            return Boolean(was) && was === await where(selector);
+          }), `nothing to press: ${what}`);
+          await clickInFrame(p, selector, what);
+        };
+
+        await press(more, 'More options');
+        await press(item('Edit'), 'Edit');
+        const editBox = "layer.querySelector('[data-comment-card] textarea[aria-label=\"Edit comment\"]')";
+        assert.ok(await until(async () => (await inFrameLayer(p, `${editBox}?.value`)) === 'Fix the tpyo'), 'Edit opens the comment in an edit box');
+        await p.press('End');
+        await p.type(' (typo)');
+        await press("[...layer.querySelectorAll('[data-comment-card] button')].find(b => b.textContent.trim() === 'Save')", 'Save');
+        assert.ok(await until(() => saved()?.messages[0].text === 'Fix the tpyo (typo)'), 'the edit is saved');
+
+        await press(more, 'More options');
+        await press(item('Delete thread'), 'Delete thread');
+        const confirmDelete = "[...layer.querySelectorAll('[data-comment-card] button')].find(b => b.textContent.trim() === 'Delete')";
+        await press(confirmDelete, 'Delete (Delete thread asks first)');
+        assert.ok(await until(() => saved() === undefined), 'the thread is deleted');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
