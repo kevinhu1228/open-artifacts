@@ -281,14 +281,19 @@ function ownWorkspace(): string | null {
     : process.cwd();
 }
 
-/** This process's ancestors' pids (a hook's parent may be a shell the harness started). */
+/**
+ * This process's ancestors' pids (a hook's parent may be a shell the harness started). On Windows only the parent:
+ * there is no `ps` there but Git Bash's, which knows no `-o` and counts its own pids. What `ps` prints on stderr is
+ * not the hook's to show.
+ */
 function ancestors(start = process.ppid, depth = 4): number[] {
   const pids: number[] = [];
   let pid = start;
   for (let i = 0; i < depth && pid > 1; i++) {
     pids.push(pid);
+    if (process.platform === 'win32') break;
     try {
-      pid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim());
+      pid = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
     } catch {
       break;
     }

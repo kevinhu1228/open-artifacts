@@ -394,6 +394,15 @@ a `.cmd` or `.bat` is skipped and logged, because Node runs those only through a
 A profile with `"wakesIdle": false` says nothing can start a turn in an idle session: messages wait for the person's next
 turn.
 
+With no adapter, the hooks are also how the daemon knows the session is there, and what the artifact's page shows of
+it (`ArtifactView.owner`, `TypeApiPresence.presence`). From `UserPromptSubmit` until `Stop` the session runs (for at
+most 15 minutes when `Stop` never comes), and the artifacts its turn works on show the agent at work. Between turns, a
+session of an app that has hooks and no `nudge` (WorkBuddy, Cursor, Claude Code…) is idle for as long as one of its
+hooks ran within the time after which another session may take its artifacts over (two hours,
+`OPEN_ARTIFACTS_OWNER_GONE_MS`), and offline after that or before any hook ran: hooks run only when turns start and
+end, so nothing tells the daemon when such an app is closed. For an app with a `nudge`, whether the nudge can run says
+it instead. A session an adapter attached is offline once that adapter goes away, whatever its hooks said.
+
 A harness whose MCP client starts a turn on a channel notice needs no `nudge`: its bridge, run with `--channel`, sends a
 one-line notice naming the artifact when a message for its session waits in the inbox, and the turn's agent reads it
 with `ArtifactComments` ([Level 1](../integrating.md#level-1-mcp)). The notice takes nothing from the

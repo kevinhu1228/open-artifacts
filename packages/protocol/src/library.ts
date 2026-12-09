@@ -175,7 +175,9 @@ export interface ArtifactView {
   /** The page without the Shell. */
   page_url: string;
   /**
-   * The owner session and its live state. `wakeMode: 'draft'`: its harness puts what is sent into the conversation for
+   * The owner session and its live state. `live`: an adapter attaches the session, or, with none, its app's hooks say
+   * it runs a turn now or saw it lately (an app with hooks and no nudge; `status` then says `running` or `idle`).
+   * `wakeMode: 'draft'`: its harness puts what is sent into the conversation for
    * the person to send there, instead of giving it to the agent. `harnessTitle`: the harness's display name from its
    * profile (shipped, the person's, or reported in `hello`), left out when the profile has none. `working`: the
    * session's current turn works on this artifact (it named, made, opened or wrote it, or took a wake for it), so its

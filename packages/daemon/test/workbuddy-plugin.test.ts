@@ -10,8 +10,8 @@
 import { TEST_HOME, tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { agentSessionOf } from '../src/agent-session.ts';
@@ -32,17 +32,22 @@ before(async () => {
 after(() => daemon.close());
 
 /** Runs `open-artifacts hook <event> --harness workbuddy` the way WorkBuddy does: its input on stdin, its variables set. */
-function hook(event: string, input: object, cwd: string, env: Record<string, string>): Promise<{ code: number | null; stdout: string }> {
+function hook(event: string, input: object, cwd: string, env: Record<string, string>): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [BIN, 'hook', event, '--harness', 'workbuddy'], {
       cwd,
       env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, ...env },
-      stdio: ['pipe', 'pipe', 'inherit'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
+    let stderr = '';
     child.stdout!.on('data', (chunk) => (stdout += chunk));
+    child.stderr!.on('data', (chunk) => {
+      stderr += chunk;
+      process.stderr.write(chunk);
+    });
     child.on('error', fail);
-    child.on('close', (code) => done({ code, stdout }));
+    child.on('close', (code) => done({ code, stdout, stderr }));
     child.stdin!.end(JSON.stringify(input));
   });
 }
@@ -120,4 +125,19 @@ test('hook --harness workbuddy: the session from session_id, the folder from COD
   const quiet = await hook('Stop', { hook_event_name: 'Stop', session_id: 'wb-s1', cwd: project, stop_hook_active: true }, project, env);
   assert.equal(quiet.code, 0);
   assert.equal(quiet.stdout, '');
+});
+
+test('hook --harness workbuddy: a ps that refuses -o (Git Bash on Windows) is not heard, and the task is there once its hook ran', async () => {
+  // Issue #144: under Git Bash every hook printed "ps: unknown option -- o"; the session's page said offline all along.
+  const project = tempDir('open-artifacts-workbuddy-ps-ws-');
+  const bin = tempDir('open-artifacts-workbuddy-ps-bin-');
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: unknown option -- o" >&2\nexit 1\n');
+  chmodSync(join(bin, 'ps'), 0o755);
+  const env = { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, CODEBUDDY_PLUGIN_ROOT: tempDir('open-artifacts-workbuddy-plugin-'), CODEBUDDY_PROJECT_DIR: project, CODEBUDDY_SESSION_ID: 'wb-ps' };
+  const ref = { harness: 'workbuddy', session: 'wb-ps', workspace: project };
+  assert.equal(daemon.harnesses.statusOf(ref).status, 'offline');
+  const started = await hook('SessionStart', { hook_event_name: 'SessionStart', session_id: 'wb-ps', source: 'startup', transcript_path: '' }, project, env);
+  assert.equal(started.code, 0);
+  assert.equal(started.stderr, '');
+  assert.deepEqual([daemon.harnesses.statusOf(ref).live, daemon.harnesses.statusOf(ref).status], [true, 'idle']);
 });

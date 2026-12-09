@@ -444,6 +444,11 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A real daemon from source in a temporary home, the built Page type in the Shell, and an owner session with no adapter: its `UserPromptSubmit` and `Stop` hooks run through the command line (`open-artifacts hook --harness claude-code`), as its app runs them.
 - A message sent from the Shell's Ask pane shows once after the send answers (the daemon's `request/state` says the request waits before that answer, which comes after the wake merge window). The turn takes it, and its `Stop` hook hands over the agent's last message (`last_assistant_message`): the reply shows once, under the message, which says "handled". After a reload, still one message and one reply. Before, the message and the reply showed twice, also after a reload.
 
+**The owner state of a session that runs on hooks** (`shell-hook-presence.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary home (`OPEN_ARTIFACTS_OWNER_GONE_MS` 20 s), the built Page type in the Shell, and an artifact a WorkBuddy session made through the tools; its `SessionStart`, `UserPromptSubmit` and `Stop` hooks run through the command line (`open-artifacts hook --harness workbuddy`), as WorkBuddy runs them.
+- The Ask pane says Offline ("The session is offline") before any hook of the session ran; Idle ("WorkBuddy is idle") once its `SessionStart` ran; Working while a turn reads the artifact; Idle once `Stop` ends the turn; Offline again, with no reload, once no hook ran for the 20 s (the daemon's sweep tells the page). Before (issue #144), it said Offline all along: only an adapter's connection counted as online.
+
 **Making an artifact without an agent** (`home-new.test.mjs`, Chrome only)
 
 - A real daemon, started in the test's own process from source in a temporary home, and no agent session.
