@@ -7,7 +7,8 @@
 // screen reader scene section, read-only inline iframe (#view-inline), a clip's own sound, captions and a counting
 // figure, video scenes trimmed, split, added and removed by hand, and a film in the current format whose scenes come
 // on over the one before (stills in an entrance, the whole film played, and its standalone HTML), a point
-// comment's pin dragged to another spot of the frame, and titles a person writes on a scene with Theme's Colors.
+// comment's pin dragged to another spot of the frame, titles a person writes on a scene with Theme's Colors, and the
+// export dialog's estimate held against the export's own time, with the frames a second its progress says.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -3438,5 +3439,102 @@ describe(`${TYPE} MOV export`, { skip: skip() || (browserSkip && 'no Chrome') },
     }, 20_000, 1000);
     const head = fs.readFileSync(file).subarray(0, 12);
     assert.equal(head.subarray(4, 12).toString('latin1'), 'ftypqt  ', 'a QuickTime movie');
+  });
+});
+
+// Going to a moment of this scene takes a quarter of a second (its render waits that long, as one that fetches or
+// works out what the moment needs would), and the next frame almost nothing: an export draws one moment after another,
+// so it is quick. The dialog's estimate must say about as long; it said about five minutes when it timed only the
+// first frame at each moment it went to. (The stage's performance.now() keeps film time, so the wait is a timer.)
+const SLOW_SEEK_SCENE = `kit.scene('long', {
+  init(kit) {
+    kit.stage.append(kit.h('<div class="wrap"><h1 class="headline">Long take</h1></div>'));
+    this.headline = kit.stage.querySelector('.headline');
+    this.last = -1;
+  },
+  render(t) {
+    const jumped = !(t >= this.last && t - this.last < 0.25);
+    this.last = t;
+    this.headline.style.translate = Math.round(Math.sin(t) * 40) + 'px 0';
+    if (jumped) return new Promise((resolve) => setTimeout(resolve, 250));
+  },
+});`;
+
+/** The dialog's "under a minute" or "about N minutes" as the seconds it may mean: [least, most]. */
+function saidSeconds(text) {
+  if (/under a minute/.test(text)) return [0, 60];
+  const minutes = Number(text.match(/about (\d+) minutes?/)?.[1]);
+  return Number.isFinite(minutes) ? [(minutes - 0.5) * 60, (minutes + 0.5) * 60] : null;
+}
+
+describe(`${TYPE} export estimate`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
+  let run, browser, page, downloads;
+  const READY = `document.querySelector('[data-video-transport] button[aria-label="Play"], [data-video-transport] button[aria-label="Pause"]')`;
+  const DIALOG = `document.querySelector('[role="dialog"]')`;
+  const MP4 = `document.querySelector('[role="dialog"] button[aria-label="An MP4 video with its sound"]')`;
+  const mp4Files = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads).filter((file) => file.endsWith('.mp4')) : []);
+
+  before(async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    const home = tmpDir('motion-estimate-home');
+    downloads = path.join(home, 'Downloads');
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-estimate-state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    const root = path.join(tmpDir('motion-estimate-film'), 'film');
+    const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Long take', '--json']);
+    const scenes = { ...SCENES_JSON, scenes: [{ id: 'long', name: 'Long take', dur: 40, desc: 'A headline that sways for forty seconds.' }] };
+    const writes = [
+      { op: 'set', path: 'film/meta', data: { v: 1, title: 'Long take', updatedAt: Date.now() } },
+      { op: 'set', path: 'modules/scenes.json', data: { kind: 'json', text: JSON.stringify(scenes) } },
+      { op: 'set', path: 'modules/base.css', data: { kind: 'css', text: BASE_CSS } },
+      { op: 'set', path: 'modules/scene-long.js', data: { kind: 'js', text: SLOW_SEEK_SCENE } },
+      { op: 'set', path: 'film/script', data: { code: 'window.CUT = kit.scenes();' } },
+    ];
+    const wrote = await run.run(['write-db', root, JSON.stringify(writes)]);
+    assert.equal(wrote.code, 0, wrote.stdout + wrote.stderr);
+    browser = await launch();
+    page = await browser.load(new URL('index.html', publicUrl).href, { ready: READY });
+  });
+
+  after(async () => {
+    await browser?.close();
+    await run?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('says about as long as the MP4 then takes, and how many frames a second it draws as it goes', { ...T, timeout: 300_000 }, async (t) => {
+    await page.evaluate(`document.querySelector('button[aria-label="Export"]').click()`);
+    assert.ok(await page.waitFor(`${DIALOG} && !${DIALOG}.textContent.includes('Checking this browser')`, 15_000), 'the export dialog opens');
+    if (!(await page.evaluate(`!!${MP4}`))) {
+      await page.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      t.skip('this browser cannot make an MP4');
+      return;
+    }
+    await page.evaluate(`${MP4}.click()`);
+    assert.ok(await page.waitFor(`!!${MP4} && ${MP4}.getAttribute('aria-pressed') === 'true'`, 10_000), 'MP4 is picked');
+    assert.ok(
+      await page.waitFor(`!${DIALOG}.textContent.includes('Estimating') && /under a minute|about \\d+ minutes?/.test(${DIALOG}.textContent)`, 60_000),
+      'the dialog says how long the export takes',
+    );
+    const text = String(await page.evaluate(`${DIALOG}.textContent`));
+    const said = saidSeconds(text);
+    assert.ok(said !== null, text);
+    await page.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === 'Export').click()`);
+    const began = Date.now();
+    // While the frames are drawn, the progress says how many a second.
+    let rate = null;
+    const watching = (async () => {
+      while (rate === null && mp4Files().length === 0 && Date.now() - began < 240_000) {
+        const now = String(await page.evaluate(`${DIALOG}?.textContent ?? ''`).catch(() => ''));
+        rate = now.match(/\d+ \/ 1200 frames · \d+% · ([\d.]+) fps/)?.[1] ?? null;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    })();
+    assert.ok(await until(() => mp4Files().length === 1, 240_000, 250), 'an MP4 file is saved');
+    const took = (Date.now() - began) / 1000;
+    await watching;
+    assert.ok(rate !== null && Number(rate) > 0, 'the progress said how many frames a second it drew');
+    // The same order as the export: at most twice as long, and at least half as long, as it took.
+    assert.ok(said[0] <= took * 2 + 10, `the estimate (${text.match(/under a minute|about \d+ minutes?/)?.[0]}) is too long for an export of ${took.toFixed(1)} s`);
+    assert.ok(said[1] >= took / 2, `the estimate (${text.match(/under a minute|about \d+ minutes?/)?.[0]}) is too short for an export of ${took.toFixed(1)} s`);
   });
 });

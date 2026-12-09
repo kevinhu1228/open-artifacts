@@ -21,6 +21,8 @@ export interface Progress {
   phase: 'probe' | 'audio' | 'frames' | 'mux' | 'files' | 'save' | null;
   done: number;
   total: number;
+  /** Frames a second over the last moments, while the frames are drawn; null until it can be told. */
+  fps?: number | null;
 }
 
 /** A problem the agent can be asked to fix: the export's own words for it and the file it was in. */

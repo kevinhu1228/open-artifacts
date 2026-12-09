@@ -97,7 +97,8 @@ export const PHASES: Readonly<Record<ExportPhase | 'files' | 'save', string>> = 
   files: 'Gathering files…',
   save: 'Saving…',
 };
-export const framesProgress = (done: number, total: number, percent: number): string => `${done} / ${total} frames · ${percent}%`;
+export const framesProgress = (done: number, total: number, percent: number, fps: string | null = null): string =>
+  `${done} / ${total} frames · ${percent}%${fps === null ? '' : ` · ${fps} fps`}`;
 export const percent = (value: number): string => `${value}%`;
 export const KEEP_OPEN = 'Keep this page open and in front until the export is done.';
 

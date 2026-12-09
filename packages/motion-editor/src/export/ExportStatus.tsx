@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { useWorking } from '../stores/working.ts';
-import { formatFileSize, heldWhere, progressPercent } from './options.ts';
+import { formatFileSize, formatFrameRate, heldWhere, progressPercent } from './options.ts';
 import type { ExportStep, Progress } from './store.ts';
 import * as words from './words.ts';
 
@@ -14,7 +14,9 @@ function Line({ tone = 'muted', children }: { tone?: 'muted' | 'warning' | 'plai
 function ProgressView({ progress }: { progress: Progress }): ReactNode {
   const share = progress.phase === 'save' ? 100 : progressPercent(progress.done, progress.total);
   const phase = progress.phase === null ? words.STARTING : words.PHASES[progress.phase];
-  const counted = progress.phase === 'frames' && progress.total > 0 ? words.framesProgress(progress.done, progress.total, share) : progress.total > 0 ? words.percent(share) : '';
+  const fps = progress.fps === undefined || progress.fps === null ? null : formatFrameRate(progress.fps);
+  const counted =
+    progress.phase === 'frames' && progress.total > 0 ? words.framesProgress(progress.done, progress.total, share, fps) : progress.total > 0 ? words.percent(share) : '';
   return (
     <div className="flex flex-col gap-2" aria-live="polite">
       <div className="flex items-baseline justify-between gap-2 text-xs">

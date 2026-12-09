@@ -261,6 +261,11 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - The page's WebSockets are kept, and while the stream is held new ones go to a port nobody listens on. With a box on the first slide selected, the stream is closed; the first slide's title is rewritten on disk, a third slide written and added to `deck.json`. After 1.5 s the stage still shows the old title. Once the stream comes back, the stage shows the new title, the rail three slides, the box is still selected, and nothing was written over the changed file.
 
+**Motion: the export dialog's estimate against the export, and its frames a second** (`motion.test.mjs`, "export estimate", a silent 40 s film of its own at 30 fps, Chrome only)
+
+- Its one scene's render waits 250 ms (a timer: the stage's `performance.now()` keeps film time) whenever it goes to a new moment, and not when it steps to the next frame. The dialog's estimate for the default MP4 (720p, sharper text) must be the same order as the export that follows: at most twice as long, and at least half as long, as the export took. Before the fix, it timed only the first frame at each of three moments and said about 5 minutes for an export of a few seconds.
+- While the 1200 frames are drawn, the progress says `… / 1200 frames · N% · X fps`, how many frames a second the export drew over its last two seconds.
+
 **Motion: the toolbar** (`motion.test.mjs`, the "floats the playback and action bars on top" case, Chrome only)
 
 - At 1200px two bars float on top. Playback holds Play, Back to the start and Loop, a divider, then the time (and Mute, for a film with sound); Actions ends with Export, Full screen, More and Properties. Neither has a shape menu or a Comments button (comments sit in the Shell's header).
