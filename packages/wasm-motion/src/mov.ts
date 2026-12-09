@@ -3,6 +3,14 @@
  * alpha kept) and 16-bit PCM sound. The module lays out the movie; the
  * bytes of each frame stay here, so its memory stays small, and `finish`
  * hands back the file as parts in order.
+ *
+ * The frames stay in this page until the file is made, not each handed to
+ * the browser as a Blob when written: Chrome holds such Blobs in its own
+ * memory just the same (it wrote none of 2.4 GB of them to disk during an
+ * export), and until it has set up its blob storage (seconds after it
+ * starts, nearly a minute while an export keeps it busy) a Blob made past
+ * its first 500 MB is lost, and with it the movie. One Blob of the whole
+ * file, made at the end, kept a 2.6 GB movie.
  */
 
 import type { MovEncoder as WasmMovEncoder } from '../generated/open_artifacts_motion.js';
