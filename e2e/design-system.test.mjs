@@ -965,6 +965,50 @@ editorSuite({
       }
     });
 
+    it('a token the page and the agent both changed keeps the agent’s value and the page’s other edits, without a conflict bar', T, async () => {
+      const { root, url } = await ctx.openNew('token-clash');
+      const tokens = path.join(root, 'project', 'tokens.json');
+      const field = name => `document.querySelector('input[aria-label="${name} value in light"]')`;
+      const page = await (await ctx.browser()).load(url, { ready: field('ink') });
+      const typeInto = async (name, value) => {
+        await page.evaluate(`(() => { const input = ${field(name)}; input.scrollIntoView({ block: 'center' }); input.focus(); input.select(); })()`);
+        await page.type(value);
+        await page.press('Enter');
+        await page.evaluate(`${field(name)}.blur()`);
+      };
+      const light = () => {
+        try {
+          const tokensNow = JSON.parse(fs.readFileSync(tokens, 'utf8')).color.tokens;
+          return Object.fromEntries(['accent', 'ink', 'warning'].map(name => [name, tokensNow.find(token => token.name === name)?.value?.light]));
+        } catch {
+          return null;
+        }
+      };
+      try {
+        await page.evaluate(`new MutationObserver(() => {
+          const text = document.body.textContent;
+          if (text.includes('was changed elsewhere while you were editing it')) window.sawConflictBar = true;
+          if (text.includes('Merged changes to tokens.json')) window.saidBothKept = true;
+        }).observe(document.body, { subtree: true, childList: true, characterData: true })`);
+        await typeInto('accent', '#123456');
+        await typeInto('ink', '#d06030');
+        const disk = JSON.parse(fs.readFileSync(tokens, 'utf8'));
+        assert.ok(!JSON.stringify(disk).includes('#d06030'), 'the page saved before the agent wrote, so nothing clashed');
+        disk.color.tokens.find(token => token.name === 'ink').value.light = '#b04020';
+        disk.color.tokens.push({ name: 'warning', value: { light: '#e0a000', dark: '#f0b020' } });
+        fs.writeFileSync(tokens, `${JSON.stringify(disk, null, 2)}\n`);
+        const want = { accent: '#123456', ink: '#b04020', warning: '#e0a000' };
+        assert.ok(await until(() => JSON.stringify(light()) === JSON.stringify(want), 10000), JSON.stringify(light()));
+        assert.ok(await page.waitFor(`${field('ink')}?.value === '#b04020'`, 5000), 'the page still shows its own ink');
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        assert.deepEqual(light(), want, 'a later save put the page’s ink back');
+        assert.equal(await page.evaluate('window.sawConflictBar === true'), false, 'the conflict bar came up');
+        assert.equal(await page.evaluate('window.saidBothKept === true'), false, 'the page said both edits were kept');
+      } finally {
+        await page.close();
+      }
+    });
+
     it('a component preview cannot take focus from the page before it is used', T, async () => {
       const { root, url } = await ctx.openNew('preview-focus');
       const dir = path.join(root, 'project', 'components', 'Grabby');

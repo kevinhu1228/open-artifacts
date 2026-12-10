@@ -11,8 +11,10 @@
  *   (`tokens.css`, `manifest.json`, `api/**`, the README's usage block) when
  *   they are out of date. The index records the change (`lastChange`).
  * - Conflicts: a generated file is simply regenerated; the index is merged
- *   key by key; any other file both sides changed raises the conflict bar
- *   and is not written until the viewer chooses.
+ *   key by key, `tokens.json` token by token (a field both sides changed
+ *   keeps theirs), other text files line by line. A file that cannot be
+ *   merged raises the conflict bar and is not written until the viewer
+ *   chooses.
  * - Remote changes: applied in place; a file with unsaved local changes is
  *   handled like a conflict.
  */
@@ -309,8 +311,9 @@ export async function applyRemote(changes: Record<string, string | null>, option
       const merged = autoMerge(project, fromDisk(project, now.server[project]!), mine, fromDisk(project, text));
       if (merged !== null) {
         now.acknowledge({ [project]: { text, hash } });
-        useFiles.setState({ texts: { ...useFiles.getState().texts, [project]: merged } });
-        if (project !== INDEX) toast.add({ title: `Merged changes to ${project}`, description: 'Your edits and the ones made elsewhere touched different parts; both are kept.' });
+        useFiles.setState({ texts: { ...useFiles.getState().texts, [project]: merged.text } });
+        // Where theirs replaced one of our edits, "both are kept" would not be true.
+        if (project !== INDEX && !merged.theirsKept.length) toast.add({ title: `Merged changes to ${project}`, description: 'Your edits and the ones made elsewhere touched different parts; both are kept.' });
         continue;
       }
     }
