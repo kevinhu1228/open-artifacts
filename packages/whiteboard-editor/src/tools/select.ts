@@ -46,6 +46,8 @@ import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
+import { layerDragGesture } from '../services/layer-place.ts';
+import { enterScreenPartAt, pressWhilePartPicked } from '../services/screen-parts.ts';
 import { useAsk } from '../state/ask.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
@@ -168,8 +170,10 @@ export function openElement(element: BoardElement, node: Element | null, at?: { 
     }
     case 'image':
       if (at !== undefined && enterLayerAt(element, at.point, at.pointerType)) return true;
-      // A double click on a video that just started or paused it does not crop it.
+      if (at !== undefined && enterScreenPartAt(element, at.point, at.pointerType)) return true;
+      // A double click on a video that just started or paused it does not crop it; a screen sketch has no crop.
       if (element.video !== undefined && videoClickedRecently()) return false;
+      if (element.sketch !== undefined) return false;
       useSelection.getState().select([element.id]);
       useSelection.getState().setCropping(element.id);
       return true;
@@ -515,9 +519,12 @@ export function selectPress(sample: PointerSample): Gesture | null {
   }
   const hit = pressTargetAt(context, sample.board, pressKind(event), editable && !event.shiftKey && !mod);
   if (editing && editing.id !== hit?.id) stopTyping();
-  if (useSelection.getState().layer !== null && event.button === 0 && !event.shiftKey && !mod && !event.altKey && pressWhilePicked(hit, sample.board, event.pointerType)) {
-    lastTap = null;
-    return SWALLOW;
+  if (useSelection.getState().layer !== null && event.button === 0 && !event.shiftKey && !mod && !event.altKey) {
+    const onLayer = pressWhilePicked(hit, sample.board, event.pointerType);
+    if (onLayer !== false || pressWhilePartPicked(hit, sample.board, event.pointerType)) {
+      lastTap = null;
+      return onLayer === false ? SWALLOW : layerDragGesture(sample, onLayer, editable);
+    }
   }
 
   if (isSecondTap(sample, hit?.id ?? null)) {

@@ -2,6 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   baselineCodec,
+  encoderQueueSize,
+  isWebKitBrowser,
+  soundCopyFits,
+  SOUND_COPY_MAX_BYTES,
   MAX_VIDEO_BYTES,
   firstShrinkPlan,
   longestFittingLength,
@@ -216,5 +220,28 @@ describe('shrink queue', () => {
     cancelShrink(first.id);
     await assert.rejects(first.result, (error) => error instanceof ShrinkCancelled);
     assert.equal(useVideoShrink.getState().jobs.length, 0);
+  });
+});
+
+describe('encoders and sound the shrink works around', () => {
+  it('copies a sound track as it is only up to 64 MiB', () => {
+    assert.equal(SOUND_COPY_MAX_BYTES, 64 * 1024 * 1024);
+    assert.equal(soundCopyFits(320_000, 60), true);
+    assert.equal(soundCopyFits(1_536_000, 60 * 60), false);
+    assert.equal(soundCopyFits(0, 600), true, 'an unknown bitrate is copied');
+  });
+
+  it('tells Safari from the Chromium browsers that also say AppleWebKit', () => {
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15'), true);
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'), false);
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'), false);
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'), false);
+  });
+
+  it('counts frames in flight as the queue until the encoder shows it counts its own', () => {
+    assert.equal(encoderQueueSize(0, 12, 4, false), 8);
+    assert.equal(encoderQueueSize(3, 12, 4, false), 8);
+    assert.equal(encoderQueueSize(0, 12, 4, true), 0);
+    assert.equal(encoderQueueSize(2, 12, 12, false), 2);
   });
 });

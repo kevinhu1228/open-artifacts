@@ -191,6 +191,11 @@ export function stopFollowingAgent(): boolean {
   return stopped;
 }
 
+/** The view follows the agent's work right now. */
+export function followingAgentWork(): boolean {
+  return follower?.state().following ?? false;
+}
+
 /** Hides the count of new work; the view stays where it is. */
 export function dismissAgentWork(): void {
   follower?.dismiss();

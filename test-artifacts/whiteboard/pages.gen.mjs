@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Rebuilds whiteboard/pages: a board split into pages (one nested under another, one deleted),
+// Rebuilds whiteboard/pages: a board split into pages (two under Ideas, one two levels down,
+// one with a locked item, one deleted), with cards, a text link and a mention to pages on the first,
 // then runs the whiteboard check on it.
 //   node test-artifacts/whiteboard/pages.gen.mjs
 import { spawnSync } from 'node:child_process';
@@ -24,6 +25,13 @@ const done = add({ type: 'shape', kind: 'rounded', x: 540, y: 90, w: 180, h: 100
 add({ type: 'arrow', from: goal, to: steps, fromSide: 'right', toSide: 'left', by: BY });
 add({ type: 'arrow', from: steps, to: done, fromSide: 'right', toSide: 'left', by: BY });
 
+// ---------- Links to pages, on Overview: cards, a small card, text links and a mention ----------
+add({ type: 'text', x: 0, y: 330, text: 'Links to pages: open [Details](#page-p2), or see [@Ideas](#page-p3).', size: 'large', by: BY });
+add({ type: 'link', x: 0, y: 390, href: '#page-p2', look: 'page', by: BY });
+add({ type: 'link', x: 270, y: 390, href: '#page-p7', look: 'page', by: BY });
+add({ type: 'link', x: 540, y: 390, href: '#page-p5', look: 'page', title: 'Old draft', by: BY });
+add({ type: 'link', x: 0, y: 600, href: '#page-p6', by: BY });
+
 // ---------- Details (p2) ----------
 add({ page: 'p2', type: 'text', x: 0, y: -80, text: 'Details', size: 'title', by: BY });
 const one = add({ page: 'p2', type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 90, color: 'peach', text: 'Step one', by: BY });
@@ -37,12 +45,23 @@ add({ page: 'p3', type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'yellow', til
 add({ page: 'p3', type: 'note', x: 220, y: 0, w: 180, h: 180, color: 'green', tilt: 1.5, text: 'Ask the team on Friday', author: 'Tester' });
 add({ page: 'p4', type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'blue', text: 'For next quarter', author: 'Tester' });
 
+// ---------- Spikes (p6, a second page under Ideas), Deep (p7, under Later) ----------
+add({ page: 'p6', type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'pink', text: 'Spike: faster import', author: 'Tester' });
+add({ page: 'p7', type: 'text', x: 0, y: 0, text: 'Two levels down', size: 'large', by: BY });
+
+// ---------- Risks (p8): something on it is locked, so it can't be deleted ----------
+add({ page: 'p8', type: 'shape', kind: 'rect', x: 0, y: 0, w: 200, h: 100, color: 'red', text: 'Locked risk', locked: true, by: BY });
+add({ page: 'p8', type: 'note', x: 240, y: 0, w: 180, h: 180, color: 'yellow', text: 'Vendor may slip', author: 'Tester' });
+
 // ---------- write ----------
 const pages = {
   p1: { name: 'Overview', at: 1 },
   p2: { name: 'Details', at: 2 },
   p3: { name: 'Ideas', at: 3 },
   p4: { name: 'Later', at: 1, parent: 'p3' },
+  p6: { name: 'Spikes', at: 2, parent: 'p3' },
+  p7: { name: 'Deep', at: 1, parent: 'p4' },
+  p8: { name: 'Risks', at: 5 },
   // A deleted page stays in the list as a tombstone and is not shown.
   p5: { name: 'Old draft', at: 4, gone: true },
 };

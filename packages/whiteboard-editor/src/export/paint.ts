@@ -12,9 +12,7 @@
  */
 
 import {
-  ARROW_CIRCLE_RADIUS,
   ARROW_LABEL_HALO_WIDTHS,
-  ARROW_STROKE,
   BOARD_THEME_COLORS,
   CONTAINER_TITLE_GAP,
   CONTAINER_TITLE_PADDING_X,
@@ -25,6 +23,13 @@ import {
   FACE_STICKER_ART,
   IMAGE_FRAME_PADDING,
   LINK_CARD_SIZE,
+  PAGE_CARD_SIZE,
+  PAGE_CARD_TOP_LEVEL,
+  DELETED_PAGE_NAME,
+  boardPageAnchorId,
+  type PageId,
+  type LinkElement,
+  type PictureMark,
   MAX_ELEMENT_SIZE,
   NOTE_AUTHOR_STYLE,
   NOTE_MIN_WIDTH,
@@ -33,9 +38,15 @@ import {
   STICKER_EMOJI,
   TABLE_CELL_PADDING,
   TEXT_LINE_HEIGHT,
+  TEXT_SIZE_STYLES,
   TEXT_PROFILES,
   textStyleForSize,
-  arrowCircleCenter,
+  arrowEndNeighbor,
+  arrowHeadPathData,
+  arrowRingCenter,
+  arrowStrokeLook,
+  fittedArrowDash,
+  weightedArrowLine,
   arrowEndBoxes,
   arrowFlowDashOffset,
   arrowFlowsBackward,
@@ -100,6 +111,7 @@ import {
   type ElementMeasures,
   type ElementsById,
   type ImageElement,
+  type SketchWord,
   type NoteElement,
   type ShapeElement,
   type StickerElement,
@@ -110,6 +122,7 @@ import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
 import { gridPitchAtZoom } from '../lib/camera.ts';
 import { iconStickerColor } from '../ui/StickerGlyph.tsx';
 import { emojiArtKey } from '../lib/noto-emoji.ts';
+import { sketchWordInk } from '../lib/screen-sketch.ts';
 import type { ExportFrame } from './frame.ts';
 import {
   EXPORT_CARD_COLORS,
@@ -117,7 +130,6 @@ import {
   SHAPE_EDGE_WIDTH,
   TABLE_LINE_COLORS,
   TABLE_RADIUS,
-  arrowEndNeighbor,
   arrowPathData,
   elementInkColor,
   faceStickerRingWidth,
@@ -153,12 +165,21 @@ export interface PaintOptions {
   showAuthors: boolean;
   /** The display name of a person id (face sticker initials). */
   faceName(personId: string): string | undefined;
+  /** What a card of one of the board's pages shows: its name, the pages above it and its picture (`undefined`: deleted). */
+  pageCard?(page: PageId): PageCardFace | undefined;
   /**
    * How far flowing arrows' dashes have travelled, 0 to 1 of one dash
    * period (`ARROW_FLOW`). Default 0: the dashes sit where a still dashed
    * line has them.
    */
   flowPhase?: number;
+}
+
+/** What a card of one of the board's pages shows. */
+export interface PageCardFace {
+  title: string;
+  subtitle: string;
+  picture: readonly PictureMark[];
 }
 
 /** The 2D context the painter draws with. */
@@ -257,46 +278,40 @@ interface PaintScope {
 /** Paints an arrow: its line (knocked out under text it crosses), heads and label. */
 function paintArrow(scope: PaintScope, el: ArrowElement): void {
   const { ctx, options, byId, palette } = scope;
-  const line = measuredArrowGeometry(el, byId, options.measures);
-  if (!line) return;
+  const placedLine = measuredArrowGeometry(el, byId, options.measures);
+  if (!placedLine) return;
+  const heads = arrowHeads(el);
+  const look = arrowStrokeLook(el.weight);
+  const { line, ends } = weightedArrowLine(placedLine, heads, look);
   ctx.save();
   ctx.strokeStyle = themedInkColor(el.color, options.scheme);
-  ctx.lineWidth = ARROW_STROKE.width;
+  ctx.lineWidth = look.width;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  if (el.dash) ctx.setLineDash([...ARROW_STROKE.dash]);
+  if (el.dash) ctx.setLineDash([...fittedArrowDash(line, heads, look)]);
   if (el.dash && el.flow) ctx.lineDashOffset = arrowFlowDashOffset(options.flowPhase ?? 0, arrowFlowsBackward(el));
-  const heads = arrowHeads(el);
   ctx.save();
-  for (const knockout of arrowTextKnockouts(el, line, byId, options.measures)) ctx.clip(new Path2D(rectPathData(options.frame.board) + rectPathData(knockout)), 'evenodd');
+  for (const knockout of arrowTextKnockouts(el, placedLine, byId, options.measures)) ctx.clip(new Path2D(rectPathData(options.frame.board) + rectPathData(knockout)), 'evenodd');
   ctx.stroke(new Path2D(arrowPathData(line, heads)));
   ctx.restore();
   ctx.setLineDash([]);
   ctx.lineDashOffset = 0;
-  const vHead = (tipX: number, tipY: number, fromX: number, fromY: number): void => {
-    const dx = tipX - fromX;
-    const dy = tipY - fromY;
-    const dist = Math.hypot(dx, dy) || 1;
-    const [ux, uy] = [dx / dist, dy / dist];
-    const [length, wing] = [ARROW_STROKE.head, ARROW_STROKE.head * ARROW_STROKE.wing];
-    ctx.beginPath();
-    ctx.moveTo(tipX - ux * length - uy * wing, tipY - uy * length + ux * wing);
-    ctx.lineTo(tipX, tipY);
-    ctx.lineTo(tipX - ux * length + uy * wing, tipY - uy * length - ux * wing);
-    ctx.stroke();
-  };
-  const circleHead = (tipX: number, tipY: number, fromX: number, fromY: number): void => {
-    const dot = arrowCircleCenter(tipX, tipY, fromX, fromY);
-    ctx.beginPath();
-    ctx.arc(dot.x, dot.y, ARROW_CIRCLE_RADIUS, 0, 2 * Math.PI);
-    ctx.fillStyle = palette.paper;
-    ctx.fill();
-    ctx.stroke();
-  };
-  const [toNeighbor, fromNeighbor] = [arrowEndNeighbor(line, 'to'), arrowEndNeighbor(line, 'from')];
-  if (heads[1] !== 'none') (heads[1] === 'circle' ? circleHead : vHead)(line.x2, line.y2, toNeighbor.x, toNeighbor.y);
-  if (heads[0] !== 'none') (heads[0] === 'circle' ? circleHead : vHead)(line.x1, line.y1, fromNeighbor.x, fromNeighbor.y);
-  paintArrowLabel(scope, el, line, heads);
+  (['from', 'to'] as const).forEach((end, index) => {
+    const kind = heads[index];
+    const endLook = ends[index]!;
+    const tip = end === 'from' ? { x: line.x1, y: line.y1 } : { x: line.x2, y: line.y2 };
+    const from = arrowEndNeighbor(line, end);
+    if (kind === 'arrow') ctx.stroke(new Path2D(arrowHeadPathData(tip, from, endLook, el.dash)));
+    if (kind === 'circle') {
+      const dot = arrowRingCenter(tip, from, endLook.ring);
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, endLook.ring, 0, 2 * Math.PI);
+      ctx.fillStyle = palette.paper;
+      ctx.fill();
+      ctx.stroke();
+    }
+  });
+  paintArrowLabel(scope, el, placedLine, heads);
   ctx.restore();
 }
 
@@ -549,6 +564,48 @@ function paintCard(scope: PaintScope, box: Box, radius: number): void {
   ctx.fillStyle = dark ? DARK_THEME_INK : DARK_CONTRAST_TEXT;
 }
 
+/** Paints a card of one of the board's pages: its picture over its name and the pages above it. */
+function paintPageCard(scope: PaintScope, el: LinkElement, page: PageId): void {
+  const { ctx } = scope;
+  const face = scope.options.pageCard?.(page);
+  const { w, h, picture } = PAGE_CARD_SIZE;
+  ctx.save();
+  if (face === undefined) ctx.globalAlpha = 0.6;
+  paintCard(scope, { x: el.x, y: el.y, w, h }, 12);
+  const ink = ctx.fillStyle;
+  ctx.save();
+  traceRoundedRect(ctx, el.x, el.y, w, h, 12);
+  ctx.clip();
+  for (const mark of face?.picture ?? []) {
+    if ('points' in mark) {
+      ctx.beginPath();
+      mark.points.forEach(([x, y], index) => (index === 0 ? ctx.moveTo(el.x + x, el.y + y) : ctx.lineTo(el.x + x, el.y + y)));
+      ctx.strokeStyle = mark.line;
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      continue;
+    }
+    traceRoundedRect(ctx, el.x + mark.x, el.y + mark.y, mark.w, mark.h, mark.round);
+    ctx.fillStyle = mark.fill;
+    ctx.fill();
+    if (mark.line !== undefined) {
+      ctx.strokeStyle = mark.line;
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  ctx.fillStyle = ink;
+  ctx.textBaseline = 'middle';
+  const measure = (text: string): number => ctx.measureText(text).width;
+  ctx.font = canvasFontFor(14, 600);
+  ctx.fillText(truncateToWidth(face?.title ?? el.title ?? DELETED_PAGE_NAME, w - 32, measure), el.x + 16, el.y + picture + 20);
+  ctx.font = canvasFontFor(11.5, 400);
+  ctx.globalAlpha *= 0.6;
+  ctx.fillText(truncateToWidth(face?.subtitle ?? PAGE_CARD_TOP_LEVEL, w - 32, measure), el.x + 16, el.y + picture + 40);
+  ctx.restore();
+}
+
 /** Paints a table: paper, header fill, tinted cells, cells and grid lines (in the paper color between tinted cells), rows snapped to whole pixels. */
 function paintTable(scope: PaintScope, el: TableElement): void {
   const { ctx, options, palette } = scope;
@@ -607,6 +664,70 @@ function paintTable(scope: PaintScope, el: TableElement): void {
   ctx.restore();
 }
 
+/** Lines of `text` no wider than `width` (a word longer than that keeps its own line). */
+function sketchWordLines(text: string, width: number, measure: (text: string) => number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(/\s+/)) {
+    if (word === '') continue;
+    const longer = line === '' ? word : `${line} ${word}`;
+    if (line !== '' && measure(longer) > width + 0.5) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = longer;
+    }
+  }
+  if (line !== '') lines.push(line);
+  return lines;
+}
+
+/** Leaves out of the canvas the boxes over a word (moved parts lie there). */
+function clipSketchWord(ctx: Ctx, word: SketchWord): void {
+  if (word.under === undefined || word.under.length === 0) return;
+  const reach = 1e5;
+  ctx.beginPath();
+  ctx.rect(-reach, -reach, 2 * reach, 2 * reach);
+  for (const [left, top, right, bottom] of word.under) ctx.rect(left, top, right - left, bottom - top);
+  ctx.clip('evenodd');
+}
+
+/** Writes a screen sketch's words over its drawing, as the board does. */
+function paintSketchWords(scope: PaintScope, el: ImageElement): void {
+  const { ctx, options } = scope;
+  if (el.sketchAt === undefined || el.sketchWords === undefined) return;
+  ctx.save();
+  ctx.translate(el.x, el.y);
+  ctx.scale(el.w / el.sketchAt.w, el.h / el.sketchAt.h);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  for (const word of el.sketchWords) {
+    const style = TEXT_SIZE_STYLES[word.size];
+    const lineHeight = style.px * TEXT_LINE_HEIGHT;
+    ctx.save();
+    clipSketchWord(ctx, word);
+    ctx.font = canvasFontFor(style.px, style.weight);
+    const ink = sketchWordInk(word, el.style, options.scheme);
+    const measure = (text: string): number => ctx.measureText(text).width;
+    const lines = word.wrap === undefined ? [word.text] : sketchWordLines(word.text, word.wrap, measure);
+    const placed = lines.map((line, index) => ({
+      line,
+      x: word.center === true && word.wrap !== undefined ? word.x + (word.wrap - measure(line)) / 2 : word.x,
+      y: word.y + (index + 0.5) * lineHeight,
+    }));
+    if (ink.halo !== undefined) {
+      ctx.strokeStyle = ink.halo;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = style.px * 0.2;
+      for (const { line, x, y } of placed) ctx.strokeText(line, x, y);
+    }
+    ctx.fillStyle = ink.color ?? BOARD_THEME_COLORS[options.scheme].ink;
+    for (const { line, x, y } of placed) ctx.fillText(line, x, y);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 /** Paints a picture (white frame, crop, tape) or a drawing (as is, cropped). */
 function paintImage(scope: PaintScope, el: ImageElement, turn: number): void {
   const { ctx, options } = scope;
@@ -617,6 +738,7 @@ function paintImage(scope: PaintScope, el: ImageElement, turn: number): void {
     const view = el.crop ? imageCropNormalizedViewport(el, natural, el.crop) : undefined;
     if (view) ctx.drawImage(img, view.x * natural.w, view.y * natural.h, view.w * natural.w, view.h * natural.h, el.x, el.y, el.w, el.h);
     else ctx.drawImage(img, el.x, el.y, el.w, el.h);
+    paintSketchWords(scope, el);
     return;
   }
   ctx.save();
@@ -693,6 +815,8 @@ function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
       return;
     }
     case 'link': {
+      const page = el.look === 'page' ? boardPageAnchorId(el.href) : undefined;
+      if (page !== undefined) return paintPageCard(scope, el, page);
       const { w, h } = LINK_CARD_SIZE;
       ctx.save();
       paintCard(scope, { x: el.x, y: el.y, w, h }, 12);

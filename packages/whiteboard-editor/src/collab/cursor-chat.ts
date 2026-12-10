@@ -17,6 +17,11 @@ import { useTool } from '../state/tool.ts';
 import { announce } from './announce.ts';
 import { askAgent } from './asks.ts';
 import { hasRoom, pointerOnBoard, publishPresence } from './presence.ts';
+import { boardComments, useComments } from './comments.ts';
+import { pointCommentDraft } from './comment-places.ts';
+import { useBoard } from '../state/board.ts';
+import { useCamera } from '../state/camera.ts';
+import { currentMeasures } from '../state/measures.ts';
 import type { Point } from '../lib/camera.ts';
 
 /** Most characters of a chat line. */
@@ -86,6 +91,24 @@ export function toggleCursorChatAsking(): void {
   useCursorChat.setState({ asking: next, text: clipped });
   publishPresence({ chat: clipped.trim() === '' ? null : clipped, chatAsk: next && clipped.trim() !== '' ? true : null });
   announce(next ? 'Ready to ask the agent. Colleagues still read this. Enter sends. Tab stops asking. Escape keeps it for the chat box.' : 'Chat with colleagues.');
+}
+
+/** What Tab on the line does, said to screen readers: asks the agent, opens a comment, or nothing. */
+export function cursorChatTabHint(agent: boolean, comments: boolean): string | undefined {
+  return agent ? 'Tab asks the agent' : comments ? 'Tab opens a comment' : undefined;
+}
+
+/** Tab on the line: asking the agent on or off when one is here, otherwise a comment at the spot (the line closes once it opens). */
+export function cursorChatTab(): void {
+  const { asking, at } = useCursorChat.getState();
+  if (asking || useAgent.getState().available || !boardComments.canComment() || at === null) {
+    toggleCursorChatAsking();
+    return;
+  }
+  const before = useComments.getState().draft;
+  useComments.getState().setDraft(pointCommentDraft(at, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
+  // Refused while another comment is being written: the line stays.
+  if (useComments.getState().draft !== before) closeCursorChat();
 }
 
 /** Closes the line. While asking, the words move to the Ask panel's draft. */

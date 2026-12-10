@@ -240,6 +240,8 @@ export interface FindStatus {
   capped: boolean;
   /** A search is waiting or running. */
   searching: boolean;
+  /** Where the current match is (a page's name), read after the count. */
+  place?: string;
 }
 
 /** Nothing searched. */
@@ -251,10 +253,11 @@ export function findCountText(status: FindStatus): string {
   return `${status.current}/${status.total}${status.capped ? '+' : ''}`;
 }
 
-/** The counter as read out: "3 of 12", "3 of 1000 or more", "No matches". */
-export function findCountMessage(current: number, total: number, capped: boolean): string {
+/** The counter as read out: "3 of 12", "3 of 1000 or more", "No matches", then where the match is: "3 of 12, Details". */
+export function findCountMessage(current: number, total: number, capped: boolean, place?: string): string {
   if (total === 0) return NO_MATCHES_LABEL;
-  return capped ? `${current} of ${total} or more` : `${current} of ${total}`;
+  const count = capped ? `${current} of ${total} or more` : `${current} of ${total}`;
+  return place === undefined ? count : `${count}, ${place}`;
 }
 
 /** Why the step buttons are off: nothing typed, or nothing found (none while searching). */

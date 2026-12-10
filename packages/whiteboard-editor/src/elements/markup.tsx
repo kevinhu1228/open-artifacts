@@ -11,16 +11,22 @@
  */
 
 import { memo, type ReactNode } from 'react';
+import { AtSign } from 'lucide-react';
 import {
   DEFAULT_TEXT_PROFILE,
+  boardPages,
   textWidthInZeroChars,
   parseRichText,
   type InlineToken,
   type NestedTextBlock,
   type NestedTextList,
+  type PageId,
   type TextProfile,
 } from '@openartifactsai/whiteboard-core';
-import { boardLinkTarget } from './links.ts';
+import { PAGE_LINK_GONE_MESSAGE } from '../services/link-card.ts';
+import { PAGE_MESSAGES } from '../services/pages.ts';
+import { useBoard } from '../state/board.ts';
+import { boardLinkPage, boardLinkTarget } from './links.ts';
 import { PassiveLink } from './PassiveLink.tsx';
 import { hangStyle, type PaperFont } from './style.ts';
 
@@ -41,13 +47,47 @@ function Token({ token }: { token: InlineToken }): ReactNode {
       );
     case 'code':
       return <code>{token.text}</code>;
-    case 'link':
+    case 'link': {
+      const page = boardLinkPage(token.href);
+      if (page !== undefined) return <PageWordLink href={token.href} page={page} text={token.text} />;
       return (
         <PassiveLink href={boardLinkTarget(token.href) ?? token.href} link={token.href} className="wb-text-link">
           {token.text}
         </PassiveLink>
       );
+    }
   }
+}
+
+/**
+ * A link in text to one of the board's pages. Words that start with "@"
+ * make it a mention, which shows the page's name as it is now; a link to a
+ * page that was deleted is struck through.
+ */
+function PageWordLink({ href, page, text }: { href: string; page: PageId; text: string }): ReactNode {
+  const name = useBoard((state) => boardPages(state.whole.content).find((each) => each.id === page)?.name);
+  const mention = text.startsWith('@');
+  return (
+    <PassiveLink
+      href={boardLinkTarget(href) ?? href}
+      link={href}
+      className="wb-text-link"
+      aria-description={name === undefined ? PAGE_LINK_GONE_MESSAGE : PAGE_MESSAGES.shown(name)}
+      data-wb-opens=""
+      data-wb-page={page}
+      {...(name === undefined ? { 'data-wb-gone': '' } : {})}
+      {...(mention ? { 'data-wb-mention': '' } : {})}
+    >
+      {mention ? (
+        <>
+          <AtSign className="wb-at" aria-hidden="true" />
+          {name ?? text.slice(1)}
+        </>
+      ) : (
+        text
+      )}
+    </PassiveLink>
+  );
 }
 
 /** A line of inline tokens (`<br>` keeps an empty line's height). */

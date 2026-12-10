@@ -24,6 +24,8 @@ import { fitTo } from './viewport.ts';
 interface ViewShape {
   width: number;
   height: number;
+  /** Room the chrome takes at the view's edges (a list docked at the side). */
+  insets?: { top: number; right: number; bottom: number; left: number };
 }
 
 /** Whether `inner` lies within `outer`. */
@@ -31,9 +33,11 @@ function contains(outer: Box, inner: Box): boolean {
   return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 }
 
-/** Whether the view's size differs. */
+/** Whether the view's size, or the room the chrome leaves in it, differs. */
 function viewChanged(a: ViewShape, b: ViewShape): boolean {
-  return a.width !== b.width || a.height !== b.height;
+  const [x, y] = [a.insets, b.insets];
+  const sameRoom = x === y || (x !== undefined && y !== undefined && x.top === y.top && x.right === y.right && x.bottom === y.bottom && x.left === y.left);
+  return a.width !== b.width || a.height !== b.height || !sameRoom;
 }
 
 /** The box that holds everything on the board, the agent's claimed areas included. */
@@ -52,7 +56,7 @@ export function startAutoFit({ ownView }: { ownView: boolean }): () => void {
   /** The box last fitted; undefined until the first fit. */
   let fitted: Box | undefined;
   /** The view's size at the last fit. */
-  let fittedView = { width: 0, height: 0 };
+  let fittedView: ViewShape = { width: 0, height: 0 };
   /** A fit has been made with elements on the board (not only claims). */
   let fittedElements = false;
   /** The viewer pressed, typed or scrolled, or the view was moved: it is theirs from now on. */
@@ -73,7 +77,7 @@ export function startAutoFit({ ownView }: { ownView: boolean }): () => void {
     fittedElements ||= hasElements;
     if (fitted !== undefined && contains(fitted, box) && !viewChanged(camera, fittedView)) return;
     fitted = box;
-    fittedView = { width: camera.width, height: camera.height };
+    fittedView = { width: camera.width, height: camera.height, insets: camera.insets };
     fitting = true;
     try {
       fitTo(box);

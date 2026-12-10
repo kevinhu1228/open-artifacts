@@ -157,12 +157,18 @@ describe('picking layers on the board', () => {
     assert.equal(enterFirstLayer(), false);
   });
 
-  it('switches layers with a press on the drawing and ends with a press elsewhere', () => {
+  it('switches layers with a tap on the drawing and ends with a press elsewhere', () => {
     load(drawing());
     const element = useBoard.getState().byId.get('pic');
     enterLayerAt(drawing(), { x: 160, y: 36 }, 'mouse');
-    assert.equal(pressWhilePicked(element, { x: 100, y: 110 }, 'mouse'), true);
+    const press = pressWhilePicked(element, { x: 100, y: 110 }, 'mouse');
+    assert.notEqual(press, false);
+    assert.equal(useSelection.getState().layer?.id, 'sun', 'a press alone picks nothing yet');
+    if (press !== false) press.tap();
     assert.equal(useSelection.getState().layer?.id, 'green-hill');
+    const again = pressWhilePicked(element, { x: 160, y: 36 }, 'mouse');
+    if (again !== false) again.choose();
+    assert.equal(useSelection.getState().layer?.id, 'sun', 'a drag where the picked layer is not picks the layer there');
     assert.equal(pressWhilePicked(undefined, { x: 500, y: 500 }, 'mouse'), false);
     assert.equal(useSelection.getState().layer, null);
     assert.deepEqual(useSelection.getState().ids, ['pic'], 'the whole drawing stays selected');

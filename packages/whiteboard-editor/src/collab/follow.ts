@@ -3,19 +3,24 @@
  *
  * Following a peer eases this page's camera toward the board area they see
  * (their published `view`, clear of their chrome) on every frame, until the
- * person moves the view themselves, presses Escape or the peer leaves.
+ * person moves the view themselves, presses Escape or the peer leaves. When
+ * they are on another page of the board, that page opens first (not while
+ * the person is typing in an item, and at most once a second).
  *
  * "Follow me" publishes a `leading` serial; other pages follow a new serial
  * on their own (a few times a minute at most, so nobody is dragged around
  * by a stream of requests) and stop when the leader stops.
  */
 
-import { cameraFittingArea, easeCameraToward } from '@openartifactsai/whiteboard-core';
+import { boardPages, cameraFittingArea, easeCameraToward, FIRST_PAGE_ID } from '@openartifactsai/whiteboard-core';
 import { toast } from '@openartifactsai/ui';
 import { clampZoom } from '../lib/camera.ts';
+import { openPage } from '../services/pages.ts';
 import { maybeSession } from '../services/session.ts';
+import { useBoard } from '../state/board.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
 import { usePresence } from '../state/presence.ts';
+import { useSelection } from '../state/selection.ts';
 import { announce } from './announce.ts';
 import { allowAutoFollow, LEADING_REBROADCAST_MS, peerViewArea } from './follow-rules.ts';
 import { useCollabPeers } from './peers.ts';
@@ -25,6 +30,15 @@ export { allowAutoFollow, AUTO_FOLLOW_WINDOW_MS, LEADING_REBROADCAST_MS, MAX_AUT
 
 /** True when a camera write came from the follow loop, not the person. */
 let driving = false;
+
+/** The least time between two page turns while following, ms. */
+const FOLLOW_TURN_GAP_MS = 1000;
+
+/** Why "Follow me" is not offered. */
+export const FOLLOW_MESSAGES = {
+  viewOnly: 'With view-only access you cannot ask others to follow',
+  alone: 'Nobody else here can follow right now',
+} as const;
 
 /** Starts following and "Follow me"; returns a function that stops. */
 export function startFollow(): () => void {
@@ -37,11 +51,28 @@ export function startFollow(): () => void {
   // ---- following: ease toward the peer's view every frame ----
   let frame = 0;
   let last = 0;
+  let turnedAt = -Infinity;
   const step = (time: number): void => {
     frame = 0;
     const id = usePresence.getState().following;
     if (id === null) return;
     const peer = useCollabPeers.getState().peers.get(id);
+    const theirPage = peer === undefined ? undefined : (peer.page ?? FIRST_PAGE_ID);
+    const { page: open, whole } = useBoard.getState();
+    if (theirPage !== undefined && theirPage !== open && boardPages(whole.content).some((listed) => listed.id === theirPage)) {
+      if (time - turnedAt >= FOLLOW_TURN_GAP_MS && useSelection.getState().editing === null) {
+        turnedAt = time;
+        driving = true;
+        try {
+          openPage(theirPage);
+        } finally {
+          driving = false;
+        }
+      }
+      last = time;
+      frame = requestAnimationFrame(step);
+      return;
+    }
     const area = peer ? peerViewArea(peer) : undefined;
     const state = useCamera.getState();
     if (area) {
@@ -119,12 +150,12 @@ export function startFollow(): () => void {
     usePresence.subscribe((state, previous) => {
       if (state.leading === previous.leading) return;
       if (state.leading && !canLead) {
-        toast.add({ title: 'Only editors can ask others to follow' });
+        toast.add({ title: FOLLOW_MESSAGES.viewOnly });
         usePresence.getState().setLeading(false);
         return;
       }
       lead(state.leading);
-      if (state.leading && useCollabPeers.getState().peers.size === 0) toast.add({ title: 'Nobody else here can follow right now' });
+      if (state.leading && useCollabPeers.getState().peers.size === 0) toast.add({ title: FOLLOW_MESSAGES.alone });
       announce(state.leading ? 'You asked everyone to follow you' : 'Stopped asking others to follow');
     }),
   );

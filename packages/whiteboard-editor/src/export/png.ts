@@ -6,11 +6,11 @@
  */
 
 import { optimizePng } from '@openartifactsai/wasm-export';
-import type { BoardElement, ColorScheme, ElementMeasures } from '@openartifactsai/whiteboard-core';
+import type { BoardElement, ColorScheme, ElementMeasures, PageId } from '@openartifactsai/whiteboard-core';
 import { drawnImagePen } from './drawn-svg.ts';
 import { EXPORT_MAX_PX, exportFrameFor } from './frame.ts';
 import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally } from './images.ts';
-import { canvasToPngBlob, drawBoardCanvas } from './paint.ts';
+import { canvasToPngBlob, drawBoardCanvas, type PageCardFace } from './paint.ts';
 
 /** What a board picture is made from. */
 export interface BoardPngInput {
@@ -22,6 +22,8 @@ export interface BoardPngInput {
   showAuthors: boolean;
   /** The display name of a person id (face sticker initials). */
   faceName(personId: string): string | undefined;
+  /** What a card of one of the board's pages shows (see {@link PaintOptions}). */
+  pageCard?(page: PageId): PageCardFace | undefined;
   /** Longest edge of the picture, pixels. */
   maxPx?: number;
   /** How long pictures may take to load, ms. */
@@ -53,6 +55,7 @@ export async function exportBoardPng(input: BoardPngInput): Promise<BoardPng> {
       icons: assets.icons,
       showAuthors: input.showAuthors,
       faceName: input.faceName,
+      ...(input.pageCard ? { pageCard: input.pageCard } : {}),
     });
     let encoded: Blob;
     try {

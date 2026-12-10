@@ -30,10 +30,14 @@ table when pasted.
 **Changing things.** Text size has Custom, any size from 8 to 400 pixels, and so does `size`. A table cell has Cell
 color, and a row or column has Heat map. Group is ⌘G and Lock ⇧⌘L; Tidy up is on the right-click menu. Pictures
 take a crop and Alt text. Your drawings get a Style menu, where people can try it in each style and pin one for
-your next drawings; a double click on it picks one of its layers, to bring it forward, send it back or hide it.
+your next drawings; a double click on it picks one of its layers, to drag it or its corners (or nudge it with the arrow
+keys and resize it with ⌘ and the arrows), bring it forward, send it back or hide it.
+On a screen sketch the same double click (or Enter) picks one of its parts, which the arrow keys nudge and Delete
+hides; Layers lists them all.
 
 **Getting around.** ⌘F searches the board's words, and Fit the board in the zoom menu brings everything into view.
-Pages, at the top left, switches between the board's pages and, for editors, adds, renames, reorders and deletes them;
+Pages, at the top left, switches between the board's pages and, for editors, adds, renames, reorders, nests and deletes
+them; typing @ in a note, shape, text or table cell links to a page, and a click on a page link or page card opens it.
 Export saves the page that is open.
 
 **Missing.** The board has no templates, no slideshow mode and no PDF export.

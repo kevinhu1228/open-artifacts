@@ -15,7 +15,7 @@
 import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { encodePoints } from '../geom-codec.ts';
 import { distanceToSegmentSq } from '../hit-test.ts';
-import { MAX_ARROW_BENDS, arrowHeads, type ArrowBends, type ArrowElement } from '../schema.ts';
+import { MAX_ARROW_BENDS, arrowHeads, findArrowSide, type ArrowBends, type ArrowElement } from '../schema.ts';
 import type { ArrowLabelBox } from './labels.ts';
 import {
   NO_ARROW_SPREAD,
@@ -31,6 +31,7 @@ import {
   type BoardIndex,
   type ElementLayoutBoxResolver,
 } from './layout.ts';
+import { partRouting } from './part-ends.ts';
 import {
   ARROW_POINT_SNAP_DISTANCE,
   bendsFromRoute,
@@ -49,9 +50,9 @@ export const BEND_FIT_TOLERANCE = 4;
 /** Handle reach from an arrow end, screen pixels: a leg handle this close to an end moves along the leg. */
 export const ARROW_LEG_HANDLE_REACH = { fine: 24, coarse: 40 } as const;
 
-/** The arrow without a manual route (no `bends` and no `jog`). */
+/** The arrow without a manual route (no `bends`, `jog` or `bow`). */
 function withoutRoute(arrow: ArrowElement): ArrowElement {
-  const { bends: _bends, jog: _jog, ...rest } = arrow;
+  const { bends: _bends, jog: _jog, bow: _bow, ...rest } = arrow;
   return rest;
 }
 
@@ -78,6 +79,25 @@ export function arrowEndClearances(arrow: ArrowElement, route: readonly RoutePoi
  * `tolerance` is how close (board units) counts as landing on a route.
  */
 export function bendsForDraggedSegment(
+  arrow: ArrowElement,
+  route: readonly RoutePoint[],
+  leg: number,
+  x: number,
+  y: number,
+  tolerance: number,
+  board: BoardIndex,
+  layoutBox: ElementLayoutBoxResolver,
+): ArrowBends | null | undefined | 'same' {
+  const parts = partRouting(arrow, board, layoutBox);
+  if (parts === undefined) return segmentBends(arrow, route, leg, x, y, tolerance, board, layoutBox);
+  // An arrow to a part of a screen sketch is dragged as routed to the part's band; its bends must still bend it as stored.
+  const routed = parts.arrow === arrow ? undefined : arrowGeometry(parts.arrow, parts.board, layoutBox)?.elbow;
+  const bends = segmentBends(parts.arrow, routed?.length === route.length ? routed : route, leg, x, y, tolerance, parts.board, layoutBox);
+  if (parts.arrow === arrow || bends === null || bends === undefined || bends === 'same') return bends;
+  return arrowGeometry({ ...arrow, bends }, board, layoutBox)?.bent === undefined ? undefined : bends;
+}
+
+function segmentBends(
   arrow: ArrowElement,
   route: readonly RoutePoint[],
   leg: number,
@@ -137,9 +157,9 @@ export function bendsForDraggedSegment(
       (exits) =>
         routeFromBendsOrUndefined(
           arrowEndAsBox(fromEnd),
-          'w' in fromEnd ? arrow.fromSide : undefined,
+          'w' in fromEnd ? findArrowSide(arrow.fromSide) : undefined,
           arrowEndAsBox(toEnd),
-          'w' in toEnd ? arrow.toSide : undefined,
+          'w' in toEnd ? findArrowSide(arrow.toSide) : undefined,
           bendsFit.first,
           bendsFit.at,
           BEND_FIT_TOLERANCE,

@@ -7,8 +7,11 @@
 
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { boardListItemProps, describeElement, type BoardListItemProps } from './describe.ts';
+import { embedItemName } from './embed.ts';
+import { useEmbedStops } from './embed-control.ts';
 import { useBoardDerived } from './hooks.ts';
 import { useElementView } from './view-state.ts';
+import { useCurrentItemHints } from '../state/item-hints.ts';
 
 /** The root attributes of an element view. */
 export interface ElementItemProps extends BoardListItemProps {
@@ -34,12 +37,15 @@ export function useItemProps(element: BoardElement): ElementItemProps {
     const current = state.byId.get(element.id);
     return current ? describeElement(current, state.byId, measures) : '';
   }, element.id);
+  // An embed that is not running normally says so after its name.
+  const embed = useEmbedStops((state) => (element.type === 'html' ? state.shown.get(element.id) : undefined));
   const pos = useElementView((state) => state.reading.get(element.id));
   const size = useElementView((state) => state.readingSize);
   const lifted = useElementView((state) => state.lifted.has(element.id));
   const erasing = useElementView((state) => state.erasing.has(element.id));
+  const hints = useCurrentItemHints((state) => (state.id === element.id ? state.describedBy : undefined));
   return {
-    ...boardListItemProps(label, pos, size),
+    ...boardListItemProps(embedItemName(label, embed), pos, size, hints),
     id: elementDomId(element.id),
     tabIndex: -1,
     'data-wb-id': element.id,

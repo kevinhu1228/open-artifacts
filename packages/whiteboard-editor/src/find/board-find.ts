@@ -5,25 +5,32 @@
  * chip, a note's "last edited by", an empty title's hint), and so is an
  * item whose text is being edited.
  *
+ * A board with more than one page is searched page by page in the list's
+ * order: the open page from what is drawn, the others from their items'
+ * text. A match on another page opens that page before it is shown, and
+ * the count reads out the page's name.
+ *
  * Revealing a match first brings its item into view and marks it as the
  * current match (a shape whose text is cut opens for it), then, two frames
  * later, moves the view by the least amount that shows the match itself
  * clear of the chrome and of the find bar.
  */
 
-import { orderElementsForReading, type ElementId } from '@openartifactsai/whiteboard-core';
+import { boardPages, orderElementsForReading, pageElements, type ElementId } from '@openartifactsai/whiteboard-core';
 import { screenToBoard } from '../lib/camera.ts';
 import { elementDomId } from '../elements/item.tsx';
 import { revealBox, revealElements } from '../services/navigation.ts';
+import { openPage } from '../services/pages.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import type { FindAdapter, FindMatch } from './find-controller.ts';
 import { clearFindHighlights, findTextRanges, nextFrame, paintFindHighlights, rangeRect, rectsOverlap } from './find-dom.ts';
+import { countInWords, elementWords } from './page-words.ts';
 
 /** The parts of an item that hold its words. */
-export const FIND_WORDS_SELECTOR = '.wb-note-paper, .wb-shape-text, .wb-el.wb-text, .wb-container-title-text, .wb-table td, .wb-table th, .wb-alt';
+export const FIND_WORDS_SELECTOR = '.wb-note-paper, .wb-shape-text, .wb-el.wb-text, .wb-container-title-text, .wb-table td, .wb-table th, .wb-sketch-word, .wb-alt';
 /** Parts inside them that are not its words. */
 export const FIND_SKIP_SELECTOR = '.wb-sr, .sr-only, [aria-hidden="true"]:not(.wb-alt), [contenteditable]:not([contenteditable="false"]), .wb-note-author, .wb-container-hint, [data-wb-chrome]';
 /** The attribute that marks the find bar. */
@@ -87,16 +94,31 @@ export function createBoardFindAdapter(subscribe: (listener: () => void) => () =
     search(text) {
       query = text;
       if (text === '') return [];
+      const { board, whole, page: open } = useBoard.getState();
+      const pages = boardPages(whole.content);
       const matches: FindMatch[] = [];
-      for (const element of orderElementsForReading(useBoard.getState().board.content.elements, currentMeasures())) {
-        const node = itemNode(element.id);
-        if (!node) continue;
-        const count = findWordRanges(node, text).length;
-        for (let nth = 0; nth < count; nth++) matches.push({ key: `${element.id}|${nth}`, id: element.id, nth });
+      const add = (id: ElementId, count: number, page: string | undefined): void => {
+        for (let nth = 0; nth < count; nth++) matches.push({ key: `${id}|${nth}`, id, nth, ...(page !== undefined ? { page } : {}) });
+      };
+      for (const listed of pages.length > 1 ? pages : [undefined]) {
+        if (listed === undefined || listed.id === open) {
+          for (const element of orderElementsForReading(board.content.elements, currentMeasures())) {
+            const node = itemNode(element.id);
+            if (node) add(element.id, findWordRanges(node, text).length, listed?.id);
+          }
+          continue;
+        }
+        for (const element of orderElementsForReading(pageElements(whole.content, listed.id))) add(element.id, countInWords(elementWords(element), text), listed.id);
       }
       return matches;
     },
+    describe: (match) => (match.page === undefined ? undefined : boardPages(useBoard.getState().whole.content).find((listed) => listed.id === match.page)?.name),
     async reveal(match, signal) {
+      if (match.page !== undefined && match.page !== useBoard.getState().page) {
+        if (!boardPages(useBoard.getState().whole.content).some((listed) => listed.id === match.page) || !openPage(match.page)) return false;
+        await nextFrame();
+        if (signal.aborted) return undefined;
+      }
       const element = useBoard.getState().byId.get(match.id);
       if (!element) return false;
       revealElements([element]);

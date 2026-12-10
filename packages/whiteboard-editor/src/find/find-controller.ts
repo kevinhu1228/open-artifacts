@@ -18,6 +18,8 @@ export interface FindMatch {
   key: string;
   id: string;
   nth: number;
+  /** The page it is on, when the content has pages. */
+  page?: string;
 }
 
 /** What the controller needs from the page. */
@@ -27,6 +29,8 @@ export interface FindAdapter {
   paint(matches: readonly FindMatch[], current: number): void;
   clear(): void;
   subscribe?(listener: () => void): () => void;
+  /** Where a match is, read after the count (a page's name). */
+  describe?(match: FindMatch): string | undefined;
 }
 
 /** A find controller (see the module comment). */
@@ -60,6 +64,13 @@ export function createFindController(adapter: FindAdapter, options: { debounceMs
     status = next;
     for (const listener of [...listeners]) listener(status);
   };
+  /** `next` with where the current match is (left out when the adapter does not say). */
+  const placed = (next: FindStatus): FindStatus => {
+    const { place: _, ...rest } = next;
+    const match = matches[index];
+    const place = match === undefined ? undefined : adapter.describe?.(match);
+    return place === undefined ? rest : { ...rest, place };
+  };
   const stopTimer = (): void => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
@@ -89,7 +100,7 @@ export function createFindController(adapter: FindAdapter, options: { debounceMs
       // Gone since the search: drop it and go on in the same direction.
       matches = matches.filter((other) => other.key !== match.key);
       index = matches.length === 0 ? -1 : direction === 1 ? index % matches.length : (index - 1 + matches.length) % matches.length;
-      publish({ ...status, total: matches.length, current: index + 1 });
+      publish(placed({ ...status, total: matches.length, current: index + 1 }));
       adapter.paint(matches, index);
     }
   };
@@ -115,7 +126,7 @@ export function createFindController(adapter: FindAdapter, options: { debounceMs
     searchedQuery = query;
     const kept = keepKey === undefined ? -1 : matches.findIndex((match) => match.key === keepKey);
     index = matches.length === 0 ? -1 : kept !== -1 ? kept : newQuery ? 0 : Math.min(Math.max(index, 0), matches.length - 1);
-    publish({ query, total: matches.length, current: index + 1, capped, searching: false });
+    publish(placed({ query, total: matches.length, current: index + 1, capped, searching: false }));
     adapter.paint(matches, index);
     if (newQuery) void reveal();
   };
@@ -165,7 +176,7 @@ export function createFindController(adapter: FindAdapter, options: { debounceMs
       }
       if (matches.length === 0) return;
       if (matches[index]?.key === revealedKey) index = (index + direction + matches.length) % matches.length;
-      publish({ ...status, current: index + 1 });
+      publish(placed({ ...status, current: index + 1 }));
       adapter.paint(matches, index);
       void reveal(direction);
     },

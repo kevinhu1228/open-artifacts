@@ -23,6 +23,7 @@ import {
   SVG_GEOMETRY_ATTRIBUTES,
   SVG_NAMESPACE,
   SVG_VET_CACHE_MAX_CHARS,
+  SKETCH_PAPER,
   UNREADABLE_DRAWING_SVG,
   blueprintDrawnSvg,
   brushSvgStrokes,
@@ -235,11 +236,21 @@ function penColor(pen: DrawnPen): string {
 }
 
 /**
+ * A screen sketch's paper under the chalk pen: its paper-white boxes take
+ * the dark board's paper, so the sketch reads as drawn on the board.
+ */
+function sketchPaperForPen(svg: string, pen: DrawnPen): string {
+  if (pen !== 'chalk' || SVG_OPEN_TAG_PATTERN.exec(svg)?.[0].includes('data-look="clean"') !== true) return svg;
+  return svg.replaceAll(`fill="${SKETCH_PAPER}"`, `fill="${BOARD_THEME_COLORS.dark.paper}"`);
+}
+
+/**
  * A vetted drawing with the pen applied. Drawings that do not paint in
  * `currentColor`, or pick their own `color`, stay as they are; drawings the
  * restyling cannot read just get the pen color.
  */
-export function applyPenToDrawnSvg(svg: string, pen: DrawnPen): string {
+export function applyPenToDrawnSvg(source: string, pen: DrawnPen): string {
+  const svg = sketchPaperForPen(source, pen);
   const openTag = /currentcolor/i.test(svg) ? SVG_OPEN_TAG_PATTERN.exec(svg)?.[0] : undefined;
   if (openTag === undefined || /\scolor\s*=/.test(openTag)) return svg;
   const color = penColor(pen);
@@ -303,7 +314,7 @@ export function applyLookToDrawnSvg(svg: string, look: DrawingStyle, pen: DrawnP
   const plain = (): string => applyPenToDrawnSvg(svg, pen);
   if (look === 'plain' || drawingLookRenderer(look) === 'raster') return plain();
   try {
-    const drawing = parseRestylableDrawnSvg(svg);
+    const drawing = parseRestylableDrawnSvg(look === 'blueprint' ? svg : sketchPaperForPen(svg, pen));
     if (drawing === undefined) return plain();
     const { root, shut, cuts } = drawing;
     const scheme = penScheme(pen);

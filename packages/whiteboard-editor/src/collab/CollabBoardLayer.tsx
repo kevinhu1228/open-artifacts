@@ -22,7 +22,7 @@ import { anchorPlace, isCommentDraft, useCommentDrag, useComments } from './comm
 import { useClaimViews, useFading, useMyColor } from './hooks.ts';
 import { previewIdeaVersion } from './idea-edits.ts';
 import { useIdea } from './ideas.ts';
-import { useCollabPeers } from './peers.ts';
+import { peersOnPage, useCollabPeers } from './peers.ts';
 import { PeerSketches } from './PeerSketches.tsx';
 
 /** Most elements of one peer's selection drawn. */
@@ -87,11 +87,12 @@ function peerRings(ids: readonly string[], byId: ReadonlyMap<string, BoardElemen
 /** Other people's selections, in their colors (following what they drag, see `state/shown.ts`). */
 function PeerSelections() {
   const peers = useCollabPeers((state) => state.peers);
+  const page = useBoard((state) => state.page);
   const byId = useShownById();
   const measures = useMeasures((state) => state.measures);
   return (
     <>
-      {[...peers.values()].map((peer) =>
+      {peersOnPage(peers, page).map((peer) =>
         peerRings(peer.selection, byId, measures).map((ring) => (
           <Rect key={`${peer.id}:${ring.id}`} box={ring.box} turn={ring.turn} className="wb-peer-ring" color={peer.color} pad={RING_GAP} radius={6} />
         )),

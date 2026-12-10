@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Peer } from '@openartifactsai/runtime';
 import { allowAutoFollow, AUTO_FOLLOW_WINDOW_MS, MAX_AUTO_FOLLOWS, peerViewArea } from '../src/collab/follow-rules.ts';
-import { cleanPeerText, MAX_PEER_NAME, parseIds, parsePeer, parsePeers, parseSharedAsk, toBoardPeer } from '../src/collab/peers.ts';
+import { cleanPeerText, MAX_PEER_NAME, parseIds, parsePeer, parsePeers, parseSharedAsk, peersOnPage, toBoardPeer } from '../src/collab/peers.ts';
 import { createPresenceSender, type PresencePatch, type SenderTimers } from '../src/collab/presence-sender.ts';
 
 /** Manual timers: `advance` runs what is due. */
@@ -196,5 +196,17 @@ describe('follow rules', () => {
     }
     assert.equal(allowAutoFollow(times, 2000).allowed, false);
     assert.equal(allowAutoFollow(times, 1000 + AUTO_FOLLOW_WINDOW_MS).allowed, true);
+  });
+});
+
+describe('peers by page', () => {
+  const peer = (id: string, state: unknown): Peer => ({ id, name: `Person ${id}`, kind: 'person', state }) as Peer;
+  it('reads the page a peer is on (the first when it says none)', () => {
+    assert.equal(parsePeer(peer('a', { page: 'p2' }), 0).page, 'p2');
+    assert.equal(parsePeer(peer('b', {}), 0).page, undefined);
+    assert.equal(parsePeer(peer('c', { page: 'not a page!' }), 0).page, undefined);
+    const peers = parsePeers([peer('a', { page: 'p2' }), peer('b', {}), peer('c', { page: 'p1' })], 'self', 0);
+    assert.deepEqual(peersOnPage(peers, 'p1').map((each) => each.id), ['b', 'c']);
+    assert.deepEqual(peersOnPage(peers, 'p2').map((each) => each.id), ['a']);
   });
 });

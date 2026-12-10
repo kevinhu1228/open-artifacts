@@ -28,6 +28,8 @@ import {
   type FindStatus,
   type FindTextRun,
 } from '../src/find/find-text.ts';
+import { countInWords, elementWords } from '../src/find/page-words.ts';
+import type { BoardElement } from '@openartifactsai/whiteboard-core';
 
 const key = (over: Partial<FindKeyPress>): FindKeyPress => ({ key: '', code: '', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...over });
 
@@ -154,6 +156,8 @@ describe('find counter', () => {
     assert.equal(findCountMessage(3, 12, false), '3 of 12');
     assert.equal(findCountMessage(3, 1000, true), '3 of 1000 or more');
     assert.equal(findCountMessage(0, 0, false), NO_MATCHES_LABEL);
+    assert.equal(findCountMessage(2, 4, false, 'Details'), '2 of 4, Details', 'a match on a page reads out the page');
+    assert.equal(findCountMessage(0, 0, false, 'Details'), NO_MATCHES_LABEL);
   });
 
   it('says why stepping is off', () => {
@@ -299,5 +303,29 @@ describe('find controller', () => {
     find.dispose();
     find.setQuery('sun');
     assert.equal(find.status(), EMPTY_FIND_STATUS);
+  });
+});
+
+describe('find across pages', () => {
+  it('reads out the page of the current match', async () => {
+    const page = fakePage({ a: 'step', b: 'step' });
+    const pageOf: Record<string, string> = { a: 'Overview', b: 'Details' };
+    page.adapter.describe = (match) => pageOf[match.id];
+    const find = createFindController(page.adapter, { debounceMs: 0 });
+    find.setQuery('step');
+    await settle();
+    assert.equal(find.status().place, 'Overview');
+    find.step(1);
+    await settle();
+    assert.deepEqual(find.status(), { query: 'step', total: 2, current: 2, capped: false, searching: false, place: 'Details' });
+    find.dispose();
+  });
+
+  it('counts the words of items on other pages', () => {
+    const base = { id: 'x', x: 0, y: 0, w: 100, h: 100 } as const;
+    assert.deepEqual(elementWords({ ...base, type: 'note', text: '**Step** one' } as BoardElement), ['Step one']);
+    assert.deepEqual(elementWords({ ...base, type: 'arrow' } as unknown as BoardElement), []);
+    assert.equal(countInWords(['Step one', 'step  two'], 'step two'), 1);
+    assert.equal(countInWords(['Step one', 'step two'], 'step'), 2);
   });
 });

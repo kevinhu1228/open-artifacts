@@ -132,6 +132,11 @@ export function layerNameLabel(name: string): string {
   return `Layer: ${spokenName(name)}`;
 }
 
+/** Said when a layer was resized by hand. */
+export function layerResizedMessage(name: string): string {
+  return `${spokenName(name)} resized`;
+}
+
 /** Said when a layer is hidden. */
 export function layerHiddenMessage(name: string): string {
   return `${spokenName(name)} hidden`;
@@ -152,11 +157,13 @@ export function layerMovedMessage(name: string, step: LayerStep): string {
 }
 
 /** Undo labels of layer edits. */
-export const LAYER_EDIT_LABELS: Readonly<Record<LayerStep | 'hide' | 'show', string>> = {
+export const LAYER_EDIT_LABELS: Readonly<Record<LayerStep | 'hide' | 'show' | 'move' | 'resize', string>> = {
   front: 'Bring layer to front',
   back: 'Send layer to back',
   forward: 'Bring layer forward',
   backward: 'Send layer backward',
   hide: 'Hide layer',
   show: 'Show layer',
+  move: 'Move layer',
+  resize: 'Resize layer',
 };

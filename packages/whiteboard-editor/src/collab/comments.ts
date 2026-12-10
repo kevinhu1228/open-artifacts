@@ -41,6 +41,7 @@ export {
   areaCommentDraft,
   elementCommentLabel,
   isCommentDraft,
+  itemCommentDraft,
   pointCommentDraft,
   type BoardAnchor,
   type CommentDraft,
@@ -101,11 +102,11 @@ export const boardComments = createComments<BoardAnchor>({
 export const useComments = boardComments.store;
 
 /**
- * Comment mode under the pointer (board units): the area being dragged, and
- * the box of the element a click would comment on (outlined, as in every
- * editor).
+ * Comment mode under the pointer (board units): the area being dragged (or
+ * chosen from the menu or the keys, while `choosing`), and the box of the
+ * element a click would comment on (outlined, as in every editor).
  */
-export const useCommentDrag = create<{ dragging: Box | null; hover: Box | null }>()(() => ({ dragging: null, hover: null }));
+export const useCommentDrag = create<{ dragging: Box | null; hover: Box | null; choosing: boolean }>()(() => ({ dragging: null, hover: null, choosing: false }));
 
 /** The box of the element under a board point, or null (the board itself). */
 function elementBoxAt(point: Point): Box | null {
@@ -176,6 +177,7 @@ function watchCommentPresses(): () => void {
     const over =
       useTool.getState().commentMode &&
       !useTool.getState().handOverride &&
+      !useCommentDrag.getState().choosing &&
       !event.buttons &&
       surface &&
       event.target instanceof Element &&
@@ -202,8 +204,8 @@ function watchCommentPresses(): () => void {
       return;
     }
     const surface = surfaceRef.current;
-    // Space held: the press pans the board instead.
-    if (!useTool.getState().commentMode || useTool.getState().handOverride || event.button !== 0 || !surface || !(event.target instanceof Element)) return;
+    // Space held: the press pans the board instead. Choosing an area takes the presses itself.
+    if (!useTool.getState().commentMode || useTool.getState().handOverride || useCommentDrag.getState().choosing || event.button !== 0 || !surface || !(event.target instanceof Element)) return;
     if (!surface.contains(event.target) || event.target.closest('[data-wb-chrome],[data-no-pan]')) return;
     if (!boardComments.canComment()) return;
     event.preventDefault();

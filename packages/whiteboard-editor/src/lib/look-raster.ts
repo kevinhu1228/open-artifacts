@@ -169,12 +169,15 @@ function markerStroke(ctx: LookContext, points: readonly Point[], color: string,
   }
 }
 
+/** The paper a screen sketch keeps under a painted look. */
+const BARE_PAPER: Readonly<Record<ColorScheme, string>> = { light: '#ffffff', dark: '#191919' };
+
 function paintMarker(ctx: LookContext, plan: DrawingPaintPlan, scheme: ColorScheme, random: () => number): void {
   const ink = DRAWING_LOOK_TONES.marker[scheme].ink;
   const budget = { passes: 1200, looks: 150000 };
   ctx.globalCompositeOperation = scheme === 'light' ? 'multiply' : 'source-over';
   for (const part of plan.parts) {
-    if (part.fill !== undefined) {
+    if (part.fill !== undefined && part.bare !== true) {
       const color = partColor(part.fill.color, ink);
       const alpha = Math.min(0.78, 0.66 * Math.max(0.35, part.fill.alpha));
       for (const contour of part.contours) {
@@ -200,6 +203,22 @@ function paintMarker(ctx: LookContext, plan: DrawingPaintPlan, scheme: ColorSche
         markerStroke(ctx, part.closed && points.length > 2 ? [...points, points[0]!] : points, color, part.stroke.width * 1.15, Math.min(0.92, part.stroke.alpha * 0.9), scheme, random);
       }
       setDash(ctx, false, 0);
+    }
+  }
+  paintBarePaper(ctx, plan, scheme);
+}
+
+/** Lays plain paper under everything painted, where a screen sketch has its paper. */
+function paintBarePaper(ctx: LookContext, plan: DrawingPaintPlan, scheme: ColorScheme): void {
+  const bare = plan.parts.filter((part) => part.bare === true);
+  if (bare.length === 0) return;
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = BARE_PAPER[scheme];
+  for (const part of bare) {
+    for (const contour of part.contours) {
+      tracePath(ctx, polylinePoints(contour), true);
+      ctx.fill();
     }
   }
 }

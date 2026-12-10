@@ -112,6 +112,40 @@
   cursor: pointer;
 }
 
+/* A mention of one of the board's pages: a pill with an @ and the page's name. */
+.wb-text-link[data-wb-mention] {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: clip;
+  padding: 0 0.4em 0 0.28em;
+  border-radius: 0.4em;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  line-height: 1.3;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-text-link[data-wb-mention]:hover {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.wb-at {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 0.1em;
+  vertical-align: -0.15em;
+  opacity: 0.75;
+}
+
+/* A link to a page that was deleted. */
+.wb-text-link[data-wb-gone] {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
 /* ---- In-place text editor --------------------------------------------------- */
 
 .wb-edit {
@@ -523,6 +557,50 @@
   box-shadow: none;
 }
 
+/* A screen sketch's words, in the board's fonts at the size it was drawn, scaled with the element. */
+.wb-sketch-words {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  color: var(--wb-ink);
+  pointer-events: none;
+  user-select: none;
+}
+
+.wb-sketch-word {
+  position: absolute;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* A screen sketch that could not be drawn: a grey card saying why, and what to ask for. */
+.wb-sketch-not-drawn {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  font: 12px/1.35 var(--wb-face);
+  text-align: center;
+  color: color-mix(in srgb, var(--wb-ink) 62%, transparent);
+  background: color-mix(in srgb, var(--wb-ink) 7%, var(--wb-paper));
+  pointer-events: none;
+}
+
+.wb-sketch-not-drawn > span {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 /* An image's alt text: hidden, shown under the image while the find bar has focus and its current match is in it. */
 .wb-alt {
   position: absolute;
@@ -771,6 +849,33 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   opacity: 0.55;
 }
 
+/* A card of one of the board's pages: its picture over its name. */
+.al-face.wb-pcard {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.wb-pcard-picture {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 116px;
+  background: var(--wb-paper);
+  border-bottom: 1px solid var(--wbc-line);
+}
+
+.wb-pcard-foot {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-height: 0;
+  padding: 0 12px;
+}
+
 /* ---- Table ------------------------------------------------------------------ */
 
 .wb-table {
@@ -800,6 +905,10 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   font-weight: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* The column the size fields work on. */
+.wb-table [data-wb-meant] {
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--color-chrome-accent) 12%, transparent);
 }
 
 .wb-table tr:first-child > * {
@@ -977,9 +1086,23 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
 }
 
 .wb-html-stopped {
-  padding: 16px;
-  color: #3b3b3b;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  color: #5c5c5c;
   font: 13px/1.45 var(--wb-face);
+  text-align: center;
+}
+
+/* The note over a frame that isn't responding (the frame stays, hidden, in case it answers again). */
+.wb-html-stopped[data-wb-over] {
+  position: absolute;
+  inset: 0;
 }
 
 /* ---- HTML embed: guarded frames (silent frames, Run it again) -------------- */
@@ -993,7 +1116,6 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
   padding: 5px 10px;
   border: 1px solid #d4d4d4;
   border-radius: 6px;

@@ -69,6 +69,9 @@ export const INLINE_VIEW_FRAGMENT = '#view-inline';
 /** An element of a whiteboard: `#element=<element id>`. The board shows it when opened at this fragment. */
 export const ELEMENT_FRAGMENT = /^#element=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
 
+/** A page of a whiteboard: `#page-<page id>`. The board opens that page when opened at this fragment. */
+export const BOARD_PAGE_FRAGMENT = /^#page-[a-z][a-z0-9]{0,23}$/;
+
 /**
  * A view of a page artifact, `#<name>` in letters, digits and `._~-`. The names the Shell uses itself (`comment-…`,
  * `sidebar`, `settings`, `customize`, `upgrade`, `downloads`) are not a page's.
@@ -281,6 +284,8 @@ export type ChromeCommand =
   | { cmd: 'goto_slide'; hash: string }
   /** A whiteboard shows the element with this id. */
   | { cmd: 'goto_element'; id: string }
+  /** A whiteboard opens the page with this id. */
+  | { cmd: 'goto_board_page'; page: string }
   /** A page artifact shows the view its fragment names ({@link PAGE_FRAGMENT}). */
   | { cmd: 'goto_anchor'; hash: string }
   | { cmd: 'comments_mode'; on?: boolean; anchor?: string }
@@ -431,6 +436,7 @@ export type PageToShell =
   | { openArtifacts: 'copy_slide_link'; hash: string }
   /** Copy the link to a whiteboard element (the Shell's address at `#element=<id>`). */
   | { openArtifacts: 'copy_element_link'; id: string }
+  | { openArtifacts: 'copy_board_page_link'; page: string }
   | { openArtifacts: 'request_comment_mode'; on: boolean; anchor?: string }
   | { openArtifacts: 'chrome_report'; protocol: number; report: ChromeReport }
   | { openArtifacts: 'chrome_exports'; id: string; items: ChromeExportItem[] }

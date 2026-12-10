@@ -1,7 +1,7 @@
 # Pages
 
 Read this when a board has more than one page, when a request's view context has `page`, or when someone asks
-for a new page or to move things between pages.
+for a new page, to move things between pages, or to link to a page or show a card of one.
 
 A board can be split into pages. Each page is a separate canvas and only one is on screen at a time: the list
 at the top left of the board opens the others. Nothing on another page shows while they look at this one.
@@ -41,6 +41,21 @@ at the top left of the board opens the others. Nothing on another page shows whi
 Add a page only when someone asks for one. `update` `board/pages` with nothing but the new entry: an id of `p`
 and a number no page has used, its `name`, and an `at` higher than any other page's. Then add its elements with
 that `page`. Never `set` `board/pages` once it has entries: a `set` drops every page it doesn't list.
+
+## Subpages and links to pages
+
+A page with a `parent` is a subpage: the list shows it indented under that page, and people can fold it away.
+Give a page a `parent` only when the board is an overview of several parts that each need room of their own;
+for anything else a flat list is enough.
+
+Text and cards can point at a page of the same board with `#page-<id>`:
+
+- `[@Name](#page-<id>)` in `text` is a mention: it shows the page's current name, so it stays right when someone
+  renames the page. `[label](#page-<id>)` is an ordinary link with your words.
+- `{"type": "link", "x", "y", "href": "#page-<id>", "look": "page"}` is a 240×176 card with a small picture of what
+  is on that page, its name and the pages it sits under. Without `look` it is a 320×56 card with the name only.
+- Clicking any of them opens that page, and Back returns. One to a page that was deleted says so.
+- The board's `view_url` with `#page-<id>` opens the board on that page.
 
 A crowded page gets slow to pan and zoom. When one is filling up, or the person turns to a new subject, suggest
 a new page.

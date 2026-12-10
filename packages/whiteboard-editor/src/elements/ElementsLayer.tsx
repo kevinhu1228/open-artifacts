@@ -50,6 +50,7 @@ import { useBoardRecovery } from '../services/load-recovery.ts';
 import { rotationStyle } from './style.ts';
 import { elementDomId, useItemProps } from './item.tsx';
 import { useElementView } from './view-state.ts';
+import { itemHintId, itemHintTexts, type ItemHintKey } from '../lib/item-hints.ts';
 
 /** How long an element takes to glide into place after its drawn place jumped, ms. */
 export const SETTLE_GLIDE_MS = 160;
@@ -130,10 +131,25 @@ export function ElementsLayer() {
     <div ref={root} className="wb-elements" role="list" aria-label={BOARD_ITEMS_LIST_LABEL} aria-owns={owns.map((id) => `wb-${id}`).join(' ') || undefined}>
       <LayerBookkeeping />
       <SettleGlides />
+      <ItemHintTexts />
       {ids.map((id) => (
         <ElementView key={id} id={id} />
       ))}
     </div>
+  );
+}
+
+/** The hidden key hints the item the keyboard is on is described by. */
+function ItemHintTexts() {
+  const texts = useMemo(() => Object.entries(itemHintTexts()) as [ItemHintKey, string][], []);
+  return (
+    <>
+      {texts.map(([key, text]) => (
+        <span key={key} id={itemHintId(key)} hidden>
+          {text}
+        </span>
+      ))}
+    </>
   );
 }
 

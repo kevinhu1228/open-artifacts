@@ -46,6 +46,13 @@ export const LINK_CHORD_EVENT = 'wb-link-chord';
 export const BULLETS_PRESS_EVENT = 'wb-bullets-press';
 
 /**
+ * Dispatched on the editing surface with stored text as its `detail` (a link
+ * picked from the page suggestions): the editor puts it in place of the
+ * selection, formatted, when it fits.
+ */
+export const STORED_WORDS_EVENT = 'wb-stored-words';
+
+/**
  * Chrome that may take focus without ending the edit: the format bar, the
  * menus and popovers it opens, and the link card.
  */

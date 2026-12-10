@@ -50,7 +50,7 @@ function findBlocked(): boolean {
 function subscribeBoardWords(listener: () => void): () => void {
   const stops = [
     useBoard.subscribe((state, previous) => {
-      if (state.board.content !== previous.board.content) listener();
+      if (state.board.content !== previous.board.content || state.whole.content !== previous.whole.content || state.page !== previous.page) listener();
     }),
     useSelection.subscribe((state, previous) => {
       if (state.editing !== previous.editing) listener();
@@ -172,7 +172,7 @@ function FindBarCard({ controller, fieldRef, onClose }: { controller: FindContro
         />
         <span role="status" aria-atomic="true" className="min-w-[3.5em] whitespace-nowrap text-end text-[12px] tabular-nums text-chrome-muted">
           <span aria-hidden="true">{count}</span>
-          <span className="sr-only">{count === '' ? '' : findCountMessage(status.current, status.total, status.capped)}</span>
+          <span className="sr-only">{count === '' ? '' : findCountMessage(status.current, status.total, status.capped, status.place)}</span>
         </span>
         <ToolButton size="md" tipSide="bottom" label={PREVIOUS_MATCH_LABEL} tip={nothingFound ? (disabledTip ?? PREVIOUS_MATCH_LABEL) : PREVIOUS_MATCH_LABEL} icon={<ArrowUp />} aria-disabled={nothingFound} className="aria-disabled:opacity-40" onClick={() => !nothingFound && controller.step(-1)} />
         <ToolButton size="md" tipSide="bottom" label={NEXT_MATCH_LABEL} tip={nothingFound ? (disabledTip ?? NEXT_MATCH_LABEL) : NEXT_MATCH_LABEL} icon={<ArrowDown />} aria-disabled={nothingFound} className="aria-disabled:opacity-40" onClick={() => !nothingFound && controller.step(1)} />

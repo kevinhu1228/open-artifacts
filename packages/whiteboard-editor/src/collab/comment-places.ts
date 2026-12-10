@@ -103,10 +103,19 @@ export function elementCommentLabel(element: BoardElement): string {
   return text ? `${kind} "${text}"` : kind;
 }
 
-/** The draft for a comment at a board point (on the element under it, if any). */
-export function pointCommentDraft(point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
-  const hitId = boardPointTarget(point.x, point.y, elements, measures).selected[0];
+/** The draft for a comment at a board point: on the element under it, if any (unless `onItem` is false: on the board). */
+export function pointCommentDraft(point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, onItem = true): CommentDraft {
+  const hitId = onItem ? boardPointTarget(point.x, point.y, elements, measures).selected[0] : undefined;
   const element = hitId === undefined ? undefined : elements.find((other) => other.id === hitId);
+  return elementCommentDraft(point, element, elements, measures, zoom);
+}
+
+/** The draft for a comment on an element, pinned at a board point on it. */
+export function itemCommentDraft(element: BoardElement, point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
+  return elementCommentDraft(point, element, elements, measures, zoom);
+}
+
+function elementCommentDraft(point: Point, element: BoardElement | undefined, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
   const box = element ? elementBounds(element, measures) : undefined;
   const anchor: CommentAnchor =
     element && box && box.w > 0 && box.h > 0

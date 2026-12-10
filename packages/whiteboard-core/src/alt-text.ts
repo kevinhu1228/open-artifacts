@@ -73,9 +73,9 @@ export function svgOwnAltText(svg: string): string {
  * `""` for anything else (a sketched screen and a video describe themselves
  * another way).
  */
-export function imageAltText(image: Pick<ImageElement, 'src' | 'alt' | 'video'> & { type?: string }): string {
+export function imageAltText(image: Pick<ImageElement, 'src' | 'alt' | 'video' | 'sketch'> & { type?: string }): string {
   if (image.alt !== undefined) return image.alt;
-  if (image.video !== undefined) return '';
+  if (image.video !== undefined || image.sketch !== undefined) return '';
   const cached = derived.get(image.src);
   if (cached !== undefined) return cached;
   const svg = decodeSvgDataUrl(image.src);

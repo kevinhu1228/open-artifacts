@@ -24,6 +24,7 @@ import {
 import { UNKNOWN_SVG_PART, unknownSvgParts } from './drawn-svg/vetting.ts';
 import { savedIdeaPath, VERSION_OPTION_LIMITS } from './ideas.ts';
 import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS, UPLOADED_BLOB_PATH_PATTERN, normalizeImageSource } from './image-source.ts';
+import { SCREEN_SKETCH_LIMITS } from './screen-sketch/limits.ts';
 import { escapedJsonByteLength } from './json.ts';
 import { normalizeClaimedAreas, normalizeElement } from './normalize.ts';
 import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId } from './pages.ts';
@@ -121,6 +122,19 @@ function drawingSizeFindings(src: string, svg: string, base64: boolean): Array<[
       `Stored as base64 this drawing takes ${countText(stored)} characters, over the ${countText(MAX_SVG_DATA_URL_CHARS)} limit: cut its SVG by at least ${countText(Math.ceil(((stored - MAX_SVG_DATA_URL_CHARS) * 3) / 4))} characters. The drawing shows as an empty picture.`,
     ]);
   }
+  return findings;
+}
+
+/**
+ * What keeps a screen sketch from being drawn: markup the board cannot take,
+ * or no width.
+ */
+function screenSketchFindings(stored: { [field: string]: unknown }): string[] {
+  const findings: string[] = [];
+  const markup = stored.sketch as string;
+  const most = SCREEN_SKETCH_LIMITS.chars;
+  if (markup.trim() === '' || markup.length > most) findings.push(`A screen sketch needs markup of 1 to ${most} characters; the board shows a grey box.`);
+  if (typeof stored.w !== 'number' || !Number.isFinite(stored.w)) findings.push('A screen sketch needs a numeric width "w" to be drawn; the board shows a grey box.');
   return findings;
 }
 
@@ -410,7 +424,9 @@ export function checkBoardDocuments(
   for (const raw of composed.content.elements) {
     const path = `${ELEMENTS_COLLECTION}/${raw.id}`;
     const stored = documents.get(path);
-    if (stored?.type === 'image') {
+    if (stored?.type === 'image' && typeof stored.sketch === 'string') {
+      for (const message of screenSketchFindings(stored)) add(path, 'error', message);
+    } else if (stored?.type === 'image') {
       const drawing = drawingFindings(stored.src);
       for (const [level, message] of drawing) add(path, level, message);
       if (!drawing.some(([level]) => level === 'error') && normalizeImageSource(stored.src) === undefined) {

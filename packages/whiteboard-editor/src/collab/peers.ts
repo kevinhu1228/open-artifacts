@@ -9,7 +9,8 @@
  * The keys this page publishes (and so reads from peers) are:
  * - `user`: the person's id, so one person keeps one color across tabs;
  * - `camera` `{x, y, zoom}`, `viewport` `{w, h}` and `view` (the board area
- *   in sight, clear of chrome, for followers);
+ *   in sight, clear of chrome, for followers), and `page`: the page it is
+ *   on, left out for the first;
  * - `pointer` `{x, y}` in board units, or `null` off the board;
  * - `selection`: selected element ids;
  * - `chat` (cursor chat text) and `chatAsk` (the text is a request to the agent);
@@ -22,7 +23,7 @@
 
 import { create } from 'zustand';
 import type { Peer } from '@openartifactsai/runtime';
-import { CLAIM_KEY_PATTERN, readFollowArea, type Box } from '@openartifactsai/whiteboard-core';
+import { CLAIM_KEY_PATTERN, FIRST_PAGE_ID, isPageId, readFollowArea, type Box, type PageId } from '@openartifactsai/whiteboard-core';
 import { normalizePeerColor, peerColorFor, type PeerColorClaim } from '@openartifactsai/editor-kit';
 import type { Camera, Point } from '../lib/camera.ts';
 import type { BoardPeer } from '../state/presence.ts';
@@ -86,6 +87,8 @@ export interface CollabPeer {
   viewport?: { w: number; h: number };
   /** The board area in sight, clear of chrome. */
   view?: Box;
+  /** The page it is on (left out: the first). */
+  page?: PageId;
   /** Pointer in board units. */
   pointer?: Point;
   /** When this page saw the pointer move (epoch ms). */
@@ -198,6 +201,7 @@ export function parsePeer(peer: Peer, now: number, previous?: CollabPeer): Colla
   const viewportBox = isRecord(state.viewport) ? { x: 0, y: 0, w: state.viewport.w, h: state.viewport.h } : undefined;
   const viewport = parseBox(viewportBox);
   const view = readFollowArea(state.view);
+  const page = isPageId(state.page) ? state.page : FIRST_PAGE_ID;
   const pointer = parsePoint(state.pointer);
   const chatText = cleanPeerText(state.chat, MAX_PEER_CHAT);
   const asking = state.chatAsk === true;
@@ -220,6 +224,7 @@ export function parsePeer(peer: Peer, now: number, previous?: CollabPeer): Colla
     ...(camera !== undefined ? { camera } : {}),
     ...(viewport !== undefined ? { viewport: { w: viewport.w, h: viewport.h } } : {}),
     ...(view !== undefined ? { view } : {}),
+    ...(page !== FIRST_PAGE_ID ? { page } : {}),
     ...(pointer !== undefined ? { pointer } : {}),
     movedAt: previous !== undefined && samePoint(previous.pointer, pointer) ? previous.movedAt : now,
     selection: parseIds(state.selection, MAX_PEER_SELECTION),
@@ -227,6 +232,11 @@ export function parsePeer(peer: Peer, now: number, previous?: CollabPeer): Colla
     ...(leading !== undefined && leading > 0 ? { leading } : {}),
     asks,
   };
+}
+
+/** The peers on `page`: only their cursors, selections and strokes are drawn there. */
+export function peersOnPage(peers: ReadonlyMap<string, CollabPeer>, page: PageId): CollabPeer[] {
+  return [...peers.values()].filter((peer) => (peer.page ?? FIRST_PAGE_ID) === page);
 }
 
 /**

@@ -273,7 +273,7 @@ const THUMBNAIL_PROBLEM: Record<ReturnType<typeof thumbnailProblem>, MessageKey>
 const statusOf = (error: unknown): number => (error instanceof ApiError ? error.status : 0);
 
 /**
- * Saves Edit details: the title (a doc keeps its own: the page renames it), then the thumbnail. Says what failed in an
+ * Saves Edit details: the title (a doc keeps its own: the page renames it; a board writes it to its files first), then the thumbnail. Says what failed in an
  * error toast, and whether the rest was saved before it; `false` when something was not saved.
  */
 export async function saveDetails(change: DetailsChange): Promise<boolean> {
@@ -293,6 +293,11 @@ export async function saveDetails(change: DetailsChange): Promise<boolean> {
       const state = await renameInPage(change.title);
       if (state !== 'done') return failed(state === 'refused' ? 'detailsRefused' : 'detailsFailed');
     } else {
+      // A board keeps its title in its own files too: the page saves it there first.
+      if (boot.type === 'whiteboard') {
+        const state = await renameInPage(change.title);
+        if (state !== 'done') return failed(state === 'refused' ? 'detailsRefused' : 'detailsFailed');
+      }
       try {
         if (hosted) await hostRename(change.title);
         else store.mergeArtifact(await api.update({ id: boot.id, title: change.title }));

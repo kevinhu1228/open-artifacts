@@ -4,9 +4,10 @@
  * or a selection, and remembering this tab's camera.
  */
 
-import { CAMERA_GLIDE_MS, centerOn, fitRect, glideCameraAt, nextZoomStep, panBy, recallCamera, rememberCamera, sameCamera, zoomAround, type Camera, type Point, type Rect } from '../lib/camera.ts';
+import { CAMERA_GLIDE_MS, centerOn, fitRect, glideCameraAt, nextZoomStep, panBy, recallCamera, rememberCamera, sameCamera, zoomAround, zoomPercent, type Camera, type Point, type Rect } from '../lib/camera.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
 import { isTouchScreenPen } from '../tools/pen-input.ts';
+import { announce } from './announce.ts';
 import { penOrPalmDown } from './palm-rejection.ts';
 import { wheelZooms } from '@openartifactsai/editor-kit';
 
@@ -125,15 +126,20 @@ let glide: number | null = null;
 
 /**
  * Moves the camera to `target` over a moment (at once when the viewer
- * prefers less motion). Any other camera move during the glide ends it.
+ * prefers less motion), then calls `arrived`. Any other camera move during
+ * the glide ends it, and `arrived` is not called.
  */
-export function glideCamera(target: Camera): void {
+export function glideCamera(target: Camera, arrived?: () => void): void {
   if (glide !== null) cancelAnimationFrame(glide);
   glide = null;
   const from = useCamera.getState().camera;
-  if (sameCamera(from, target)) return;
+  if (sameCamera(from, target)) {
+    arrived?.();
+    return;
+  }
   if (typeof requestAnimationFrame !== 'function' || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
     setCamera(target);
+    arrived?.();
     return;
   }
   const start = performance.now();
@@ -149,6 +155,7 @@ export function glideCamera(target: Camera): void {
     // The store may round what it was given; follow what it shows.
     shown = useCamera.getState().camera;
     glide = t >= 1 ? null : requestAnimationFrame(step);
+    if (t >= 1) arrived?.();
   };
   glide = requestAnimationFrame(step);
 }
@@ -157,6 +164,29 @@ export function glideCamera(target: Camera): void {
 export function stopCameraGlide(): void {
   if (glide !== null) cancelAnimationFrame(glide);
   glide = null;
+}
+
+/** Said when the person's own move ends a glide under way. */
+export const VIEW_STOPPED_MESSAGE = 'Your view stopped moving.';
+
+/** How soon after that a zoom said joins it, ms. */
+const VIEW_STOPPED_JOINS_MS = 350;
+let stoppedAloudAt = -Infinity;
+
+/** Ends the glide under way and, when there was one, says the view stopped (the person moved it themselves). */
+export function stopCameraGlideAloud(): void {
+  if (glide === null) return;
+  stopCameraGlide();
+  stoppedAloudAt = performance.now();
+  announce(VIEW_STOPPED_MESSAGE);
+}
+
+/** Says the zoom the view shows now; right after the view stopped, both in one. */
+export function announceZoom(): void {
+  const percent = zoomPercent(useCamera.getState().camera.zoom);
+  const joined = performance.now() - stoppedAloudAt < VIEW_STOPPED_JOINS_MS;
+  if (joined) stoppedAloudAt = performance.now();
+  announce(joined ? `${VIEW_STOPPED_MESSAGE} Zoom ${percent}` : `Zoom ${percent}`);
 }
 
 /** Whether a glide is under way. */

@@ -47,6 +47,7 @@ export async function exportBoardGif(input: BoardGifInput): Promise<BoardGif> {
         icons: assets.icons,
         showAuthors: input.showAuthors,
         faceName: input.faceName,
+        ...(input.pageCard ? { pageCard: input.pageCard } : {}),
         flowPhase: phase,
       });
       let pixels: Uint8ClampedArray;

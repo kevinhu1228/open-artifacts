@@ -101,17 +101,31 @@ export function setBoardRevealed(revealed: boolean): void {
   if (useBoard.getState().revealed !== revealed) useBoard.setState({ revealed });
 }
 
+/** Told when the open page went away in a change from elsewhere, with the page's name. */
+const goneListeners = new Set<(name: string) => void>();
+
+/** Calls `listener` when someone else deletes the page open here; returns a function that stops. */
+export function onOpenPageGone(listener: (name: string) => void): () => void {
+  goneListeners.add(listener);
+  return () => {
+    goneListeners.delete(listener);
+  };
+}
+
 /** Replaces the whole board (from the sync engine). Keeps identity when nothing changed. */
 export function setBoardSnapshot(whole: Board, status?: Partial<Pick<BoardState, 'status' | 'refusal' | 'pending' | 'error'>>): void {
   const current = useBoard.getState();
   const next: Partial<BoardState> = { ...status };
+  let gone: string | undefined;
   if (whole !== current.whole) {
     const page = openablePage(whole, current.page);
     const board = viewOf(whole, page, page === current.page ? current.board : undefined);
     Object.assign(next, { whole, page });
     if (board !== current.board) Object.assign(next, { board }, indexBoard(board));
+    if (page !== current.page && current.whole !== EMPTY_BOARD) gone = boardPages(current.whole.content).find((each) => each.id === current.page)?.name;
   }
   if (Object.keys(next).length) useBoard.setState(next);
+  if (gone !== undefined) for (const listener of goneListeners) listener(gone);
 }
 
 /** Opens another page of the board here. */

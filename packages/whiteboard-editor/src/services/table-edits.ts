@@ -96,6 +96,13 @@ export function flushTableCell(only?: CellAt): void {
   editor?.setCell(cell.id, cell.row, cell.col, cell.text, cell.from, cell.last, cell.told);
 }
 
+/** Sets a cell's text as a step of its own; returns whether the cell now holds it. */
+export function setTableCellText(id: ElementId, row: string, col: string, text: string): boolean {
+  if (editor === null) return false;
+  flushTableCell();
+  return editor.setCell(id, row, col, text);
+}
+
 /** Writes typed text into a cell (no step until the edit leaves the cell). */
 export function typeTableCell(id: ElementId, row: string, col: string, text: string): void {
   if (editor === null) return;

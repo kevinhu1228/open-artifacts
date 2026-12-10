@@ -3,7 +3,7 @@
  * plan (`encode`). Writing falls back three ways: an H.264 encoder that stops
  * answering is tried again on the Baseline profile, an H.264 write that fails
  * early is tried as VP9 (WebM), and a write that fails over its sound is
- * tried without it.
+ * tried without it. Sound skips an AAC encoder that says it works but fails.
  */
 
 import {
@@ -20,7 +20,7 @@ import {
   type AudioCodec,
   type ConversionAudioOptions,
 } from 'mediabunny';
-import { baselineCodec, SHRINK_SOUND_BITRATE, type ShrinkCodec, type ShrinkPlan, type ShrinkProbe } from './plan.ts';
+import { baselineCodec, encoderQueueSize, isWebKitBrowser, SHRINK_SOUND_BITRATE, soundCopyFits, type ShrinkCodec, type ShrinkPlan, type ShrinkProbe } from './plan.ts';
 import type { ShrinkAnswer, ShrinkJob, ShrinkSound } from './protocol.ts';
 
 interface ShrinkWorkerScope {
@@ -45,18 +45,33 @@ class EncoderStalled extends Error {
 /** Frames handed to the browser's encoders and chunks they gave back, and whether H.264 is held to Baseline. */
 const encoders = { baseline: false, framesIn: 0, chunksOut: 0, lastAnswer: 0 };
 
+/** WebKit's encoders may report an empty queue and send no `dequeue` while frames wait; until one shows it counts, its queue is worked out here. */
+const QUEUE_UNCOUNTED = typeof navigator !== 'undefined' && isWebKitBrowser(navigator.userAgent);
+
 const NativeEncoder: typeof VideoEncoder | undefined = globalThis.VideoEncoder;
 if (NativeEncoder) {
   class CountingEncoder extends NativeEncoder {
+    #counts = !QUEUE_UNCOUNTED;
     constructor(init: VideoEncoderInit) {
+      const self: { encoder?: CountingEncoder } = {};
       super({
         error: init.error,
         output: (chunk, metadata) => {
           encoders.chunksOut++;
           encoders.lastAnswer = performance.now();
           init.output(chunk, metadata);
+          if (self.encoder !== undefined && !self.encoder.#counts) self.encoder.dispatchEvent(new Event('dequeue'));
         },
       });
+      self.encoder = this;
+      if (!this.#counts) this.addEventListener('dequeue', (event) => {
+        if (event.isTrusted) this.#counts = true;
+      });
+    }
+    override get encodeQueueSize(): number {
+      const reported = super.encodeQueueSize;
+      if (reported > 0) this.#counts = true;
+      return encoderQueueSize(reported, encoders.framesIn, encoders.chunksOut, this.#counts);
     }
     override configure(config: VideoEncoderConfig): void {
       super.configure(encoders.baseline ? { ...config, codec: baselineCodec(config.codec) } : config);
@@ -73,6 +88,44 @@ if (NativeEncoder) {
 const openInput = (file: Blob): Input => new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
 
 const SOUND_FOR: Record<ShrinkCodec, AudioCodec[]> = { avc: ['aac', 'opus'], vp9: ['opus'] };
+
+/** How long the AAC check waits for an answer; no answer by then counts as working. */
+const AAC_CHECK_MS = 2000;
+/** Errors from the AAC check that mean the encoder cannot really write AAC. */
+const AAC_FAILURES = new Set(['OperationError', 'NotSupportedError', 'EncodingError']);
+let aacCheck: Promise<boolean> | undefined;
+
+/**
+ * Whether AAC really encodes here: some browsers say they can and then fail
+ * on the first samples. Writes a tenth of a second of silence, once.
+ */
+function aacWorks(): Promise<boolean> {
+  aacCheck ??= (async () => {
+    let encoder: AudioEncoder | undefined;
+    let failure: unknown;
+    const attempt = (async () => {
+      encoder = new AudioEncoder({ output: () => undefined, error: (error) => (failure = error) });
+      encoder.configure({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48_000, bitrate: 128_000 });
+      const silence = new AudioData({ format: 'f32-planar', sampleRate: 48_000, numberOfFrames: 4800, numberOfChannels: 2, timestamp: 0, data: new Float32Array(9600) });
+      encoder.encode(silence);
+      silence.close();
+      await encoder.flush();
+    })().catch((error: unknown) => (failure ??= error));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([attempt, new Promise<void>((resolve) => (timer = setTimeout(resolve, AAC_CHECK_MS)))]);
+    clearTimeout(timer);
+    if (encoder !== undefined && encoder.state !== 'closed') encoder.close();
+    return !(failure instanceof DOMException && AAC_FAILURES.has(failure.name));
+  })();
+  return aacCheck;
+}
+
+/** The first of `codecs` the browser writes sound in, passing over an AAC encoder that only says it works. */
+async function soundCodec(codecs: AudioCodec[], options: Parameters<typeof getFirstEncodableAudioCodec>[1]): Promise<AudioCodec | null> {
+  const first = await getFirstEncodableAudioCodec(codecs, options);
+  if (first !== 'aac' || (await aacWorks())) return first;
+  return getFirstEncodableAudioCodec(codecs.filter((codec) => codec !== 'aac'), options);
+}
 const SOUND_IN: Record<ShrinkCodec, AudioCodec> = { avc: 'aac', vp9: 'opus' };
 
 /** How the sound goes into a `codec` file: written again, copied as it is, or not at all. */
@@ -82,10 +135,12 @@ async function soundOptions(input: Input, codec: ShrinkCodec): Promise<Conversio
     if (!track) return null;
     if (typeof AudioEncoder !== 'undefined' && (await track.canDecode())) {
       const numberOfChannels = Math.max(1, Math.min(2, track.numberOfChannels));
-      const written = await getFirstEncodableAudioCodec(SOUND_FOR[codec], { numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE });
+      const written = await soundCodec(SOUND_FOR[codec], { numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE });
       if (written) return { codec: written, numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE, forceTranscode: true };
     }
-    return track.codec === SOUND_IN[codec] ? {} : null;
+    if (track.codec !== SOUND_IN[codec]) return null;
+    const [duration, stats] = await Promise.all([track.computeDuration(), track.computePacketStats(120).catch(() => null)]);
+    return soundCopyFits(stats?.averageBitrate ?? 0, duration) ? {} : null;
   } catch {
     return null;
   }

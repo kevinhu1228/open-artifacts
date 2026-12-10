@@ -5,9 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArrowElement, ArrowGeometry, NoteElement, StickerElement, TextElement } from '@openartifactsai/whiteboard-core';
+import { arrowEndNeighbor, type ArrowElement, type ArrowGeometry, type NoteElement, type StickerElement, type TextElement } from '@openartifactsai/whiteboard-core';
 import { boardPngFilename, EXPORT_MAX_SCALE, PNG_FILENAME_MAX_CHARS, EXPORT_PADDING, EXPORT_TITLE_BAR_PX, exportFrameFor, framedElements } from '../src/export/frame.ts';
-import { arrowEndNeighbor, arrowPathData, rectPathData, stickerOutlinePadding, stickerOutlineShadows, tableHeadColors, TABLE_HEAD_FILLS } from '../src/export/look.ts';
+import { arrowPathData, rectPathData, stickerOutlinePadding, stickerOutlineShadows, tableHeadColors, TABLE_HEAD_FILLS } from '../src/export/look.ts';
 
 const note = (id: string, x = 0, y = 0): NoteElement => ({ type: 'note', id, x, y, w: 180, h: 180, color: 'yellow', text: 'Hi', tilt: 0 });
 const sticker = (id: string, size: number): StickerElement => ({ type: 'sticker', id, x: 0, y: 0, w: size, h: size, glyph: '⭐' });

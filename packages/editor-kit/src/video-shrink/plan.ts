@@ -144,6 +144,29 @@ export function baselineCodec(codec: string): string {
   return match ? `avc1.4200${match[2]}` : codec;
 }
 
+/** Most bytes of sound copied into a shrunk video as it is (when it can't be written again). */
+export const SOUND_COPY_MAX_BYTES = 2 * 32 * 1024 * 1024;
+
+/** Whether a sound track of `bitrate` bits a second over `duration` seconds is small enough to copy as it is. */
+export function soundCopyFits(bitrate: number, duration: number): boolean {
+  if (!(bitrate > 0) || !(duration > 0)) return true;
+  return (bitrate * duration) / 8 <= SOUND_COPY_MAX_BYTES;
+}
+
+/** Whether `userAgent` is a WebKit browser other than the Chromium ones (Safari, and every browser on iOS but those that say otherwise). */
+export function isWebKitBrowser(userAgent: string): boolean {
+  return /AppleWebKit/.test(userAgent) && !/Chrome\/|Chromium\/|Edg\//.test(userAgent);
+}
+
+/**
+ * The encode queue to report for an encoder: what it says, or, while it has
+ * not yet shown that it counts its queue, the frames it took and has not
+ * given back.
+ */
+export function encoderQueueSize(reported: number, framesIn: number, chunksOut: number, counts: boolean): number {
+  return counts ? reported : Math.max(reported, framesIn - chunksOut);
+}
+
 const limitMb = (): number => Math.round(limitBytes / (1024 * 1024));
 
 /** The longest video that fits under `limit` at the smallest step's lowest bitrate, in words. */

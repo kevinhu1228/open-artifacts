@@ -15,6 +15,7 @@
  */
 
 import { isSvgBase64DataUrl } from '../image-source.ts';
+import { SKETCH_PAPER } from '../screen-sketch/pen.ts';
 import { DRAWING_STYLES, type DrawingStyle, type ImageElement } from '../schema.ts';
 import { mixHexColors, parseRgbaColor, type ColorScheme } from '../theme.ts';
 import { brushSvgStrokes } from './restyle.ts';
@@ -606,6 +607,8 @@ export interface DrawingPaintPart {
   contours: SvgPolyline[];
   /** The outline closes on itself (a stroke runs back to its start). */
   closed: boolean;
+  /** A screen sketch's paper: painted as plain paper under the marks, never washed. */
+  bare?: true;
 }
 
 /** A drawing flattened for painting. */
@@ -629,6 +632,7 @@ export function drawingPaintPlan(root: XmlElement, skip: ReadonlySet<XmlElement>
   const size = drawingViewBox(root);
   if (size === undefined) return undefined;
   const gradients = gradientColors(root);
+  const clean = root.getAttribute('data-look') === 'clean';
   const parts: DrawingPaintPart[] = [];
   let points = 0;
   for (const { element, state } of paintedShapes(root, skip)) {
@@ -650,6 +654,7 @@ export function drawingPaintPlan(root: XmlElement, skip: ReadonlySet<XmlElement>
       closed: /^(?:rect|circle|ellipse|polygon)$/.test(element.localName) || (element.localName === 'path' && /z\s*$/i.test(element.getAttribute('d') ?? '')),
     };
     if (part.fill === undefined && part.stroke === undefined) continue;
+    if (clean && part.fill?.color.toLowerCase() === SKETCH_PAPER) part.bare = true;
     points += contours.reduce((total, contour) => total + contour.length / 2, 0);
     parts.push(part);
     if (parts.length > MAX_PAINT_PARTS || points > MAX_PAINT_POINTS) return undefined;

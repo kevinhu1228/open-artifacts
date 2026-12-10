@@ -1,9 +1,8 @@
 /**
- * Cropping a picture someone else changes (
- * `media/image-crop.tsx`): when a change from elsewhere takes the picture
- * away, swaps it, or resizes it, cropping stops, its gestures with it, and
- * a notice says why. Crops write as they go, so what was cropped so far
- * stays.
+ * Cropping a picture someone else changes: when a change from elsewhere
+ * takes the picture away, swaps it, or resizes it, cropping stops, its
+ * gestures with it, and a notice says why. Crops write as they go, so what
+ * was cropped so far stays.
  *
  * Pure: unit-tested. The crop frame (`SelectionOverlay.tsx`) listens.
  */

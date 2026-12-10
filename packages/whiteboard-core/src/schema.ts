@@ -12,6 +12,7 @@
  * theme colors, so a board reads the same in light and dark themes.
  */
 
+import type { SketchWord } from './screen-sketch/pen.ts';
 import type { BoardPage, PageId } from './pages.ts';
 
 /* -------------------------------------------------------------------------- */
@@ -48,6 +49,10 @@ export const MAX_ELEMENT_GROUPS = 8;
 export const MAX_ARROW_BENDS = 12;
 /** Largest manual elbow offset (`jog`) of an arrow. */
 export const MAX_ARROW_JOG = 2000;
+/** Most an arrow bows either way (`bow`, as a share of the distance between its ends). */
+export const MAX_ARROW_BOW = 1.5;
+/** Thickest arrow line (`weight`, units). */
+export const MAX_ARROW_WEIGHT = 6;
 /** Most characters of an embed's HTML; longer markup is cut. */
 export const MAX_HTML_CHARS = 16_384;
 /** Most characters of an embed's saved state (JSON text). */
@@ -223,6 +228,23 @@ export const SHAPE_KIND_LABELS: Readonly<Record<ShapeKind, string>> = {
 export const ARROW_SIDES = ['top', 'right', 'bottom', 'left'] as const;
 export type ArrowSide = (typeof ARROW_SIDES)[number];
 
+/**
+ * The side an arrow end keeps to: an edge of what it joins or, when that is
+ * a screen sketch, one of its parts, named by its words or else by its tag
+ * (`"Email"`, `"img"`, `"img 2"`).
+ */
+export type ArrowEndSide = ArrowSide | (string & {});
+
+/** The edge `side` names, if it names one. */
+export function findArrowSide(side: ArrowEndSide | undefined): ArrowSide | undefined {
+  return ARROW_SIDES.find((edge) => edge === side);
+}
+
+/** The part of a screen sketch `side` names, if it names no edge. */
+export function arrowPartSide(side: ArrowEndSide | undefined): string | undefined {
+  return side === undefined || findArrowSide(side) !== undefined ? undefined : side;
+}
+
 /** Legacy arrow-head modes (`head`): which ends get an arrowhead. */
 export const ARROW_HEAD_MODES = ['end', 'both', 'none'] as const;
 export type ArrowHeadMode = (typeof ARROW_HEAD_MODES)[number];
@@ -265,6 +287,17 @@ export const DRAWING_STYLE_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 
 /** Default size of a link card. */
 export const LINK_CARD_SIZE = { w: 320, h: 56 } as const;
+/** Size of a card of one of the board's pages (`look: "page"`), and the height of its picture. */
+/** What a card to a top-level page says under its name, and what one to a deleted page is called. */
+export const PAGE_CARD_TOP_LEVEL = 'Page';
+export const DELETED_PAGE_NAME = 'Deleted page';
+
+export const PAGE_CARD_SIZE = { w: 240, h: 176, picture: 116 } as const;
+
+/** The size a link card is drawn at. */
+export function linkCardSize(link: Pick<LinkElement, 'look'>): { w: number; h: number } {
+  return link.look === 'page' ? { w: PAGE_CARD_SIZE.w, h: PAGE_CARD_SIZE.h } : { ...LINK_CARD_SIZE };
+}
 
 /** Element types that may be rotated (`turn`). */
 export const ROTATABLE_ELEMENT_TYPES = ['note', 'text', 'shape', 'image', 'stroke', 'sticker', 'link'] as const;
@@ -398,11 +431,20 @@ export interface ArrowElement extends ElementBase, Authorship {
   type: 'arrow';
   from: ArrowEnd;
   to: ArrowEnd;
-  fromSide?: ArrowSide;
-  toSide?: ArrowSide;
+  fromSide?: ArrowEndSide;
+  toSide?: ArrowEndSide;
   /** Offset of the middle segment of an elbow route. */
   jog?: number;
   bends?: ArrowBends;
+  /**
+   * A line straight between its ends instead of an elbow route: 0 is
+   * straight, otherwise it curves to the left (+) or right (−) of the way it
+   * runs by this share of the distance between its ends. Only counts without
+   * `bends`.
+   */
+  bow?: number;
+  /** Line thickness, 1–6; the default line without. */
+  weight?: number;
   head: ArrowHeadMode;
   /** Exact end styles `[start, end]`; wins over `head`. */
   heads?: readonly [ArrowHeadKind, ArrowHeadKind];
@@ -436,6 +478,18 @@ export interface ImageElement extends ElementBase, BoxGeometry {
   style?: string;
   /** What screen readers say for it (one line, at most 500 characters). */
   alt?: string;
+  /**
+   * A screen sketch: the markup it is drawn from. It is stored with its
+   * width only; the board draws the picture (`src`), its height and its
+   * words when it reads the board.
+   */
+  sketch?: string;
+  /** The words written over a drawn sketch, where the drawing puts them. */
+  sketchWords?: readonly SketchWord[];
+  /** The size a sketch was drawn at (its words scale with the element). */
+  sketchAt?: { w: number; h: number };
+  /** Why a sketch is not drawn, or (on a picture) that a sketch was dropped for it. */
+  sketchWhy?: string;
   by?: ElementAuthor;
 }
 
@@ -461,12 +515,25 @@ export interface StickerElement extends ElementBase, BoxGeometry {
 }
 
 /** A small live web page in a sealed sandbox. */
+/** What an embed may do with its board: read it, or read and change it. */
+export type EmbedBoardAccess = 'read' | 'change';
+
+/** The values of {@link EmbedBoardAccess}. */
+export const EMBED_BOARD_ACCESS: readonly EmbedBoardAccess[] = ['read', 'change'];
+
 export interface HtmlElement extends ElementBase, BoxGeometry {
   type: 'html';
   html: string;
   /** Shared state the embed saved (`boardEmbed.save`), JSON text. */
   state?: string;
+  /** Whether the embed's script sees the board (`read`) and may also change it (`change`). */
+  board?: EmbedBoardAccess;
   by?: ElementAuthor;
+}
+
+/** An embed's access to its board, or `undefined` for any other element and an embed without it. */
+export function embedBoardAccess(element: BoardElement | undefined): EmbedBoardAccess | undefined {
+  return element?.type === 'html' ? element.board : undefined;
 }
 
 /** Shared countdown fields. */
@@ -490,10 +557,12 @@ export interface LinkElement extends ElementBase {
   type: 'link';
   x: number;
   y: number;
-  /** `#element=<id>`, `open-artifacts://artifact/<id>` (optionally `#<place>`) or an `http(s)` URL. */
+  /** `#element=<id>`, `#page-<id>`, `open-artifacts://artifact/<id>` (optionally `#<place>`) or an `http(s)` URL. */
   href: string;
   title?: string;
   kind?: LinkKind;
+  /** `page`: a card of one of the board's pages (`href` `#page-<id>`), showing a picture of it. */
+  look?: 'page';
 }
 
 /** One column of a table. */
@@ -647,6 +716,11 @@ export function isFramedBoxElement(element: BoardElement): element is BoxElement
 /** True when the element type can be rotated. */
 export function isRotatableElement(element: Pick<BoardElement, 'type'>): boolean {
   return ROTATABLE.has(element.type);
+}
+
+/** An arrow's bow when it is drawn by it (a bow counts only without bends). */
+export function arrowBow(arrow: Pick<ArrowElement, 'bends' | 'bow'>): number | undefined {
+  return arrow.bends === undefined ? arrow.bow : undefined;
 }
 
 /** The element's rotation in degrees (0 for types that do not rotate). */

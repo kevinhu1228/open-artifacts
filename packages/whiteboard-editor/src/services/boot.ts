@@ -8,6 +8,7 @@
 import { connectShell, type ShellConnection } from '@openartifactsai/runtime';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { startCollab } from '../collab/index.ts';
+import { startEmbedBoard } from './embed-board.ts';
 import { useBoard } from '../state/board.ts';
 import { followColorScheme } from '../state/theme.ts';
 import { installBenchHook } from './bench.ts';
@@ -15,6 +16,8 @@ import { installHover } from '../tools/index.ts';
 import { primeAgentState, watchAgent, whenAgentSettled } from './agent.ts';
 import { announce } from './announce.ts';
 import { startDrawingLayers } from './drawing-layers.ts';
+import { startScreenParts } from './screen-parts.ts';
+import { startLayerPlace } from './layer-place.ts';
 import { startDrawingLooks } from './drawing-looks.ts';
 import { startAutoFit } from './auto-fit.ts';
 import { openedAtElement, startElementDeepLinks } from './deep-links.ts';
@@ -23,7 +26,12 @@ import { startCropMemory } from './crop.ts';
 import { installDrop } from './drop.ts';
 import { startExport } from './export.ts';
 import { installKeyboard } from './keyboard.ts';
+import { installPageZoom } from './page-zoom.ts';
+import { installItemHints } from './item-hints.ts';
+import { installAim, installAimPointer } from './aim.ts';
+import { installAreaChoice, installAreaChoicePointer, installCommentModeKeys } from './commenting.ts';
 import { installZoomTool } from './zoom-tool.ts';
+import { startAgentPageTurns } from './agent-page.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
@@ -37,6 +45,7 @@ import { startTextPush } from './text-push.ts';
 import { startTurnedAnchors } from './turned-anchor.ts';
 import { startVersionHistory } from './version-history.ts';
 import { keepCameraRemembered, restoreCamera } from './viewport.ts';
+import { installPageNotices } from './pages.ts';
 
 let shell: ShellConnection | null | undefined;
 
@@ -112,14 +121,23 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startAutoFit({ ownView }));
   stops.push(startElementDeepLinks());
   stops.push(startCollab());
+  stops.push(startEmbedBoard());
   stops.push(startExport());
   stops.push(startDrawingLooks());
   stops.push(startDrawingLayers());
+  stops.push(startScreenParts());
+  stops.push(startLayerPlace());
   stops.push(startVersionHistory());
   stops.push(installKeyboard());
+  stops.push(installPageZoom());
+  stops.push(installItemHints());
+  stops.push(installAim());
+  stops.push(installAreaChoice());
+  stops.push(installCommentModeKeys());
   stops.push(installZoomTool());
   stops.push(installPenClicks());
   stops.push(installRegions());
+  stops.push(installPageNotices());
   stops.push(startCropMemory());
   stops.push(installClipboard());
   stops.push(installTextEditHost());
@@ -127,9 +145,12 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startTurnedAnchors());
   stops.push(installBenchHook());
   stops.push(onceRevealed(startFollowAgent));
+  stops.push(onceRevealed(startAgentPageTurns));
   const surface = surfaceRef.current;
   if (surface) {
     stops.push(installHover(surface));
+    stops.push(installAimPointer(surface));
+    stops.push(installAreaChoicePointer(surface));
     stops.push(installDrop(surface));
   }
 }

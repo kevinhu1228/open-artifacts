@@ -75,27 +75,63 @@ export function isBoardMediaFile(file: Pick<File, 'type' | 'name'>): boolean {
 }
 
 /** Why a picture or video was refused, in words people read. */
-export type MediaRefusal = 'unsupported_type' | 'too_large' | 'old_quicktime' | 'unplayable' | 'unavailable' | 'upload_failed' | 'decode_failed';
+export type MediaRefusal = 'unsupported_type' | 'too_large' | 'old_quicktime' | 'unplayable' | 'unavailable' | 'upload_failed' | 'decode_failed' | 'svg_unreadable';
 
 /** The message for a refusal. */
 export function mediaRefusalMessage(reason: MediaRefusal, video: boolean): string {
   switch (reason) {
     case 'unsupported_type':
-      return video ? 'The board plays MP4 and WebM videos.' : 'The board takes PNG, JPEG, GIF, WebP, SVG, AVIF and BMP pictures.';
+      return video ? 'Only .mp4, .mov and .webm videos can be added. Convert it to .mp4 (H.264) first.' : 'The board takes PNG, JPEG, GIF, WebP, SVG, AVIF and BMP pictures.';
     case 'too_large':
-      return video ? `Videos over ${Math.round(videoLimit() / 1024 / 1024)} MB can’t be added. Trim or compress this one first.` : 'That picture is too large.';
+      return video ? `Videos over ${videoLimitMegabytes()} MB can’t be added. Trim or compress this one first.` : 'That picture is too large.';
     case 'old_quicktime':
-      return 'That QuickTime video uses an old format. Export it as MP4 and try again.';
+      return 'This .mov is in an older QuickTime format that can’t be added. Convert it to .mp4 (H.264) first.';
     case 'unplayable':
-      return 'That video could not be played here.';
+      return 'This browser can’t play that video, so it wasn’t added. Try an H.264 .mp4.';
     case 'unavailable':
       return video ? 'Uploads aren’t available in this view, so videos can’t be added.' : 'Uploads aren’t available in this view.';
     case 'decode_failed':
-      return 'That picture could not be read.';
+      return 'This file couldn’t be read as an image. Try another file.';
+    case 'svg_unreadable':
+      return 'This SVG couldn’t be read as an image. Try a PNG or JPEG instead.';
     case 'upload_failed':
       return video ? 'The video couldn’t be uploaded. Try again in a moment.' : 'The picture couldn’t be uploaded. Try again in a moment.';
   }
 }
+
+/** The video size limit in whole megabytes, as messages give it. */
+function videoLimitMegabytes(): number {
+  return Math.round(videoLimit() / 1024 / 1024);
+}
+
+/** The message for a refusal of a picture or video meant to replace another. */
+export function mediaReplaceRefusalMessage(reason: MediaRefusal, video: boolean): string {
+  if (!video) return mediaRefusalMessage(reason, false);
+  switch (reason) {
+    case 'unsupported_type':
+      return 'Only .mp4, .mov and .webm videos can be used. Convert it to .mp4 (H.264) first.';
+    case 'old_quicktime':
+      return 'This .mov is in an older QuickTime format that can’t be used. Convert it to .mp4 (H.264) first.';
+    case 'too_large':
+      return `Videos over ${videoLimitMegabytes()} MB can’t be used. Trim or compress this one first.`;
+    case 'unplayable':
+      return 'This browser can’t play that video, so the video wasn’t replaced. Try an H.264 .mp4.';
+    case 'unavailable':
+      return 'Uploads aren’t available in this view, so the video can’t be replaced.';
+    default:
+      return mediaRefusalMessage(reason, true);
+  }
+}
+
+/** The video files a file picker offers. */
+export const VIDEO_FILE_ACCEPT = 'video/mp4,video/webm,video/quicktime';
+
+/** What replacing a picture or video says and offers. */
+export const REPLACE_MEDIA_MESSAGES = {
+  button: (video: boolean): string => (video ? 'Replace video' : 'Replace image'),
+  done: (video: boolean): string => (video ? 'Video replaced' : 'Image replaced'),
+  wrongKind: (video: boolean): string => (video ? 'Pick a video file to replace a video.' : 'Pick an image file to replace an image.'),
+} as const;
 
 /* -------------------------------------------------------------------------- */
 /* Pictures                                                                   */

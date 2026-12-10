@@ -8,12 +8,14 @@
  */
 
 import { memo, useMemo } from 'react';
-import { ARROW_STROKE, type ColorScheme } from '@openartifactsai/whiteboard-core';
+import { ARROW_STROKE, FIRST_PAGE_ID, type ColorScheme } from '@openartifactsai/whiteboard-core';
 import { elementInkColor } from '../export/look.ts';
 import { arrowHeadPath } from '../elements/LineViews.tsx';
 import { useColorScheme } from '../state/theme.ts';
+import { useBoard } from '../state/board.ts';
 import { usePeerGestures } from './live-gestures.ts';
 import { handSketches, type PeerHand } from './peer-hands.ts';
+import { useCollabPeers } from './peers.ts';
 
 const PeerSketch = memo(function PeerSketch({ hand, scheme }: { hand: PeerHand; scheme: ColorScheme }) {
   const sketches = useMemo(() => handSketches(hand.frame), [hand.frame]);
@@ -37,14 +39,20 @@ const PeerSketch = memo(function PeerSketch({ hand, scheme }: { hand: PeerHand; 
   );
 });
 
-/** Every peer's pen stroke and arrow being drawn. */
+/** The pen strokes and arrows being drawn by peers on the open page. */
 export function PeerSketches() {
   const hands = usePeerGestures((state) => state.hands);
+  const peers = useCollabPeers((state) => state.peers);
+  const page = useBoard((state) => state.page);
   const scheme = useColorScheme();
-  if (hands.size === 0) return null;
+  const here = [...hands.values()].filter((hand) => {
+    const peer = peers.get(hand.peer);
+    return peer === undefined || (peer.page ?? FIRST_PAGE_ID) === page;
+  });
+  if (here.length === 0) return null;
   return (
     <>
-      {[...hands.values()].map((hand) => (
+      {here.map((hand) => (
         <PeerSketch key={hand.peer} hand={hand} scheme={scheme} />
       ))}
     </>

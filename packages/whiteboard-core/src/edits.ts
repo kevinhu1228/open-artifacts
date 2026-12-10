@@ -46,6 +46,7 @@ import {
   type StickerElement,
   type TableElement,
   type TextElement,
+  arrowBow,
 } from './schema.ts';
 import { defaultShapeSize } from './shape-paths.ts';
 import { TABLE_LIMITS, exceedsTableCellLimit, mergeTableEdit, parseTsvGrid, pinColumnWidths, tableFromGrid } from './table.ts';
@@ -351,10 +352,21 @@ export function setArrowEnds(arrow: ArrowElement, ends: { from?: ArrowEndChoice;
   });
 }
 
-/** Sets (or, with `undefined`, clears) an arrow's manual route; the elbow jog goes either way. */
+/**
+ * Sets (or, with `undefined`, clears) an arrow's manual route; the elbow jog
+ * goes either way. Bends replace a bow; clearing them keeps a bow that drew
+ * the arrow.
+ */
 export function setArrowBends(arrow: ArrowElement, bends: ArrowBends | undefined): ArrowElement {
-  const { jog: _jog, bends: _bends, ...rest } = arrow;
-  return normalizeArrow({ ...rest, ...(bends !== undefined ? { bends } : {}) });
+  const bow = arrowBow(arrow);
+  const { jog: _jog, bends: _bends, bow: _bow, ...rest } = arrow;
+  return normalizeArrow({ ...rest, ...(bends !== undefined ? { bends } : bow !== undefined ? { bow } : {}) });
+}
+
+/** Draws an arrow straight (0) or curved by `bow` instead of by a route; `undefined` goes back to the elbow route. */
+export function setArrowBow(arrow: ArrowElement, bow: number | undefined): ArrowElement {
+  const { jog: _jog, bends: _bends, bow: _bow, ...rest } = arrow;
+  return normalizeArrow({ ...rest, ...(bow !== undefined ? { bow } : {}) });
 }
 
 /** Sets an arrow's end styles. */
@@ -365,7 +377,7 @@ export function setArrowHeads(arrow: ArrowElement, heads: readonly [ArrowHeadKin
 
 /** The arrow's fields in their stored order, absent optional fields dropped. */
 export function normalizeArrow(arrow: ArrowElement): ArrowElement {
-  const { type, id, from, to, fromSide, toSide, jog, bends, head, heads, dash, flow, color, label, locked, groups } = arrow;
+  const { type, id, from, to, fromSide, toSide, jog, bends, bow, head, heads, dash, flow, weight, color, label, locked, groups } = arrow;
   return {
     type,
     id,
@@ -375,10 +387,12 @@ export function normalizeArrow(arrow: ArrowElement): ArrowElement {
     ...(toSide !== undefined ? { toSide } : {}),
     ...(jog !== undefined ? { jog } : {}),
     ...(bends !== undefined ? { bends } : {}),
+    ...(bow !== undefined ? { bow } : {}),
     head,
     ...(heads !== undefined ? { heads } : {}),
     dash,
     ...(dash && flow === true ? { flow } : {}),
+    ...(weight !== undefined ? { weight } : {}),
     color,
     ...(label !== undefined ? { label } : {}),
     ...pickAuthorshipFields(arrow as unknown as Record<string, unknown>),

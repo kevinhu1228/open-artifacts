@@ -110,6 +110,36 @@ add({ type: 'image', x: 1442, y: 1342, w: 300, h: 240, by: BY, style: 'watercolo
 add({ type: 'text', x: 1442, y: 1590, text: 'watercolor, in layers', size: 'small', by: BY });
 // A text size given in pixels, in the text and notes frame (added last so earlier ids stay put).
 add({ type: 'text', x: 1720, y: 10, text: 'pixel 40', size: 40, color: 'purple', by: BY });
+// A bowed, heavier arrow, and an embed that reads the board (also added last).
+add({ type: 'arrow', from: shapeIds[7], to: shapeIds[9], bow: 0.6, weight: 4, label: 'bowed', color: 'purple', by: BY });
+const sectionsHtml = `<title>Sections</title><style>body{font:13px system-ui;margin:10px}ul{margin:4px 0;padding-left:18px}</style>
+<div id='head'>Waiting for the board…</div><ul id='list'></ul>
+<script>
+boardEmbed.onRead(function (board) {
+  var list = document.getElementById('list');
+  document.getElementById('head').textContent = board.items.length + ' items on “' + board.title + '”';
+  list.textContent = '';
+  board.items.filter(function (i) { return i.type === 'container'; }).forEach(function (s) {
+    var li = document.createElement('li');
+    li.textContent = s.text + ': ' + board.items.filter(function (i) { return i.in === s.id; }).length;
+    list.appendChild(li);
+  });
+});
+</script>`;
+add({ type: 'html', x: 540, y: 790, w: 300, h: 140, html: sectionsHtml, board: 'read', by: BY });
+// Screen sketches: HTML the page draws as a wireframe, in plain pen and in marker (also added last).
+add({ type: 'container', x: 0, y: 1720, w: 1180, h: 416, color: 'gray', text: 'Screen sketches' });
+const signIn = '<main title="Sign in" class="p-6"><h2>Welcome back</h2><p>Sign in to pick up where you left off.</p>' +
+  '<input placeholder="Email"><input type="password" placeholder="Password"><label><input type="checkbox" checked> Remember me</label>' +
+  '<button class="bg-blue-500">Sign in</button></main>';
+const plans = '<main title="Plans" class="p-6"><nav class="flex gap-2"><a aria-current="page">Monthly</a><a>Yearly</a></nav>' +
+  '<div class="grid grid-cols-2 gap-4"><div class="border p-4"><h3>Free</h3><h4>$0</h4><button>Start</button></div>' +
+  '<div class="border bg-yellow-300 p-4"><h3>Pro</h3><h4>$12 a month</h4><button class="bg-blue-500">Upgrade</button></div></div>' +
+  '<img alt="Team photo"></main>';
+const signInScreen = add({ type: 'image', x: 32, y: 1752, w: 420, by: BY, alt: 'Sign-in screen', sketch: signIn });
+const plansScreen = add({ type: 'image', x: 520, y: 1752, w: 560, by: BY, style: 'marker', alt: 'Plans screen', sketch: plans });
+// An arrow from one part of a screen to a part of another: its sides name the parts.
+add({ type: 'arrow', from: signInScreen, to: plansScreen, fromSide: 'Sign in', toSide: 'Upgrade', label: 'upgrade', by: BY });
 
 // ---------- write ----------
 // sticker sits on the first note

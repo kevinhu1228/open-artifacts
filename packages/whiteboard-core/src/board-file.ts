@@ -135,6 +135,11 @@ export function htmlTitleTagFor(html: string): string {
 /** The element as a board file stores it: no authorship, embeds reduced to their title. */
 export function boardFileItem(element: BoardElement): BoardElement {
   const item = omitAuthorshipFields(element);
+  if (item.type === 'image' && item.sketch !== undefined) {
+    // A screen sketch's words and size are drawn again from its markup when the file is read.
+    const { sketchWords: _words, sketchAt: _at, sketchWhy: _why, ...sketch } = item;
+    return sketch;
+  }
   return item.type === 'html' ? { ...item, html: htmlTitleTagFor(item.html) } : item;
 }
 
@@ -153,6 +158,7 @@ export function boardFileOutline(elements: readonly BoardElement[], plainText: (
   return elements
     .flatMap((element) => {
       if (element.type === 'table') return tableCellGrid(element).map((row) => row.map(plainText).join(' '));
+      if (element.type === 'image' && element.sketch !== undefined) return (element.sketchWords ?? []).map((word) => word.text);
       if ('text' in element && typeof element.text === 'string') return [plainText(element.text)];
       if ('label' in element && typeof element.label === 'string') return [plainText(element.label)];
       if (element.type === 'link') return [element.title ?? element.href];
@@ -167,7 +173,7 @@ export function boardFileOutline(elements: readonly BoardElement[], plainText: (
 export function buildBoardFile(board: Board, options: BoardFileOptions = {}): BoardFile {
   const title = board.title.trim() !== '' ? board.title.trim() : BOARD_FILE_DEFAULT_TITLE;
   const items = board.content.elements.map(boardFileItem);
-  const ordered = options.readingOrder?.(items) ?? items;
+  const ordered = options.readingOrder?.(board.content.elements.map(omitAuthorshipFields)) ?? board.content.elements;
   return {
     format: BOARD_FILE_FORMAT,
     version: BOARD_FILE_VERSION,

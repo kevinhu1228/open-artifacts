@@ -23,11 +23,13 @@
  *   the board still shows, and edits wait until it can.
  */
 
-import { toast } from '@openartifactsai/ui';
+import { errorToast, toast } from '@openartifactsai/ui';
 import type { ChromeCommand } from '@openartifactsai/runtime';
 import {
   AGENT_STEP_LABEL,
   applyBoardDiff,
+  BOARD_OUT_OF_STORAGE,
+  MAX_BOARD_ELEMENTS,
   boardPages,
   createBoardStepCommitter,
   createCommandHistory,
@@ -61,6 +63,7 @@ import { PAGE_MESSAGES, setPageHistory, switchPage } from './pages.ts';
 import { useHistory } from '../state/history.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { focusedItemId, tellRemoteEdit } from './remote-edits.ts';
 import { isGestureKey } from '../tools/gesture.ts';
 import { askedRecently, useAgent } from './agent.ts';
 import { installUndoHandler, redo, undo } from './commands.ts';
@@ -89,6 +92,13 @@ let live: LiveBoardDocument | null = null;
 /** The live board document, or `null` before sync started. */
 export function liveBoard(): LiveBoardDocument | null {
   return live;
+}
+
+let localChangeRefused = false;
+
+/** Whether the last local change was turned down for going over the board's limit. */
+export function lastLocalChangeRefused(): boolean {
+  return localChangeRefused;
 }
 
 /**
@@ -335,6 +345,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     {
       onRefused(message) {
         refused = true;
+        localChangeRefused = true;
         toast.add({ title: message });
         announce(message);
       },
@@ -405,6 +416,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     const key = change.follows === true && run ? run.key : change.coalesce;
     lastSeeded = undefined;
     refused = false;
+    localChangeRefused = false;
     if (!commitStep(label, before, after)) {
       if (!refused) doc.setContent(after);
       return;
@@ -454,8 +466,32 @@ export function startSync(options: SyncOptions = {}): () => void {
   // ---- board store ⇄ document -------------------------------------------------------------------------------------
 
   let lastNotice = 0;
+  // Out of storage: an error that stays until saving works again. A board holding more items than it shows: said
+  // once, a moment after it loads.
+  let storageToast: string | undefined;
+  let moreTold = false;
+  let moreTimer: ReturnType<typeof setTimeout> | undefined;
+  let moreToast: string | undefined;
+  const tellStorage = (snapshot: LiveSnapshot<Board>): void => {
+    const full = canEdit && snapshot.refusal === BOARD_OUT_OF_STORAGE;
+    if (full && storageToast === undefined) storageToast = errorToast(SYNC_MESSAGES.outOfStorage, 0);
+    else if (!full && storageToast !== undefined) {
+      toast.close(storageToast);
+      storageToast = undefined;
+    }
+    if (moreTold || snapshot.loadState !== 'live' || !doc.holdsMore()) return;
+    moreTold = true;
+    moreTimer = setTimeout(() => {
+      moreToast = toast.add({ title: canEdit ? SYNC_MESSAGES.holdsMore : SYNC_MESSAGES.holdsMoreRead, timeout: 0 });
+    }, HOLDS_MORE_SAY_MS);
+  };
+  stops.push(() => {
+    clearTimeout(moreTimer);
+    for (const id of [storageToast, moreToast]) if (id !== undefined) toast.close(id);
+  });
   const publish = (): void => {
     const snapshot = doc.getSnapshot();
+    tellStorage(snapshot);
     setBoardSnapshot(shown(), {
       status: storeStatus(snapshot),
       refusal: snapshot.refusal ?? null,
@@ -475,11 +511,13 @@ export function startSync(options: SyncOptions = {}): () => void {
   };
   stops.push(
     doc.subscribe((change) => {
-      const previous = useBoard.getState().board;
+      const { board: previous, byId: byIdBefore } = useBoard.getState();
+      const place = change.remote && change.valueChanged ? { editing: useSelection.getState().editing, on: focusedItemId() } : undefined;
       publish();
       if (change.remote && change.valueChanged) {
         const { board, byId } = useBoard.getState();
         useSelection.getState().prune((id) => byId.has(id));
+        if (place !== undefined) tellRemoteEdit(place, byIdBefore, byId, announce);
         tellRemoteChange(board, previous);
       }
     }),
@@ -511,6 +549,13 @@ export function startSync(options: SyncOptions = {}): () => void {
 
   stops.push(
     onShellCommand((command: ChromeCommand) => {
+      if (command.cmd === 'rename') {
+        // Edit details: the board's own title (board/meta), which the artifact's name follows.
+        const title = command.title.trim();
+        const state = !canEdit ? 'refused' : title !== '' && doc.setTitle(title) ? 'done' : 'failed';
+        if (command.request !== undefined) session().shell?.renameState(command.request, state);
+        return;
+      }
       if (command.cmd !== 'action') return;
       if (command.id === 'undo') undo();
       else if (command.id === 'redo') redo();
@@ -544,6 +589,16 @@ export function startSync(options: SyncOptions = {}): () => void {
     if (live === doc) live = null;
   };
 }
+
+/** How long after loading a board that holds more items than it shows says so, ms. */
+const HOLDS_MORE_SAY_MS = 3000;
+
+/** What saving says beyond the status badge. */
+export const SYNC_MESSAGES = {
+  outOfStorage: 'Couldn’t save because this board is out of storage. Keep this tab open and delete some items, like long pen strokes, drawings, or web embeds.',
+  holdsMore: `Some items aren’t shown, because a board shows up to ${MAX_BOARD_ELEMENTS.toLocaleString('en-US')}. To see them, delete some items and reload the page.`,
+  holdsMoreRead: `Some items aren’t shown, because a board shows up to ${MAX_BOARD_ELEMENTS.toLocaleString('en-US')}.`,
+} as const;
 
 /** Retries a failed load or parked writes now (the status badge's retry). */
 export function retrySync(): void {

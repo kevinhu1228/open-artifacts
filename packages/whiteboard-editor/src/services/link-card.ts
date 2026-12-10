@@ -17,10 +17,10 @@
  *   window gets focus back.
  */
 
-import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { isElementLocked, type ElementId, type PageId } from '@openartifactsai/whiteboard-core';
 import { writeClipboardText } from '@openartifactsai/editor-kit';
 import { useAreaPick } from '../collab/area-pick.ts';
-import { boardLinkElement, boardLinkTarget, elementPageUrl, openBoardLink } from '../elements/links.ts';
+import { boardLinkElement, boardLinkPage, boardLinkTarget, boardPageUrl, elementPageUrl, openBoardLink } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
 import {
   LINK_CARD_COOLDOWN_MS,
@@ -42,7 +42,7 @@ import type { PointerSample } from '../tools/gesture.ts';
 import { pressKind } from '../tools/pen-input.ts';
 import { canEditBoard } from './actions.ts';
 import { announce, notify } from './announce.ts';
-import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
+import { goToElement, goToPage, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { maybeSession } from './session.ts';
 
 /** The same link opening twice within this long (ms) is one open (a ghost click). */
@@ -153,6 +153,20 @@ function followElementLink(id: ElementId): boolean {
   return true;
 }
 
+/** Said when a link opens a page that was deleted. */
+export const PAGE_LINK_GONE_MESSAGE = 'The page this links to was deleted.';
+
+function followPageLink(page: PageId): boolean {
+  cancelPendingLinkOpen();
+  if (openedJustNow(`page:${page}`)) return true;
+  hideLinkCard();
+  if (!goToPage(page)) {
+    announce(PAGE_LINK_GONE_MESSAGE);
+    notify(PAGE_LINK_GONE_MESSAGE);
+  }
+  return true;
+}
+
 /**
  * Opens a board link, at most once for one click (a ghost click opens
  * nothing more): a link to an element of this board takes the view there,
@@ -162,6 +176,8 @@ function followElementLink(id: ElementId): boolean {
 export function openLink(href: string, resume?: TextEditTarget | null): boolean {
   const element = boardLinkElement(href);
   if (element !== undefined) return followElementLink(element);
+  const page = boardLinkPage(href);
+  if (page !== undefined) return followPageLink(page);
   const target = boardLinkTarget(href);
   if (target === undefined || linkBlock(href, target) !== undefined) return false;
   cancelPendingLinkOpen();
@@ -296,13 +312,17 @@ export function tabOutOfLinkCard(from: Element, backwards: boolean): boolean {
   return true;
 }
 
-/** Copies `text` (or, in the Shell, has the Shell copy the link it gives out to element `id`); says so, or that it failed. */
-async function copyLink(text: string, element: ElementId | undefined, toast: boolean): Promise<boolean> {
+/** What a copied link points at in this board, when it does. */
+type CopiedPlace = { element: ElementId } | { page: PageId };
+
+/** Copies `text` (or, in the Shell, has the Shell copy the link it gives out to that place); says so, or that it failed. */
+async function copyLink(text: string, place: CopiedPlace | undefined, toast: boolean): Promise<boolean> {
   const shell = maybeSession()?.shell;
   try {
-    if (element !== undefined && shell?.artifactId) {
+    if (place !== undefined && shell?.artifactId) {
       // The Shell copies the link it gives out for this board (an invite link when it is shared) and says so.
-      shell.copyElementLink(element);
+      if ('element' in place) shell.copyElementLink(place.element);
+      else shell.copyBoardPageLink(place.page);
       return true;
     }
     await writeClipboardText(text, shell);
@@ -320,12 +340,17 @@ async function copyLink(text: string, element: ElementId | undefined, toast: boo
 export async function copyLinkAddress(): Promise<boolean> {
   const card = useLinkCard.getState().card;
   if (card === null) return false;
-  return copyLink(card.element !== undefined ? elementPageUrl(card.element) : card.href, card.element, false);
+  return copyLink(card.element !== undefined ? elementPageUrl(card.element) : card.href, card.element === undefined ? undefined : { element: card.element }, false);
 }
 
 /** Copies a link that opens this board at element `id` (Copy link to item). Resolves to whether it copied. */
 export async function copyElementLink(id: ElementId): Promise<boolean> {
-  return copyLink(elementPageUrl(id), id, true);
+  return copyLink(elementPageUrl(id), { element: id }, true);
+}
+
+/** Copies a link that opens this board at page `id` (Copy link to page). Resolves to whether it copied. */
+export async function copyPageLink(id: PageId): Promise<boolean> {
+  return copyLink(boardPageUrl(id), { page: id }, true);
 }
 
 /** Opens the card's link (focus goes back to the text it was typed in, if any). */

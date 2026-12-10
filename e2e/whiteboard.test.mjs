@@ -489,6 +489,58 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
+  it('draws arrows by their bow and weight, keeps both through a save, and paints them in the PNG', { skip: noBrowser }, async () => {
+    const bowRoot = tmpDir('whiteboard-bow');
+    const elements = {
+      s1: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 140, h: 80, color: 'white', text: 'From' },
+      s2: { type: 'shape', kind: 'rect', x: 420, y: 200, w: 140, h: 80, color: 'white', text: 'To' },
+      straight: { type: 'arrow', from: 's1', to: 's2', bow: 0, head: 'end', dash: false, color: 'ink' },
+      curve: { type: 'arrow', from: 's1', to: 's2', bow: 0.4, weight: 4, head: 'end', dash: false, color: 'ink', label: 'curved' },
+      thick: { type: 'arrow', from: 's1', to: 's2', weight: 9, bow: -7, head: 'end', heads: ['circle', 'arrow'], dash: true, color: 'blue' },
+    };
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(bowRoot, sub), { recursive: true });
+    fs.writeFileSync(path.join(bowRoot, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Bows', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(bowRoot, 'db/elements', id + '.json'), JSON.stringify(el));
+    const { url: bowUrl } = await run.json(['open', bowRoot, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(bowUrl + '?open_artifacts_bench=1', { ready });
+    try {
+      const drawn = id => `document.querySelector('#wb-${id} g > path')`;
+      assert.ok(await p.waitFor(`${drawn('curve')} && ${drawn('straight')} && ${drawn('thick')}`));
+      assert.match(await p.evaluate(`${drawn('straight')}.getAttribute('d')`), /^M [\d.e-]+ [\d.e-]+ L [\d.e-]+ [\d.e-]+$/, 'bow 0 draws a straight line');
+      assert.match(await p.evaluate(`${drawn('curve')}.getAttribute('d')`), / Q /, 'a bow draws a curve');
+      assert.equal(await p.evaluate(`${drawn('curve')}.getAttribute('stroke-width')`), '4');
+      assert.equal(await p.evaluate(`${drawn('thick')}.getAttribute('stroke-width')`), '6', 'a weight past 6 draws at 6');
+      assert.ok(await p.evaluate(`!!document.querySelector('#wb-thick circle')`), 'the thick line keeps its circle end');
+
+      const saved = id => JSON.parse(fs.readFileSync(path.join(bowRoot, 'db/elements', id + '.json')));
+      const target = await p.evaluate(`(() => {
+        const box = document.querySelector('#wb-s2').getBoundingClientRect();
+        return [box.x + box.width / 2, box.y + box.height / 2];
+      })()`);
+      await p.click(...target);
+      assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().selection[0] === "s2"'));
+      await p.press('ArrowDown', { shift: true });
+      assert.ok(await until(() => saved('s2').y === 210), 'the shape moved and saved');
+      assert.deepEqual([saved('straight').bow, saved('curve').bow, saved('curve').weight], [0, 0.4, 4]);
+      assert.deepEqual([saved('thick').bow, saved('thick').weight], [-1.5, 6], 'out-of-range values are kept at their limits');
+      assert.match(await p.evaluate(`${drawn('curve')}.getAttribute('d')`), / Q /, 'the curve follows the moved shape');
+
+      const bench = 'window.__openArtifactsWhiteboard';
+      const board = fields => JSON.stringify([
+        { type: 'shape', id: 's1', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'A' },
+        { type: 'shape', id: 's2', kind: 'rect', x: 300, y: 160, w: 120, h: 80, color: 'white', text: 'B' },
+        { type: 'arrow', id: 'a1', from: 's1', to: 's2', head: 'end', dash: false, color: 'ink', ...fields },
+      ]);
+      await p.evaluate(`${bench}.show(${board({})})`);
+      const routed = await p.evaluate(`${bench}.picture('png')`, { timeout: 30000 });
+      await p.evaluate(`${bench}.show(${board({ bow: 0.4, weight: 5 })})`);
+      const bowed = await p.evaluate(`${bench}.picture('png')`, { timeout: 30000 });
+      assert.ok(routed && bowed && routed.length > 1000 && bowed.length > 1000);
+      assert.notEqual(bowed, routed, 'the PNG paints the curve and its weight');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); }
+  });
+
   describe('global frame shell', { skip: noBrowser }, () => {
     let daemon, shellUrl, downloads, shellRoot, previous;
 
@@ -928,6 +980,241 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
+  it('says the keys an item takes as Tab reaches it, and resizes and moves an arrow\'s legs with the arrow keys', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-item-keys');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Item keys', order: ['box', 'left', 'right', 'link'] }));
+    fs.writeFileSync(path.join(board, 'db/elements/box.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'white', text: 'Box' }));
+    fs.writeFileSync(path.join(board, 'db/elements/left.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 300, w: 100, h: 60, color: 'white', text: 'L' }));
+    fs.writeFileSync(path.join(board, 'db/elements/right.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 400, y: 500, w: 100, h: 60, color: 'white', text: 'R' }));
+    fs.writeFileSync(path.join(board, 'db/elements/link.json'), JSON.stringify({ type: 'arrow', from: 'left', to: 'right', fromSide: 'right', toSide: 'left', head: 'end', dash: false, color: 'ink' }));
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const live = text => `[...document.querySelectorAll('[aria-live]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=link]')", 5000));
+      await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+      await p.press('Tab');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=box]')?.getAttribute('aria-describedby') === 'wb-item-hint-edit wb-item-hint-resize wb-item-hint-joins'", 3000), 'the box Tab reached is described by its keys');
+      assert.ok(await p.waitFor(live('to edit, arrow keys to move, Escape to leave the board.'), 3000), 'Tab says the edit key after the item');
+      assert.ok(await p.waitFor(live('with arrow keys to resize.'), 3000), 'and the resize keys');
+
+      await p.press('ArrowRight', { ...mod, shift: true });
+      assert.ok(await p.waitFor(live('Resized to 170 by 100'), 3000), 'the size is said');
+      assert.ok(await until(() => stored('box').w === 170), `the wider box is saved: ${stored('box').w}`);
+      assert.ok(await p.waitFor("!document.querySelector('[data-wb-id=box]')?.getAttribute('aria-describedby')?.includes('resize')", 3000), 'the resize hint is not said again');
+
+      const onArrow = "document.querySelector('[data-wb-id=link]')?.hasAttribute('aria-describedby')";
+      for (let i = 0; i < 6 && !await p.evaluate(onArrow); i++) await p.press('Tab');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=link]')?.getAttribute('aria-describedby')?.includes('wb-item-hint-legs')", 3000), `the elbow arrow names its legs: ${await p.evaluate("document.querySelector('[data-wb-id=link]')?.getAttribute('aria-describedby')")}`);
+      await p.press('ArrowRight', { alt: true });
+      assert.ok(await p.waitFor(live('Arrow route moved'), 3000));
+      assert.ok(await until(() => stored('link').bends !== undefined), 'the moved leg is saved as bends');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); }
+  });
+
+  it('connects an item from the menu with the keyboard, puts a move back on Escape, and sets a size in the Size and rotation fields', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-aim');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Aim', order: ['box', 'other', 'grid'] }));
+    fs.writeFileSync(path.join(board, 'db/elements/grid.json'), JSON.stringify({ type: 'table', x: 0, y: 400, head: true, color: 'white', cols: { c1: { at: 1, w: 140 }, c2: { at: 2, w: 100 } }, rows: { r1: { at: 1, c1: 'Region', c2: 'Q1' }, r2: { at: 2, c1: 'North', c2: 12 } } }));
+    fs.writeFileSync(path.join(board, 'db/elements/box.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'white', text: 'Box' }));
+    fs.writeFileSync(path.join(board, 'db/elements/other.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 400, y: 0, w: 100, h: 60, color: 'white', text: 'Other' }));
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const arrows = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name)))).filter(element => element.type === 'arrow');
+    const live = text => `[...document.querySelectorAll('[aria-live]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    const onBox = "document.querySelector('[data-wb-id=box]')?.hasAttribute('aria-describedby')";
+    const choose = async (label) => {
+      await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+      await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+      assert.ok(await p.waitFor(`document.activeElement?.getAttribute('role')?.startsWith('menuitem') === true`, 5000), `Shift+F10 opens the menu for ${label}, focus on its first row`);
+      const on = `document.activeElement?.textContent?.startsWith(${JSON.stringify(label)}) === true`;
+      for (let i = 0; i < 40 && !await p.evaluate(on); i++) await p.press('ArrowDown');
+      assert.ok(await p.evaluate(on), `${label} is in the menu`);
+      await p.press('Enter');
+    };
+    try {
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=other]')", 5000));
+      await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+      await p.press('Tab');
+      assert.ok(await p.waitFor(onBox, 3000), 'Tab reaches the box');
+
+      await choose('Connect to…');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-aim-bar]') && !document.querySelector('[role=\"menu\"]')", 3000), 'the aim bar shows and the menu is gone');
+      await p.press('Tab');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=other]')?.getAttribute('aria-describedby') === 'wb-item-hint-aim'", 3000), 'Tab reaches the other item, described by the aim hint');
+      assert.ok(await p.waitFor(live('Return to place, Escape to cancel.'), 3000), 'and says it');
+      await p.press('Enter');
+      assert.ok(await p.waitFor("!document.querySelector('[data-wb-aim-bar]')", 3000), 'Return makes the arrow and ends aiming');
+      assert.ok(await until(() => arrows().some(arrow => arrow.from === 'box' && arrow.to === 'other')), 'the arrow from the box to the other item is saved');
+
+      await p.press('Home');
+      assert.ok(await p.waitFor(onBox, 3000), 'Home goes back to the box');
+      const before = [stored('box').x, stored('box').y];
+      assert.deepEqual(before, [0, 0], 'the menu keys left the box where it was');
+      await choose('Move');
+      // Move opens its submenu; Within this page… is its first row.
+      const within = `document.activeElement?.textContent?.startsWith('Within this page') === true`;
+      if (!await p.waitFor(within, 1000)) await p.press('ArrowRight');
+      if (!await p.waitFor(within, 3000)) assert.fail(`the Move submenu offers Within this page…: ${await p.evaluate("JSON.stringify([document.activeElement?.textContent, [...document.querySelectorAll('[role^=menuitem]')].map(n => n.textContent)])")}`);
+      await p.press('Enter');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-aim-bar]') && !document.querySelector('[role=\"menu\"]')", 3000), 'moving starts');
+      await p.press('Tab');
+      await p.press('Escape');
+      assert.ok(await p.waitFor(live('Canceled'), 3000), 'Escape says the move was canceled');
+      assert.deepEqual([stored('box').x, stored('box').y], [0, 0], 'the box is back where it was');
+
+      await p.press('Home');
+      assert.ok(await p.waitFor(onBox, 3000), 'Home goes back to the box');
+      await choose('Resize and rotate…');
+      const width = `document.querySelector('[data-wb-size-fields] input[aria-label="Width"]')`;
+      assert.ok(await p.waitFor(`document.activeElement === ${width}`, 3000), 'the Width field has focus');
+      await p.evaluate(`${width}.select()`);
+      await p.type('200');
+      await p.press('Enter');
+      assert.ok(await p.waitFor("!document.querySelector('[data-wb-size-fields]')", 3000), 'Return closes the fields');
+      assert.ok(await until(() => stored('box').w === 200), `the new width is saved: ${stored('box').w}`);
+
+      await p.press('End');
+      for (let i = 0; i < 6 && !await p.evaluate("document.querySelector('[data-wb-id=grid]')?.hasAttribute('aria-describedby')"); i++) await p.press('Tab', { shift: true });
+      await choose('Resize…');
+      assert.ok(await p.waitFor(`document.activeElement === ${width}`, 3000), 'the table\'s fields open on Width');
+      await p.press('Tab');
+      await p.type('2');
+      await p.press('Enter');
+      const columnWidth = `document.querySelector('[data-wb-size-fields] input[aria-label="Column width"]')`;
+      assert.ok(await p.waitFor(`document.activeElement === ${columnWidth} && ${columnWidth}.value === '100' && ${columnWidth}.selectionStart === 0 && ${columnWidth}.selectionEnd === 3`, 3000), 'Return in Which column goes on to the picked column\'s width, all of it selected');
+      assert.ok(await p.waitFor(live('Column 2, “Q1”, 100 pixels wide'), 3000), 'the picked column is said');
+      assert.equal(await p.evaluate("[...document.querySelectorAll('[data-wb-meant]')].every(cell => cell.getAttribute('data-wb-col') === 'c2')"), true, 'the picked column is marked');
+      await p.type('150');
+      await p.press('Enter');
+      assert.ok(await until(() => stored('grid').cols.c2.w === 150), `the column width is saved: ${JSON.stringify(stored('grid').cols)}`);
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); }
+  });
+
+  it('comments on an area chosen with the keys, on an item with two Returns and on an empty spot, and leaves comment mode on Escape', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-comment-keys');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Comment keys', order: ['box', 'other'] }));
+    fs.writeFileSync(path.join(board, 'db/elements/box.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'white', text: 'Box' }));
+    fs.writeFileSync(path.join(board, 'db/elements/other.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 400, y: 0, w: 100, h: 60, color: 'white', text: 'Other' }));
+    const threads = () => fs.existsSync(path.join(board, 'comments.json')) ? JSON.parse(fs.readFileSync(path.join(board, 'comments.json'), 'utf8')).threads : [];
+    const said = pattern => `[...document.querySelectorAll('[aria-live]')].some(node => ${pattern}.test(node.textContent))`;
+    const field = "document.querySelector('[data-comment-layer]')?.shadowRoot?.querySelector('textarea')";
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    const write = async (text, what) => {
+      assert.ok(await p.waitFor(`${field} && document.querySelector('[data-comment-layer]').shadowRoot.activeElement === ${field}`, 5000), `${what}: the comment box opens, ready to type`);
+      await p.type(text);
+      await p.press('Enter');
+      assert.ok(await until(() => threads().some(thread => thread.messages[0]?.text === text)), `${what}: the comment is saved`);
+      return threads().find(thread => thread.messages[0]?.text === text);
+    };
+    try {
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=other]')", 5000));
+      await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+      await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+      await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+      assert.ok(await p.waitFor("document.activeElement?.getAttribute('role')?.startsWith('menuitem') === true", 5000), 'Shift+F10 opens the board menu');
+      const onArea = "document.activeElement?.textContent === 'Comment on an area…'";
+      for (let i = 0; i < 20 && !await p.evaluate(onArea); i++) await p.press('ArrowDown');
+      assert.ok(await p.evaluate(onArea), 'the board menu offers Comment on an area…');
+      await p.press('Enter');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-aim-bar]')?.textContent.includes('Choose an area to comment on')", 3000), 'the bar asks for an area');
+      assert.ok(await p.waitFor(said('/^Marking an area: .* \\d+ by \\d+, covers/'), 3000), 'the keys and the first box are said');
+      await p.press('ArrowRight');
+      await p.press('ArrowDown', { shift: true });
+      assert.ok(await p.waitFor(said('/^168 by 144, covers/'), 3000), 'Shift+Down makes the box a step taller, said');
+      await p.press('Enter');
+      assert.ok(await p.waitFor("!document.querySelector('[data-wb-aim-bar]')", 3000), 'Return comments on the box');
+      const area = await write('Area note', 'an area');
+      assert.match(area.anchor, /^wa/, 'the comment is on an area');
+
+      await p.press('Escape');
+      await p.evaluate("document.querySelector('button[aria-label=Comment]').click()");
+      assert.ok(await p.waitFor("document.querySelector('.wb-surface.wb-commenting')", 3000), 'comment mode is on');
+      await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+      await p.press('Tab');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=box]')?.hasAttribute('aria-describedby')", 3000), 'Tab reaches the box');
+      await p.press('Enter');
+      assert.ok(await p.waitFor(said('/^Press (Return|Enter) again to start a new comment here\\.$/'), 3000), 'the first Return says what the next one does');
+      await p.press('Enter');
+      const onBox = await write('Box note', 'an item');
+      assert.match(onBox.anchor, /box/, 'the comment is on the box');
+
+      const card = "document.querySelector('[data-comment-layer]')?.shadowRoot?.querySelector('[data-comment-card]')";
+      await p.evaluate('document.activeElement?.blur()');
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!${card} && !!document.querySelector('.wb-surface.wb-commenting')`, 3000), 'Escape closes the open card first, comment mode kept');
+      await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+      await p.press('Enter', { shift: true });
+      const spot = await write('Spot note', 'an empty spot');
+      assert.doesNotMatch(spot.anchor, /box|other/, 'the comment is on the board, not an item');
+
+      await p.evaluate('document.activeElement?.blur()');
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!${card} && !!document.querySelector('.wb-surface.wb-commenting')`, 3000), 'Escape closes the card on the spot');
+      await p.press('Escape');
+      assert.ok(await p.waitFor("!document.querySelector('.wb-surface.wb-commenting')", 3000), 'the next Escape leaves comment mode');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); }
+  });
+
+  it('leaves the zoom keys and pinching to the browser once "Zoom shortcuts enlarge everything" is on', { skip: noBrowser }, async () => {
+    const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
+    const stored = "localStorage.getItem('open-artifacts-whiteboard-page-zoom')";
+    try {
+      const zoom = 'window.__openArtifactsWhiteboard?.state().camera.zoom';
+      assert.ok(await p.waitFor(`${zoom} > 0`, 10000));
+      const item = name => `[...document.querySelectorAll('[role=menuitem], [role=menuitemcheckbox]')].find(e => e.textContent.trim().startsWith(${JSON.stringify(name)}))`;
+      const openMenu = async () => {
+        await clickOn(p, "document.querySelector('button[aria-label^=\"Zoom \"]')", 'the zoom readout');
+        assert.ok(await p.waitFor(item('Zoom out'), 3000), 'the zoom menu opens');
+      };
+      await openMenu();
+      assert.ok(await p.evaluate(`${item('Zoom in')}.textContent.includes('+')`), 'Zoom in shows its keys');
+      await clickOn(p, item('Zoom shortcuts enlarge everything'), 'the page zoom setting');
+      assert.ok(await p.waitFor(`${stored} === '1'`, 3000), 'the setting is kept');
+      assert.ok(await p.waitFor(`(document.querySelector('.wb-announcer')?.textContent ?? '').includes('Zoom shortcuts enlarge everything: on')`, 3000), 'it says so');
+      await p.press('Escape');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const before = await p.evaluate(zoom);
+      const ratio = await p.evaluate('devicePixelRatio');
+      // ⌘/Ctrl with -, = and 0 are the browser's now: the board stays where it is.
+      for (const [name, code, keyCode] of [['-', 'Minus', 189], ['=', 'Equal', 187], ['0', 'Digit0', 48]]) {
+        await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode: keyCode, modifiers: 2 });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: keyCode, modifiers: 2 });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode: keyCode, modifiers: 4 });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: keyCode, modifiers: 4 });
+      }
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.equal(await p.evaluate(zoom), before, 'the zoom keys left the board alone');
+      // A pinch (Ctrl with the wheel) does not reach the board.
+      await p.evaluate(`(() => { window.__boardWheel = 0; document.querySelector('[data-testid="board-surface"]').addEventListener('wheel', () => window.__boardWheel++); return true; })()`);
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 300, deltaX: 0, deltaY: 100, modifiers: 2 });
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.equal(await p.evaluate('window.__boardWheel'), 0, 'the pinch went past the board');
+      assert.equal(await p.evaluate(zoom), before, 'the pinch left the board alone');
+      assert.equal(await p.evaluate('devicePixelRatio'), ratio, 'the test browser does not zoom the page itself');
+      // The menu still zooms the board, and no longer shows the keys.
+      await openMenu();
+      assert.ok(!(await p.evaluate(`${item('Zoom in')}.textContent.includes('+')`)), 'Zoom in no longer shows the keys');
+      await clickOn(p, item('Zoom in'), 'Zoom in');
+      assert.ok(await p.waitFor(`${zoom} > ${before} + 0.01`, 3000), 'the menu still zooms the board');
+      await p.press('Escape');
+      assert.deepEqual(p.problems, []);
+    } finally {
+      await p.evaluate("localStorage.removeItem('open-artifacts-whiteboard-page-zoom')").catch(() => {});
+      await p.close();
+    }
+  });
+
   it('lists the titled sections under "Go to section" and glides the view to the one picked', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-sections');
     const elements = {
@@ -1240,6 +1527,50 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
+  it('replaces a picture with a chosen file, keeping its width and taking the new shape', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-replace');
+    const elements = { pic: { type: 'image', x: 350, y: 0, w: 130, h: 120, src: '_blob/' + pictureId, href: 'https://example.org/' } };
+    for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Replace', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+    fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+    fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'square.png', contentType: 'image/png', bytes: bytes.length }));
+    const wide = path.join(tmpDir('whiteboard-replace-file'), 'wide.png');
+    fs.writeFileSync(wide, png([40, 90, 200], { width: 4, height: 2 }));
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor(at('.wb-elements [data-wb-id="pic"] img'), 10000));
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="pic"]')));
+      const replace = '[data-wb-bar="selection"] [data-wb-replace]';
+      assert.ok(await p.waitFor(`${at(replace)}?.getAttribute('aria-label') === 'Replace image'`, 5000), 'the bar offers Replace image');
+      // The picker's input is made on the click: keep it, then hand it the file.
+      await p.evaluate(`(() => {
+        const click = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function () {
+          if (this.type === 'file') { window.__picker = this; return; }
+          return click.call(this);
+        };
+        return true;
+      })()`);
+      await p.click(...await p.evaluate(center(replace)));
+      assert.ok(await p.waitFor(`window.__picker?.accept === 'image/*'`, 5000), 'a picture picker opens');
+      const { result } = await p.cdp('Runtime.evaluate', { expression: 'window.__picker' });
+      await p.cdp('DOM.setFileInputFiles', { files: [wide], objectId: result.objectId });
+      const saved = () => JSON.parse(fs.readFileSync(path.join(board, 'db/elements/pic.json')));
+      assert.ok(await until(() => saved().src !== '_blob/' + pictureId, 10000), 'the picture was replaced');
+      const after = saved();
+      assert.deepEqual([after.x, after.y, after.w, after.h, after.href], [350, 0, 130, 71, 'https://example.org/']);
+      assert.ok(await p.waitFor(`(document.querySelector('.wb-announcer')?.textContent ?? '').includes('Image replaced')`, 3000), 'it says so');
+      assert.deepEqual(p.problems, []);
+    } finally {
+      await p.close();
+      await run.run(['stop', board]);
+    }
+  });
+
   it('gives a picture alt text, keeps it on Escape and finds it; restyles and pins a drawing\'s style', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-alt-style');
     const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 120' stroke='currentColor' fill='none' stroke-width='2.5'><desc>A hill</desc><g id='sky'><rect width='200' height='60' fill='%23bfdbfe'/></g><g id='hill'><path d='M0 120 Q100 30 200 120Z' fill='%2316a34a'/></g></svg>";
@@ -1294,6 +1625,81 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await p.waitFor(`!document.querySelector('[data-wb-style]')`, 3000), 'and closes the menu');
       assert.equal(saved('drawing').alt, 'A green hill', 'a restyle keeps the alt text');
       assert.equal(meta().pinnedStyle, 'marker', 'and the pin');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
+  it('draws a screen sketch with its words, keeps only its markup and width, and says it was deleted', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-sketch');
+    const signIn = '<main title="Sign in"><h2>Welcome back</h2><input placeholder="Email"><button class="bg-blue-500">Sign in</button></main>';
+    const elements = {
+      s1: { type: 'image', x: 0, y: 0, w: 360, by: 'agent', alt: 'Sign-in screen', sketch: signIn },
+      s2: { type: 'image', x: 420, y: 0, by: 'agent', sketch: signIn },
+    };
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Screens', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+    const file = id => path.join(board, 'db/elements', id + '.json');
+    const saved = id => JSON.parse(fs.readFileSync(file(id)));
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const words = id => `[...document.querySelectorAll('.wb-elements [data-wb-id="${id}"] .wb-sketch-word')].map(node => node.textContent)`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor(`${words('s1')}.includes('Welcome back')`, 5000), 'the words are drawn as text');
+      assert.ok(await p.waitFor(`${at('.wb-elements [data-wb-id="s1"] img')}?.getAttribute('src')?.startsWith('data:image/svg+xml')`, 3000), 'and the screen as a drawing');
+      assert.match(await p.evaluate(`${at('.wb-elements [data-wb-id="s2"] .wb-sketch-not-drawn')}?.textContent ?? ''`), /Couldn’t draw this screen sketch/, 'a sketch without a width says why it is grey');
+
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="s1"]')));
+      assert.ok(await p.waitFor(at('button[aria-label="Alt text"]'), 3000), 'a sketch offers Alt text');
+      assert.equal(await p.evaluate(`!!${at('button[aria-label="Crop"]')}`), false, 'but no Crop');
+      assert.equal(await p.evaluate(`!!${at('button[aria-label^="Style"]')}`), false, 'and no Style');
+      await p.press('ArrowRight');
+      assert.ok(await until(() => saved('s1').x > 0), 'a nudge moves it');
+      assert.deepEqual(Object.keys(saved('s1')).sort(), ['alt', 'by', 'sketch', 'type', 'w', 'x', 'y'], 'the store keeps only its markup and width');
+
+      await p.press('Backspace');
+      assert.ok(await until(() => !fs.existsSync(file('s1'))), 'it is deleted');
+      assert.ok(await p.waitFor(`(document.querySelector('.wb-announcer')?.textContent ?? '').includes('Screen sketch deleted')`, 3000), 'and it says so');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
+  it('picks a part of a screen sketch, moves it with a key, undoes it to the same markup, and hides it', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-sketch-parts');
+    const signIn = '<main title="Sign in"><h2>Welcome back</h2><input placeholder="Email"><button class="bg-blue-500">Sign in</button></main>';
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Screens', order: ['s1'] }));
+    fs.writeFileSync(path.join(board, 'db/elements/s1.json'), JSON.stringify({ type: 'image', x: 0, y: 0, w: 360, by: 'agent', sketch: signIn }));
+    const sketch = () => JSON.parse(fs.readFileSync(path.join(board, 'db/elements/s1.json'))).sketch;
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor(at('.wb-elements [data-wb-id="s1"] img'), 5000));
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="s1"]')));
+      assert.ok(await p.waitFor(at('[data-wb-layers]'), 3000), 'a screen sketch has a Layers button');
+      await p.press('Enter');
+      assert.ok(await p.waitFor(said('Welcome back'), 3000), 'Enter picks the first part');
+      assert.ok(await p.waitFor(at('[data-wb-layer-frame]'), 3000), 'with a frame around it');
+
+      await p.press('ArrowRight');
+      assert.ok(await until(() => sketch().includes('<h2 style="translate:1px 0px">')), 'a nudge writes translate into its start tag');
+      assert.ok(await p.waitFor(said('moved right'), 3000), 'and says which way');
+      await p.press('z', mod);
+      assert.ok(await until(() => sketch() === signIn), 'undo gives back the same markup');
+
+      await p.press('d', mod);
+      assert.ok(await p.waitFor(`(document.body.textContent ?? '').includes('That works on the whole screen sketch')`, 3000), 'whole-sketch commands wait for Esc');
+      await p.press('Delete');
+      assert.ok(await until(() => sketch().includes('<h2 style="visibility:hidden">')), 'Delete hides the part');
+      assert.ok(await p.waitFor(said('hidden'), 3000));
+      await p.press('Escape');
+      assert.ok(await p.waitFor(said('Whole screen sketch selected'), 3000) || await p.evaluate(`!${at('[data-wb-layer-frame]')}`), 'Esc leaves the parts');
       assert.deepEqual(p.problems, []);
     } finally { await p.close(); await run.run(['stop', board]); }
   });
@@ -1367,6 +1773,66 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.equal(await p.evaluate(shown('r')), false, 'its element stays on its page');
       await openPage('p9');
       assert.ok(await p.waitFor(`${shown('r')} && ${label} === 'Risks, 4 pages'`, 3000));
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
+  it('suggests pages after @, shows a link to a page as a mention, moves an item to another page and opens a page from its card', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-page-links');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Page links', order: ['words', 'note', 'card'] }));
+    fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 }, p3: { name: 'Ideas', at: 3 } } }));
+    fs.writeFileSync(path.join(board, 'db/elements/words.json'), JSON.stringify({ type: 'text', x: 0, y: 0, size: 'large', color: 'ink', text: 'See [Two](#page-p2)' }));
+    fs.writeFileSync(path.join(board, 'db/elements/note.json'), JSON.stringify({ type: 'note', x: 0, y: 120, w: 200, h: 120, color: 'yellow', text: 'Next' }));
+    fs.writeFileSync(path.join(board, 'db/elements/card.json'), JSON.stringify({ type: 'link', x: 300, y: 0, href: '#page-p3', look: 'page' }));
+    fs.writeFileSync(path.join(board, 'db/elements/other.json'), JSON.stringify({ type: 'note', x: 0, y: 0, w: 200, h: 120, color: 'blue', text: 'There', page: 'p2' }));
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const centre = sel => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const live = text => `[...document.querySelectorAll('[aria-live]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=words] a[data-wb-page=\"p2\"]')", 5000));
+      const link = await p.evaluate(centre('[data-wb-id=words] a[data-wb-page]'));
+      await p.hover(link[0], link[1] + 80);
+      await p.hover(...link);
+      assert.ok(await p.waitFor("document.querySelector('.wb-looks [data-pressed]')?.textContent === 'Link'", 3000), '"Show as" shows by the link, at Link');
+      await p.click(...await p.evaluate(centre('.wb-looks button:nth-child(2)')));
+      assert.ok(await until(() => stored('words').text === 'See [@Two](#page-p2)'), 'the link is saved as a mention');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=words] a[data-wb-mention]')?.textContent === 'Two'", 3000), 'and drawn as one');
+
+      await p.click(...await p.evaluate(centre('[data-wb-id=note]')));
+      await p.press('Enter');
+      assert.ok(await p.waitFor("document.activeElement?.matches('.wb-edit-rich')", 3000), 'the note is being edited');
+      await p.press('End', { commands: ['moveToEndOfDocument'] });
+      await p.type(' @Id');
+      assert.ok(await p.waitFor("[...document.querySelectorAll('.wb-mentions-row')].map(row => row.textContent).join() === 'Ideas'", 3000), 'the pages that match are offered');
+      assert.ok(await p.waitFor(live('Mention “Ideas”'), 3000));
+      await p.press('Enter');
+      assert.ok(await p.waitFor(live('Link to page “Ideas” added'), 3000));
+      await p.press('Escape');
+      assert.ok(await until(() => /^Next \[@Ideas\]\(#page-p3\)\s*$/.test(stored('note').text)), `the mention is saved: ${JSON.stringify(stored('note').text)}`);
+
+      // Opening Move's pages keeps the item's menu open.
+      const row = label => `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === ${JSON.stringify(label)})`;
+      const rowCentre = label => `(() => { const r = ${row(label)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+      const note = await p.evaluate("(() => { const r = document.querySelector('[data-wb-id=note]').getBoundingClientRect(); return [r.x + r.width / 2, r.bottom - 12]; })()");
+      await p.rightClick(...note);
+      assert.ok(await p.waitFor(row('Move'), 3000), 'the item menu offers Move');
+      await p.click(...await p.evaluate(rowCentre('Move')));
+      assert.ok(await p.waitFor(row('To “Two”'), 3000), 'Move lists the other pages');
+      await p.click(...await p.evaluate(rowCentre('To “Two”')));
+      assert.ok(await until(() => stored('note').page === 'p2'), 'the note moves to Two');
+      assert.ok(await p.waitFor(live('Moved 1 item to “Two”.'), 3000));
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-pages-button]')?.getAttribute('aria-label') === 'Two, 3 pages' && document.querySelector('[data-wb-id=note]')", 3000), 'Two opens with the note on it');
+      if (!await p.evaluate("Boolean(document.querySelector('[data-wb-page-row=p1] [data-wb-page-name]'))")) await p.click(...await p.evaluate(centre('[data-wb-pages-button]')));
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-page-row=p1] [data-wb-page-name]')", 3000), 'the page list shows');
+      await p.click(...await p.evaluate(centre('[data-wb-page-row=p1] [data-wb-page-name]')));
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=card] a[data-wb-page]')", 3000), 'back on One');
+      if (await p.evaluate("Boolean(document.querySelector('[role=dialog] [data-wb-page-row]'))")) await p.press('Escape');
+
+      await p.click(...await p.evaluate(centre('[data-wb-id=card] a[data-wb-page]')));
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-pages-button]')?.getAttribute('aria-label') === 'Ideas, 3 pages'", 3000), 'the card opens its page');
       assert.deepEqual(p.problems, []);
     } finally { await p.close(); await run.run(['stop', board]); }
   });
@@ -1544,7 +2010,80 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await p.press('z', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
       assert.ok(await p.waitFor("!document.querySelector('.wb-crop')", 3000), 'Command-Z leaves crop mode');
       assert.ok(await until(() => saved().crop === undefined), 'the picture gets back its crop from before');
-      assert.ok(await p.waitFor("document.querySelector('.wb-announcer')?.textContent === 'Cropping cancelled.'", 2000));
+      assert.ok(await p.waitFor("document.querySelector('.wb-announcer')?.textContent === 'Cropping canceled.'", 2000));
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
+  it('crops a picture exactly from the keyboard: Exact crop fields, arrow and plus keys, Return keeps it and Command-Z cancels it', { skip: noBrowser }, async () => {
+    const board = tmpDir('whiteboard-exact-crop');
+    const dir = path.join(board, 'db/elements');
+    for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Exact crop', order: ['pic'] }));
+    fs.writeFileSync(path.join(dir, 'pic.json'), JSON.stringify({ type: 'image', x: 0, y: 0, w: 240, h: 240, src: '_blob/' + pictureId }));
+    fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+    fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'diagram.png', contentType: 'image/png', bytes: bytes.length }));
+    const saved = () => JSON.parse(fs.readFileSync(path.join(dir, 'pic.json')));
+    const said = "document.querySelector('.wb-announcer')?.textContent";
+    const focused = "document.activeElement?.getAttribute('aria-label')";
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    const undoKey = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const cropFromKeys = async () => {
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-bar=\"selection\"] button[aria-label=\"Crop\"]')", 3000), 'the picture has a Crop button');
+      await p.evaluate("void document.querySelector('[data-wb-bar=\"selection\"] button[aria-label=\"Crop\"]').focus()");
+      await p.press('Enter');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-size-fields]')", 3000), 'Crop pressed from the keyboard opens the Exact crop fields');
+    };
+    try {
+      assert.ok(await p.waitFor("document.querySelector('#wb-pic img')?.naturalWidth === 2", 5000));
+      await clickOn(p, "document.querySelector('#wb-pic')", 'the picture');
+      await cropFromKeys();
+      assert.ok(await p.waitFor(`${focused} === 'Left, percent cropped'`, 2000), 'the fields take the keys, Left first');
+      assert.match(await p.evaluate(said), /^Cropping\. Tab for the next field, .+ when done\. Escape closes the fields\.$/);
+      assert.equal(await p.evaluate("document.querySelector('[data-wb-crop-toggle=\"fields\"]')?.getAttribute('aria-expanded')"), 'true');
+
+      await p.type('25');
+      await p.press('Tab');
+      assert.ok(await until(() => saved().x === 60 && saved().w === 180), `Left 25 crops a quarter off the left (saved ${JSON.stringify(saved())})`);
+      assert.equal(await p.evaluate(focused), 'Top, percent cropped', 'Tab goes on to Top');
+
+      // The hint after closing waits for a quiet moment: it would cut short what was just said.
+      await new Promise((done) => setTimeout(done, 1100));
+      await p.press('Escape');
+      assert.ok(await p.waitFor("!document.querySelector('[data-wb-size-fields]')", 2000), 'Escape closes the fields');
+      assert.equal(await p.evaluate(focused), 'Exact crop', 'and gives the keys to the Exact crop button');
+      assert.ok(await p.evaluate("Boolean(document.querySelector('.wb-crop'))"), 'still cropping');
+      assert.ok(await p.waitFor(`${said} === 'Arrow keys move the picture.'`, 3000), 'says the arrow keys move a picture that spills past its frame');
+
+      const before = saved().crop;
+      await p.press('ArrowRight');
+      assert.ok(await until(() => saved().crop?.x < before.x), 'an arrow key moves the picture inside its frame');
+      await p.type('=');
+      assert.ok(await until(() => saved().crop?.zoom > 1.05), 'plus zooms it');
+
+      await p.press('Enter');
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-size-fields]')", 2000), 'Return on the Exact crop button opens the fields again');
+      assert.ok(await p.waitFor(`${focused} === 'Left, percent cropped'`, 2000), 'with the keys in them');
+      await p.press('Enter');
+      assert.ok(await p.waitFor("!document.querySelector('.wb-crop') && !document.querySelector('[data-wb-size-fields]')", 3000), 'Return in the fields ends cropping');
+      const kept = saved();
+      assert.equal(kept.w, 180, 'the crop is kept');
+      assert.ok(kept.crop.zoom > 1.05);
+
+      await cropFromKeys();
+      await p.press('Tab');
+      await p.press('Tab');
+      await p.press('Tab');
+      assert.equal(await p.evaluate(focused), 'Bottom, percent cropped');
+      await p.type('20');
+      await p.press('Tab');
+      assert.ok(await until(() => saved().h < 240), 'Bottom crops the frame from below');
+      await p.press('z', undoKey);
+      assert.ok(await p.waitFor("!document.querySelector('.wb-crop') && !document.querySelector('[data-wb-size-fields]')", 3000), 'Command-Z in the fields cancels cropping');
+      assert.ok(await until(() => saved().h === 240 && saved().w === 180), 'the picture gets back the frame it had when cropping began');
+      assert.deepEqual(saved().crop, kept.crop);
+      assert.ok(await p.waitFor(`${said} === 'Cropping canceled.'`, 2000));
       assert.deepEqual(p.problems, []);
     } finally { await p.close(); await run.run(['stop', board]); }
   });
@@ -1631,7 +2170,15 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await guest.waitFor(`${button}?.getAttribute('aria-label') === 'One, 2 pages'`, 15000), 'the viewer gets the page list');
       await guest.evaluate(`${button}.click()`);
       assert.ok(await guest.waitFor("document.querySelectorAll('[data-wb-page-row]').length === 2"));
-      assert.equal(await guest.evaluate("!!document.querySelector('[data-wb-page-menu]') || [...document.querySelectorAll('[data-wb-pages-list] button')].some(b => b.textContent.trim() === 'New page')"), false, 'no row menus and no New page');
+      assert.equal(await guest.evaluate("!!document.querySelector('[data-wb-page-add-under]') || [...document.querySelectorAll('[data-wb-pages-list] button')].some(b => b.textContent.trim() === 'New page')"), false, 'no New page and no Add subpage');
+      await guest.evaluate("document.querySelector('[data-wb-page-row=\"p1\"] [data-wb-page-menu]').click()");
+      assert.ok(await guest.waitFor("document.querySelectorAll('[role=menuitem]').length > 0"));
+      assert.deepEqual(await guest.evaluate("[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.trim())"), ['Copy link to page'], 'a row menu holds only Copy link to page');
+      // Escape once the menu has the keyboard, as a person presses it.
+      assert.ok(await guest.waitFor("!!document.activeElement?.closest('[role=menu]')", 3000), 'the open menu takes the keyboard');
+      await guest.evaluate("document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+      assert.ok(await guest.waitFor("document.querySelectorAll('[role=menuitem]').length === 0"));
+      assert.equal(await guest.evaluate("document.querySelectorAll('[data-wb-page-row]').length"), 2, 'Escape closes the row menu and leaves the list open');
       await guest.evaluate("document.querySelector('[data-wb-page-row=\"p2\"] [data-wb-page-name]').click()");
       assert.ok(await guest.waitFor(`${button}?.getAttribute('aria-label') === 'Two, 2 pages' && !!document.querySelector('.wb-elements [data-wb-id="two"]')`, 5000), 'and can switch pages');
       assert.deepEqual(guest.problems, []);
@@ -2288,7 +2835,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor("document.querySelector('[data-wb-layer-frame]')", 3000), 'the picked layer is framed');
         assert.ok(await heard(p, 'Sun\u2069, layer 3 of 3, selected'), 'the picked layer is announced');
         assert.equal(await p.evaluate("document.querySelector('[data-wb-layer-name]')?.getAttribute('aria-label')"), 'Layer: \u2068Sun\u2069');
-        assert.equal(await p.evaluate("document.querySelectorAll('.wb-handle, .wb-turn-knob').length"), 0, 'no handles on a picked layer');
+        assert.equal(await p.evaluate("document.querySelectorAll('.wb-handle:not(.wb-layer-handle), .wb-turn-knob').length"), 0, 'no drawing handles on a picked layer');
+        assert.equal(await p.evaluate("document.querySelectorAll('.wb-layer-handle').length"), 4, 'the picked layer has its corner handles');
 
         await p.evaluate(`(() => {
           const node = ${img};
@@ -2326,6 +2874,53 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await until(() => !/opacity='0'/.test(svgOf())), 'undo shows the layer again');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
+    });
+
+    it('moves a picked layer with arrow keys and a drag and resizes it from a corner, one undo step each', async () => {
+      const { dir, url } = await openScene('whiteboard-layer-place');
+      const read = () => {
+        const src = JSON.parse(fs.readFileSync(path.join(dir, 'db/elements/scene.json'))).src;
+        const comma = src.indexOf(',');
+        return src.slice(0, comma).endsWith(';base64') ? Buffer.from(src.slice(comma + 1), 'base64').toString() : decodeURIComponent(src.slice(comma + 1));
+      };
+      const sunTag = () => read().match(/<g\b[^>]*id="sun"[^>]*>/)?.[0] ?? '';
+      const pointer = (type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+      const { p } = await pickSun(url);
+      try {
+        await p.press('ArrowRight', { shift: true });
+        await p.press('ArrowRight', { shift: true });
+        assert.equal(sunTag(), '<g id="sun">', 'arrow keys wait for the burst to end before writing');
+        assert.ok(await until(() => sunTag() === `<g transform='matrix(1 0 0 1 20 0)' id="sun">`), `moved ${sunTag()}`);
+        assert.ok(await heard(p, 'Sun\u2069 moved right'));
+        await p.evaluate('document.activeElement?.blur()');
+        await p.press('z', mod);
+        assert.ok(await until(() => sunTag() === '<g id="sun">'), `the burst undoes as one step: ${sunTag()}`);
+
+        const [x, y] = await center(p, '[data-wb-layer-frame] .wb-sel-layer');
+        await pointer('mousePressed', x, y, 1);
+        await pointer('mouseMoved', x - 20, y + 2, 1);
+        await pointer('mouseMoved', x - 40, y + 4, 1);
+        assert.ok(await p.waitFor("document.querySelector('[data-wb-layer-preview]')", 3000), 'the layer shows where it is going');
+        assert.equal(sunTag(), '<g id="sun">', 'nothing is written while held');
+        await pointer('mouseReleased', x - 40, y + 4, 0);
+        assert.ok(await until(() => /matrix\(1 0 0 1 -4\d(\.\d+)? [34](\.\d+)?\)/.test(sunTag())), `dragged ${sunTag()}`);
+        assert.ok(await heard(p, 'Sun\u2069 moved'));
+        assert.ok(await p.waitFor("!document.querySelector('[data-wb-layer-preview]')", 3000));
+
+        const [hx, hy] = await center(p, '.wb-layer-handle[data-handle="se"]');
+        await pointer('mousePressed', hx, hy, 1);
+        await pointer('mouseMoved', hx + 30, hy + 10, 1);
+        await pointer('mouseReleased', hx + 30, hy + 10, 0);
+        assert.ok(await until(() => /matrix\(1\.[1-9]\d* 0 0 1\.[1-9]\d* /.test(sunTag())), `resized ${sunTag()}`);
+        assert.ok(await heard(p, 'Sun\u2069 resized'));
+        await p.evaluate('document.activeElement?.blur()');
+        await p.press('z', mod);
+        assert.ok(await until(() => /matrix\(1 0 0 1 -4/.test(sunTag())), `undo takes back the resize alone: ${sunTag()}`);
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.close();
+        await run.run(['stop', dir]);
+      }
     });
 
     it('undoes a layer move on that layer alone, keeping a change made on disk since', async () => {
@@ -2385,6 +2980,80 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.close();
         await run.run(['stop', dir]);
       }
+    });
+  });
+
+  describe('embeds that read the board', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const sorter = `<!doctype html><title>Sorter</title><style>body{margin:0}button{display:block;width:100%;height:100vh}</style><button id=sort type=button>Sort</button><script>
+      document.getElementById('sort').onclick = function () {
+        var notes = boardEmbed.read().items.filter(function (i) { return i.type === 'note'; }).sort(function (a, b) { return a.text < b.text ? -1 : 1; });
+        var edits = notes.map(function (n, k) { return { id: n.id, x: k * 200, y: 400 }; });
+        edits.push({ id: 'tmp', type: 'text', x: 0, y: 340, text: 'Sorted' });
+        boardEmbed.change(edits, function (took) { boardEmbed.save({ took: took, after: boardEmbed.read().items.length }); });
+      };</script>`;
+    const els = {
+      n1: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Charlie' },
+      n2: { type: 'note', x: 200, y: 0, w: 160, h: 160, color: 'pink', text: 'Alpha' },
+      sorter: { type: 'html', x: 0, y: 220, w: 200, h: 100, html: sorter, board: 'change' },
+      reader: { type: 'html', x: 400, y: 0, w: 200, h: 100, board: 'read',
+        html: `<!doctype html><title>Reader</title><script>boardEmbed.onRead(function (b) { boardEmbed.save({ self: b.self, items: b.items.length, canChange: b.canChange, change: boardEmbed.change([{ id: 'n1', x: 5 }]) }); });</script>` },
+      plain: { type: 'html', x: 400, y: 160, w: 200, h: 100,
+        html: `<!doctype html><title>Plain</title><script>setTimeout(function () { boardEmbed.save({ read: boardEmbed.read(), show: boardEmbed.show('n1') }); }, 1500);</script>` },
+    };
+    const saved = (p, id) => p.evaluate(`(s => s ? JSON.parse(s) : null)(window.__openArtifactsWhiteboard.elements(['${id}'])[0]?.state)`);
+    const notesAt = p => p.evaluate(`window.__openArtifactsWhiteboard.elements(['n1', 'n2']).map(e => [e.x, e.y])`);
+
+    before(async () => {
+      board = tmpDir('whiteboard-embed-board');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Embeds and the board', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('gives a reading embed the board but no say in it, and an embed without board nothing', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.elements(['reader'])[0]?.state !== undefined`, 10000), 'the reader saved nothing');
+        assert.deepEqual(await saved(p, 'reader'), { self: 'reader', items: 5, canChange: false, change: false });
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.elements(['plain'])[0]?.state !== undefined`, 10000), 'the plain embed saved nothing');
+        assert.deepEqual(await saved(p, 'plain'), { read: null, show: false });
+        assert.equal(await p.evaluate(`${byId('reader')}.getAttribute('aria-describedby')`), null);
+        assert.equal(await p.evaluate(`${byId('sorter')}.getAttribute('aria-describedby')`), 'wbcan:sorter');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('takes an embed’s edits after a click in it, says what it did, and undoes them in one step from inside it', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('sorter')}?.querySelector('iframe')`, 10000));
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: -100, y: -100, zoom: 1 })`);
+        await clickOn(p, `${byId('sorter')}.querySelector('.wb-html-tab')`);
+        assert.ok(await p.waitFor(`${byId('sorter')}.hasAttribute('data-wb-live')`, 5000));
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const [left, top, width, height] = await p.evaluate(`(({ left, top, width, height }) => [left, top, width, height])(${byId('sorter')}.querySelector('iframe').getBoundingClientRect())`);
+        await p.click(left + width / 2, top + height / 2);
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.elements(['sorter'])[0]?.state !== undefined`, 5000), 'the embed heard no answer');
+        assert.deepEqual(await saved(p, 'sorter'), { took: true, after: 6 }, 'the fresh copy came before the answer');
+        assert.deepEqual(await notesAt(p), [[200, 400], [0, 400]]);
+        assert.ok(await p.waitFor(`document.querySelector('.wb-announcer')?.textContent === 'Web embed “Sorter” added 1 item and changed 2'`, 5000),
+          `said ${await p.evaluate(`document.querySelector('.wb-announcer')?.textContent`)}`);
+        const mods = (await p.evaluate(`/Mac|iPhone|iPad/.test(navigator.platform)`)) ? 4 : 2;
+        assert.equal(await p.evaluate(`document.activeElement?.tagName`), 'IFRAME');
+        await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mods });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mods });
+        assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.elements(['n1', 'n2']).map(e => [e.x, e.y])) === '[[0,0],[200,0]]'`, 5000),
+          `one undo left the notes at ${JSON.stringify(await notesAt(p))}`);
+        assert.equal(await p.evaluate(`document.querySelectorAll('[data-wb-type="text"]').length`), 0, 'the added text stayed');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
     });
   });
 });

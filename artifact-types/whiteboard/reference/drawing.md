@@ -22,8 +22,8 @@ or sky running out to the edges.
   you are going to draw. Writing it first settles what the picture holds. The whole SVG is one line.
 - After the `<desc>`, the `<svg>` contains only layers, between four and nine of them, the farthest first. A layer is
   a `<g>` whose `id` names the thing as the person would, in their language, lower case with hyphens; inside it is the
-  complete thing, including whatever is attached to it or flows from it. People find, reorder and hide a layer by
-  that name.
+  complete thing, including whatever is attached to it or flows from it. People find, move, resize, reorder and hide
+  a layer by that name.
 - Each part is a single closed shape that carries its fill and its edge together. Nearer parts come later in the SVG,
   so they cover the ones behind.
 - Solid things are turned so a corner faces us, with three tones of one colour for the front, the side and the top,
@@ -143,8 +143,8 @@ every number a single time, while writing, and never revisit it; people will dra
 a drawing another style, change its `style` and draw the SVG again for that style. Restyling a drawing or editing a
 layer doesn't touch its `alt`; rewrite the `alt` only if the picture now shows something else, or if you're asked to.
 
-People can put the named `<g>` layers of a drawing in another order or hide them. Whatever they did that way (where a
-layer sits among the others, `opacity='0'`, a `transform` on it) is their choice: keep it unless they ask otherwise. To redo one layer, swap only that `<g>` inside `src`, with the same `id`, and leave the rest
+People can move and resize the named `<g>` layers of a drawing, put them in another order or hide them. Whatever they did
+that way (where a layer sits among the others, `opacity='0'`, a `transform` on it) is their choice: keep it unless they ask otherwise. To redo one layer, swap only that `<g>` inside `src`, with the same `id`, and leave the rest
 untouched. A `partId` in the view context means they selected a single layer of the selected drawing (`part` gives its
 position, 0 farthest back): "this" means that layer only, and the other layers are not to be touched.
 

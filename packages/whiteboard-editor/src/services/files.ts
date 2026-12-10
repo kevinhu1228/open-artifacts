@@ -17,16 +17,21 @@
  *
  * Other files (text files) are attached to the Ask panel instead, which
  * opens for them (`collab/attached-files.ts`); a mixed drop does both.
+ *
+ * A picture or video can also be replaced by another of the same kind
+ * ({@link replaceImageFile}); see `lib/image-replace.ts` for where it goes.
  */
 
 import { canShrinkVideos, EncoderMissing, queueShrink, ShrinkCancelled, shrinkCancelled, ShrinkFailed, shrinkFailureMessage, videoLimit } from '@openartifactsai/editor-kit/video-shrink';
 import { toast } from '@openartifactsai/ui';
-import { MAX_ELEMENT_SIZE, createElementId, wouldExceedElementLimit, type ElementId, type ImageElement } from '@openartifactsai/whiteboard-core';
+import { MAX_ELEMENT_SIZE, createElementId, isElementLocked, wouldExceedElementLimit, type ElementId, type ImageElement } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import {
   fileMimeType,
   inlineImageDataUrl,
   isBoardMediaFile,
+  mediaReplaceRefusalMessage,
+  REPLACE_MEDIA_MESSAGES,
   isImageFile,
   isVideoFile,
   imagePixelSize,
@@ -41,12 +46,14 @@ import {
 import { offerFilesToAsk } from '../collab/AskPanel.tsx';
 import { unsupportedDropMessage } from '../collab/attached-files.ts';
 import { endUpload, showUpload } from '../collab/uploads.ts';
+import { replacedImage, sectionBottomAround } from '../lib/image-replace.ts';
 import { changeElements, useBoard } from '../state/board.ts';
+import { currentMeasures } from '../state/measures.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { revealElements, viewCenter } from './navigation.ts';
 import { maybeSession } from './session.ts';
-import { BOARD_FULL_MESSAGE } from './announce.ts';
+import { announce, BOARD_FULL_MESSAGE } from './announce.ts';
 
 /** Longest edge of a new picture, in screen pixels at the current zoom. */
 const NEW_MEDIA_SCREEN_EDGE = 400;
@@ -93,7 +100,8 @@ async function sizeMedia(file: File): Promise<{ size: PixelSize; probe?: VideoPr
     return typeof probe === 'string' ? probe : { size: probe.size, probe };
   }
   const size = await imagePixelSize(file);
-  return size === undefined ? 'decode_failed' : { size };
+  if (size !== undefined) return { size };
+  return fileMimeType(file) === 'image/svg+xml' ? 'svg_unreadable' : 'decode_failed';
 }
 
 /** Uploads one picture: to the asset store when possible, else inline. */
@@ -259,5 +267,75 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
     endUpload(item.element.id, added ? item.element.id : undefined);
     URL.revokeObjectURL(item.preview);
     if (message !== undefined) toast.add({ ...message, timeout: 0 });
+  }
+}
+
+/**
+ * Replaces picture or video `id` with `file`, which must be of the same kind.
+ * While it uploads a placeholder shows over the old one. If the old one was
+ * changed, locked or deleted meanwhile, the file goes in as a new item where
+ * it was instead.
+ */
+export async function replaceImageFile(id: ElementId, file: File): Promise<void> {
+  if (!maybeSession()?.canEdit || !isBoardMediaFile(file)) return;
+  const original = useBoard.getState().byId.get(id);
+  if (original?.type !== 'image' || isElementLocked(original)) return;
+  const video = original.video !== undefined;
+  if (isVideoFile(file) !== video) {
+    toast.add({ title: REPLACE_MEDIA_MESSAGES.wrongKind(video) });
+    return;
+  }
+  const sized = await sizeMedia(file);
+  if (typeof sized === 'string') {
+    toast.add({ title: mediaReplaceRefusalMessage(sized, video) });
+    return;
+  }
+  const ghost = { id: createElementId(), x: original.x, y: original.y, w: original.w, h: original.h };
+  const preview = URL.createObjectURL(sized.probe?.poster ?? file);
+  showUpload(ghost, preview);
+  let stored: ElementId | undefined;
+  let message: { title: string; description?: string; timeout?: number } | undefined;
+  try {
+    let uploaded: UploadedMedia | MediaRefusal;
+    if (sized.probe !== undefined && file.size > videoLimit()) {
+      const ticket = queueShrink(file);
+      try {
+        const shrunk = await ticket.result;
+        uploaded = await uploadVideo(shrunk.file, { ...sized.probe, type: shrunk.file.type });
+        if (shrinkCancelled(ticket.id)) return;
+        if (shrunk.sound === 'dropped') message = { title: shrinkFailureMessage('sound-dropped'), timeout: 0 };
+      } finally {
+        ticket.placed();
+      }
+    } else uploaded = sized.probe !== undefined ? await uploadVideo(file, sized.probe) : await uploadPicture(file);
+    if (typeof uploaded === 'string') {
+      message = { title: mediaReplaceRefusalMessage(uploaded, video) };
+      return;
+    }
+    const current = useBoard.getState().byId.get(id);
+    if (current?.type === 'image' && current.src === original.src && current.video === original.video && !isElementLocked(current)) {
+      const next = replacedImage(current, { ...uploaded, size: sized.size }, sectionBottomAround(useBoard.getState().board.content.elements, id, currentMeasures()));
+      if (!changeElements((elements) => elements.map((element) => (element.id === id ? next : element)), { label: REPLACE_MEDIA_MESSAGES.button(video) })) return;
+      stored = id;
+      useSelection.getState().select([id]);
+      announce(REPLACE_MEDIA_MESSAGES.done(video));
+      return;
+    }
+    if (wouldExceedElementLimit(useBoard.getState().whole.content, 1)) {
+      message = { title: BOARD_FULL_MESSAGE };
+      return;
+    }
+    const [box] = placeMedia([sized.size], { x: original.x + original.w / 2, y: original.y + original.h / 2 });
+    const element: ImageElement = { ...box!, type: 'image', src: uploaded.src, ...(uploaded.video !== undefined ? { video: uploaded.video } : {}) };
+    if (!changeElements((elements) => [...elements, element], { label: video ? 'Add video' : 'Add picture' })) return;
+    stored = element.id;
+    useSelection.getState().select([element.id]);
+  } catch (error) {
+    const title = shrinkMessage(error);
+    if (title !== undefined) message = { title, timeout: 0 };
+  } finally {
+    endUpload(ghost.id, stored);
+    URL.revokeObjectURL(preview);
+    if (message !== undefined) toast.add(message);
   }
 }

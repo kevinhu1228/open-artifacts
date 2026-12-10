@@ -36,6 +36,8 @@ describe('the place the host is told about', () => {
     assert.deepEqual(gotoCommand('sheets', '#page=Budget'), { cmd: 'goto_sheet', page: 'Budget' });
     assert.deepEqual(gotoCommand('sheets', '#sheet-s2'), { cmd: 'goto_sheet', page: 's2' });
     assert.deepEqual(gotoCommand('whiteboard', '#element=e12'), { cmd: 'goto_element', id: 'e12' });
+    assert.deepEqual(gotoCommand('whiteboard', '#page-p3'), { cmd: 'goto_board_page', page: 'p3' });
+    assert.equal(gotoCommand('whiteboard', '#page-P3'), null);
   });
 
   it('turns down a place that is not one of this type', () => {

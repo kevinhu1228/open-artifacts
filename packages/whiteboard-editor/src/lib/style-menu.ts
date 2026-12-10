@@ -54,10 +54,11 @@ export function drawingsPastStyleBudget(elements: readonly BoardElement[]): Set<
 
 /**
  * The selected drawings the Style menu restyles: the agent's drawings with
- * a style, within the budget, that are not grey boxes.
+ * a style, within the budget, that are not grey boxes (screen sketches keep
+ * the style the agent gave them).
  */
 export function styleMenuDrawings(selected: readonly BoardElement[], elements: readonly BoardElement[], unreadable: (src: string) => boolean): ImageElement[] {
-  const styled = selected.filter((element): element is ImageElement => element.type === 'image' && element.video === undefined && isDrawingStyle(element.style));
+  const styled = selected.filter((element): element is ImageElement => element.type === 'image' && element.video === undefined && element.sketch === undefined && isDrawingStyle(element.style));
   if (styled.length === 0) return [];
   const past = drawingsPastStyleBudget(elements);
   return styled.filter((element) => !past.has(element.id) && !unreadable(element.src));

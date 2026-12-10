@@ -674,7 +674,8 @@ export function setImageLink(id: ElementId, href: string | null): boolean {
 
 /**
  * Sets a picture's alt text. Cleared, a drawing keeps an empty alt (it is
- * then decorative, not described from its layers); another picture drops it.
+ * then decorative, not described from its layers); another picture or a
+ * screen sketch drops it.
  */
 export function setImageAlt(id: ElementId, text: string): boolean {
   if (!ensureEditable()) return false;
@@ -683,7 +684,7 @@ export function setImageAlt(id: ElementId, text: string): boolean {
   if (isElementLocked(image)) return refuse(LOCKED_MESSAGE);
   const next = sanitizeAltText(text);
   if (next === imageAltText(image)) return false;
-  const keepEmpty = next === '' && isSvgBase64DataUrl(image.src);
+  const keepEmpty = next === '' && image.sketch === undefined && isSvgBase64DataUrl(image.src);
   const changed = patchElements(
     [id],
     (element) => {

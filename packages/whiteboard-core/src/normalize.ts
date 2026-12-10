@@ -25,7 +25,9 @@ import {
   isBoxElement,
   isRotatableElement,
   MAX_ARROW_BENDS,
+  MAX_ARROW_BOW,
   MAX_ARROW_JOG,
+  MAX_ARROW_WEIGHT,
   MAX_AUTHOR_ID_CHARS,
   MAX_BARE_CLAIMS,
   MAX_BOARD_ELEMENTS,
@@ -36,6 +38,7 @@ import {
   MAX_ELEMENT_SIZE,
   MAX_HTML_CHARS,
   MAX_HTML_STATE_CHARS,
+  EMBED_BOARD_ACCESS,
   MAX_LABEL_CHARS,
   MAX_NOTE_TILT,
   MAX_PLACEHOLDER_CHARS,
@@ -51,7 +54,10 @@ import {
   normalizeBoardTextSize,
   WORDS_PATTERN,
   arrowEndIds,
+  arrowPartSide,
   type ArrowBends,
+  type ArrowElement,
+  type ArrowEndSide,
   type ArrowEnd,
   type ArrowHeadKind,
   type ArrowSide,
@@ -69,10 +75,12 @@ import {
   type TextAlign,
   type TextStyle,
   type TimerFields,
+  type ImageElement,
 } from './schema.ts';
 import { isDrawingStyle } from './drawn-svg/looks.ts';
 import { isPageId, normalizePages, normalizePaged } from './pages.ts';
-import { clampElementText, isSvgImageSource, isUploadedBlobSource, normalizeImageSource } from './image-source.ts';
+import { clampElementText, EMPTY_SVG_DATA_URL, isSvgImageSource, isUploadedBlobSource, normalizeImageSource } from './image-source.ts';
+import { SCREEN_SKETCH_REASONS, SCREEN_SKETCH_STYLES, screenSketchForElement, screenSketchSource, withScreenSketchBudget } from './screen-sketch/index.ts';
 import { normalizeImageCrop } from './image-crop.ts';
 import { sanitizeAltText } from './alt-text.ts';
 import { normalizeStrokeWidths } from './stroke-widths.ts';
@@ -115,6 +123,27 @@ export function normalizePaletteColor<T extends string>(color: unknown, palette:
 /** A side name, or `undefined`. */
 export function normalizeArrowSide(input: unknown): ArrowSide | undefined {
   return typeof input === 'string' && (ARROW_SIDES as readonly string[]).includes(input) ? (input as ArrowSide) : undefined;
+}
+
+/** Longest part name an arrow side keeps. */
+const MAX_ARROW_PART_SIDE_CHARS = 120;
+
+/** An arrow end's side: an edge or, at an element, the name of one of its parts (a screen sketch's). */
+function normalizeArrowEndSide(input: unknown, end: ArrowEnd): ArrowEndSide | undefined {
+  return normalizeArrowSide(input) ?? (typeof end === 'string' ? sanitizeShortLabel(input, MAX_ARROW_PART_SIDE_CHARS) || undefined : undefined);
+}
+
+/** The arrow without part names at ends that are not screen sketches. */
+function withPartSidesOnSketches(arrow: ArrowElement, byId: ReadonlyMap<ElementId, BoardElement>): ArrowElement {
+  const stray = (end: ArrowEnd, side: ArrowEndSide | undefined): boolean => {
+    if (arrowPartSide(side) === undefined) return false;
+    const element = typeof end === 'string' ? byId.get(end) : undefined;
+    return element?.type !== 'image' || element.sketch === undefined;
+  };
+  const [dropFrom, dropTo] = [stray(arrow.from, arrow.fromSide), stray(arrow.to, arrow.toSide)];
+  if (!dropFrom && !dropTo) return arrow;
+  const { fromSide, toSide, ...rest } = arrow;
+  return { ...rest, ...(fromSide !== undefined && !dropFrom ? { fromSide } : {}), ...(toSide !== undefined && !dropTo ? { toSide } : {}) };
 }
 
 /** A `[start, end]` pair of head kinds, or `undefined`. */
@@ -288,10 +317,12 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
     const from = normalizeArrowEnd(input.from);
     const to = normalizeArrowEnd(input.to);
     if (from === undefined || to === undefined || sameArrowEnd(from, to)) return undefined;
-    const fromSide = normalizeArrowSide(input.fromSide);
-    const toSide = normalizeArrowSide(input.toSide);
+    const fromSide = normalizeArrowEndSide(input.fromSide, from);
+    const toSide = normalizeArrowEndSide(input.toSide, to);
     const jog = clampFiniteNumber(input.jog, -MAX_ARROW_JOG, MAX_ARROW_JOG);
     const bends = normalizeArrowBends(input.bends);
+    const bow = clampFiniteNumber(input.bow, -MAX_ARROW_BOW, MAX_ARROW_BOW);
+    const weight = clampFiniteNumber(input.weight, 1, MAX_ARROW_WEIGHT);
     const heads = normalizeArrowHeadPair(input.heads);
     const label = sliceChars(input.label, MAX_LABEL_CHARS).trim();
     return {
@@ -303,10 +334,12 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       ...(toSide !== undefined ? { toSide } : {}),
       ...(jog !== undefined ? { jog } : {}),
       ...(bends !== undefined ? { bends } : {}),
+      ...(bow !== undefined ? { bow } : {}),
       head: parseEnumValue(input.head, ARROW_HEAD_MODES, 'end'),
       ...(heads !== undefined ? { heads } : {}),
       dash: input.dash === true,
       ...(input.dash === true && input.flow === true ? { flow: true as const } : {}),
+      ...(weight !== undefined ? { weight } : {}),
       color: ink(input.color),
       ...(label !== '' ? { label } : {}),
       ...pickAuthorshipFields(input),
@@ -402,6 +435,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       };
     }
     case 'image': {
+      if (typeof input.sketch === 'string') return normalizeScreenSketch(id, x, y, input);
       const src = normalizeImageSource(input.src);
       if (src === undefined) return undefined;
       const crop = normalizeImageCrop(input.crop);
@@ -421,6 +455,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         ...(href !== undefined ? { href } : {}),
         ...(style !== undefined ? { style } : {}),
         ...(typeof input.alt === 'string' ? { alt: sanitizeAltText(input.alt) } : {}),
+        ...(input.sketchWhy === SCREEN_SKETCH_REASONS.picture ? { sketchWhy: SCREEN_SKETCH_REASONS.picture } : {}),
         ...pickBy(input),
       };
     }
@@ -444,6 +479,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
     }
     case 'html': {
       const state = typeof input.state === 'string' && input.state !== '' && input.state.length <= MAX_HTML_STATE_CHARS ? input.state : undefined;
+      const access = EMBED_BOARD_ACCESS.find((value) => value === input.board);
       return {
         type: 'html',
         id,
@@ -453,6 +489,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         h: size(input.h, 320),
         html: sliceChars(input.html, MAX_HTML_CHARS),
         ...(state !== undefined ? { state } : {}),
+        ...(access !== undefined ? { board: access } : {}),
         ...pickBy(input),
       };
     }
@@ -477,6 +514,34 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
     default:
       return undefined;
   }
+}
+
+/**
+ * A screen sketch: its markup and width are what it is; the drawing, its
+ * height and its words are made from them here. One with no width (or that
+ * had none) is kept, not drawn.
+ */
+function normalizeScreenSketch(id: ElementId, x: number, y: number, input: Loose): ImageElement {
+  const markup = input.sketch as string;
+  const width = typeof input.w === 'number' && input.sketchWhy !== SCREEN_SKETCH_REASONS.noWidth ? size(input.w, 240) : undefined;
+  const style = typeof input.style === 'string' && (SCREEN_SKETCH_STYLES as readonly string[]).includes(input.style) ? input.style : undefined;
+  const sketch = screenSketchForElement(id, markup, width, typeof input.sketchWhy === 'string' && input.sketchAt === undefined ? input.sketchWhy : undefined);
+  return {
+    type: 'image',
+    id,
+    x,
+    y,
+    w: sketch.w,
+    h: sketch.h,
+    src: screenSketchSource(id, sketch) ?? EMPTY_SVG_DATA_URL,
+    sketch: markup,
+    ...(sketch.words.length > 0 ? { sketchWords: sketch.words } : {}),
+    ...(sketch.svg !== undefined ? { sketchAt: { w: sketch.w, h: sketch.h } } : {}),
+    ...(sketch.why !== undefined ? { sketchWhy: sketch.why } : {}),
+    ...(typeof input.alt === 'string' ? { alt: sanitizeAltText(input.alt) } : {}),
+    ...pickBy(input),
+    ...(style !== undefined ? { style } : {}),
+  };
 }
 
 /**
@@ -511,8 +576,9 @@ export function parseBoardContent(raw: unknown): BoardContent {
   const content = (typeof raw === 'object' && raw !== null ? raw : {}) as Loose;
   const elements: BoardElement[] = [];
   const takenIds = new Set<ElementId>();
-  if (Array.isArray(content.elements)) {
-    for (const rawElement of content.elements) {
+  const rawElements: unknown[] = Array.isArray(content.elements) ? content.elements : [];
+  withScreenSketchBudget(() => {
+    for (const rawElement of rawElements) {
       if (elements.length >= MAX_BOARD_ELEMENTS) break;
       const element = normalizeElement(rawElement, takenIds);
       if (element !== undefined) {
@@ -520,9 +586,12 @@ export function parseBoardContent(raw: unknown): BoardContent {
         elements.push(element);
       }
     }
-  }
+  });
   const boxIds = new Set(elements.filter(isBoxElement).map((element) => element.id));
-  const kept = elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id)));
+  const byId = new Map(elements.map((element) => [element.id, element] as const));
+  const kept = elements
+    .filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id)))
+    .map((element) => (element.type === 'arrow' ? withPartSidesOnSketches(element, byId) : element));
   const pages = Array.isArray(content.pages) ? normalizePages(content.pages) : undefined;
   return {
     elements: kept,

@@ -45,6 +45,7 @@ import {
   type BoardElement,
   type Box,
   type CropHandle,
+  type CropRect,
   type ElementId,
   type ElementMeasures,
   type ImageCrop,
@@ -292,7 +293,7 @@ export const ARROW_LEG_START_SLOP_PX = { mouse: 6, touch: 16 } as const;
 
 /** True when two arrows have the same manual route. */
 function sameRoute(a: ArrowElement, b: ArrowElement): boolean {
-  return a.jog === b.jog && (a.bends ?? []).join() === (b.bends ?? []).join();
+  return a.jog === b.jog && a.bow === b.bow && (a.bends ?? []).join() === (b.bends ?? []).join();
 }
 
 /**
@@ -338,10 +339,15 @@ export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: 
   };
 }
 
-/** `current` with the manual route (`bends` and `jog`) of `route`; other fields stay as they are now. */
+/** `current` with the manual route (`bends`, `jog` and `bow`) of `route`; other fields stay as they are now. */
 function withRouteOf(current: ArrowElement, route: ArrowElement): ArrowElement {
-  const { bends: _bends, jog: _jog, ...rest } = current;
-  return normalizeArrow({ ...rest, ...(route.bends !== undefined ? { bends: route.bends } : {}), ...(route.jog !== undefined ? { jog: route.jog } : {}) });
+  const { bends: _bends, jog: _jog, bow: _bow, ...rest } = current;
+  return normalizeArrow({
+    ...rest,
+    ...(route.bends !== undefined ? { bends: route.bends } : {}),
+    ...(route.jog !== undefined ? { jog: route.jog } : {}),
+    ...(route.bow !== undefined ? { bow: route.bow } : {}),
+  });
 }
 
 /* ------------------------------------------------------------------------ */
@@ -469,6 +475,32 @@ export function cropPanGesture(sample: PointerSample, id: ElementId): Gesture | 
   };
 }
 
+/** Where a crop frame `rect`, given in the picture's own (unturned) frame, sits on the board. */
+export function cropFrameOnBoard(image: ImageElement, rect: CropRect): Pick<ImageElement, 'x' | 'y' | 'w' | 'h'> {
+  const turn = (elementTurn(image) * Math.PI) / 180;
+  const shift = { x: rect.x + rect.w / 2 - image.w / 2, y: rect.y + rect.h / 2 - image.h / 2 };
+  const middle = {
+    x: image.x + image.w / 2 + shift.x * Math.cos(turn) - shift.y * Math.sin(turn),
+    y: image.y + image.h / 2 + shift.x * Math.sin(turn) + shift.y * Math.cos(turn),
+  };
+  return { x: middle.x - rect.w / 2, y: middle.y - rect.h / 2, w: rect.w, h: rect.h };
+}
+
+/** Writes a picture's frame and crop, onto the picture as it is now (a change from elsewhere to the rest stays). */
+export function writeImageFrame(id: ElementId, box: Pick<ImageElement, 'x' | 'y' | 'w' | 'h'>, crop: ImageCrop | undefined, key: string): boolean {
+  return editContent(
+    (content) => ({
+      ...content,
+      elements: content.elements.map((element) => {
+        if (element.id !== id || element.type !== 'image') return element;
+        const { crop: _crop, ...rest } = element;
+        return crop ? { ...rest, ...box, crop } : { ...rest, ...box };
+      }),
+    }),
+    { label: 'Crop', coalesce: key },
+  );
+}
+
 /** Starts moving one side or corner of an image's crop frame (the picture stays put). */
 export function cropFrameGesture(sample: PointerSample, id: ElementId, handle: CropHandle): Gesture | null {
   const image = useBoard.getState().byId.get(id);
@@ -478,23 +510,8 @@ export function cropFrameGesture(sample: PointerSample, id: ElementId, handle: C
   const crop = image.crop ?? { zoom: 1, x: 0.5, y: 0.5 };
   const turn = (elementTurn(image) * Math.PI) / 180;
   const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
-  const center = { x: image.x + image.w / 2, y: image.y + image.h / 2 };
   const key = gestureKey('crop-frame', id);
   const origin = sample.board;
-  // Only the frame and crop are written, onto the image as it is now (a change from elsewhere to the rest stays).
-  const write = (box: Pick<ImageElement, 'x' | 'y' | 'w' | 'h'>, nextCrop: ImageCrop | undefined): void => {
-    editContent(
-      (content) => ({
-        ...content,
-        elements: content.elements.map((element) => {
-          if (element.id !== id || element.type !== 'image') return element;
-          const { crop: _crop, ...rest } = element;
-          return nextCrop ? { ...rest, ...box, crop: nextCrop } : { ...rest, ...box };
-        }),
-      }),
-      { label: 'Crop', coalesce: key },
-    );
-  };
   return {
     move(next) {
       // The drag in the image's own (unturned) frame.
@@ -502,20 +519,32 @@ export function cropFrameGesture(sample: PointerSample, id: ElementId, handle: C
       const dy = next.board.y - origin.y;
       const local = { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
       const result = resizeCropViewport(frame, natural, crop, handle, local.x, local.y, MIN_CROP_FRAME_SIZE);
-      // The new frame's center, turned back onto the board.
-      const offset = { x: result.frame.x + result.frame.w / 2 - frame.w / 2, y: result.frame.y + result.frame.h / 2 - frame.h / 2 };
-      const cx = center.x + offset.x * cos - offset.y * sin;
-      const cy = center.y + offset.x * sin + offset.y * cos;
-      write({ x: cx - result.frame.w / 2, y: cy - result.frame.h / 2, w: result.frame.w, h: result.frame.h }, result.crop);
+      writeImageFrame(id, cropFrameOnBoard(image, result.frame), result.crop, key);
     },
     cancel() {
-      write({ x: image.x, y: image.y, w: image.w, h: image.h }, image.crop);
+      writeImageFrame(id, { x: image.x, y: image.y, w: image.w, h: image.h }, image.crop, key);
     },
   };
 }
 
 /** The smallest a crop frame gets, board units. */
 export const MIN_CROP_FRAME_SIZE = 16;
+
+/** Moves the picture inside its crop frame by `(dx, dy)` in its own (unturned) frame, board units. */
+export function panImageCropBy(id: ElementId, dx: number, dy: number, key: string): boolean {
+  const image = useBoard.getState().byId.get(id);
+  if (image?.type !== 'image' || isElementLocked(image)) return false;
+  const frame = { w: image.w, h: image.h };
+  return writeImageCrop(id, panImageCrop(frame, naturalImageSize(id, frame), image.crop ?? { zoom: 1, x: 0.5, y: 0.5 }, dx, dy), key);
+}
+
+/** Zooms the picture inside its crop frame by `factor` around the frame's middle. */
+export function zoomImageCropBy(id: ElementId, factor: number, key: string): boolean {
+  const image = useBoard.getState().byId.get(id);
+  if (image?.type !== 'image' || isElementLocked(image)) return false;
+  const frame = { w: image.w, h: image.h };
+  return writeImageCrop(id, zoomImageCrop(frame, naturalImageSize(id, frame), image.crop ?? { zoom: 1, x: 0.5, y: 0.5 }, factor), key);
+}
 
 /** Zooms an image inside its crop frame by `factor` around a board point. */
 export function zoomImageCropAt(id: ElementId, factor: number, at: { x: number; y: number }, key: string): boolean {

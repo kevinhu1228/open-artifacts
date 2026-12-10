@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { boardPages, createCommandHistory, isPageId, normalizePages, pageOf, type Board, type BoardElement } from '@openartifactsai/whiteboard-core';
-import { PAGE_MESSAGES, addPage, deletePage, movePage, openPage, pageStays, renamePage, setPageHistory } from '../src/services/pages.ts';
+import { PAGE_MESSAGES, addPage, deletePage, movePage, movePageTo, openPage, pageMoves, pageStays, renamePage, sendSelectionToPage, setPageHistory } from '../src/services/pages.ts';
+import { useSelection } from '../src/state/selection.ts';
 import { onAnnouncement } from '../src/services/announce.ts';
 import { EMPTY_BOARD, changeBoard, setBoardSink, setBoardSnapshot, useBoard } from '../src/state/board.ts';
 
@@ -112,6 +113,88 @@ describe('page actions', () => {
     assert.equal(pageStays('p1'), 'last');
     assert.equal(deletePage('p1'), false);
     assert.ok(said.includes(PAGE_MESSAGES.last));
+  });
+
+  it('adds a subpage last under a page, opens it, and undoes it', () => {
+    const id = addPage('p1');
+    assert.ok(id !== undefined);
+    const listed = boardPages(useBoard.getState().whole.content);
+    assert.deepEqual(
+      listed.map((page) => [page.name, page.under ?? null, page.depth]),
+      [
+        ['One', null, 0],
+        ['Page 3', 'p1', 1],
+        ['Two', null, 0],
+      ],
+    );
+    assert.equal(useBoard.getState().page, id);
+    history.undo();
+    assert.deepEqual(names(), ['One', 'Two']);
+  });
+
+  it('offers up, down, into the page above and out one level, and moves a page there as one step', () => {
+    const sub = addPage('p2')!;
+    assert.deepEqual(Object.keys(pageMoves('p1')).sort(), ['down']);
+    assert.deepEqual(Object.keys(pageMoves('p2')).sort(), ['into', 'up']);
+    assert.deepEqual(Object.keys(pageMoves(sub)).sort(), ['out']);
+    assert.equal(movePageTo('p2', pageMoves('p2').into!), true);
+    let listed = boardPages(useBoard.getState().whole.content);
+    assert.equal(listed.find((page) => page.id === 'p2')?.under, 'p1');
+    assert.equal(listed.find((page) => page.id === sub)?.depth, 2, 'its subpage goes with it');
+    assert.ok(said.includes(PAGE_MESSAGES.movedTo('Two', 'One')));
+    assert.equal(movePageTo('p2', pageMoves('p2').out!), true);
+    assert.ok(said.includes(PAGE_MESSAGES.movedTo('Two', undefined)));
+    history.undo();
+    listed = boardPages(useBoard.getState().whole.content);
+    assert.equal(listed.find((page) => page.id === 'p2')?.under, 'p1');
+    history.undo();
+    assert.deepEqual(names(), ['One', 'Two', 'Page 3']);
+    assert.equal(movePageTo('p2', { under: sub }), false, 'not under its own subpage');
+  });
+
+  it('lifts the subpages of a deleted page a level and says where they went', () => {
+    const sub = addPage('p2')!;
+    assert.equal(deletePage('p2'), true);
+    const listed = boardPages(useBoard.getState().whole.content);
+    assert.equal(listed.find((page) => page.id === sub)?.under, undefined);
+    assert.ok(said.includes(PAGE_MESSAGES.deletedAbove('Two', 1, undefined)));
+  });
+
+  it('moves the selection to another page beside what is there, opens it, and undoes the move', () => {
+    useSelection.getState().select(['a']);
+    assert.equal(sendSelectionToPage('p2'), true);
+    let whole = useBoard.getState().whole.content;
+    assert.equal(pageOf(whole, 'a'), 'p2');
+    const moved = whole.elements.find((element) => element.id === 'a');
+    assert.equal(moved?.type === 'shape' ? moved.x : undefined, 260, 'to the right of the items it would cover, 160 away');
+    assert.equal(useBoard.getState().page, 'p2');
+    assert.deepEqual(useSelection.getState().ids, ['a']);
+    assert.ok(said.includes(PAGE_MESSAGES.sent(1, 'Two')));
+    history.undo();
+    whole = useBoard.getState().whole.content;
+    assert.equal(pageOf(whole, 'a'), 'p1');
+    const back = whole.elements.find((element) => element.id === 'a');
+    assert.equal(back?.type === 'shape' ? back.x : undefined, 0);
+    assert.equal(useBoard.getState().page, 'p1');
+  });
+
+  it('moves the selection to a new page, with the arrows that start on it, and drops the page on undo', () => {
+    setBoardSnapshot({
+      title: 'Plan',
+      content: { elements: [shape('a'), shape('d', { x: 300 }), { id: 'r', type: 'arrow', from: 'a', to: 'd' } as BoardElement], pages: normalizePages([{ id: 'p1', name: 'One', at: 1 }]) },
+    });
+    useSelection.getState().select(['a']);
+    assert.equal(sendSelectionToPage(), true);
+    const whole = useBoard.getState().whole.content;
+    const page = useBoard.getState().page;
+    assert.notEqual(page, 'p1');
+    assert.equal(pageOf(whole, 'a'), page);
+    assert.equal(pageOf(whole, 'r'), page, 'the arrow goes with its first end');
+    assert.deepEqual(names(), ['One', 'Page 2']);
+    assert.ok(said.includes(PAGE_MESSAGES.sentHiding(1, 'Page 2')));
+    history.undo();
+    assert.deepEqual(names(), ['One']);
+    assert.equal(useBoard.getState().page, 'p1');
   });
 
   it('names the button with the open page and the count', () => {

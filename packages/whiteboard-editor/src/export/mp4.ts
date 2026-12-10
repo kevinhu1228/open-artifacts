@@ -72,6 +72,7 @@ export async function exportBoardMp4(input: BoardPngInput): Promise<BoardMp4> {
         icons: assets.icons,
         showAuthors: input.showAuthors,
         faceName: input.faceName,
+        ...(input.pageCard ? { pageCard: input.pageCard } : {}),
         flowPhase: phase,
       });
       try {

@@ -23,6 +23,7 @@ import { DRAW_TOOLS, MORE_SHAPE_KINDS, BASIC_SHAPE_KINDS, shapesButtonTools, too
 import { addBoardInk, removeBoardInk } from '../services/commands.ts';
 import { insertFiles } from '../services/files.ts';
 import { waitForFileChoice } from '../lib/file-choice.ts';
+import { colorName } from '../lib/color-names.ts';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { useAsk } from '../state/ask.ts';
@@ -328,7 +329,7 @@ function DrawTray() {
     const extra = (added ?? []).map((entry) => entry.color);
     return [
       ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: capitalizeFirstLetter(name) })),
-      ...extra.map((color) => ({ name: color, value: themedInkColor(color, scheme), label: color.toUpperCase() })),
+      ...extra.map((color) => ({ name: color, value: themedInkColor(color, scheme), label: colorName(color) ?? color.toUpperCase() })),
     ];
   }, [added, scheme]);
   const removable = ink.startsWith('#') && (added ?? []).some((entry) => entry.color === ink) ? ink : undefined;

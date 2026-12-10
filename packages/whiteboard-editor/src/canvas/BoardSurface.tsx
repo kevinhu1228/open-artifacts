@@ -11,6 +11,12 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { installRightDragPan } from '@openartifactsai/editor-kit';
 import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { cameraLayerTransform, panBy } from '../lib/camera.ts';
+import { boardPages } from '@openartifactsai/whiteboard-core';
+import { whiteboardRegionLabel } from '../elements/describe.ts';
+import { PAGE_MESSAGES } from '../services/pages.ts';
+import { aimPress } from '../services/aim.ts';
+import { areaChoicePress } from '../services/commenting.ts';
+import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
@@ -46,6 +52,13 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
   // Flowing arrows stand still when the viewer turned "Animate lines" off (elements.css).
   const stillLines = usePreferences((state) => !state.animateLines);
   const spacePan = useTool((state) => state.commentMode && state.handOverride);
+  // Read out on reaching the board: the open page's name and item count, once the board has pages.
+  const label = useBoard((state) => {
+    const pages = boardPages(state.whole.content);
+    const count = state.board.content.elements.length;
+    const open = pages.length > 1 ? pages.find((page) => page.id === state.page) : undefined;
+    return open === undefined ? whiteboardRegionLabel(count) : PAGE_MESSAGES.region(open.name, count);
+  });
   // Size.
   useEffect(() => {
     const element = surface.current;
@@ -124,7 +137,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const eraser = isPenEraser(event);
       if (event.button !== 0 && !middle && !eraser) return;
       const name = middle ? 'hand' : effectiveTool();
-      const gesture = eraser ? eraserPress(sample) : middle ? panGesture(sample) : (toolPress(name)?.(sample) ?? null);
+      const gesture = eraser ? eraserPress(sample) : middle ? panGesture(sample) : (areaChoicePress(sample) ?? aimPress(sample) ?? toolPress(name)?.(sample) ?? null);
       if (!gesture) return;
       event.preventDefault();
       // preventDefault keeps focus where it was; a press on the board still takes it from a field in a panel. After the
@@ -244,6 +257,8 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       {...(spacePan ? { 'data-wb-space-pan': '' } : {})}
       {...(stillLines ? { 'data-wb-still-lines': '' } : {})}
       tabIndex={-1}
+      role="region"
+      aria-label={label}
       data-wb-region="canvas"
       data-testid="board-surface"
     >

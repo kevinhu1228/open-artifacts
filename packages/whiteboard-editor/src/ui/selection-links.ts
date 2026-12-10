@@ -6,7 +6,7 @@
  * several, a click on the one wanted follows it.
  */
 
-import { anchorTitle, markdownLinkUrls, NOT_ON_THIS_BOARD, type BoardElement } from '@openartifactsai/whiteboard-core';
+import { anchorTitle, boardPageAnchorId, boardPages, markdownLinkUrls, NOT_ON_THIS_BOARD, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
 
@@ -31,8 +31,14 @@ export function selectionLinks(selected: readonly BoardElement[]): string[] {
   return selected.length === 1 ? elementLinks(selected[0]) : [];
 }
 
-/** How the control that follows `link` reads: Go to (an element of this board, by its title) or Open link (its address). */
+/** How the control that follows `link` reads: Go to (an element of this board, by its title) or Open link (a page's name, or its address). */
 export function linkAction(link: string): { label: string; description: string; inBoard: boolean } {
+  const page = boardPageAnchorId(link);
+  if (page !== undefined) {
+    // A link to a page reads as the page's name while the page is there.
+    const listed = boardPages(useBoard.getState().whole.content).find((each) => each.id === page);
+    return { label: 'Open link', description: listed?.name ?? linkDisplayUrl(link), inBoard: false };
+  }
   const id = boardLinkElement(link);
   if (id === undefined) return { label: 'Open link', description: linkDisplayUrl(boardLinkTarget(link) ?? link), inBoard: false };
   const target = useBoard.getState().byId.get(id);

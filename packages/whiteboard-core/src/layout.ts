@@ -118,8 +118,9 @@ export function collectOccupiedRects(elements: readonly BoardElement[], measures
         plans.push({ cut: false, boxes: [] });
         continue;
       }
-      records.push(0, line.x1, line.y1, line.x2, line.y2, line.elbow ? line.elbow.length : -1);
-      if (line.elbow) for (const [x, y] of line.elbow) records.push(x, y);
+      const route = line.elbow ?? line.curve?.points;
+      records.push(0, line.x1, line.y1, line.x2, line.y2, route ? route.length : -1);
+      if (route) for (const [x, y] of route) records.push(x, y);
       const ends: Box[] = [];
       for (const end of [element.from, element.to])
         if (typeof end !== 'string') ends.push({ x: end[0] - ITEM_GAP, y: end[1] - ITEM_GAP, w: 2 * ITEM_GAP, h: 2 * ITEM_GAP });

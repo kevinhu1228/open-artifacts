@@ -47,6 +47,7 @@ import { linkClickAction } from '../lib/link-card.ts';
 import { focusLinkCard, hideLinkCard, linkCardFromEditor, openLink } from '../services/link-card.ts';
 import {
   BULLETS_PRESS_EVENT,
+  STORED_WORDS_EVENT,
   LINK_CHORD_EVENT,
   attachTextArrowAutoformat,
   autoformatListShortcut,
@@ -583,7 +584,7 @@ function RichTextEditor({
   }, []);
 
   // Native listeners: input checks (before the arrow drawing, so a refused
-  // insert draws nothing), the bullets button, and presses on editor chrome.
+  // insert draws nothing), the bullets button, picked page links, and presses on editor chrome.
   useLayoutEffect(() => {
     const root = box.current;
     if (!root) return;
@@ -636,12 +637,18 @@ function RichTextEditor({
     };
     root.addEventListener('beforeinput', onBeforeInput);
     const stopArrows = attachTextArrowAutoformat(root);
+    const onStoredWords = (event: Event) => {
+      const stored = event instanceof CustomEvent ? String(event.detail) : '';
+      if (stored !== '' && !insertStored(stored)) notifyOnce(textLimitNotice(limit));
+    };
     root.addEventListener(BULLETS_PRESS_EVENT, onBullets);
+    root.addEventListener(STORED_WORDS_EVENT, onStoredWords);
     root.ownerDocument.addEventListener('pointerdown', onPress, true);
     return () => {
       root.removeEventListener('beforeinput', onBeforeInput);
       stopArrows();
       root.removeEventListener(BULLETS_PRESS_EVENT, onBullets);
+      root.removeEventListener(STORED_WORDS_EVENT, onStoredWords);
       root.ownerDocument.removeEventListener('pointerdown', onPress, true);
       releaseHold.current?.();
     };

@@ -368,7 +368,7 @@ export function pasteFromMenu(at?: Point | null): boolean {
 function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
   const selected = selectedElements();
   const [only] = selected;
-  if (selected.length !== 1 || only?.type !== 'image' || only.video !== undefined || only.href !== undefined) return undefined;
+  if (selected.length !== 1 || only?.type !== 'image' || only.video !== undefined || only.sketch !== undefined || only.href !== undefined) return undefined;
   const box = elementLayoutBox(only, currentMeasures());
   const { camera, width, height } = useCamera.getState();
   const view = visibleRect(camera, width, height);

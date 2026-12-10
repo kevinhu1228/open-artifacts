@@ -11,8 +11,9 @@
 
 import { saveFile as saveKit } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import { hasFlowingArrow, type ColorScheme } from '@openartifactsai/whiteboard-core';
+import { PAGE_CARD_TOP_LEVEL, boardPages, hasFlowingArrow, pageAncestors, pageContent, pagePicture, type ColorScheme, type PageId } from '@openartifactsai/whiteboard-core';
 import { boardPngFilename, EXPORT_MAX_PX, exportFrameFor } from '../export/frame.ts';
+import type { PageCardFace } from '../export/paint.ts';
 import { exportBoardFile } from '../export/board-file.ts';
 import { exportBoardGif } from '../export/gif.ts';
 import { FLOW_GIF_MAX_PX, FLOW_VIDEO_MAX_PX } from '../export/flow-frames.ts';
@@ -23,7 +24,7 @@ import { currentMeasures } from '../state/measures.ts';
 import { usePresence } from '../state/presence.ts';
 import { useTheme } from '../state/theme.ts';
 import { paintLooksForExport } from './drawing-looks.ts';
-import { boardExportFormats, exportingTitle, savedNotice, type VideoSupport } from './export-formats.ts';
+import { boardExportFormats, exportingTitle, pageFitsInBoardFile, savedNotice, TOO_MANY_TO_SEND, type VideoSupport } from './export-formats.ts';
 import { maybeSession } from './session.ts';
 import { onShellCommand, setShellReport } from './shell.ts';
 
@@ -54,6 +55,8 @@ export interface RenderBoardPngOptions {
 
 /** An export is running (one at a time). */
 let busy = false;
+/** The notice that a page is too big to send, while it shows. */
+let tooManyToast: string | undefined;
 
 /** True when the board has nothing to export. */
 function boardIsEmpty(): boolean {
@@ -82,6 +85,18 @@ export function faceNameResolver(): (personId: string) => string | undefined {
   return (personId) => names.get(personId);
 }
 
+/** What a card of one of the board's pages shows in a picture of the board, by page (`undefined`: deleted). */
+export function pageCardResolver(scheme: ColorScheme): (page: PageId) => PageCardFace | undefined {
+  const content = useBoard.getState().whole.content;
+  const pages = boardPages(content);
+  return (page) => {
+    const listed = pages.find((each) => each.id === page);
+    if (listed === undefined) return undefined;
+    const above = pageAncestors(pages, page).reverse().map((each) => each.name).join(' / ');
+    return { title: listed.name, subtitle: above !== '' ? above : PAGE_CARD_TOP_LEVEL, picture: pagePicture(pageContent(content, page).elements, scheme) };
+  };
+}
+
 /**
  * Renders the whole board as a PNG in the board's current color scheme;
  * `undefined` for an empty board. Drawings in textured looks are painted
@@ -100,6 +115,7 @@ export async function renderBoardPng(options: RenderBoardPngOptions = {}): Promi
     scheme: options.scheme ?? useTheme.getState().scheme,
     showAuthors: options.showAuthors ?? true,
     faceName: faceNameResolver(),
+    pageCard: pageCardResolver(options.scheme ?? useTheme.getState().scheme),
   };
   const frame = exportFrameFor(input.elements, input.measures, options.maxPx ?? EXPORT_MAX_PX);
   const painted = await paintLooksForExport(input.elements, input.scheme, frame?.scale ?? 1);
@@ -134,6 +150,7 @@ export async function renderBoardGif(options: RenderBoardPngOptions = {}): Promi
     scheme: options.scheme ?? useTheme.getState().scheme,
     showAuthors: options.showAuthors ?? true,
     faceName: faceNameResolver(),
+    pageCard: pageCardResolver(options.scheme ?? useTheme.getState().scheme),
   };
   let maxPx = options.maxPx ?? FLOW_GIF_MAX_PX;
   const frame = exportFrameFor(input.elements, input.measures, maxPx);
@@ -170,6 +187,7 @@ export async function renderBoardMp4(options: RenderBoardPngOptions = {}): Promi
     scheme: options.scheme ?? useTheme.getState().scheme,
     showAuthors: options.showAuthors ?? true,
     faceName: faceNameResolver(),
+    pageCard: pageCardResolver(options.scheme ?? useTheme.getState().scheme),
   };
   const maxPx = options.maxPx ?? FLOW_VIDEO_MAX_PX;
   const frame = exportFrameFor(input.elements, input.measures, maxPx);
@@ -215,6 +233,12 @@ async function runShellExport(request: string, format: string, variant: string |
   }
   if (busy) {
     shell.exportState(request, 'busy');
+    return;
+  }
+  if (format === 'json' && !pageFitsInBoardFile(useBoard.getState().board.content.elements)) {
+    if (tooManyToast !== undefined) toast.close(tooManyToast);
+    tooManyToast = toast.add({ title: TOO_MANY_TO_SEND, timeout: 0 });
+    shell.exportState(request, 'declined', TOO_MANY_TO_SEND);
     return;
   }
   busy = true;

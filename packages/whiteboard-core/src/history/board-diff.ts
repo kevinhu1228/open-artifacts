@@ -12,7 +12,7 @@
  */
 
 import { canonicalValuesEqual } from '../json.ts';
-import { checkSvgSource, decodeSvgDataUrl, isSvgBase64DataUrl } from '../image-source.ts';
+import { checkSvgSource, decodeSvgDataUrl, EMPTY_SVG_DATA_URL, isSvgBase64DataUrl } from '../image-source.ts';
 import { tryNormalizeElement } from '../normalize.ts';
 import {
   MAX_BOARD_ELEMENTS,
@@ -64,6 +64,10 @@ export const FIELD_GROUPS = {
 export const LINKED_FIELD_GROUPS: readonly (readonly string[])[] = [
   // A stroke's pen widths belong to its points, one per point.
   ['points', 'widths'],
+  // A route is its bends or its bow, never both.
+  ['bow', 'bends', 'jog'],
+  // What an embed may do with the board goes with the page that does it.
+  ['html', 'board'],
   ...Object.values(FIELD_GROUPS),
   ['text', 'words', 'author'],
   ['label', 'words'],
@@ -73,9 +77,38 @@ export const LINKED_FIELD_GROUPS: readonly (readonly string[])[] = [
   ['from', 'fromSide', 'to', 'toSide', 'jog', 'bends'],
 ];
 
+/** A screen sketch: its picture and words are drawn from its markup, so its fields merge one by one. */
+function isScreenSketch(element: BoardElement | undefined): boolean {
+  return element?.type === 'image' && element.sketch !== undefined;
+}
+
 /** Elements applied whole (their fields do not merge meaningfully). */
 export function isWholeValueElement(element: BoardElement): boolean {
-  return element.type === 'table' || (element.type === 'image' && isSvgBase64DataUrl(element.src));
+  return element.type === 'table' || (element.type === 'image' && !isScreenSketch(element) && isSvgBase64DataUrl(element.src));
+}
+
+/**
+ * A step never puts back an older markup of a screen sketch: what the
+ * sketch shows now (its markup and what is drawn from it) stays, and the
+ * step's other fields apply.
+ */
+export function keepSketchMarkup(next: BoardElement, current: BoardElement): BoardElement {
+  if (next.type !== 'image' || current.type !== 'image' || current.sketch === undefined || next.sketch === current.sketch) return next;
+  const { sketchWords: _words, sketchAt: _at, sketchWhy: _why, ...rest } = next;
+  return {
+    ...rest,
+    sketch: current.sketch,
+    src: current.src,
+    h: current.h,
+    ...(current.sketchWords !== undefined ? { sketchWords: current.sketchWords } : {}),
+    ...(current.sketchAt !== undefined ? { sketchAt: current.sketchAt } : {}),
+    ...(current.sketchWhy !== undefined ? { sketchWhy: current.sketchWhy } : {}),
+  };
+}
+
+/** A sketch that has since become a picture stays that picture; a step only moves it. */
+function sketchNowPicture(target: BoardElement, current: BoardElement): boolean {
+  return isScreenSketch(target) && current.type === 'image' && current.sketch === undefined && current.src !== EMPTY_SVG_DATA_URL;
 }
 
 /** True when a step from `source` to `wanted` keeps the same drawing, so its fields merge one by one. */
@@ -98,6 +131,7 @@ function drawingViewBoxKey(src: string): string | undefined {
  */
 export function rebaseRedrawnDrawing(next: BoardElement, current: BoardElement, source: BoardElement | undefined): BoardElement {
   if (next.type !== 'image' || current.type !== 'image' || source?.type !== 'image' || next.src === source.src || !isSvgBase64DataUrl(next.src)) return next;
+  if (isScreenSketch(next) || isScreenSketch(current)) return next;
   const sameFrame = drawingViewBoxKey(next.src) !== undefined && drawingViewBoxKey(next.src) === drawingViewBoxKey(current.src);
   const fields = ['x', 'y', 'turn', ...(sameFrame ? ['w', 'h', 'crop'] : [])];
   const kept = new Map(Object.entries(next));
@@ -296,7 +330,7 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
     };
     const mergeInto = (base: BoardElement, wanted: BoardElement): BoardElement => {
       const result =
-        wholeValues ||
+        (wholeValues && !isScreenSketch(wanted)) ||
         ((isWholeValueElement(base) || isWholeValueElement(wanted)) && !keepsDrawing(source, wanted)) ||
         source?.type !== wanted.type ||
         base.type !== wanted.type
@@ -305,17 +339,26 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
       return canonicalValuesEqual(result, wanted) ? wanted : result;
     };
     const next =
-      target !== undefined && current !== undefined ? (canonicalValuesEqual(current, source) ? target : mergeInto(current, target)) : target;
+      target !== undefined && current !== undefined
+        ? target.type === 'image' && sketchNowPicture(target, current)
+          ? ({ ...current, x: target.x, y: target.y } as BoardElement)
+          : canonicalValuesEqual(current, source)
+            ? target
+            : mergeInto(current, target)
+        : target;
     const rebased =
       target !== undefined && next !== undefined && current !== undefined
-        ? rebaseStickerHost(
-            rebaseTurn(
-              rebaseImageHref(rebaseGroups(rebaseLock(mergeTableEdit(rebaseRedrawnDrawing(next, current, source), current, source), current, source), current), current, source),
+        ? keepSketchMarkup(
+            rebaseStickerHost(
+              rebaseTurn(
+                rebaseImageHref(rebaseGroups(rebaseLock(mergeTableEdit(rebaseRedrawnDrawing(next, current, source), current, source), current, source), current), current, source),
+                current,
+                source,
+              ),
               current,
-              source,
+              target,
             ),
             current,
-            target,
           )
         : next;
     if (rebased === undefined) {
@@ -328,6 +371,8 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
         change[side] = current.state === undefined ? rest : { ...rest, state: current.state };
       }
       if (recorded?.type === 'table') change[side] = mergeTableEdit(recorded, current);
+      // A sketch comes back as it is now, not as the step saw it.
+      if (recorded?.type === 'image' && current.type === 'image' && (isScreenSketch(recorded) || isScreenSketch(current))) change[side] = current;
       elements.splice(index, 1);
       changed = true;
     } else if (current !== undefined) {

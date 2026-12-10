@@ -5,6 +5,7 @@
  * in the list of board items, and the labels of edit actions.
  */
 
+import { sketchNotDrawnName, sketchNotDrawnWhy, sketchWordsText } from '../lib/screen-sketch.ts';
 import {
   NOTE_COLORS,
   SHAPE_KIND_LABELS,
@@ -91,6 +92,7 @@ export function describeElementKind(element: BoardElement): string {
     case 'sticker':
       return element.art === 'face' ? 'face sticker' : `sticker ${stickerLabel(element)}`;
     case 'image':
+      if (element.sketch !== undefined) return 'screen sketch';
       return element.video !== undefined ? 'video' : element.href !== undefined ? 'linked image' : 'image';
     case 'stroke':
       return 'sketch';
@@ -177,6 +179,12 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
     }
     case 'image': {
       const alt = quoteImageAlt(element);
+      if (element.sketch !== undefined) {
+        const why = sketchNotDrawnWhy(element);
+        if (why !== undefined) return sketchNotDrawnName(why, alt);
+        const words = alt ?? quoteSpokenText(sketchWordsText(element));
+        return words !== undefined ? `Screen sketch, ${words}` : 'Screen sketch';
+      }
       return alt ? `${kind}, ${alt}` : kind;
     }
     case 'sticker':

@@ -15,13 +15,15 @@
  * the root's `data-transform`.
  */
 
-import { useEffect, useMemo, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Check, RotateCcw, RotateCw, Type } from 'lucide-react';
+import { Check, RotateCcw, RotateCw, SlidersHorizontal, Type } from 'lucide-react';
 import {
   ARROW_STROKE,
   ELEMENT_KIND_AFFORDANCES,
   arrowLegHandles,
+  arrowStrokeLook,
+  drawingPlacement,
   blockColorHex,
   cachedStrokePath,
   elementBounds,
@@ -30,6 +32,7 @@ import {
   expandSelectionToGroups,
   imageCropRect,
   isElementLocked,
+  layerBoxAt,
   layoutBoxResolver,
   measuredArrowGeometry,
   measuredArrowLabelBox,
@@ -54,6 +57,8 @@ import {
   type ElementMeasures,
   type ImageElement,
   type InkColor,
+  type LayerBox,
+  type LayerCorner,
   type NextItem,
   type RoutePoint,
 } from '@openartifactsai/whiteboard-core';
@@ -78,9 +83,17 @@ import { lassoPath } from '../tools/lasso.ts';
 import { useLastInput } from '../tools/pen-input.ts';
 import { useVersionHistory } from '../services/version-history.ts';
 import { usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
+import { layerCornerGesture, layerHandleCorners, layerPreviewSrc } from '../services/layer-place.ts';
+import { useLayerPreview } from '../state/layer-preview.ts';
+import { drawnImagePen } from '../export/drawn-svg.ts';
+import { usePickedScreenPart, type PickedScreenPart } from '../services/screen-parts.ts';
 import { layerFrameBox } from '../lib/layer-picking.ts';
 import { AreaMarquee } from './AreaMarquee.tsx';
 import { CROP_IMAGE_CHANGED_ELSEWHERE, cropTargetChanged } from './crop-guard.ts';
+import { CROP_FIELD_WORDS, CROP_PRESSABLE, cropKeyAction, croppingKeysMessage } from '../lib/crop-fields.ts';
+import { isTypingTarget } from '../services/keyboard.ts';
+import { isComposingKey } from '@openartifactsai/ui/keys';
+import { closeSizeFields, openCropFields, useSizeFields } from '../services/size-fields.ts';
 import { driveFromHandle, surfaceOf } from './drive.ts';
 import { registerInkPath, useInteraction, type ArrowDraft, type GuideLine, type InkLook } from './store.ts';
 import {
@@ -99,7 +112,9 @@ import {
   useSideDotHover,
   turnGesture,
   writeImageCrop,
+  panImageCropBy,
   zoomImageCropAt,
+  zoomImageCropBy,
   type HandleName,
 } from './transform.ts';
 
@@ -139,7 +154,8 @@ function frameStyle(frame: ScreenFrame): CSSProperties {
 
 /** The points of an arrow's line (its route, or its two ends). */
 function arrowPoints(line: ArrowGeometry): readonly (readonly [number, number])[] {
-  return line.elbow && line.elbow.length >= 2 ? line.elbow : [[line.x1, line.y1], [line.x2, line.y2]];
+  const route = line.elbow ?? line.curve?.points;
+  return route && route.length >= 2 ? route : [[line.x1, line.y1], [line.x2, line.y2]];
 }
 
 /** The point halfway along a polyline. */
@@ -222,7 +238,7 @@ function hoverOutline(
   }
   if (element.type === 'arrow') {
     const line = measuredArrowGeometry(element, byId, measures);
-    return line ? { kind: 'band', d: polylinePath(arrowPoints(line)), transform: undefined, width: band(ARROW_STROKE.width) } : undefined;
+    return line ? { kind: 'band', d: polylinePath(arrowPoints(line)), transform: undefined, width: band(arrowStrokeLook(element.weight).width) } : undefined;
   }
   const box = elementLayoutBox(element, measures);
   return box ? { kind: 'box', box, turn: elementTurn(element) } : undefined;
@@ -592,6 +608,21 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
   const ghost = imageCropRect({ w: image.w, h: image.h }, natural, image.crop ?? { zoom: 1, x: 0.5, y: 0.5 });
   const source = useMemo(() => imageSource(id), [id]);
   const editable = canEditBoard() && !isElementLocked(image);
+  const fieldsOpen = useSizeFields((state) => state.open?.crop === image.id);
+  const bar = useRef<HTMLDivElement>(null);
+
+  // Leaving crop mode from the crop bar hands the keys back to the board.
+  useLayoutEffect(() => {
+    const at = bar.current;
+    return () => {
+      if (at?.contains(document.activeElement)) surfaceOf(at)?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  // What the keys do, said as cropping starts.
+  useEffect(() => {
+    announce(croppingKeysMessage(canEditBoard()));
+  }, [id]);
 
   // A change from elsewhere to the picture ends crop mode and the gestures under way.
   useEffect(() => {
@@ -623,6 +654,7 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
     const node = pan.current;
     if (!node) return;
     let key = gestureKey('crop-zoom', id);
+    let keyStep = gestureKey('crop-keys', id);
     let idle: ReturnType<typeof setTimeout> | null = null;
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -637,10 +669,28 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
       zoomImageCropAt(id, Math.exp(-event.deltaY * CROP_WHEEL_RATE), at, key);
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' && event.key !== 'Enter') return;
+      const target = event.target;
+      // Typed text and the Exact crop fields keep their keys; a button takes its own Return and Space.
+      if (isTypingTarget(target) || isComposingKey(event)) return;
+      if ((event.key === 'Enter' || event.key === ' ') && target instanceof Element && target.closest(CROP_PRESSABLE)) return;
+      const action = cropKeyAction(event);
+      if (action.kind === 'pass') return;
+      if (action.kind === 'leave') {
+        finishCrop();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      finishCrop();
+      if (action.kind === 'done') {
+        finishCrop();
+        return;
+      }
+      if (aborts.current?.signal.aborted !== false) return;
+      // A held key is one undo step.
+      if (!event.repeat) keyStep = gestureKey('crop-keys', id);
+      const zoom = useCamera.getState().camera.zoom;
+      if (action.kind === 'pan') panImageCropBy(id, action.dx / zoom, action.dy / zoom, keyStep);
+      else zoomImageCropBy(id, action.factor, keyStep);
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKey, { capture: true });
@@ -668,11 +718,25 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
             ))
           : null}
       </div>
-      <div className="wb-crop-bar" data-wb-chrome role="toolbar" aria-label="Crop" style={{ left: frame.left + frame.width / 2, top: barTop }}>
+      <div ref={bar} className="wb-crop-bar" data-wb-chrome role="toolbar" aria-label="Crop" style={{ left: frame.left + frame.width / 2, top: barTop }}>
         <button type="button" disabled={!editable || image.crop === undefined} onClick={() => writeImageCrop(id, undefined, gestureKey('crop-reset', id))}>
           <RotateCcw size={14} aria-hidden="true" />
           Reset
         </button>
+        {editable ? (
+          <button
+            type="button"
+            data-icon-only=""
+            data-wb-crop-toggle="fields"
+            title={CROP_FIELD_WORDS.name}
+            aria-label={CROP_FIELD_WORDS.name}
+            aria-haspopup="dialog"
+            aria-expanded={fieldsOpen}
+            onClick={() => (fieldsOpen ? closeSizeFields() : openCropFields(id))}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+          </button>
+        ) : null}
         <button type="button" data-primary onClick={finishCrop}>
           <Check size={14} aria-hidden="true" />
           Done
@@ -803,7 +867,9 @@ export function SelectionOverlay(): ReactNode {
   if (transform !== 'arrow') legsHeld.current = legsNow;
 
   // Handles: only for an editable, unlocked selection with the Select tool, outside text editing, crop mode and a picked layer.
-  const pickedLayer = usePickedLayer();
+  const pickedDrawingLayer = usePickedLayer();
+  const pickedPart = usePickedScreenPart();
+  const pickedLayer = pickedDrawingLayer ?? pickedPart;
   const active = editable && selecting && !locked && !typing && croppingImage === undefined && pickedLayer === undefined;
   const handles = active ? resizeHandlesFor(boxes) : [];
   const turnable = active && boxes.length > 0 && canTurnSelection(elements, new Set(ids));
@@ -923,15 +989,84 @@ export function SelectionOverlay(): ReactNode {
       {screen && turnable && lastInput !== 'mouse' && !titling ? <TurnKnob at={turnKnobCenter(screen, view.width, view.height, view.bottom)} /> : null}
       {hoverDots ? <HoverDots element={hoverDots} dots={hoverDotChoices} camera={camera} measures={measures} /> : null}
       {croppingImage ? <CropFrame image={croppingImage} camera={camera} /> : null}
-      {pickedLayer ? <PickedLayerFrame picked={pickedLayer} camera={camera} /> : null}
+      {pickedDrawingLayer ? <PickedLayerFrame picked={pickedDrawingLayer} camera={camera} /> : null}
+      {pickedPart ? <PickedPartFrame picked={pickedPart} camera={camera} /> : null}
     </div>
   );
 }
 
-/** The frame around the picked layer of a drawing, turned with the drawing. */
+/**
+ * The frame around the picked layer of a drawing, turned with the drawing,
+ * with corner handles to resize it. While the layer is moved or resized
+ * it is drawn where it is going and the frame follows.
+ */
 function PickedLayerFrame({ picked, camera }: { picked: PickedDrawingLayer; camera: Camera }): ReactNode {
   const element = picked.drawing.element;
-  const box = layerFrameBox(element, picked.drawing.shapes.size, picked.shape.box);
+  const size = picked.drawing.shapes.size;
+  const preview = useLayerPreview((state) => (state.preview?.id === element.id && state.preview.ref.n === picked.layer.n ? state.preview : null));
+  const pen = drawnImagePen(useColorScheme());
+  const coarse = useCoarsePointer();
+  const ghost = useMemo(() => (preview === null ? undefined : layerPreviewSrc(preview, element, pen)), [preview, element, pen]);
+  const layerBox = preview === null ? picked.shape.box : layerBoxAt(preview.held, preview.next);
+  const box = layerFrameBox(element, size, layerBox);
+  if (box === undefined) return null;
+  const turnDegrees = elementTurn(element);
+  const turn = turnTransform(element, turnDegrees);
+  const place = drawingPlacement(element.w, element.h, size, element.crop);
+  const corners = layerCornerPoints(element, place, layerBox, turnDegrees);
+  const shownCorners = layerHandleCorners({ w: (layerBox[2] - layerBox[0]) * place.scale * camera.zoom, h: (layerBox[3] - layerBox[1]) * place.scale * camera.zoom }, coarse);
+  const clipId = `wb-layer-clip-${element.id}`;
+  return (
+    <>
+      <svg className="wb-sel-marks" aria-hidden="true" data-wb-layer-frame="">
+        <g transform={`scale(${camera.zoom}) translate(${-camera.x} ${-camera.y})`}>
+          {ghost !== undefined ? (
+            <>
+              <clipPath id={clipId}>
+                <rect x={element.x} y={element.y} width={element.w} height={element.h} />
+              </clipPath>
+              <g transform={turn}>
+                <image className="wb-sel-layer-preview" href={ghost} x={element.x + place.x} y={element.y + place.y} width={size[0] * place.scale} height={size[1] * place.scale} preserveAspectRatio="none" clipPath={`url(#${clipId})`} data-wb-layer-preview="" />
+              </g>
+            </>
+          ) : null}
+          <rect className="wb-sel-layer-halo" x={box.x} y={box.y} width={box.w} height={box.h} transform={turn} vectorEffect="non-scaling-stroke" />
+          <rect className="wb-sel-layer" x={box.x} y={box.y} width={box.w} height={box.h} transform={turn} vectorEffect="non-scaling-stroke" />
+        </g>
+      </svg>
+      {shownCorners.map((corner) => {
+        const point = corners[corner];
+        return (
+          <div
+            key={corner}
+            className="wb-handle wb-layer-handle"
+            data-handle={corner}
+            data-no-pan
+            aria-hidden="true"
+            style={{ left: (point.x - camera.x) * camera.zoom, top: (point.y - camera.y) * camera.zoom }}
+            onPointerDown={press((sample) => layerCornerGesture(sample, corner))}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/** Where the corners of a layer's box are on the board, turned with its drawing. */
+function layerCornerPoints(element: ImageElement, place: { x: number; y: number; scale: number }, [left, top, right, bottom]: LayerBox, turn: number): Record<LayerCorner, Point> {
+  const [cx, cy] = [element.x + element.w / 2, element.y + element.h / 2];
+  const radians = (turn * Math.PI) / 180;
+  const at = (x: number, y: number): Point => {
+    const [bx, by] = [element.x + place.x + x * place.scale - cx, element.y + place.y + y * place.scale - cy];
+    return { x: cx + bx * Math.cos(radians) - by * Math.sin(radians), y: cy + bx * Math.sin(radians) + by * Math.cos(radians) };
+  };
+  return { nw: at(left, top), ne: at(right, top), se: at(right, bottom), sw: at(left, bottom) };
+}
+
+/** The frame around the picked part of a screen sketch, turned with it. */
+function PickedPartFrame({ picked, camera }: { picked: PickedScreenPart; camera: Camera }): ReactNode {
+  const element = picked.scene.element;
+  const box = layerFrameBox(element, picked.scene.size, picked.part.box);
   if (box === undefined) return null;
   const turn = turnTransform(element, elementTurn(element));
   return (

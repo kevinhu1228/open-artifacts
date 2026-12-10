@@ -42,12 +42,12 @@ export const HTTP_LINK_PATTERN = /^https?:\/\/[^\s)[]*$/;
 
 /**
  * Any link target text may hold: a web address ({@link HTTP_LINK_PATTERN}),
- * an element of the same board (`#element=<id>`) or an artifact address,
+ * an element (`#element=<id>`) or a page (`#page-<id>`) of the same board, or an artifact address,
  * optionally at a place in it (`open-artifacts://artifact/<id>#…`; text from before the rename says
  * `open-artifact://`, the same address).
  */
 export const TEXT_LINK_PATTERN =
-  /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
+  /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|#page-[a-z][a-z0-9]{0,23}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
 
 /** Emphasis and links (code spans are found separately). */
 export const INLINE_MARKDOWN_PATTERN = /(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(\[([^\][]+)\]\(([^)\s[]+)\))/g;

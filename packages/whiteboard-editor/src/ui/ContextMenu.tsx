@@ -5,9 +5,10 @@
  * same store (`useContextMenu`).
  *
  * - On items (also the selection bar's More actions): open link, rename a
- *   section, table rows and columns and heat maps, lock; cut, copy, paste, duplicate;
- *   layer order, group, ungroup, tidy up; delete; ask the agent (when one
- *   is connected).
+ *   section, table rows and columns and heat maps, lock; cut, copy, copy a
+ *   link, paste, duplicate; move (within the page or to another), connect,
+ *   reshape an arrow, select more; layer order, group, ungroup, tidy up;
+ *   delete; ask the agent (when one is connected).
  * - On the empty board: paste, select all, fit the board, add a note here,
  *   ask the agent.
  *
@@ -17,7 +18,9 @@
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import {
+  MAX_PAGES,
   arrowNeedsEndsMessage,
+  boardPages,
   expandSelectionToGroups,
   hitSlop,
   imageAltText,
@@ -30,6 +33,8 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
+import { PAGE_MESSAGES, sendSelectionToPage } from '../services/pages.ts';
+import { announceZoom, stopCameraGlideAloud } from '../services/viewport.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { TABLE_HEAT_LABELS, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
 import { isApplePlatform, modKey } from '../lib/tools.ts';
@@ -61,7 +66,7 @@ import { ALT_TEXT_MESSAGES, EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSA
 import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, copySelectionCommand, pasteFromMenu } from '../services/clipboard.ts';
 import { selectEverything, isTypingTarget } from '../services/keyboard.ts';
 import { setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
-import { contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
+import { VIEW_WORDS, centerViewOn, contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
 import { useAltTextField } from '../state/alt-text.ts';
 import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
@@ -75,10 +80,21 @@ import { isTouchScreenPen } from '../tools/pen-input.ts';
 import { TOUCH_LONG_PRESS_MS, movedPastTouchSlop } from '../tools/touch.ts';
 import { ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu, POPUP } from './chrome.tsx';
 import { LayerRows } from './LayerBar.tsx';
+import { hidePartRefusal, hidePickedPart, rightClickWhilePartPicked, screenPartsUnder, screenScene, usePickedScreenPart, type PickedScreenPart } from '../services/screen-parts.ts';
+import { SCREEN_LAYER_MESSAGES } from '../lib/screen-parts.ts';
+import { ScreenPartRows } from './ScreenPartBar.tsx';
 import { useCoarsePointer } from './hooks.ts';
 import { copyElementLink, openLink } from '../services/link-card.ts';
 import { linkAction, selectionLinks } from './selection-links.ts';
 import { severalLinksMessage } from '../lib/link-card.ts';
+import { aimCommandLabel, aimCommandsFor, aimWords, type AimCommand } from '../lib/aim.ts';
+import { arrowBends, startAim } from '../services/aim.ts';
+import { openSizeFields } from '../services/size-fields.ts';
+import { canCommentHere, commentFromMenu, startAreaChoice } from '../services/commenting.ts';
+import { commentWords } from '../lib/area-comment.ts';
+import { useComments } from '../collab/comments.ts';
+import { useCollabPeers } from '../collab/peers.ts';
+import { CURSOR_WORDS, toggleOthersCursors } from '../collab/cursor-pref.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Opening                                                                  */
@@ -115,7 +131,10 @@ export function openContextMenuAt(client: Point, target: Element | null): void {
   const id = elementIdAt(target);
   let kind: MenuKind = 'board';
   let cell: MenuCell | null = null;
-  if (board !== null && id !== null && id === selection.layer?.el) rightClickWhilePicked(board);
+  if (board !== null && id !== null && id === selection.layer?.el) {
+    rightClickWhilePicked(board);
+    rightClickWhilePartPicked(board);
+  }
   if (id !== null && byId.has(id)) {
     if (!selection.ids.includes(id)) selection.select([...expandSelectionToGroups(boardElements(), new Set([id]), selection.ids)]);
     kind = 'items';
@@ -219,7 +238,18 @@ type ItemCommand =
   | 'tidy'
   | 'delete'
   | 'hide-layer'
+  | AimMenuCommand
+  | 'comment'
   | 'ask';
+
+/** The aiming commands of the item menu (Resize… and Rotate… open the size fields). */
+type AimMenuCommand = AimCommand;
+
+/** Aiming commands a read-only board refuses (Select more still works). */
+const AIM_EDITS: readonly AimMenuCommand[] = ['move', 'turn', 'size-turn', 'resize', 'connect', 'move-start', 'move-end', 'bend'];
+
+/** Aiming commands a locked selection refuses. */
+const AIM_LOCKED: readonly AimMenuCommand[] = ['move', 'turn', 'size-turn', 'resize', 'move-start', 'move-end', 'bend'];
 
 /** Heat map commands on a table cell: turn its column's or row's heat map on or off, or remove it. */
 type TableHeatCommand = 'heat-cols' | 'heat-rows' | 'heat-cols-off' | 'heat-rows-off';
@@ -232,7 +262,7 @@ function heatCommandAxis(command: TableHeatCommand): TableAxis {
 }
 
 /** Commands of the board menu. */
-type BoardCommand = 'paste' | 'select-all' | 'fit' | 'add-note' | 'ask';
+type BoardCommand = 'paste' | 'select-all' | 'fit' | 'center' | 'cursors' | 'add-note' | 'comment' | 'comment-area' | 'ask';
 
 /** Why the agent cannot be asked now (absent when it can). */
 function askRefusal(editable: boolean, agentAvailable: boolean): string | undefined {
@@ -260,6 +290,7 @@ function itemRefusals(
   if (!facts.editable) {
     for (const command of ['alt', 'rename', 'lock', 'cut', 'paste', 'duplicate', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] = READ_ONLY_MESSAGE;
     for (const command of ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', ...TABLE_HEAT_COMMANDS] as const) refusals[command] = READ_ONLY_MESSAGE;
+    for (const command of AIM_EDITS) refusals[command] = READ_ONLY_MESSAGE;
     return refusals;
   }
   if (arrowsOnly) {
@@ -268,7 +299,7 @@ function itemRefusals(
   }
   if (!facts.canPaste) refusals.paste = INTERNAL_PASTE_ONLY_MESSAGE;
   if (allLocked) {
-    for (const command of ['alt', 'rename', 'cut', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] ??= LOCKED_MESSAGE;
+    for (const command of ['alt', 'rename', 'cut', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete', ...AIM_LOCKED] as const) refusals[command] ??= LOCKED_MESSAGE;
   } else {
     if (arrangedContent(content, ids, 'front') === content) refusals.front = 'Already at the front';
     if (arrangedContent(content, ids, 'back') === content) refusals.back = 'Already at the back';
@@ -308,6 +339,7 @@ const WHOLE_DRAWING_COMMANDS = ['cut', 'copy', 'duplicate', 'group', 'ungroup', 
 function layerPickRefusals(picked: PickedDrawingLayer): Partial<Record<ItemCommand, string>> {
   const refusals: Partial<Record<ItemCommand, string>> = {};
   for (const command of WHOLE_DRAWING_COMMANDS) refusals[command] = LAYER_MESSAGES.whole;
+  refusals.move = LAYER_MESSAGES.whole;
   const layer = layerActionRefusals(picked);
   if (layer.front !== undefined) refusals.front = layer.front;
   if (layer.back !== undefined) refusals.back = layer.back;
@@ -315,9 +347,39 @@ function layerPickRefusals(picked: PickedDrawingLayer): Partial<Record<ItemComma
   return refusals;
 }
 
+/** Refusals while a screen's part is picked: whole-screen commands are held (front and back among them); delete hides the part. */
+function partPickRefusals(picked: PickedScreenPart): Partial<Record<ItemCommand, string>> {
+  const refusals: Partial<Record<ItemCommand, string>> = {};
+  for (const command of [...WHOLE_DRAWING_COMMANDS, 'front', 'back'] as const) refusals[command] = SCREEN_LAYER_MESSAGES.whole;
+  refusals.move = SCREEN_LAYER_MESSAGES.whole;
+  const hide = hidePartRefusal(picked);
+  if (hide !== undefined) refusals['hide-layer'] = hide;
+  return refusals;
+}
+
+/** Whether the last menu row was chosen with a key (aiming then speaks its keys). */
+let chosenByKey = false;
+
 /** Runs an item command. */
 function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Point | null, link: string | undefined): void {
   switch (command) {
+    case 'comment':
+      commentFromMenu(useSelection.getState().ids, board ?? viewCenter(), true);
+      return;
+    case 'move':
+    case 'connect':
+    case 'move-start':
+    case 'move-end':
+    case 'bend':
+    case 'more': {
+      startAim(command, { keyboard: useContextMenu.getState().keyboard || chosenByKey, ...(board !== null ? { at: board } : {}) });
+      return;
+    }
+    case 'resize':
+    case 'turn':
+    case 'size-turn':
+      openSizeFields();
+      return;
     case 'open-link':
       if (link !== undefined) openLink(link);
       return;
@@ -373,7 +435,7 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
       if (!runLayerAction(command) && useSelection.getState().layer === null) arrangeSelection(command);
       return;
     case 'hide-layer':
-      runLayerAction('hide');
+      if (!runLayerAction('hide')) hidePickedPart();
       return;
     case 'group':
       groupSelection();
@@ -403,10 +465,26 @@ function runBoardCommand(command: BoardCommand, board: Point | null): void {
       selectEverything();
       return;
     case 'fit':
+      stopCameraGlideAloud();
       fitBoard();
+      announceZoom();
+      return;
+    case 'center':
+      if (board !== null) centerViewOn(board);
+      return;
+    case 'cursors':
+      toggleOthersCursors();
       return;
     case 'add-note':
       placeElement(createNoteAt(board ?? viewCenter()), { label: 'Add note' });
+      return;
+    case 'comment': {
+      const byKey = useContextMenu.getState().keyboard || chosenByKey;
+      commentFromMenu([], board !== null && !byKey ? board : viewCenter(), !byKey);
+      return;
+    }
+    case 'comment-area':
+      startAreaChoice(useContextMenu.getState().keyboard || chosenByKey);
       return;
     case 'ask':
       useAsk.getState().show();
@@ -459,17 +537,22 @@ function CommandItem({
 function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | null }) {
   const ids = useSelection((state) => state.ids);
   const content = useBoard((state) => state.board.content);
+  const whole = useBoard((state) => state.whole.content);
+  const open = useBoard((state) => state.page);
   const agentAvailable = useAgent((state) => state.available);
   const keysOn = usePreferences((state) => state.letterKeys);
   const coarse = useCoarsePointer();
   const editable = canEditBoard();
+  const commenting = useComments((state) => state.available) && canCommentHere();
   const idSet = useMemo(() => new Set(ids), [ids]);
   const selected = useMemo(() => content.elements.filter((element) => idSet.has(element.id)), [content, idSet]);
   const picked = usePickedLayer();
+  const pickedPart = usePickedScreenPart();
   const refusals = useMemo(() => {
     const base = itemRefusals(content, idSet, cell, { editable, agentAvailable, canPaste: canPasteFromMenu() });
-    return picked === undefined ? base : { ...base, ...layerPickRefusals(picked) };
-  }, [content, idSet, cell, editable, agentAvailable, picked]);
+    if (picked !== undefined) return { ...base, ...layerPickRefusals(picked) };
+    return pickedPart === undefined ? base : { ...base, ...partPickRefusals(pickedPart) };
+  }, [content, idSet, cell, editable, agentAvailable, picked, pickedPart]);
   const links = selectionLinks(selected);
   const [link] = links;
   const [only] = selected;
@@ -519,7 +602,6 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   }
   if (selected.length === 1 && only?.type === 'image') first.push(item('alt', imageAltText(only) !== '' ? ALT_TEXT_MESSAGES.edit : ALT_TEXT_MESSAGES.add));
   if (section) first.push(item('rename', section.text.trim() === '' ? 'Add a title' : 'Rename'));
-  if (selected.length === 1) first.push(item('copy-element-link', 'Copy link to item'));
   const groups: ReactNode[][] = cell
     ? [
         first,
@@ -535,6 +617,43 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
         [lockItem],
       ]
     : [[...first, lockItem]];
+  const commentMode = useTool.getState().commentMode;
+  const aims = aimCommandsFor(selected, arrowBends);
+  const reshapes = aims.includes('move-start') && refusals['move-start'] === undefined;
+  const sends = editable && !commentMode && selected.length > 0 && refusals.move === undefined && picked === undefined;
+  const others = sends ? boardPages(whole).filter((page) => page.id !== open) : [];
+  const words = aimWords();
+  const aimRows = aims
+    .filter((command) => command !== 'bend' && !(reshapes && command === 'move-end'))
+    .map((command) => {
+      if (reshapes && command === 'move-start')
+        return (
+          <ChromeSubmenu key="reshape" label={words.reshape}>
+            {item('move-start', words.moveStart)}
+            {item('move-end', words.moveEnd)}
+            {aims.includes('bend') ? item('bend', words.bend) : null}
+          </ChromeSubmenu>
+        );
+      if (sends && command === 'move')
+        return (
+          <ChromeSubmenu key="move" label={PAGE_MESSAGES.move}>
+            {item('move', words.withinPage)}
+            <ChromeMenuItem
+              disabled={others.length + 1 >= MAX_PAGES}
+              {...(others.length + 1 >= MAX_PAGES ? { title: PAGE_MESSAGES.full } : {})}
+              onSelect={() => void sendSelectionToPage()}
+            >
+              {PAGE_MESSAGES.toNew}
+            </ChromeMenuItem>
+            {others.map((page) => (
+              <ChromeMenuItem key={page.id} onSelect={() => void sendSelectionToPage(page.id)}>
+                {PAGE_MESSAGES.to(page.name)}
+              </ChromeMenuItem>
+            ))}
+          </ChromeSubmenu>
+        );
+      return item(command, aimCommandLabel(command));
+    });
   const layered = editable && selected.length === 1 ? layeredDrawing(only) : undefined;
   if (layered !== undefined) {
     const why = locked ? LOCKED_MESSAGE : undefined;
@@ -547,13 +666,27 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
       </ChromeSubmenu>,
     ]);
   }
+  const screen = editable && selected.length === 1 ? screenScene(only) : undefined;
+  if (screen !== undefined) {
+    const why = locked ? LOCKED_MESSAGE : undefined;
+    const under = board === null || why !== undefined ? [] : screenPartsUnder(screen, board).slice(0, LAYERS_UNDER_POINTER);
+    groups.unshift([
+      <ChromeMenuLabel key="part-label">{LAYER_MESSAGES.select}</ChromeMenuLabel>,
+      <ScreenPartRows key="parts-under" scene={screen} parts={under} picked={pickedPart?.part.n} why={why} />,
+      <ChromeSubmenu key="all-parts" label={LAYER_MESSAGES.all}>
+        <ScreenPartRows scene={screen} parts={screen.listed} picked={pickedPart?.part.n} why={why} nested />
+      </ChromeSubmenu>,
+    ]);
+  }
+  groups.push([
+    item('cut', 'Cut', keyLabel('X', { mod: true })),
+    item('copy', 'Copy', keyLabel('C', { mod: true })),
+    ...(selected.length === 1 ? [item('copy-element-link', 'Copy link to item')] : []),
+    item('paste', 'Paste', keyLabel('V', { mod: true })),
+    item('duplicate', 'Duplicate', keyLabel('D', { mod: true })),
+  ]);
+  if (aimRows.length > 0) groups.push(aimRows);
   groups.push(
-    [
-      item('cut', 'Cut', keyLabel('X', { mod: true })),
-      item('copy', 'Copy', keyLabel('C', { mod: true })),
-      item('paste', 'Paste', keyLabel('V', { mod: true })),
-      item('duplicate', 'Duplicate', keyLabel('D', { mod: true })),
-    ],
     [
       item('front', 'Bring to front', keysOn ? ']' : isApplePlatform() ? keyLabel(']', { mod: true, alt: true }) : keyLabel(']', { mod: true, shift: true })),
       item('back', 'Send to back', keysOn ? '[' : isApplePlatform() ? keyLabel('[', { mod: true, alt: true }) : keyLabel('[', { mod: true, shift: true })),
@@ -561,8 +694,9 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
       item('ungroup', 'Ungroup', keyLabel('G', { mod: true, shift: true })),
       item('tidy', 'Tidy up'),
     ],
-    [picked !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : 'Delete') : item('delete', 'Delete', isApplePlatform() ? '⌫' : 'Delete', true)],
+    [picked !== undefined || pickedPart !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : 'Delete') : item('delete', 'Delete', isApplePlatform() ? '⌫' : 'Delete', true)],
   );
+  if (commenting) groups.push([item('comment', commentWords().comment)]);
   if (refusals.ask === undefined) groups.push([item('ask', 'Ask the agent', modKey() + 'K')]);
   return <MenuGroups groups={groups} />;
 }
@@ -571,6 +705,11 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
 function BoardMenuItems({ board }: { board: Point | null }) {
   const empty = useBoard((state) => state.board.content.elements.length === 0);
   const agentAvailable = useAgent((state) => state.available);
+  const byPointer = useContextMenu((state) => !state.keyboard && !state.fromBar);
+  const cursorsShown = usePreferences((state) => state.othersCursors);
+  const othersHere = useCollabPeers((state) => [...state.peers.values()].some((peer) => peer.kind === 'person'));
+  const commenting = useComments((state) => state.available) && canCommentHere();
+  const words = commentWords();
   const editable = canEditBoard();
   const refusals: Partial<Record<BoardCommand, string>> = {};
   if (!editable) {
@@ -592,7 +731,13 @@ function BoardMenuItems({ board }: { board: Point | null }) {
     <MenuGroups
       groups={[
         [item('paste', 'Paste', keyLabel('V', { mod: true })), item('select-all', 'Select all', keyLabel('A', { mod: true }))],
-        [item('fit', 'Fit the board', keyLabel('0', { mod: true })), item('add-note', 'Add a note here')],
+        [
+          item('fit', 'Fit the board', keyLabel('0', { mod: true })),
+          ...(byPointer && board !== null ? [item('center', VIEW_WORDS.center)] : []),
+          ...(!cursorsShown || othersHere ? [<ChromeMenuItem key="cursors" checked={cursorsShown} onSelect={() => runBoardCommand('cursors', board)}>{CURSOR_WORDS.show}</ChromeMenuItem>] : []),
+          item('add-note', 'Add a note here'),
+        ],
+        commenting ? [item('comment', words.comment), item('comment-area', words.onArea)] : [],
         [item('ask', 'Ask the agent', modKey() + 'K')],
       ]}
     />
@@ -632,14 +777,18 @@ function BoardMenuPopup() {
   const picked = usePickedLayer() !== undefined;
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (open) chosenByKey = false;
+  }, [open]);
+  useEffect(() => {
     if (!open || !keyboard) return undefined;
     let frame = 0;
     let tries = 0;
     const focusFirst = (): void => {
       const node = popup.current;
       const active = document.activeElement;
-      const onItem = node !== null && active !== null && active !== node && node.contains(active);
-      if (!onItem) node?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"]):not([data-disabled])')?.focus();
+      // A row of this menu or of a submenu (or a submenu itself) keeps its focus.
+      const inMenu = node !== null && active !== null && active !== node && (node.contains(active) || active.closest('[role="menu"]') !== null);
+      if (!inMenu) node?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"]):not([data-disabled])')?.focus();
       tries += 1;
       if (tries < 12) frame = requestAnimationFrame(focusFirst);
     };
@@ -655,9 +804,22 @@ function BoardMenuPopup() {
         if (!next) useContextMenu.getState().hide();
       }}
     >
+      {/* A menu opened at a point still needs a trigger to own its submenus (Move, All layers): without one, opening a submenu reads as another menu opening and the keys cannot step into it. */}
+      {open ? <BaseMenu.Trigger nativeButton={false} render={<span hidden />} /> : null}
       <BaseMenu.Portal>
         <BaseMenu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={2} collisionPadding={8} className="z-[1000]">
-          <BaseMenu.Popup ref={popup} data-wb-chrome="" aria-label={name} className={POPUP}>
+          <BaseMenu.Popup
+            ref={popup}
+            data-wb-chrome=""
+            aria-label={name}
+            className={POPUP}
+            onKeyDownCapture={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') chosenByKey = true;
+            }}
+            onPointerDownCapture={() => {
+              chosenByKey = false;
+            }}
+          >
             {open ? kind === 'items' ? <ItemMenuItems cell={cell} board={board} /> : <BoardMenuItems board={board} /> : null}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>

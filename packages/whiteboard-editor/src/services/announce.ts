@@ -68,9 +68,9 @@ export function lastAnnouncedAt(): number | undefined {
  * Speaks a message to screen readers. The region is cleared first so the
  * same message said twice is read twice.
  */
-export function announce(text: string | null | undefined): void {
+export function announce(text: string | null | undefined, max: number = MAX_ANNOUNCEMENT_CHARS): void {
   if (!text) return;
-  const message = clipAnnouncement(text);
+  const message = clipAnnouncement(text, max);
   if (message === '') return;
   announcedAt = Date.now();
   for (const listener of listeners) listener(message);
@@ -82,6 +82,24 @@ export function announce(text: string | null | undefined): void {
     pendingTimer = undefined;
     element.textContent = message;
   }, 40);
+}
+
+/**
+ * Speaks an item as the keyboard reaches it: its description (cut like any
+ * announcement) and then its key hints, which are never cut.
+ */
+export function announceItem(description: string, hints: string): void {
+  const said = clipAnnouncement(description);
+  announce(hints === '' ? said : said === '' ? hints : `${said} ${hints}`, MAX_ANNOUNCEMENT_CHARS + hints.length + 1);
+}
+
+/** How long after an announcement {@link announceIfIdle} keeps quiet, ms. */
+const IDLE_AFTER_MS = 1000;
+
+/** Speaks a message unless another was spoken just now (it would cut that one short). */
+export function announceIfIdle(text: string | null | undefined): void {
+  if (announcedAt !== undefined && Date.now() - announcedAt < IDLE_AFTER_MS) return;
+  announce(text);
 }
 
 /** Listens to announcements; returns a function that stops listening. */
@@ -260,7 +278,13 @@ export function deletedMessage(deleted: readonly BoardElement[], arrowCount = 0)
   if (deleted.length === 0) return null;
   const first = deleted[0]!;
   const what =
-    deleted.length > 1 ? itemCountPhrase(deleted.length) : first.type === 'image' && first.video !== undefined ? 'Video' : ELEMENT_TYPE_LABELS[first.type];
+    deleted.length > 1
+      ? itemCountPhrase(deleted.length)
+      : first.type === 'image' && first.sketch !== undefined
+        ? 'Screen sketch'
+        : first.type === 'image' && first.video !== undefined
+          ? 'Video'
+          : ELEMENT_TYPE_LABELS[first.type];
   const arrows = arrowCount > 0 ? ' and ' + String(arrowCount) + (arrowCount === 1 ? ' arrow' : ' arrows') : '';
   return what + arrows + ' deleted';
 }

@@ -32,6 +32,8 @@ import { useStickerPlay } from '../lib/sticker-party.ts';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl, resolveAssetUrl } from './links.ts';
 import { PassiveLink } from './PassiveLink.tsx';
+import { SketchWords } from './SketchWords.tsx';
+import { sketchAskId, sketchAskText, sketchNotDrawnText, sketchNotDrawnWhy } from '../lib/screen-sketch.ts';
 import { rotationStyle, type ViewStyle } from './style.ts';
 import {
   VIDEO_PLAY_ATTRIBUTE,
@@ -128,15 +130,27 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
     );
   const target = element.href !== undefined ? boardLinkTarget(element.href) : undefined;
   const alt = imageAltText(element);
+  const notDrawn = sketchNotDrawnWhy(element);
+  const commenting = useTool((state) => state.commentMode);
+  const askId = notDrawn !== undefined && !commenting && (maybeSession()?.canEdit ?? false) ? sketchAskId(element.id) : undefined;
+  const describedBy = [item['aria-describedby'], askId].filter((id) => id !== undefined).join(' ');
   return (
     <div
       {...item}
+      {...(describedBy !== '' ? { 'aria-describedby': describedBy } : {})}
       ref={view}
       className={plain ? 'wb-el wb-image wb-image-plain' : 'wb-el wb-image'}
       style={style}
       {...(element.video !== undefined ? { onPointerDownCapture: (event: ReactPointerEvent<HTMLDivElement>) => watchVideoPress(event, element.id) } : {})}
     >
       <div className="wb-image-clip">{media}</div>
+      {element.sketch !== undefined ? <SketchWords element={element} style={look.style} scheme={scheme} /> : null}
+      {notDrawn !== undefined ? (
+        <div className="wb-sketch-not-drawn" aria-hidden="true">
+          <span>{sketchNotDrawnText(notDrawn)}</span>
+          {askId !== undefined ? <span id={askId}>{sketchAskText(notDrawn)}</span> : null}
+        </div>
+      ) : null}
       {plain ? null : (
         <>
           <span className="wb-tape wb-tape-l" aria-hidden="true" />

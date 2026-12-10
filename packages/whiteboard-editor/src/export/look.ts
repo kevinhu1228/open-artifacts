@@ -215,17 +215,11 @@ export function tableCellShape(table: TableElement, rowId: string, columnId: str
 /* Arrows                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** SVG `d` of an arrow's line: straight, or its route with rounded corners. */
+/** SVG `d` of an arrow's line: straight, its route with rounded corners, or its curve. */
 export function arrowPathData(line: ArrowGeometry, heads: readonly [ArrowHeadKind, ArrowHeadKind]): string {
   if (line.elbow) return roundedRoutePath(line.elbow, arrowHeadFlags(heads));
+  if (line.curve) return `M ${line.x1} ${line.y1} Q ${line.curve.c.x} ${line.curve.c.y} ${line.x2} ${line.y2}`;
   return `M ${line.x1} ${line.y1} L ${line.x2} ${line.y2}`;
-}
-
-/** The point an arrow end's head points away from: the neighboring route point, or the other end. */
-export function arrowEndNeighbor(line: ArrowGeometry, end: 'from' | 'to'): { x: number; y: number } {
-  const neighbor = line.elbow?.[end === 'from' ? 1 : line.elbow.length - 2];
-  if (neighbor) return { x: neighbor[0], y: neighbor[1] };
-  return end === 'from' ? { x: line.x2, y: line.y2 } : { x: line.x1, y: line.y1 };
 }
 
 /** SVG `d` of a rectangle. */

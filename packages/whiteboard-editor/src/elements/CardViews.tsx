@@ -24,8 +24,17 @@ import {
 } from 'lucide-react';
 import { IconButton } from '@openartifactsai/ui';
 import {
+  DELETED_PAGE_NAME,
   LINK_CARD_SIZE,
+  PAGE_CARD_SIZE,
+  PAGE_CARD_TOP_LEVEL,
   TABLE_CELL_PADDING,
+  boardPageAnchorId,
+  boardPages,
+  linkCardSize,
+  pageAncestors,
+  pageContent,
+  pagePicture,
   linkCardFace,
   TEXT_PROFILES,
   TIMER_HEIGHT,
@@ -49,6 +58,7 @@ import {
   type ElementId,
   type LinkElement,
   type LinkKind,
+  type PageId,
   type TableCellPaint,
   type TableElement,
   type TimerElement,
@@ -67,6 +77,7 @@ import { PassiveLink } from './PassiveLink.tsx';
 import { rotationStyle, type ViewStyle } from './style.ts';
 import { TableControls, useTableControls } from './TableControls.tsx';
 import { TextEditor, useEditing } from './TextEditor.tsx';
+import { useSizeFields } from '../services/size-fields.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Link card                                                                */
@@ -94,6 +105,77 @@ const LINK_ICONS: Readonly<Record<LinkKind, LucideIcon>> = {
  * that goes there.
  */
 export const LinkView = memo(function LinkView({ element }: { element: LinkElement }) {
+  const page = boardPageAnchorId(element.href);
+  return page === undefined ? <LinkCardView element={element} /> : <PageLinkView element={element} page={page} />;
+});
+
+/**
+ * A link to one of the board's pages: its name and the pages it sits under
+ * ("Page" at the top level), and, for a page card, a picture of what is on
+ * it. Opens the page. Faded once the page is deleted.
+ */
+const PageLinkView = memo(function PageLinkView({ element, page }: { element: LinkElement; page: PageId }) {
+  const item = useItemProps(element);
+  const scheme = useColorScheme();
+  const content = useBoard((state) => state.whole.content);
+  const pages = boardPages(content);
+  const listed = pages.find((each) => each.id === page);
+  const card = element.look === 'page';
+  const picture = useMemo(() => (!card || listed === undefined ? [] : pagePicture(pageContent(content, page).elements, scheme)), [card, content, page, scheme, listed]);
+  const above = listed === undefined ? '' : pageAncestors(pages, page).reverse().map((each) => each.name).join(' / ');
+  const size = linkCardSize(element);
+  const style: ViewStyle = { left: element.x, top: element.y, width: size.w, height: size.h, ...rotationStyle(element) };
+  const words = (
+    <span className="al-text">
+      <span className="al-title" dir="auto">
+        {listed?.name ?? element.title ?? DELETED_PAGE_NAME}
+      </span>
+      <span className="al-sub" dir="auto">
+        {above !== '' ? above : PAGE_CARD_TOP_LEVEL}
+      </span>
+    </span>
+  );
+  return (
+    <div {...item} className="wb-el wb-link" data-wb-page={page} style={style}>
+      <PassiveLink
+        href={boardLinkTarget(element.href) ?? element.href}
+        link={element.href}
+        className={card ? 'al-face wb-page-card wb-pcard' : 'al-face wb-page-card'}
+        data-wb-opens=""
+        data-wb-page={page}
+        style={listed === undefined ? { opacity: 0.6 } : undefined}
+      >
+        {card ? (
+          <>
+            <svg className="wb-pcard-picture" viewBox={`0 0 ${PAGE_CARD_SIZE.w} ${PAGE_CARD_SIZE.picture}`} aria-hidden="true">
+              {picture.map((mark) =>
+                'points' in mark ? (
+                  <polyline key={mark.id} points={mark.points.map((point) => point.join(',')).join(' ')} fill="none" stroke={mark.line} strokeWidth={0.9} strokeLinecap="round" strokeLinejoin="round" />
+                ) : (
+                  <rect key={mark.id} x={mark.x} y={mark.y} width={mark.w} height={mark.h} rx={mark.round} fill={mark.fill} stroke={mark.line} strokeWidth={0.75} />
+                ),
+              )}
+            </svg>
+            <span className="wb-pcard-foot">
+              <Shapes size={18} className="shrink-0" aria-hidden="true" />
+              {words}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="al-icon" aria-hidden="true">
+              <Shapes size={18} />
+            </span>
+            {words}
+          </>
+        )}
+      </PassiveLink>
+    </div>
+  );
+});
+
+/** A link card to anything but one of the board's pages. */
+const LinkCardView = memo(function LinkCardView({ element }: { element: LinkElement }) {
   const item = useItemProps(element);
   const anchored = boardLinkElement(element.href);
   const linked = useBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));
@@ -156,6 +238,8 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
   const rows = tableRowIds(element);
   const head = tableHeadColors(element, scheme);
   const paints = useMemo(() => tableCellPaints(element, scheme), [element, scheme]);
+  // The column the size fields work on.
+  const meant = useSizeFields((state) => (state.open?.column?.table === element.id ? state.open.column.col : undefined));
   const dividers = useMemo(() => tableTintDividers(element, paints), [element, paints]);
   const px = tableFontSize(element);
   const style: ViewStyle = {
@@ -199,6 +283,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
                         key={col}
                         data-wb-row={row}
                         data-wb-col={col}
+                        data-wb-meant={col === meant ? '' : undefined}
                         {...(paint !== undefined ? { 'data-wb-tint': paint.fill, style: tintedCellStyle(paint, dividers[row]?.[col]) } : {})}
                       >
                         {cellEditing ? (

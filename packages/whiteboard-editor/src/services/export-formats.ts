@@ -40,6 +40,17 @@ export function savedNotice(name: string, saved: { to: 'host'; savedTo?: string 
   return saved.savedTo === undefined ? { title: `Exported ${name}` } : { title: `Exported ${name}`, description: saved.savedTo };
 }
 
+/** The most items (stickers aside) one page sends as a board file. */
+export const MAX_SENT_ITEMS = 800;
+
+/** Said when a page holds more items than a board file carries. */
+export const TOO_MANY_TO_SEND = `This page has too many items to send. You can send up to ${MAX_SENT_ITEMS.toLocaleString('en-US')}. Ask the agent to move work into a new page first.`;
+
+/** Whether a page with these elements fits in a board file. */
+export function pageFitsInBoardFile(elements: readonly { type: string }[]): boolean {
+  return elements.filter((element) => element.type !== 'sticker').length <= MAX_SENT_ITEMS;
+}
+
 /** What the Export tab lists for a board in this state. */
 export function boardExportFormats(state: { empty: boolean; flows: boolean; video: VideoSupport }): BoardExportFormat[] {
   const disabled = state.empty ? { disabled: true, why: 'other' as const } : {};

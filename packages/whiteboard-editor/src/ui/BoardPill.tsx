@@ -20,7 +20,8 @@ import { fitBoard, fitSelection, goToSection, titledSections } from '../services
 import { readOnlyLabel } from '@openartifactsai/editor-kit';
 import { useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { maybeSession } from '../services/session.ts';
-import { zoomStep, zoomTo } from '../services/viewport.ts';
+import { stopCameraGlideAloud, zoomStep, zoomTo } from '../services/viewport.ts';
+import { PAGE_ZOOM_HINT, PAGE_ZOOM_LABEL, pageZoomOffered, togglePageZoom } from '../services/page-zoom.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
 import { useHistory } from '../state/history.ts';
@@ -28,6 +29,7 @@ import { usePreferences } from '../state/preferences.ts';
 import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
 import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
+import { FOLLOW_MESSAGES } from '../collab/follow.ts';
 import { useCollabPeers } from '../collab/peers.ts';
 import { BoardTimer } from './Timer.tsx';
 import { useVersionHistoryEntry } from './VersionHistory.tsx';
@@ -101,6 +103,8 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
   const canUndo = useHistory((state) => state.canUndo);
   const canRedo = useHistory((state) => state.canRedo);
   const keysOn = usePreferences((state) => state.letterKeys);
+  const pageZoom = usePreferences((state) => state.pageZoom);
+  const browserZooms = pageZoom && pageZoomOffered();
   const wheelZooms = useWheelZooms();
   const chime = usePreferences((state) => state.timerChime);
   const timer = useBoard((state) => state.board.content.timer !== undefined);
@@ -114,7 +118,7 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
     <ChromeMenu
       side={corner ? 'top' : 'bottom'}
       align="end"
-      tip={{ label: <ZoomTip mod={mod} keysOn={keysOn} wheelZooms={wheelZooms} /> }}
+      tip={{ label: <ZoomTip mod={mod} keysOn={keysOn} wheelZooms={wheelZooms} browserZooms={browserZooms} /> }}
       trigger={
         <ChromeButton className="pl-2 pr-1.5 tabular-nums" aria-label={`Zoom ${percent}`}>
           <span className="grid">
@@ -127,13 +131,13 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
         </ChromeButton>
       }
     >
-      <ChromeMenuItem shortcut={`${mod}+`} disabled={zoom >= Math.min(MAX_ZOOM, range.max) - 1e-6} onSelect={() => zoomStep(1)} closeOnClick={false}>
+      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}+`} disabled={zoom >= Math.min(MAX_ZOOM, range.max) - 1e-6} onSelect={() => (stopCameraGlideAloud(), zoomStep(1))} closeOnClick={false}>
         Zoom in
       </ChromeMenuItem>
-      <ChromeMenuItem shortcut={`${mod}−`} disabled={zoom <= range.min + 1e-6} onSelect={() => zoomStep(-1)} closeOnClick={false}>
+      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}−`} disabled={zoom <= range.min + 1e-6} onSelect={() => (stopCameraGlideAloud(), zoomStep(-1))} closeOnClick={false}>
         Zoom out
       </ChromeMenuItem>
-      <ChromeMenuItem shortcut={`${mod}0`} disabled={empty} onSelect={fitBoard}>
+      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}0`} disabled={empty} onSelect={fitBoard}>
         Fit the board
       </ChromeMenuItem>
       <ChromeMenuItem
@@ -168,6 +172,11 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
       <ChromeMenuItem checked={keysOn} onSelect={() => usePreferences.getState().setLetterKeys(!keysOn)}>
         Single-key tool shortcuts
       </ChromeMenuItem>
+      {pageZoomOffered() ? (
+        <ChromeMenuItem checked={pageZoom} title={PAGE_ZOOM_HINT} onSelect={togglePageZoom}>
+          {PAGE_ZOOM_LABEL}
+        </ChromeMenuItem>
+      ) : null}
       <WheelZoomMenuItem />
       {timer ? (
         <ChromeMenuItem checked={chime} onSelect={() => usePreferences.getState().setTimerChime(!chime)}>
@@ -192,14 +201,21 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
 }
 
 /** The zoom readout's tooltip: what it opens, and the zoom keys. */
-function ZoomTip({ mod, keysOn, wheelZooms }: { mod: string; keysOn: boolean; wheelZooms: boolean }) {
-  const rows: [string, string][] = [
-    ['Fit the board', keysOn ? `${mod}0 or ⇧1` : `${mod}0`],
-    ...(keysOn ? [['Zoom to selection', '⇧2'] as [string, string]] : []),
-    ['Zoom in / out', `${mod}+ / ${mod}−`],
-    ['Zoom at the pointer', wheelZooms ? 'Scroll or pinch' : `${mod}scroll or pinch`],
-    ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
-  ];
+function ZoomTip({ mod, keysOn, wheelZooms, browserZooms }: { mod: string; keysOn: boolean; wheelZooms: boolean; browserZooms: boolean }) {
+  // With the browser's zoom on, the zoom keys and pinching enlarge the page: only the single keys and plain scrolling stay the board's.
+  const rows: [string, string][] = browserZooms
+    ? [
+        ...(keysOn ? [['Fit the board', '⇧1'] as [string, string], ['Zoom to selection', '⇧2'] as [string, string]] : []),
+        ...(wheelZooms ? [['Zoom at the pointer', 'Scroll'] as [string, string]] : []),
+        ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
+      ]
+    : [
+        ['Fit the board', keysOn ? `${mod}0 or ⇧1` : `${mod}0`],
+        ...(keysOn ? [['Zoom to selection', '⇧2'] as [string, string]] : []),
+        ['Zoom in / out', `${mod}+ / ${mod}−`],
+        ['Zoom at the pointer', wheelZooms ? 'Scroll or pinch' : `${mod}scroll or pinch`],
+        ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
+      ];
   return (
     <span className="grid gap-0.5">
       <span>Zoom and view</span>
@@ -223,8 +239,8 @@ function FollowItems() {
   const people = [...peers.values()];
   const session = maybeSession();
   if (!session?.room) return null;
-  // Only editors ask everyone to follow them.
-  const canLead = session.canEdit;
+  // Only editors ask everyone to follow them, and only with someone here to follow.
+  const cannotLead = !session.canEdit ? FOLLOW_MESSAGES.viewOnly : people.length === 0 && !leading ? FOLLOW_MESSAGES.alone : undefined;
   return (
     <>
       {people.length > 0 ? (
@@ -241,12 +257,15 @@ function FollowItems() {
           ))}
         </ChromeSubmenu>
       ) : null}
-      {canLead ? (
-        <ChromeMenuItem checked={leading} description={leading ? 'Everyone sees what you see' : undefined} onSelect={() => usePresence.getState().setLeading(!leading)}>
-          Follow me
-        </ChromeMenuItem>
-      ) : null}
-      {people.length > 0 || canLead ? <ChromeMenuSeparator /> : null}
+      <ChromeMenuItem
+        checked={leading}
+        disabled={cannotLead !== undefined}
+        description={cannotLead ?? (leading ? 'Everyone sees what you see' : undefined)}
+        onSelect={() => usePresence.getState().setLeading(!leading)}
+      >
+        Follow me
+      </ChromeMenuItem>
+      <ChromeMenuSeparator />
     </>
   );
 }

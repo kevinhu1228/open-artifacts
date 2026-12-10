@@ -23,6 +23,7 @@ import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, 
 import { persistedElementOf } from './derived.ts';
 import { isDrawingStyle } from './drawn-svg/looks.ts';
 import { EMPTY_SVG_DATA_URL, normalizeImageSource, svgBase64ToTextDataUrl } from './image-source.ts';
+import { SCREEN_SKETCH_REASONS } from './screen-sketch/limits.ts';
 import { canonicalValuesEqual, escapedJsonByteLength, jsonValueDepth } from './json.ts';
 import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId, pagesFromRecord, pagesToRecord, type PageId } from './pages.ts';
 
@@ -95,10 +96,18 @@ export function claimPath(key: string): string {
   return BOARD_CLAIM_PREFIX + key;
 }
 
-/** The element without its id. */
+/**
+ * The element without its id. A screen sketch keeps its markup and width
+ * only (no width when it had none): its picture, height and words are drawn
+ * again when the board is read.
+ */
 export function withoutElementId(element: BoardElement): StoredElement {
   const { id: _id, ...rest } = element;
-  return rest as StoredElement;
+  if (rest.type !== 'image' || (rest.sketch === undefined && rest.sketchWhy === undefined)) return rest as StoredElement;
+  const { sketchWhy, ...image } = rest;
+  if (image.sketch === undefined) return image as StoredElement;
+  const { src: _src, h: _h, sketchWords: _words, sketchAt: _at, w, ...markup } = image;
+  return (sketchWhy === SCREEN_SKETCH_REASONS.noWidth ? markup : { ...markup, w }) as unknown as StoredElement;
 }
 
 const storedElementCache = new WeakMap<BoardElement, StoredElement>();
@@ -113,7 +122,7 @@ export function toStoredElement(element: BoardElement): StoredElement {
   let stored = storedElementCache.get(element);
   if (stored === undefined) {
     const persisted = withoutElementId(persistedElementOf(element));
-    stored = persisted.type === 'image' ? { ...persisted, src: svgBase64ToTextDataUrl(persisted.src) } : persisted;
+    stored = persisted.type === 'image' && typeof persisted.src === 'string' ? { ...persisted, src: svgBase64ToTextDataUrl(persisted.src) } : persisted;
     storedElementCache.set(element, stored);
   }
   return stored;
@@ -197,6 +206,22 @@ export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: Ord
 }
 
 /**
+ * An element as composed from its document. An image whose source is
+ * invalid shows an empty drawing; a sketch that also carries a real picture
+ * is that picture (the sketch is dropped, and the agent told why).
+ */
+function composedElement(id: ElementId, value: { [field: string]: unknown }): BoardElement {
+  if (value.type !== 'image') return { ...value, id } as unknown as BoardElement;
+  const picture = normalizeImageSource(value.src);
+  if (typeof value.sketch === 'string') {
+    if (value.src === EMPTY_SVG_DATA_URL || picture === undefined) return { ...value, id } as unknown as BoardElement;
+    const { sketch: _sketch, ...rest } = value;
+    return { ...rest, id, sketchWhy: SCREEN_SKETCH_REASONS.picture } as unknown as BoardElement;
+  }
+  return { ...value, id, src: picture ?? EMPTY_SVG_DATA_URL } as unknown as BoardElement;
+}
+
+/**
  * Composes documents into a board (not yet normalized: pass the content
  * through `parseBoardContent`). Elements follow `board/meta`'s order;
  * elements the order does not list come last, sorted by id. An image whose
@@ -214,8 +239,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
     if (id === undefined) continue;
     const { page, ...value } = stored;
     if (page !== undefined) paged[id] = page as PageId;
-    const element = (value.type === 'image' ? { ...value, id, src: normalizeImageSource(value.src) ?? EMPTY_SVG_DATA_URL } : { ...value, id }) as BoardElement;
-    elements.set(id, element);
+    elements.set(id, composedElement(id, value));
   }
   const ordered: BoardElement[] = [];
   const seen = new Set<ElementId>();

@@ -164,6 +164,8 @@ describe('zoom keys', () => {
     assert.equal(zoomKeyCommand({ ...press('!', { shiftKey: true }), code: 'Digit1' }, true), 'board');
     assert.equal(zoomKeyCommand({ ...press('@', { shiftKey: true }), code: 'Digit2' }, true), 'selection');
     assert.equal(zoomKeyCommand({ ...press('!', { shiftKey: true }), code: 'Digit1' }, false), undefined);
+    assert.equal(zoomKeyCommand(press('0', { metaKey: true }), false, true), undefined);
+    assert.equal(zoomKeyCommand({ ...press('!', { shiftKey: true }), code: 'Digit1' }, true, true), 'board');
   });
 });
 

@@ -36,7 +36,7 @@
  */
 
 import { copyGivenLink, frameDenied } from './actions.ts';
-import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
 import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
 import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
@@ -398,6 +398,11 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
         void copyGivenLink('#element=' + message.id);
       }
       break;
+    case 'copy_board_page_link':
+      if (store.boot?.type === 'whiteboard' && typeof message.page === 'string' && BOARD_PAGE_FRAGMENT.test('#page-' + message.page)) {
+        void copyGivenLink('#page-' + message.page);
+      }
+      break;
     case 'copy_sheet_link':
       if (store.boot?.type === 'sheets' && typeof message.page === 'string') {
         void copyGivenLink('#' + new URLSearchParams({ page: message.page }).toString());
@@ -582,6 +587,7 @@ export function startBridge(): () => void {
     }
     if (useShell.getState().boot?.type === 'slides' && SLIDE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_slide', hash: location.hash });
     if (useShell.getState().boot?.type === 'whiteboard' && ELEMENT_FRAGMENT.test(location.hash)) command({ cmd: 'goto_element', id: location.hash.slice('#element='.length) });
+    if (useShell.getState().boot?.type === 'whiteboard' && BOARD_PAGE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_board_page', page: location.hash.slice('#page-'.length) });
     if (useShell.getState().boot?.type === 'page' && PAGE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_anchor', hash: location.hash });
   };
   window.addEventListener('hashchange', followPage);

@@ -10,8 +10,9 @@
  * context older than the request.
  */
 
-import { FIRST_PAGE_ID, boardPages } from '@openartifactsai/whiteboard-core';
+import { FIRST_PAGE_ID, boardPages, screenPartPlace } from '@openartifactsai/whiteboard-core';
 import { pickedDrawingLayer } from '../services/drawing-layers.ts';
+import { pickedScreenPart } from '../services/screen-parts.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -36,7 +37,9 @@ export function currentViewContext(): BoardViewContext | undefined {
   const { camera, width, height, insets } = useCamera.getState();
   const selection = useSelection.getState();
   const pin = activeCommentPin();
-  const picked = pickedDrawingLayer();
+  const layer = pickedDrawingLayer();
+  const part = layer === undefined ? pickedScreenPart() : undefined;
+  const picked = layer !== undefined ? { n: layer.layer.n, id: layer.layer.id } : part !== undefined ? screenPartPlace(part.scene.screen.every, part.part) : undefined;
   return buildViewContext({
     viewer: { id: session.viewer.id, name: session.viewer.name },
     elements: board.content.elements,
@@ -52,7 +55,7 @@ export function currentViewContext(): BoardViewContext | undefined {
     moving: useMoving.getState().ids,
     claim: currentClaimKey(),
     ...(boardPages(whole.content).length > 1 || page !== FIRST_PAGE_ID ? { page } : {}),
-    ...(picked !== undefined ? { picked: { n: picked.layer.n, id: picked.layer.id } } : {}),
+    ...(picked !== undefined ? { picked } : {}),
     pinnedStyle: board.content.pinnedStyle ?? false,
     dirty: pending > 0 || status === 'offline' || status === 'cached',
   });

@@ -6,6 +6,7 @@
  */
 
 import {
+  boardPages,
   centerCameraOn,
   elementBoundsWithTitle,
   elementsBounds,
@@ -20,15 +21,17 @@ import {
   type ContainerElement,
   type ElementId,
   type ElementMeasures,
+  type PageId,
 } from '@openartifactsai/whiteboard-core';
-import { sameCamera, screenToBoard, type Point } from '../lib/camera.ts';
+import { boardToScreen, panBy, sameCamera, screenToBoard, type Point } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
-import { switchPage } from './pages.ts';
+import { announce } from './announce.ts';
+import { PAGE_MESSAGES, switchPage } from './pages.ts';
 import { useCamera } from '../state/camera.ts';
 import { MAX_JUMP_BACK, useJump, type JumpView } from '../state/jump.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
-import { fitTo, glideCamera, setCamera } from './viewport.ts';
+import { fitTo, glideCamera, setCamera, stopCameraGlideAloud } from './viewport.ts';
 import { useLastInput } from '../tools/pen-input.ts';
 
 /** Most a selection is zoomed to (a small sticker should not fill the screen). */
@@ -105,6 +108,22 @@ export function goToElement(id: ElementId, options: { glide?: boolean; back?: bo
   return true;
 }
 
+/**
+ * Opens a page of the board as a link to it does: Back returns to the view
+ * left (unless `back` is false). Returns whether the page is one of the board's.
+ */
+export function goToPage(page: PageId, options: { back?: boolean } = {}): boolean {
+  const { page: open, whole } = useBoard.getState();
+  const listed = boardPages(whole.content).find((each) => each.id === page);
+  if (listed === undefined) return false;
+  if (page === open) return true;
+  const from: JumpView = { page: open, camera: useCamera.getState().camera };
+  if (!switchPage(page)) return false;
+  if (options.back !== false) pushJumpBack(from);
+  announce(PAGE_MESSAGES.shown(listed.name));
+  return true;
+}
+
 /** Glides the view to a section, its title included (see {@link goToElement}). */
 export function goToSection(id: ElementId): void {
   if (useBoard.getState().byId.get(id)?.type === 'container') goToElement(id);
@@ -153,6 +172,21 @@ function viewGeometry() {
 export function revealBox(box: Box): void {
   const { camera, viewport, insets } = viewGeometry();
   setCamera(fitsInViewport(camera, box, viewport, insets) ? panCameraToReveal(camera, box, viewport, insets) : centerCameraOn(camera, box, viewport, insets));
+}
+
+export const VIEW_WORDS = {
+  center: 'Center view here',
+  centered: 'View centered',
+} as const;
+
+/** Glides the view so a board point is in the middle of what shows (clear of the chrome), then says so. */
+export function centerViewOn(point: Point): void {
+  const { camera, width, height, insets } = useCamera.getState();
+  const at = boardToScreen(camera, point);
+  const x = insets.left + (width - insets.left - insets.right) / 2;
+  const y = insets.top + (height - insets.top - insets.bottom) / 2;
+  stopCameraGlideAloud();
+  glideCamera(panBy(camera, x - at.x, y - at.y), () => announce(VIEW_WORDS.centered));
 }
 
 /** Glides the view just far enough to show a board box (no centring, no zoom). */

@@ -9,18 +9,21 @@
 
 import { memo, useEffect, useId } from 'react';
 import {
-  ARROW_CIRCLE_RADIUS,
   ARROW_FLOW,
   ARROW_LABEL_LINE_HEIGHT,
   ARROW_STROKE,
   TEXT_PROFILES,
-  arrowCircleCenter,
   arrowEndBoxes,
+  arrowEndNeighbor,
   arrowFlowsBackward,
+  arrowHeadPathData,
   arrowHeads,
   arrowLineBounds,
+  arrowRingCenter,
+  arrowStrokeLook,
   arrowTextKnockouts,
   cachedStrokePath,
+  fittedArrowDash,
   getTextMetricsEpoch,
   layoutBoxResolver,
   measureLabelWordWidth,
@@ -31,14 +34,16 @@ import {
   strokeDrawing,
   strokeWidestFactor,
   subscribeTextMetrics,
+  weightedArrowLine,
   type ArrowElement,
   type ArrowGeometry,
   type ArrowHeadKind,
+  type ArrowStrokeLook,
   type Box,
   type PlacedArrowLabel,
   type StrokeElement,
 } from '@openartifactsai/whiteboard-core';
-import { arrowEndNeighbor, arrowPathData, elementInkColor } from '../export/look.ts';
+import { arrowPathData, elementInkColor } from '../export/look.ts';
 import { reportMeasure } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { editTextActionLabel } from './describe.ts';
@@ -111,24 +116,19 @@ function sameDrawing(a: ArrowDrawing | undefined, b: ArrowDrawing | undefined): 
 
 /** The open chevron of an arrow head at `tip`, pointing away from `from`. */
 export function arrowHeadPath(tip: { x: number; y: number }, from: { x: number; y: number }): string {
-  const length = Math.hypot(tip.x - from.x, tip.y - from.y) || 1;
-  const ux = (tip.x - from.x) / length;
-  const uy = (tip.y - from.y) / length;
-  const back = { x: tip.x - ux * ARROW_STROKE.head, y: tip.y - uy * ARROW_STROKE.head };
-  const wing = ARROW_STROKE.head * ARROW_STROKE.wing;
-  return `M ${back.x - uy * wing} ${back.y + ux * wing} L ${tip.x} ${tip.y} L ${back.x + uy * wing} ${back.y - ux * wing}`;
+  return arrowHeadPathData(tip, from);
 }
 
 /** The head at one end of an arrow. */
-function ArrowHead({ kind, line, end, color }: { kind: ArrowHeadKind; line: ArrowGeometry; end: 'from' | 'to'; color: string }) {
+function ArrowHead({ kind, line, end, color, look, dashed }: { kind: ArrowHeadKind; line: ArrowGeometry; end: 'from' | 'to'; color: string; look: ArrowStrokeLook; dashed: boolean }) {
   if (kind === 'none') return null;
   const tip = end === 'from' ? { x: line.x1, y: line.y1 } : { x: line.x2, y: line.y2 };
   const from = arrowEndNeighbor(line, end);
   if (kind === 'circle') {
-    const center = arrowCircleCenter(tip.x, tip.y, from.x, from.y);
-    return <circle cx={center.x} cy={center.y} r={ARROW_CIRCLE_RADIUS} fill="var(--wb-paper)" stroke={color} strokeWidth={ARROW_STROKE.width} />;
+    const center = arrowRingCenter(tip, from, look.ring);
+    return <circle cx={center.x} cy={center.y} r={look.ring} fill="var(--wb-paper)" stroke={color} strokeWidth={look.width} />;
   }
-  return <path d={arrowHeadPath(tip, from)} fill="none" stroke={color} strokeWidth={ARROW_STROKE.width} strokeLinecap="round" strokeLinejoin="round" />;
+  return <path d={arrowHeadPathData(tip, from, look, dashed)} fill="none" stroke={color} strokeWidth={look.width} strokeLinecap="round" strokeLinejoin="round" />;
 }
 
 /** Keeps an arrow's label measure in the measures store (and re-measures when fonts load). */
@@ -164,14 +164,18 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
     return arrow?.type === 'arrow' ? arrowDrawing(arrow, editing !== null, state.byId, measures) : undefined;
   }, `${element.id}|${editing !== null}`, sameDrawing);
   if (!drawing) return null;
-  const { line, heads, knockouts, label } = drawing;
+  const { heads, knockouts, label } = drawing;
+  const look = arrowStrokeLook(element.weight);
+  const { line, ends } = weightedArrowLine(drawing.line, heads, look);
   const color = elementInkColor(element, scheme);
-  const bounds = arrowLineBounds(line);
-  const x0 = Math.min(bounds.x0, label?.x ?? Infinity) - LINE_PAD;
-  const y0 = Math.min(bounds.y0, label?.y ?? Infinity) - LINE_PAD;
-  const x1 = Math.max(bounds.x1, label ? label.x + label.w : -Infinity) + LINE_PAD;
-  const y1 = Math.max(bounds.y1, label ? label.y + label.h : -Infinity) + LINE_PAD;
+  const bounds = arrowLineBounds(drawing.line);
+  const pad = LINE_PAD + Math.max(0, look.width - ARROW_STROKE.width) * 2;
+  const x0 = Math.min(bounds.x0, label?.x ?? Infinity) - pad;
+  const y0 = Math.min(bounds.y0, label?.y ?? Infinity) - pad;
+  const x1 = Math.max(bounds.x1, label ? label.x + label.w : -Infinity) + pad;
+  const y1 = Math.max(bounds.y1, label ? label.y + label.h : -Infinity) + pad;
   const d = arrowPathData(line, heads);
+  const hitD = arrowPathData(drawing.line, heads);
   const style: ViewStyle = { left: x0, top: y0, width: x1 - x0, height: y1 - y0 };
   return (
     <>
@@ -189,16 +193,16 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
             d={d}
             fill="none"
             stroke={color}
-            strokeWidth={ARROW_STROKE.width}
+            strokeWidth={look.width}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeDasharray={element.dash ? ARROW_STROKE.dash.join(' ') : undefined}
+            strokeDasharray={element.dash ? fittedArrowDash(line, heads, look).join(' ') : undefined}
             {...(element.dash && element.flow ? flowingLineProps(arrowFlowsBackward(element)) : {})}
           />
-          <ArrowHead kind={heads[0]} line={line} end="from" color={color} />
-          <ArrowHead kind={heads[1]} line={line} end="to" color={color} />
+          <ArrowHead kind={heads[0]} line={line} end="from" color={color} look={ends[0]} dashed={element.dash} />
+          <ArrowHead kind={heads[1]} line={line} end="to" color={color} look={ends[1]} dashed={element.dash} />
         </g>
-        <path className="wb-hit" d={d} data-wb-id={element.id} style={{ strokeWidth: HIT_WIDTH }} />
+        <path className="wb-hit" d={hitD} data-wb-id={element.id} style={{ strokeWidth: HIT_WIDTH }} />
         {label && element.label && !editing ? (
           <text className="wb-arrow-label" fill={color} textAnchor="middle" data-wb-id={element.id} data-wb-label="">
             {label.lines.map((text, index) => (

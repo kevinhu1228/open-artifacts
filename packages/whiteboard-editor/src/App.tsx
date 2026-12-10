@@ -9,7 +9,7 @@
  *       camera layer (board units)   ElementsLayer, UploadPlaceholders, CollabBoardLayer, NextItemOffer
  *       overlay (screen units)       SelectionOverlay, CollabOverlay
  *   TimerEndGlow, BoardPill, BoardFoot, SelectionBar, LinkCard, CollabChrome,
- *   FollowAgentBanner, FindBar, GestureNotice,
+ *   FollowAgentBanner, AimBar, AreaChoiceBar, SizeFields, FindBar, GestureNotice,
  *   VideoShrinkNotice                the toast while videos over the limit are shrunk
  *   VersionHistory                   the history panel and a past version's preview
  * .wb-veil                           over the board until its first view settles
@@ -34,7 +34,11 @@ import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
 import { BoardPill } from './ui/BoardPill.tsx';
 import { PagesBar } from './ui/PagesBar.tsx';
+import { PageLinkTools } from './ui/PageMentions.tsx';
 import { FollowAgentBanner } from './ui/FollowAgentBanner.tsx';
+import { AimBar } from './ui/AimBar.tsx';
+import { AreaChoiceBar } from './ui/AreaChoiceBar.tsx';
+import { SizeFields } from './ui/SizeFields.tsx';
 import { GestureNotice } from './ui/GestureNotice.tsx';
 import { BoardContextMenu } from './ui/ContextMenu.tsx';
 import { LinkCard } from './ui/LinkCard.tsx';
@@ -141,12 +145,16 @@ export function App() {
             </div>}
             <TimerEndGlow />
             <PagesBar />
+            <PageLinkTools />
             <BoardPill />
             <BoardFoot />
             <SelectionBar />
             <LinkCard />
             <CollabChrome />
             <FollowAgentBanner />
+            <AimBar />
+            <AreaChoiceBar />
+            <SizeFields />
             <FindBar />
             <GestureNotice />
             <VideoShrinkNotice />

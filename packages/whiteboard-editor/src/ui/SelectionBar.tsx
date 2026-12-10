@@ -53,6 +53,7 @@ import {
   capitalizeFirstLetter,
   elementBoundsWithTitle,
   imageAltText,
+  isSvgBase64DataUrl,
   isElementLocked,
   MAX_ALT_CHARS,
   selectionChromeFor,
@@ -87,6 +88,7 @@ import { linkDisplayUrl } from '../elements/links.ts';
 import { openLink } from '../services/link-card.ts';
 import { isRichTextItem, type RichTextItem } from '../elements/mark-across.ts';
 import { boardToScreen } from '../lib/camera.ts';
+import { colorName } from '../lib/color-names.ts';
 import { TABLE_HEAT_LABELS, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
 import { ALIGN_SHORTCUT_LETTERS, BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, isApplePlatform, type AlignEdge } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, type BlockKind } from '../selection/kind-change.ts';
@@ -120,12 +122,15 @@ import { useAltTextField } from '../state/alt-text.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { openCropFields } from '../services/size-fields.ts';
 import { useTableHeat } from '../state/table-heat.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type ChromeButtonProps, type ChromeSide, type Swatch } from './chrome.tsx';
 import { layeredDrawing, usePickedLayer } from '../services/drawing-layers.ts';
 import { LayerToolbar, LayersMenuButton } from './LayerBar.tsx';
+import { screenScene, usePickedScreenPart } from '../services/screen-parts.ts';
+import { ScreenLayersMenuButton, ScreenPartToolbar } from './ScreenPartBar.tsx';
 import { StyleMenuButton } from './StyleMenu.tsx';
 import { isUnreadableDrawing } from '../export/drawn-svg.ts';
 import { sharedDrawingStyle, styleMenuDrawings } from '../lib/style-menu.ts';
@@ -134,6 +139,8 @@ import { useCoarsePointer } from './hooks.ts';
 import { ShapeKindIcon } from './icons.tsx';
 import { linkAction, selectionLinks } from './selection-links.ts';
 import { VideoControls } from './VideoControls.tsx';
+import { replaceImageFile } from '../services/files.ts';
+import { REPLACE_MEDIA_MESSAGES, VIDEO_FILE_ACCEPT } from '../lib/media.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Placement                                                                */
@@ -553,7 +560,7 @@ function useInkSwatches(): Swatch[] {
 function inkSwatches(added: readonly BoardInk[] | undefined, scheme: Parameters<typeof themedInkColor>[1]): Swatch[] {
   return [
     ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: capitalizeFirstLetter(name) })),
-    ...(added ?? []).map((entry) => ({ name: entry.color, value: themedInkColor(entry.color, scheme), label: entry.color.toUpperCase() })),
+    ...(added ?? []).map((entry) => ({ name: entry.color, value: themedInkColor(entry.color, scheme), label: colorName(entry.color) ?? entry.color.toUpperCase() })),
   ];
 }
 
@@ -1068,6 +1075,44 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
  * A picture's alt text. What is typed is kept when the field closes (Enter,
  * a press outside); Escape leaves the alt text as it was.
  */
+/** Opens the file picker for one file. */
+function pickOneFile(accept: string, chosen: (file: File) => void): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = accept;
+  input.addEventListener(
+    'change',
+    () => {
+      const file = input.files?.[0];
+      if (file !== undefined) chosen(file);
+    },
+    { once: true },
+  );
+  input.click();
+}
+
+/** Whether a picture can be replaced by a file (a drawing is drawn, not chosen). */
+function isReplaceable(image: ImageElement): boolean {
+  return !isSvgBase64DataUrl(image.src);
+}
+
+/** Replaces the selected picture or video with a file; the button shows the picture. */
+function ReplaceMediaButton({ image, side, why }: SideProps & { image: ImageElement; why: string | undefined }) {
+  const video = image.video !== undefined;
+  const label = REPLACE_MEDIA_MESSAGES.button(video);
+  return (
+    <ToolButton
+      label={label}
+      tip={why ?? label}
+      tipSide={side}
+      data-wb-replace=""
+      icon={<img alt="" aria-hidden="true" src={image.src} draggable={false} className="size-5 shrink-0 rounded-[4px] border border-chrome-border object-cover" style={NONE_PAINT} />}
+      disabled={why !== undefined}
+      onClick={() => pickOneFile(video ? VIDEO_FILE_ACCEPT : 'image/*', (file) => void replaceImageFile(image.id, file))}
+    />
+  );
+}
+
 function AltTextButton({ image, side }: SideProps & { image: ImageElement }) {
   const open = useAltTextField((state) => state.id === image.id);
   // What was typed since the field opened; `null` shows the alt text as it is.
@@ -1216,6 +1261,7 @@ export function SelectionBar(): ReactNode {
   const menuOpen = useContextMenu((state) => state.open && state.fromBar);
   const coarse = useCoarsePointer();
   const pickedLayer = usePickedLayer();
+  const pickedPart = usePickedScreenPart();
   const pinned = useBoard((state) => state.board.content.pinnedStyle);
   const pinnedStyle = pinned === false ? undefined : pinned;
 
@@ -1360,6 +1406,8 @@ export function SelectionBar(): ReactNode {
     content = videoControl;
   } else if (pickedLayer !== undefined) {
     content = withDividers([[<LayerToolbar key="layer" picked={pickedLayer} side={side} />], [moreButton]]);
+  } else if (pickedPart !== undefined) {
+    content = withDividers([[<ScreenPartToolbar key="part" picked={pickedPart} side={side} />], [moreButton]]);
   } else if (typing || model.textItem !== undefined) {
     // The text bar: the format controls work on the typed selection, or on all of the item's text.
     content = (
@@ -1371,11 +1419,13 @@ export function SelectionBar(): ReactNode {
     );
   } else {
     const layered = model.image ? layeredDrawing(model.image) : undefined;
+    const screen = model.image ? screenScene(model.image) : undefined;
     const styleControl = model.drawings ? <StyleMenuButton key="style" drawings={model.drawings.list} value={model.drawings.style} pinned={pinnedStyle} side={side} /> : null;
     const imageControls = model.image
       ? [
           layered !== undefined ? <LayersMenuButton key="layers" drawing={layered} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
-          model.image.video === undefined ? (
+          screen !== undefined ? <ScreenLayersMenuButton key="screen-layers" scene={screen} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
+          model.image.video === undefined && model.image.sketch === undefined ? (
             <ToolButton
               key="crop"
               label="Crop"
@@ -1383,10 +1433,16 @@ export function SelectionBar(): ReactNode {
               tipSide={side}
               icon={<Crop aria-hidden="true" />}
               disabled={model.allLocked}
-              onClick={() => useSelection.getState().setCropping(model.image!.id)}
+              onClick={(event) => {
+                const id = model.image!.id;
+                useSelection.getState().setCropping(id);
+                // Pressed from the keyboard, the Exact crop fields open too (once the crop bar shows).
+                if (event.detail === 0) requestAnimationFrame(() => void openCropFields(id));
+              }}
             />
           ) : null,
-          <PictureLinkButton key="picture-link" image={model.image} side={side} />,
+          isReplaceable(model.image) ? <ReplaceMediaButton key="replace" image={model.image} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
+          model.image.sketch === undefined ? <PictureLinkButton key="picture-link" image={model.image} side={side} /> : null,
           model.allLocked ? null : <AltTextButton key="alt-text" image={model.image} side={side} />,
         ]
       : [];

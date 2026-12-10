@@ -7,8 +7,8 @@ import { BOARD_RECORD_CODEC, type OrderCarry } from '../codec.ts';
 import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
 import { canonicalValuesEqual } from '../json.ts';
-import { parseBoardContent } from '../normalize.ts';
-import type { Board, BoardContent, BoardElement, DrawingStyle } from '../schema.ts';
+import { normalizeElement, parseBoardContent } from '../normalize.ts';
+import { MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type DrawingStyle, type ElementId } from '../schema.ts';
 import { followStickerHosts, rebindStickersToHosts, unmarkFollowedStickers } from '../sticker-hosts.ts';
 import { createLiveStore, type LiveCache, type LiveCodec, type LiveStore } from './engine.ts';
 import { SYSTEM_TIMERS, type SyncTimers, type SyncTransport } from './transport.ts';
@@ -123,6 +123,25 @@ export interface LiveBoardDocument extends LiveStore<Board> {
   setTitle(title: string): boolean;
   /** Pins a style for the agent's next drawings, or takes the pin off (`false`). Not an undo step. */
   setPinnedStyle(style: DrawingStyle | false): boolean;
+  /** Whether the stored board holds more items than a board shows ({@link MAX_BOARD_ELEMENTS}); the rest are left out. */
+  holdsMore(): boolean;
+}
+
+/** Whether `raw` content holds more valid elements than `parsed` kept because of {@link MAX_BOARD_ELEMENTS}. */
+export function holdsMoreThanShown(raw: unknown, parsed: BoardContent): boolean {
+  if (parsed.elements.length < MAX_BOARD_ELEMENTS) return false;
+  const stored = typeof raw === 'object' && raw !== null && Array.isArray((raw as { elements?: unknown }).elements) ? (raw as { elements: unknown[] }).elements : [];
+  if (stored.length <= parsed.elements.length) return false;
+  const taken = new Set<ElementId>();
+  let valid = 0;
+  for (const each of stored) {
+    const element = normalizeElement(each, taken);
+    if (element === undefined) continue;
+    taken.add(element.id);
+    valid += 1;
+    if (valid > parsed.elements.length) return true;
+  }
+  return false;
 }
 
 /** An empty board. */
@@ -152,10 +171,12 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
   const parse = options.parseContent ?? parseBoardContent;
   const measures = options.measures ?? (() => undefined);
   const timers = options.timers ?? SYSTEM_TIMERS;
+  let more = false;
   const store = createLiveStore<Board>({
     transport: options.transport,
     codec: createBoardLiveCodec((raw) => {
       const parsed = parse(raw);
+      more = holdsMoreThanShown(raw, parsed);
       return withElements(parsed, followStickerHosts(parsed.elements, measures()));
     }),
     initial: options.initial ?? EMPTY_BOARD,
@@ -198,6 +219,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     ...store,
     content: () => store.value().content,
     title: () => store.value().title,
+    holdsMore: () => more,
     setContent,
     updateContent: (updater) => setContent(updater(store.value().content)),
     setTitle(title) {

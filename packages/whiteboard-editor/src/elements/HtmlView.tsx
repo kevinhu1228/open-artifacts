@@ -15,17 +15,27 @@
  *   (keeping it selected when Enter had entered it). Focus it takes
  *   otherwise is taken back, and the third time the embed is stopped, with
  *   a "Run it again" button;
- * - a heartbeat: a frame that stops answering is hidden, and stopped when
- *   it stays silent. Beats are not counted while the page is hidden (the
- *   browser may pause the frame then).
+ * - a heartbeat: a frame that stops answering is hidden behind a note that
+ *   it isn't responding, and stopped when it stays silent; either way
+ *   "Run it again" (or Enter on it) reloads it, after a moment of
+ *   "Starting…". Beats are not counted while the page is hidden (the
+ *   browser may pause the frame then);
+ * - the board itself, for an embed with `board` (`services/embed-board.ts`):
+ *   its copy of the page, its requests, and the presses and control keys
+ *   that put it in use. Undo and redo pressed in an embed that can change
+ *   the board undo on the board.
  */
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { MAX_HTML_CHARS, htmlDocumentTitle, type HtmlElement } from '@openartifactsai/whiteboard-core';
-import { announce } from '../services/announce.ts';
+import { announce, announceIfIdle } from '../services/announce.ts';
+import { undo, redo } from '../services/commands.ts';
+import { joinEmbedBoard, type EmbedBoardReader } from '../services/embed-board.ts';
 import { maybeSession } from '../services/session.ts';
+import { enterKeyLabel } from '../selection/next-offer.ts';
 import { updateElements } from '../state/board.ts';
+import { embedCanChangeId, EMBED_CAN_CHANGE_WORDS, useEmbedReaders } from '../state/embed-readers.ts';
 import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { editTextActionLabel } from './describe.ts';
@@ -36,13 +46,18 @@ import {
   createHeartbeat,
   createKeyboardGuard,
   createStateSaver,
+  type EmbedShown,
   type EmbedStateWrite,
   embedKeyboardStopMessage,
   embedRefusal,
-  embedStopHint,
   EMBED_FOCUS_SETTLE_MS,
   EMBED_HEARTBEAT_MS,
+  EMBED_PRESS_MAX_AGE_MS,
+  EMBED_REFUSED_MESSAGE,
+  EMBED_SILENCE_MESSAGES,
+  EMBED_STARTING_MS,
   EMBED_STOP_MESSAGES,
+  type Heartbeat,
   isEmbedPortOffer,
   isEmbedSaveMessage,
   readEmbedPortMessage,
@@ -50,7 +65,17 @@ import {
   type EmbedStateMessage,
   type EmbedStopReason,
 } from './embed.ts';
-import { embedStopFor, focusBoardHome, registerEmbedFrame, runEmbedAgain, stopEmbed, useEmbedStops } from './embed-control.ts';
+import {
+  embedStopFor,
+  focusBoardHome,
+  noteEmbedSilentStop,
+  onEmbedRunAgain,
+  registerEmbedFrame,
+  runEmbedAgain,
+  setEmbedShown,
+  stopEmbed,
+  useEmbedStops,
+} from './embed-control.ts';
 import { useItemProps } from './item.tsx';
 import { rotationStyle, type ViewStyle } from './style.ts';
 import { TextEditor, useEditing, writeElementText } from './TextEditor.tsx';
@@ -86,7 +111,10 @@ const embedStates = createStateSaver(writeEmbedStates);
 
 /** An HTML embed (see the module comment). */
 export const HtmlView = memo(function HtmlView({ element }: { element: HtmlElement }) {
-  const item = useItemProps(element);
+  const props = useItemProps(element);
+  const canChange = useEmbedReaders((state) => state.changing.has(element.id));
+  const describedBy = [props['aria-describedby'], canChange ? embedCanChangeId(element.id) : undefined].filter((id) => id !== undefined).join(' ');
+  const item = describedBy === '' ? props : { ...props, 'aria-describedby': describedBy };
   const editing = useEditing(element.id, 'element');
   const live = useIsLive(element.id);
   const title = htmlDocumentTitle(element.html) ?? 'Embed';
@@ -96,6 +124,11 @@ export const HtmlView = memo(function HtmlView({ element }: { element: HtmlEleme
       <div className="wb-html-tab" title={title}>
         {title}
       </div>
+      {canChange ? (
+        <span hidden id={embedCanChangeId(element.id)}>
+          {EMBED_CAN_CHANGE_WORDS}
+        </span>
+      ) : null}
       <div className="wb-html-card">
         {editing ? (
           <TextEditor
@@ -115,31 +148,50 @@ export const HtmlView = memo(function HtmlView({ element }: { element: HtmlEleme
   );
 });
 
+/** The button that runs a stopped or unresponsive embed again. */
+function RunAgainButton({ id }: { id: HtmlElement['id'] }) {
+  return (
+    <button
+      type="button"
+      className="wb-html-again"
+      data-no-pan=""
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={() => runEmbedAgain(id)}
+    >
+      <RotateCw size={14} aria-hidden="true" />
+      Run it again
+    </button>
+  );
+}
+
 /** What a stopped (or refused) embed shows instead of its frame. */
-function StoppedEmbed({ id, reason, refusal }: { id: HtmlElement['id']; reason: EmbedStopReason | undefined; refusal: string | undefined }) {
-  const hint = refusal === undefined && reason !== undefined ? embedStopHint(reason) : undefined;
-  const again = refusal === undefined && reason !== undefined && canRunEmbedAgain(reason);
+function StoppedEmbed({ id, reason, refused }: { id: HtmlElement['id']; reason: EmbedStopReason | undefined; refused: boolean }) {
+  const again = !refused && reason !== undefined && canRunEmbedAgain(reason);
   return (
     <div className="wb-html-stopped" role="note">
-      <div>
-        <strong>This embed was stopped.</strong> {refusal ?? EMBED_STOP_MESSAGES[reason ?? 'navigated']}
-        {hint !== undefined ? ` ${hint}` : null}
-      </div>
-      {again ? (
-        <button
-          type="button"
-          className="wb-html-again"
-          data-no-pan=""
-          onPointerDown={(event) => event.stopPropagation()}
-          onDoubleClick={(event) => event.stopPropagation()}
-          onClick={() => runEmbedAgain(id)}
-        >
-          <RotateCw size={14} aria-hidden="true" />
-          Run it again
-        </button>
-      ) : null}
+      <div>{refused ? EMBED_REFUSED_MESSAGE : EMBED_STOP_MESSAGES[reason ?? 'navigated']}</div>
+      {again ? <RunAgainButton id={id} /> : null}
     </div>
   );
+}
+
+/** Whether the board (not the frame) has the keyboard with embed `id` selected alone. */
+function boardOnEmbed(id: HtmlElement['id']): boolean {
+  if (typeof document === 'undefined' || !document.hasFocus()) return false;
+  const active = document.activeElement;
+  const ids = useSelection.getState().ids;
+  return ids.length === 1 && ids[0] === id && active instanceof HTMLElement && active.tagName !== 'IFRAME' && active.closest('.wb-surface') !== null;
+}
+
+/** What an embed shows, for the keyboard and its spoken name. */
+function embedShown(refused: boolean, stopped: EmbedStopReason | undefined, starting: boolean, silent: boolean): EmbedShown | undefined {
+  if (refused) return undefined;
+  if (stopped === 'keyboard') return 'off';
+  if (stopped === 'silent') return 'stopped';
+  if (stopped !== undefined) return undefined;
+  if (starting) return 'starting';
+  return silent ? 'hung' : 'runs';
 }
 
 /** The sandboxed frame of an embed, bridged to the board's copy of its state and guarded (see the module comment). */
@@ -148,7 +200,33 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
   const { id, html } = element;
   const stopped = useEmbedStops((state) => embedStopFor(state.stops, id, html));
   const [silent, setSilent] = useState(false);
-  const refusal = embedRefusal(html);
+  const [starting, setStarting] = useState(false);
+  const refused = embedRefusal(html) !== undefined;
+  // The running frame's heartbeat and stop, for embeds run again elsewhere on the board.
+  const heartRef = useRef<Heartbeat | null>(null);
+  const stopRef = useRef<((reason: EmbedStopReason) => void) | null>(null);
+  const shown = embedShown(refused, stopped, starting, silent);
+
+  useLayoutEffect(() => {
+    setEmbedShown(id, shown);
+  }, [id, shown]);
+  useLayoutEffect(() => () => setEmbedShown(id, undefined), [id]);
+
+  // Run again after not responding: this one shows "Starting…" a moment, then loads again; others that are
+  // holding up the page stop.
+  useEffect(
+    () =>
+      onEmbedRunAgain((target) => {
+        if (target === id) setStarting(true);
+        else if (heartRef.current?.late === true) stopRef.current?.('silent');
+      }),
+    [id],
+  );
+  useEffect(() => {
+    if (!starting) return undefined;
+    const timer = setTimeout(() => setStarting(false), EMBED_STARTING_MS);
+    return () => clearTimeout(timer);
+  }, [starting]);
   // The state at the time the HTML (re)loads; later changes are posted to the frame.
   const stateRef = useRef(element.state);
   // A stop ending (run again) reloads the frame with the state as it is then.
@@ -157,12 +235,14 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
   // A layout effect, so the listeners are in place before the frame's bootstrap can post its port.
   useLayoutEffect(() => {
     const node = frame.current;
-    if (!node || refusal !== undefined || stopped !== undefined) return undefined;
+    if (!node || refused || stopped !== undefined || starting) return undefined;
     setSilent(false);
     const flood = createFloodGuard();
     const guard = createKeyboardGuard();
     const heartbeat = createHeartbeat();
+    heartRef.current = heartbeat;
     let port: MessagePort | null = null;
+    let reader: EmbedBoardReader | null = null;
     let loads = 0;
     let ended = false;
     /** Whether Enter (not a press) handed the frame the keyboard. */
@@ -205,7 +285,17 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       const hadKeyboard = holds();
       stopEmbed(id, html, reason);
       if (hadKeyboard) focusBoardHome();
-      if (reason === 'keyboard') announce(embedKeyboardStopMessage(htmlDocumentTitle(html)));
+      if (reason === 'keyboard') announce(embedKeyboardStopMessage(htmlDocumentTitle(html), enterKeyLabel()));
+      else if (reason === 'silent') noteEmbedSilentStop();
+    };
+    stopRef.current = stop;
+
+    /** The keyboard came back from the frame: say how to use it again, when Enter on it would. */
+    const tellTakenBack = (): void => {
+      node.setAttribute('aria-hidden', 'true');
+      const tool = useTool.getState();
+      if (effectiveTool(tool) !== 'select' || tool.commentMode) return;
+      announce(EMBED_SILENCE_MESSAGES.takenBack(boardOnEmbed(id), enterKeyLabel()));
     };
 
     /** The frame took the keyboard without leave: judge it in a moment (a press may still be on its way). */
@@ -220,6 +310,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         if (verdict === 'keep') return;
         takeBack(previous, wasInPage);
         if (verdict === 'stop') stop('keyboard');
+        else tellTakenBack();
       }, EMBED_FOCUS_SETTLE_MS);
     };
 
@@ -236,6 +327,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
 
     /** Escape inside the frame: back to the board (still selected when Enter had entered it). */
     const leave = (): void => {
+      reader?.left();
       guard.release();
       tellEntered(false);
       const selection = useSelection.getState();
@@ -252,10 +344,25 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       }
       const message = readEmbedPortMessage(event.data);
       if (message === undefined) return;
+      const fresh = (age: number): boolean => guard.owner && age <= EMBED_PRESS_MAX_AGE_MS;
       if (message.kind === 'press') {
-        if (guard.pressed(message.age, isLiveNow(id), performance.now())) enteredByKey = false;
-      } else if (message.kind === 'key') leave();
-      else if (heartbeat.echo(message.n)) setSilent(false);
+        if (guard.pressed(message.age, isLiveNow(id), performance.now())) {
+          enteredByKey = false;
+          reader?.pressed();
+        }
+      } else if (message.kind === 'keypress') {
+        if (fresh(message.age)) reader?.pressed();
+      } else if (message.kind === 'key') {
+        if (message.key === 'Escape') leave();
+        else if (reader?.canChange() === true && fresh(message.age) && useSelection.getState().editing === null) {
+          if (message.key === 'Undo') undo();
+          else redo();
+        }
+      } else if (message.kind === 'change' || message.kind === 'show') reader?.ask(message);
+      else if (heartbeat.echo(message.n)) {
+        setSilent(false);
+        if (boardOnEmbed(id)) announceIfIdle(EMBED_SILENCE_MESSAGES.responding);
+      }
     };
 
     const onMessage = (event: MessageEvent): void => {
@@ -268,8 +375,14 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         // Only the first offer of a load is the bootstrap's (it runs before the embed's code).
         const offered = event.ports[0];
         if (port === null && offered !== undefined) {
-          port = offered;
+          const joined = offered;
+          port = joined;
           port.onmessage = onPortMessage;
+          reader = joinEmbedBoard(id, {
+            send: (message) => joined.postMessage(message),
+            owns: () => guard.owner,
+            holds,
+          });
         }
         return;
       }
@@ -312,16 +425,24 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         heartbeat.rest();
         return;
       }
-      const { verdict, ping } = heartbeat.beat();
+      reader?.heard();
+      const { verdict, ping } = heartbeat.beat(enteredByKey && holds());
       if (verdict === 'stop') {
         stop('silent');
         return;
       }
       if (verdict === 'silent') {
+        const hadKeyboard = holds();
         setSilent(true);
         guard.release();
         tellEntered(false);
-        if (holds()) focusBoardHome();
+        enteredByKey = false;
+        if (hadKeyboard) {
+          // Out of the frame, and off the embed: the keyboard is back on the board.
+          useSelection.getState().clear();
+          focusBoardHome();
+          if (document.hasFocus()) announce(EMBED_SILENCE_MESSAGES.hungLeft);
+        } else if (boardOnEmbed(id)) announceIfIdle(EMBED_SILENCE_MESSAGES.hung);
       }
       const message: EmbedBoardMessage = { ping };
       port.postMessage(message);
@@ -330,6 +451,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     const unregister = registerEmbedFrame(id, {
       use() {
         if (ended) return;
+        node.removeAttribute('aria-hidden');
         guard.allow(performance.now());
         tellEntered(true);
         enteredByKey = true;
@@ -348,7 +470,10 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     document.addEventListener('focusout', onFocusOut, true);
     return () => {
       ended = true;
+      if (heartRef.current === heartbeat) heartRef.current = null;
+      if (stopRef.current === stop) stopRef.current = null;
       unregister();
+      reader?.leave();
       clearInterval(poll);
       clearInterval(beats);
       if (looking !== undefined) clearTimeout(looking);
@@ -364,7 +489,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       document.removeEventListener('focusout', onFocusOut, true);
       embedStates.flush(id);
     };
-  }, [srcdoc, refusal, stopped, id, html]);
+  }, [srcdoc, refused, stopped, starting, id, html]);
 
   useEffect(() => {
     const flushAll = (): void => embedStates.flush();
@@ -379,17 +504,26 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     frame.current?.contentWindow?.postMessage(message, '*');
   }, [element.state, id]);
 
-  if (refusal !== undefined || stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} refusal={refusal} />;
+  if (refused || stopped !== undefined) return <StoppedEmbed id={id} reason={stopped} refused={refused} />;
+  if (starting) return <div className="wb-html-stopped">{EMBED_SILENCE_MESSAGES.starting}</div>;
   return (
-    <iframe
-      ref={frame}
-      className="wb-html-frame"
-      title={title}
-      sandbox="allow-scripts"
-      srcDoc={srcdoc}
-      referrerPolicy="no-referrer"
-      inert={silent}
-      {...(silent ? { 'data-wb-silent': '' } : {})}
-    />
+    <>
+      <iframe
+        ref={frame}
+        className="wb-html-frame"
+        title={title}
+        sandbox="allow-scripts"
+        srcDoc={srcdoc}
+        referrerPolicy="no-referrer"
+        inert={silent}
+        {...(silent ? { 'data-wb-silent': '' } : {})}
+      />
+      {silent ? (
+        <div className="wb-html-stopped" data-wb-over="" role="note">
+          <div>{EMBED_SILENCE_MESSAGES.hung}</div>
+          <RunAgainButton id={id} />
+        </div>
+      ) : null}
+    </>
   );
 }

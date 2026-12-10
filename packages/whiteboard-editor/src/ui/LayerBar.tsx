@@ -17,7 +17,7 @@ import { ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ToolButton, ty
 const THUMB_PX = 16;
 
 /** One layer drawn alone, its drawn part fitted into a 16px square. */
-function LayerThumb({ src, size, box }: { src: string; size: readonly [number, number]; box: LayerBox }) {
+export function LayerThumb({ src, size, box }: { src: string; size: readonly [number, number]; box: LayerBox }) {
   const [left, top, right, bottom] = box;
   const scale = THUMB_PX / Math.max(right - left, bottom - top, 1e-6);
   const width = (right - left) * scale;

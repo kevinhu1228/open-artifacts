@@ -74,15 +74,21 @@ import {
   toggleLockSelection,
   ungroupSelection,
 } from './actions.ts';
-import { NOTHING_SELECTED_MESSAGE, announce, groupSelectedMessage, selectionCountMessage, toolNameMessage } from './announce.ts';
+import { NOTHING_SELECTED_MESSAGE, announce, announceItem, groupSelectedMessage, selectionCountMessage, toolNameMessage } from './announce.ts';
 import { redo, undo } from './commands.ts';
 import { cancelCrop } from './crop.ts';
 import { deleteAfterHide, enterFirstLayer, holdWholeDrawing, leaveLayer, pickedDrawingLayer, runLayerAction, sayPickedLayer } from './drawing-layers.ts';
+import { enterFirstScreenPart, enterPickedPart, hidePickedPart, holdWholeScreen, leaveScreenPart, nudgePickedPart, pickedScreenPart, settleNudge } from './screen-parts.ts';
+import { nudgePickedLayer, resizePickedLayer, settleLayerKeys } from './layer-place.ts';
 import { toggleSelectionMark } from './text-marks.ts';
 import { maybeSession } from './session.ts';
 import { groupKeyStep } from './group-keys.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
-import { setCamera, zoomStep, zoomTo } from './viewport.ts';
+import { setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
+import { pageZooms } from './page-zoom.ts';
+import { hintsForCurrentItem } from './item-hints.ts';
+import { keyBentArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
+import { noteHintUsed } from '../state/item-hints.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Pure key readers                                                         */
@@ -181,12 +187,12 @@ export function nudgeOffset(event: KeyPress): { dx: number; dy: number } | undef
   return { dx: direction[0] * step, dy: direction[1] * step };
 }
 
-/** What a zoom key asks for: ⇧0 / ⇧1 / ⇧2 (single keys on), ⌘0, ⌘= / ⌘+ and ⌘-; nothing with AltGraph held. */
-export function zoomKeyCommand(event: KeyPress, keysOn: boolean): 'actual' | 'board' | 'selection' | 'fit' | 'in' | 'out' | undefined {
+/** What a zoom key asks for: ⇧0 / ⇧1 / ⇧2 (single keys on), ⌘0, ⌘= / ⌘+ and ⌘- (left to the browser when it zooms the page); nothing with AltGraph held. */
+export function zoomKeyCommand(event: KeyPress, keysOn: boolean, browserZooms = false): 'actual' | 'board' | 'selection' | 'fit' | 'in' | 'out' | undefined {
   if (event.getModifierState?.('AltGraph') === true) return undefined;
   const preset = zoomShortcutOf(event, keysOn);
   if (preset) return preset;
-  if (!hasMod(event) || event.altKey) return undefined;
+  if (!hasMod(event) || event.altKey || browserZooms) return undefined;
   if (event.key === '0' || (event.code === 'Digit0' && !event.shiftKey)) return 'fit';
   if (event.key === '=' || event.key === '+' || event.code === 'Equal' || event.code === 'NumpadAdd') return 'in';
   if (event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract') return 'out';
@@ -355,7 +361,7 @@ export function focusItem(id: ElementId): void {
   if (!element) return;
   useSelection.getState().select([id]);
   revealElements([element]);
-  announce(describeElement(element, state.byId, currentMeasures()));
+  announceItem(describeElement(element, state.byId, currentMeasures()), hintsForCurrentItem(id));
 }
 
 /** Walks the reading order; `false` past either end (the key then does its native thing). */
@@ -382,6 +388,9 @@ function jumpReadingOrder(last: boolean): boolean {
 /** What Enter (`enter`), or F2, does to an item selected alone. */
 export type ItemKeyAction = 'open' | 'play' | 'use' | 'run-again' | 'edit';
 
+/** The tools Enter adds an item with, even while items are selected. */
+const ENTER_ADDS_TOOLS: ReadonlySet<string> = new Set(['text', 'shape', 'note', 'table', 'sticker']);
+
 /**
  * What Enter (`enter`) or F2 does to an item selected alone: open a link
  * card; on Enter, play or pause a video, use an embed that runs or run one stopped for taking the
@@ -395,8 +404,9 @@ export function itemKeyAction(element: BoardElement, enter: boolean, editable: b
     const embed = embedEnterAction(element);
     if (embed !== undefined) return embed;
   }
-  if (!editable || isElementLocked(element) || editTargetFor(element) === undefined) return undefined;
-  return 'edit';
+  if (editable && !isElementLocked(element) && editTargetFor(element) !== undefined) return 'edit';
+  if (element.type === 'image' && element.href !== undefined && enter) return 'open';
+  return undefined;
 }
 
 /** Enter / F2 on an item selected alone: does its {@link itemKeyAction}. */
@@ -409,6 +419,7 @@ function actOnSelection(enter: boolean): boolean {
   switch (itemKeyAction(element, enter, canEditBoard())) {
     case 'open':
       if (element.type === 'link') openLink(element.href);
+      else if (element.type === 'image' && element.href !== undefined) openLink(element.href);
       return true;
     case 'play':
       toggleVideo(element.id);
@@ -421,6 +432,7 @@ function actOnSelection(enter: boolean): boolean {
     case 'edit': {
       const target = editTargetFor(element);
       if (!target) return false;
+      noteHintUsed('edit');
       useSelection.getState().edit(target);
       return true;
     }
@@ -486,7 +498,25 @@ function escapeFromSelectionBar(target: EventTarget | null): boolean {
   return true;
 }
 
-/** Escape: leaves editing, then cropping, then the selection, then the tool or comment mode. */
+/** What comment mode does with Return and Escape, handed over while comments are wired up. */
+export interface CommentModeKeys {
+  /** Handles Return in comment mode; false when it is not for comments. */
+  enter(event: KeyboardEvent): boolean;
+  /** Closes the open comment card; false when none is open. */
+  closeOpen(): boolean;
+}
+
+let commentKeys: CommentModeKeys | null = null;
+
+/** Hands comment mode's Return and Escape to the board's keys; returns a function that takes them back. */
+export function setCommentModeKeys(keys: CommentModeKeys): () => void {
+  commentKeys = keys;
+  return () => {
+    if (commentKeys === keys) commentKeys = null;
+  };
+}
+
+/** Escape: leaves editing, then cropping, then comment mode, then the selection, then the tool. */
 function escapeStep(): boolean {
   const selection = useSelection.getState();
   if (selection.editing !== null) {
@@ -497,14 +527,16 @@ function escapeStep(): boolean {
     selection.setCropping(null);
     return true;
   }
-  if (selection.ids.length > 0) {
-    selection.clear();
-    announce(NOTHING_SELECTED_MESSAGE);
+  const tool = useTool.getState();
+  // In comment mode an open card closes first; then the mode ends, the selection kept.
+  if (tool.commentMode) {
+    if (!(commentKeys?.closeOpen() ?? false)) tool.setCommentMode(false);
     return true;
   }
-  const tool = useTool.getState();
-  if (tool.commentMode) {
-    tool.setCommentMode(false);
+  if (selection.ids.length > 0) {
+    selection.clear();
+    noteHintUsed('leave');
+    announce(NOTHING_SELECTED_MESSAGE);
     return true;
   }
   if (tool.tool !== 'select') {
@@ -588,7 +620,7 @@ export function installKeyboard(): () => void {
       if (done !== false) event.preventDefault();
     };
 
-    if (layerKeys(event, keysOn, onChrome)) {
+    if (screenPartKeys(event, keysOn, onChrome) || layerKeys(event, keysOn, onChrome)) {
       run();
       return;
     }
@@ -605,6 +637,7 @@ export function installKeyboard(): () => void {
     }
     if (isContextMenuKey(event)) {
       run();
+      if (selection.ids.length > 0) noteHintUsed('menu');
       openContextMenuFromKeyboard();
       return;
     }
@@ -643,9 +676,10 @@ export function installKeyboard(): () => void {
       arrangeSelection(layer);
       return;
     }
-    const zoom = zoomKeyCommand(event, keysOn);
+    const zoom = zoomKeyCommand(event, keysOn, pageZooms());
     if (zoom) {
       run();
+      stopCameraGlideAloud();
       if (zoom === 'actual') zoomTo(1);
       else if (zoom === 'board' || zoom === 'fit') fitBoard();
       else if (zoom === 'selection') fitSelection();
@@ -671,9 +705,14 @@ export function installKeyboard(): () => void {
       }
       case 'Enter':
       case 'F2':
-        if (onChrome || hasMod(event) || event.altKey) return;
-        if (selection.ids.length > 0) run(enterSelection(event));
-        else if (event.key === 'Enter' && editable) run(placeWithTool());
+        if (onChrome || hasMod(event)) return;
+        if (event.key === 'Enter' && commentKeys?.enter(event) === true) {
+          run();
+          return;
+        }
+        if (event.altKey) return;
+        if (event.key === 'Enter' && editable && ENTER_ADDS_TOOLS.has(useTool.getState().tool) && !useTool.getState().commentMode) run(placeWithTool());
+        else if (selection.ids.length > 0) run(enterSelection(event));
         return;
       case 'Tab':
         if (onChrome || hasMod(event) || event.altKey) return;
@@ -694,11 +733,28 @@ export function installKeyboard(): () => void {
     }
 
     if (arrowKeyDirection(event.key) && !onChrome) {
-      const turn = rotationKeyStep(event);
+      const commenting = useTool.getState().commentMode;
+      const way = commenting || !editable ? undefined : routeKeyWay(event);
+      const bent = way === undefined ? undefined : keyBentArrow(event.key);
+      if (way !== undefined && bent !== undefined) {
+        run();
+        if (useInteraction.getState().transform === null) moveArrowLegByKeys(bent, way, event.shiftKey, event.repeat);
+        return;
+      }
+      const turn = commenting ? undefined : rotationKeyStep(event);
       if (turn !== undefined) {
         if (selection.ids.length === 0 || !editable) return;
         run();
+        noteHintUsed('turn');
         rotateSelectionBy(turn, 'turn-keys');
+        return;
+      }
+      const resize = commenting || !editable || selection.ids.length === 0 ? undefined : resizeKeyStep(event);
+      if (resize !== undefined) {
+        run();
+        if (useInteraction.getState().transform !== null) return;
+        noteHintUsed('resize');
+        resizeSelectionByKeys(resize.dw, resize.dh, event.repeat);
         return;
       }
       const nudge = nudgeOffset(event);
@@ -770,12 +826,44 @@ export function installKeyboard(): () => void {
 }
 
 /**
+ * Keys of a screen sketch's parts: Enter on a selected screen picks its
+ * first part; while one is picked, Enter goes into it, Delete hides it,
+ * arrows move it (⇧: ×10), Escape goes back out, and whole-screen commands
+ * (the layer order keys among them) are held. `true` when a key was taken.
+ */
+function screenPartKeys(event: KeyboardEvent, keysOn: boolean, onChrome: boolean): boolean {
+  if (arrowKeyDirection(event.key) === undefined) settleNudge();
+  if (pickedScreenPart() === undefined) {
+    if (deleteAfterHide(event.key, event.repeat)) return true;
+    return event.key === 'Enter' && !onChrome && !event.repeat && !hasMod(event) && !event.altKey && !event.shiftKey && !useTool.getState().commentMode && enterFirstScreenPart();
+  }
+  if (isDuplicateShortcut(event) || groupingKeyCommand(event) !== undefined || rotationKeyStep(event) !== undefined || layerOrderShortcutOf(event, keysOn) !== undefined) {
+    holdWholeScreen(event.repeat);
+    return true;
+  }
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (!event.repeat) hidePickedPart();
+    return true;
+  }
+  if (onChrome) return false;
+  if (arrowKeyDirection(event.key) !== undefined) {
+    const step = nudgeOffset(event);
+    if (step === undefined) holdWholeScreen(event.repeat);
+    else nudgePickedPart(step.dx, step.dy);
+    return true;
+  }
+  if (event.key === 'Enter' && !event.repeat && !hasMod(event) && !event.altKey && !event.shiftKey) return enterPickedPart();
+  return event.key === 'Escape' && !event.repeat && leaveScreenPart();
+}
+
+/**
  * Keys of a drawing's layers: Enter on a selected drawing picks its first
  * layer; while one is picked, Delete hides it, the layer order keys move
- * it, arrows do nothing, Escape goes back to the whole drawing and
- * whole-drawing commands are held. `true` when a key was taken.
+ * it, arrows move it, ⌘/Ctrl arrows resize it, Escape goes back to the
+ * whole drawing and whole-drawing commands are held. `true` when a key was taken.
  */
 function layerKeys(event: KeyboardEvent, keysOn: boolean, onChrome: boolean): boolean {
+  if (arrowKeyDirection(event.key) === undefined) settleLayerKeys();
   if (deleteAfterHide(event.key, event.repeat)) return true;
   if (pickedDrawingLayer() === undefined)
     return event.key === 'Enter' && !onChrome && !event.repeat && !hasMod(event) && !event.altKey && !event.shiftKey && !useTool.getState().commentMode && enterFirstLayer();
@@ -793,6 +881,16 @@ function layerKeys(event: KeyboardEvent, keysOn: boolean, onChrome: boolean): bo
     return true;
   }
   if (onChrome) return false;
-  if (arrowKeyDirection(event.key) !== undefined && !hasMod(event) && !event.altKey) return true;
+  const resize = useTool.getState().commentMode ? undefined : resizeKeyStep(event);
+  if (resize !== undefined) {
+    resizePickedLayer(resize.dw !== 0 ? resize.dw : resize.dh);
+    return true;
+  }
+  const nudge = useTool.getState().commentMode ? undefined : nudgeOffset(event);
+  if (nudge !== undefined) {
+    nudgePickedLayer(nudge.dx, nudge.dy);
+    return true;
+  }
+  if (arrowKeyDirection(event.key) !== undefined) return true;
   return event.key === 'Escape' && !event.repeat && leaveLayer();
 }

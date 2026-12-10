@@ -44,8 +44,9 @@ pill fit fewer words, so make them larger.
 { "type": "arrow", "from": "e1", "to": "e2", "fromSide": "right", "toSide": "left", "label": "writes" }
   // joins e1 to e2 in right-angle legs, or one straight line when facing sides are under 44 apart; never end one on a pen
   // line, a sticker, an embed or another arrow. A free end is a point: "to": [640, 200]
-  // sides: top | right | bottom | left; "head": end | both | none; "dash": true, with "flow": true its dashes move
-  // towards the head ("flow" is dropped without "dash"); left out: head end, color ink.
+  // sides: top | right | bottom | left, or at a screen sketch one of its parts (reference/screens.md); "head": end | both
+  // | none; "dash": true, with "flow": true its dashes move towards the head ("flow" is dropped without "dash"); left out:
+  // head end, color ink.
   // "heads": [from, to], each none | arrow | circle, wins over "head" (people's arrows carry it); [arrow, none|circle] points
   // to→from. To reverse an arrow, swap from/to and their sides, not its heads, and drop its "bends". A "label" is one
   // line, its marks shown as typed. "bends" plans its route (below)
@@ -55,6 +56,8 @@ pill fit fewer words, so make them larger.
   // "alt": what screen readers say for it, up to 500 characters on one line; people can write and change it too
 { "type": "image", "x": 0, "y": 0, "w": 440, "h": 300, "by": "agent", "style": "marker", "alt": "…", "src": "data:image/svg+xml,…" }
   // a drawing of yours, painted in its "style": see reference/drawing.md
+{ "type": "image", "x": 0, "y": 0, "w": 480, "by": "agent", "alt": "…", "sketch": "<main title=\"Sign in\">…</main>" }
+  // a screen sketch: HTML the page draws as a wireframe, with no "src" or "h" (reference/screens.md)
 { "type": "html", "x": 0, "y": 0, "w": 400, "h": 300, "html": "<title>Tip calculator</title><p>…</p>" }
   // an embed, a small working page for what must work rather than be read. It runs sealed with no network, so inline
   // everything. To keep what people enter: boardEmbed.load(), .save(object), .onLoad(fn) (reference/embeds.md)

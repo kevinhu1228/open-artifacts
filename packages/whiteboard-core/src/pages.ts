@@ -394,6 +394,72 @@ export function withChangedPages(pages: readonly BoardPage[] | undefined, change
     .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
 }
 
+/** The pages a page sits under in the list, nearest first. */
+export function pageAncestors(pages: readonly ListedPage[], id: PageId): ListedPage[] {
+  const chain: ListedPage[] = [];
+  const seen = new Set<PageId>([id]);
+  let under = pages.find((page) => page.id === id)?.under;
+  while (under !== undefined && !seen.has(under)) {
+    seen.add(under);
+    const page = pages.find((each) => each.id === under);
+    if (page === undefined) break;
+    chain.push(page);
+    under = page.under;
+  }
+  return chain;
+}
+
+/** Where a page goes in the list: under a page (none: the top level), before one of its pages (none: last). */
+export interface PagePlace {
+  under?: PageId;
+  before?: PageId;
+}
+
+/** A page's new place in the list, as `board/pages` stores it. */
+export interface PlacedPage {
+  id: PageId;
+  at: number;
+  parent?: PageId;
+}
+
+/**
+ * What changes for a page to go to a place: its own `at` and `parent`, and
+ * the `at` of pages beside it when there is no room between them. Empty
+ * when it can't go there (under itself or one of its own subpages).
+ */
+export function placePage(pages: readonly ListedPage[], id: PageId, place: PagePlace): PlacedPage[] {
+  const page = pages.find((each) => each.id === id);
+  if (page === undefined) return [];
+  if (place.under !== undefined && (place.under === id || !pages.some((each) => each.id === place.under) || pageAncestors(pages, place.under).some((each) => each.id === id))) return [];
+  const siblings = pages.filter((each) => each.under === place.under && each.id !== id);
+  const found = place.before === undefined ? -1 : siblings.findIndex((each) => each.id === place.before);
+  const index = found < 0 ? siblings.length : found;
+  const before = siblings[index - 1];
+  const after = siblings[index];
+  const parent = place.under === undefined ? {} : { parent: place.under };
+  const at = before === undefined ? (after === undefined ? 1 : after.at - 1) : after === undefined ? before.at + 1 : (before.at + after.at) / 2;
+  if ((before === undefined || at > before.at) && (after === undefined || at < after.at)) return [{ id, at, ...parent }];
+  return [...siblings.slice(0, index), page, ...siblings.slice(index)].map((each, position) =>
+    each.id === id ? { id, at: position + 1, ...parent } : { id: each.id, at: position + 1, ...(each.parent === undefined ? {} : { parent: each.parent }) },
+  );
+}
+
+/** A place, leaving out what is not given. */
+function placeOf(under: PageId | undefined, before: PageId | undefined): PagePlace {
+  return { ...(under === undefined ? {} : { under }), ...(before === undefined ? {} : { before }) };
+}
+
+/** Where a page dropped on a row goes: before it, into it (last), or after it (first under it while its subpages show). */
+export function dropPlace(pages: readonly ListedPage[], target: PageId, zone: 'before' | 'into' | 'after', folded: ReadonlySet<PageId> = new Set()): PagePlace {
+  const under = pages.find((page) => page.id === target)?.under;
+  if (zone === 'before') return placeOf(under, target);
+  if (zone === 'into') return { under: target };
+  const first = pages.find((page) => page.under === target);
+  if (first !== undefined && !folded.has(target)) return { under: target, before: first.id };
+  const siblings = pages.filter((page) => page.under === under);
+  return placeOf(under, siblings[siblings.findIndex((page) => page.id === target) + 1]?.id);
+}
+
 /** The names of a page and the pages it sits under, outermost first, joined with " / ". */
 export function pagePath(pages: readonly ListedPage[], id: PageId): string {
   const chain: string[] = [];

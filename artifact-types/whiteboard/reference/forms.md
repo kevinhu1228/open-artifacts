@@ -7,11 +7,13 @@ group to fill. `SKILL.md`, A good board, still holds for all of them.
 
 Make the thing they asked for at the fidelity it calls for, not boxes that describe it.
 
-- One drawn `image` holds a sketch, a screen included, or an illustration such as a scene, a cartoon, a floor plan,
-  an icon or a logo. A map or a storyboard takes several. How to draw is in `reference/drawing.md`.
+- Wireframes, lo-fi mocks and other rough layouts of a screen become a screen sketch: an `image` whose `sketch`
+  holds the screen as HTML (`reference/screens.md`). When people will edit its words themselves, build it from shapes and text instead.
+- Any other sketch, or an illustration such as a scene, a cartoon, a floor plan, an icon or a logo, is one drawn
+  `image`. A map or a storyboard takes several. How to draw is in `reference/drawing.md`.
 - A prototype or mock-up is an embed that looks and behaves like the real product, and so is anything else that has
   to work, such as a poll, a calculator, a small app or a moving chart. How to build one is in `reference/embeds.md`.
-- A wireframe, like anything people only read, is shapes and text.
+- Anything else people only read is shapes and text.
 
 ## Explaining real things
 

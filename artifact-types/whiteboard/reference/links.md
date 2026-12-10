@@ -17,7 +17,8 @@ give its path in your reply instead. If you can't write to the board, say so and
 **Links on the board.** A link can point at an element of the same board: `#element=<id>`. A card
 `{"type": "link", "x", "y", "href": "#element=<id>"}` (320×56, no `kind`; `title` only as a fallback) shows that
 element's words and kind as they are now, and clicking it takes the view there; a picture's `href` and a text link
-`[label](#element=<id>)` do the same. Use them for an index, a "see also" or a path through a large board, never for
+`[label](#element=<id>)` do the same. `#page-<id>` opens one of the board's pages instead (cards, mentions and
+`"look": "page"` are in `reference/pages.md`). Use them for an index, a "see also" or a path through a large board, never for
 something already in view next to it. `open-artifacts://artifact/<id>#element=<eid>` points at an element of another
 board. When you remove an element, fix or remove the links to it: `open-artifacts check` warns about a link to an
 element that is not on the board. A board's `view_url` with `#element=<id>` opens the page at that element: give

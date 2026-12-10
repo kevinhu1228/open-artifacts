@@ -55,11 +55,11 @@ charted; the figures go beside it. Later asks need a shape too, and a change to 
 
 **Forms with rules of their own.** Make what they asked for, not boxes describing it, at the fidelity it calls for: a
 sketch, an illustration, a machine, a place, something in nature or what someone goes through is drawn; a prototype,
-or anything else that has to work, is an embed; a wireframe, like anything people only read, is shapes and text. A
-list, a schedule, a brainstorm, a comparison, how software works, a network or an organisation has nothing to look
-at: no pictures unless asked. On a plan, schedule or timeline, time is distance in reading direction. Before you draw
-a scene, build something that has to work, lay out time or set up a board for a group to fill, read
-`reference/forms.md`.
+or anything else that has to work, is an embed; a wireframe is a screen sketch unless people will edit its words, and
+then, like anything people only read, shapes and text. A list, a schedule, a brainstorm, a comparison, how software
+works, a network or an organisation has nothing to look at: no pictures unless asked. On a plan, schedule or
+timeline, time is distance in reading direction. Before you draw a scene, build something that has to work, lay out
+time or set up a board for a group to fill, read `reference/forms.md`.
 
 **Title, summary and words.** Starting something new, open with a title that explains to someone new what they are
 looking at, then a few lines with the main points and any conclusion (`text` in size title, then body with a `wrap`): do the
@@ -190,7 +190,7 @@ At most 3,000 elements, 200 KB each, 3.5 MB in all. Never put other files in a b
 Colours, never more than four marks on a board: a block or section takes yellow | orange | pink | green | blue |
 purple | gray (the plain one; left out, a block is green); text, pen lines, arrows and a block's `stroke` take ink | terracotta |
 blue | green | purple; either takes any `#rrggbb`. `text` is plain, up to 4,000 characters: `\n` breaks a line, and
-`**bold**`, `*italic*`, `***bold italic***`, code in backticks and `[label](https://…)` (or `[label](#element=<id>)`, `reference/links.md`) are the only inline marks,
+`**bold**`, `*italic*`, `***bold italic***`, code in backticks and `[label](https://…)` (or `[label](#element=<id>)` and `[label](#page-<id>)`, `reference/links.md`) are the only inline marks,
 never nested; a line that starts `- ` or `1. ` is a list item; headings and HTML show as typed. Words that don't fit
 a block are either clipped or spill onto what sits next to it, so give the box room to spare. Kinds other than rect, rounded and
 pill fit fewer words, so make them larger.
@@ -226,13 +226,14 @@ ones left out here: read it before you use one of those.
   // plain sentence a screen reader can say, in the person's language, on every image you add
 ```
 
-Three more are a file each, read before you write one:
+Four more are a file each, read before you write one:
 
 - A drawing of yours, an `image` with `"by": "agent"`, a `style` and an SVG `src`: `reference/drawing.md`. Never
   draw a person or any part of one, a stick figure included, even when asked: draw what they would hold, use or
   work on instead.
-- An embed, `{"type": "html", …}`, a small working page for what must work rather than be read:
-  `reference/embeds.md`.
+- A screen sketch, an `image` whose `sketch` is HTML: `reference/screens.md`.
+- An embed, `{"type": "html", …}`, a small working page for what must work rather than be read, and one that
+  reads or changes the board (`"board"`): `reference/embeds.md`.
 - A link card, `{"type": "link", …}`: `reference/links.md`.
 
 A pen line (`stroke`) and the fields left out above are in `reference/elements.md`.
@@ -285,9 +286,10 @@ local network from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/elements.md` | a pen line, an arrow's `heads` or `bends`, a table's `fills` or `heat`, a picture's `crop` or `href`, a text's `placeholder` |
 | `reference/forms.md` | drawing a scene, building something that has to work, laying out time, a board for a group to fill |
 | `reference/drawing.md` | drawing or redrawing a picture |
-| `reference/embeds.md` | writing or changing an embed |
+| `reference/screens.md` | sketching a screen or changing one |
+| `reference/embeds.md` | writing or changing an embed, or giving one the board to read or change |
 | `reference/links.md` | a link card, a link to an element, making something else from a board |
 | `reference/ideas.md` | offering an idea or options instead of changing the board |
-| `reference/pages.md` | a board with pages, a `page` in the context, adding a page or moving things to one |
+| `reference/pages.md` | a board with pages, a `page` in the context, adding a page or moving things to one, linking to a page or putting a card of one on the board |
 | `reference/what-people-can-do.md` | someone asks what the board can do, or wants something it may already have |
 | `reference/cli.md` | working standalone; history, undo, archive, sharing from the command line, git |
