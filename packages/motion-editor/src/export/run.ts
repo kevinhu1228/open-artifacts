@@ -43,6 +43,7 @@ import { editorFrameSource, filmFacts } from './frame-source.ts';
 import {
   canMakeSmaller,
   fitVideoOptions,
+  frameRateMeter,
   isMeasured,
   movSmallerWay,
   offeredFormats,
@@ -404,8 +405,12 @@ export async function startExport(): Promise<void> {
   stopEstimate();
   const run = new AbortController();
   exportRun = run;
+  const rate = frameRateMeter();
   const report = (progress: Progress): void => {
-    if (exportRun === run) set({ step: { kind: 'running', format, progress } });
+    if (exportRun !== run) return;
+    // While the frames are drawn, how many a second: how fast this computer makes this film.
+    const shown = progress.phase === 'frames' ? { ...progress, fps: rate(progress.done, performance.now()) } : progress;
+    set({ step: { kind: 'running', format, progress: shown } });
   };
   report({ phase: null, done: 0, total: 0 });
   try {

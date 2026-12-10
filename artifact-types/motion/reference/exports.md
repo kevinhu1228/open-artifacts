@@ -10,7 +10,9 @@ From the page's Export dialog (`Artifact {action: "open", url, panel: "export"}`
 - **GIF**: a looping picture, without sound.
 - **MOV**: QuickTime Animation with an alpha channel and the sound as PCM, so a film whose `background` is
   `transparent` lays over footage in a video editor. 720p or 1080p at the MP4's frame rates, with no
-  size limit; its frames are kept lossless, so it is far bigger than the MP4. MP4 and GIF turn the transparent background black.
+  size limit; its frames are kept lossless, so it is far bigger than the MP4. Its frames wait on disk in the browser's
+  storage for the page while it is written, so a long one does not fill the computer's memory (in memory where the
+  browser has no such storage, or no room left in it). MP4 and GIF turn the transparent background black.
 - **Standalone HTML**: one file that plays the film offline, assets inlined.
 - **Source ZIP**: that player as `index.html` beside the film's modules, assets, fonts and their licences, and the
   score as `score.mid` when the film has one (a General MIDI track per instrument, drums and effects on channel 10).

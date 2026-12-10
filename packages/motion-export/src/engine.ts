@@ -1,9 +1,9 @@
-import { EXPORT_SETTINGS, playSeconds } from '@openartifactsai/motion-core';
+import { EXPORT_SETTINGS } from '@openartifactsai/motion-core';
 import type { ExportFormat, ExportProblem } from '@openartifactsai/motion-core';
 import { renderFilmAudio } from '@openartifactsai/motion-audio';
 import type { FilmSound } from '@openartifactsai/motion-audio';
 import { ExportCheckError, VideoUnsupportedError, exportAbortError, isAborted } from './errors.ts';
-import { VIDEO_PROBE_FRACTIONS, gifSeconds, probeFrames, probeGif, videoSeconds } from './estimate.ts';
+import { VIDEO_PROBE_FRACTIONS, gifSeconds, probeGif, probeRuns, videoProbeRun, videoSeconds } from './estimate.ts';
 import { exportFilename } from './filename.ts';
 import { createHeadway, type Headway } from './frames.ts';
 import type { FilmFacts, FrameSource } from './frame-source.ts';
@@ -148,9 +148,10 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const scale = settings.supersample === true ? 2 : 1;
       const size = { width: plan.width * scale, height: plan.height * scale };
       const msPerFrame = await withStage((frame) =>
-        probeFrames(
+        probeRuns(
           frame,
-          VIDEO_PROBE_FRACTIONS.map((fraction) => playSeconds(film.duration * fraction)),
+          VIDEO_PROBE_FRACTIONS.map((fraction) => film.duration * fraction),
+          videoProbeRun(plan.fps, film.duration, plan.frames),
           size,
           signal,
         ),
@@ -186,9 +187,10 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const probe = createMovProbe(plan, film.duration, (options.alphaSurface ?? createAlphaSurface)(plan));
       try {
         const frameMs = await withStage((frame) =>
-          probeFrames(
+          probeRuns(
             frame,
-            VIDEO_PROBE_FRACTIONS.map((fraction) => playSeconds(film.duration * fraction)),
+            VIDEO_PROBE_FRACTIONS.map((fraction) => film.duration * fraction),
+            videoProbeRun(plan.fps, film.duration, plan.frames),
             { width: plan.width * scale, height: plan.height * scale },
             signal,
             (bitmap) => probe.add(bitmap),

@@ -12,6 +12,8 @@ import {
   fitVideoOptions,
   formatDuration,
   formatFileSize,
+  formatFrameRate,
+  frameRateMeter,
   frameRates,
   gifSizeAdvice,
   heldWhere,
@@ -117,6 +119,27 @@ test('held frames say where they were, and progress stays in 0 to 100', () => {
   assert.equal(progressPercent(5, 10), 50);
   assert.equal(progressPercent(5, 0), 0);
   assert.equal(progressPercent(12, 10), 100);
+});
+
+test('the frames a second an export draws are told over its last two seconds', () => {
+  const rate = frameRateMeter();
+  assert.equal(rate(0, 0), null);
+  // Under half a second in, there is no rate yet.
+  assert.equal(rate(40, 400), null);
+  let done = 40;
+  let last: number | null = null;
+  for (let at = 500; at <= 3000; at += 100) last = rate((done += 10), at);
+  assert.equal(last, 100);
+  // It slows down: two seconds later it says the new rate alone.
+  for (let at = 3100; at <= 5000; at += 100) last = rate((done += 1), at);
+  assert.equal(last, 10);
+  // A new try of the encoder starts over from its first frame.
+  assert.equal(rate(3, 5100), null);
+  assert.equal(rate(63, 5700), 100);
+  assert.equal(formatFrameRate(106.4), '106');
+  assert.equal(formatFrameRate(2.46), '2.5');
+  assert.equal(words.framesProgress(82, 12352, 1, '106'), '82 / 12352 frames · 1% · 106 fps');
+  assert.equal(words.framesProgress(82, 12352, 1), '82 / 12352 frames · 1%');
 });
 
 test('a failed pull is read as no film, a held frame, or the browser’s doing', () => {

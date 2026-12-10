@@ -1,10 +1,12 @@
 import { encodePcmWave } from '@openartifactsai/motion-audio';
 import { createMovWriter } from '@openartifactsai/wasm-motion';
-import type { MovSound } from '@openartifactsai/wasm-motion';
+import type { MovPart, MovSound } from '@openartifactsai/wasm-motion';
 import { MovMemoryError } from '../errors.ts';
 import { afterFrames, renderExportFrames, type Headway } from '../frames.ts';
 import type { SurfaceMaker } from '../gif/surface.ts';
 import type { ExportFrame, ExportProgress, HeldFrames } from '../types.ts';
+import { framesOnDisk, releaseWhenUnread } from './disk.ts';
+import type { DiskFrames } from './disk.ts';
 import { MOV_SETTINGS } from './plan.ts';
 import type { MovPlan, MovSettings } from './plan.ts';
 import { createAlphaSurface } from './surface.ts';
@@ -22,6 +24,10 @@ export interface MovEncodeOptions {
   settings?: MovSettings;
   surface?: SurfaceMaker;
   writer?: typeof createMovWriter;
+  /** Where the frames wait for the file: on disk where the browser can take them, else (null) in this page. */
+  frames?: () => Promise<DiskFrames | null>;
+  /** Lets the frames on disk go once nothing reads the movie made of them. */
+  releaseWhenUnread?: (movie: Blob, release: () => void) => void;
   page?: Document;
   onProgress?: (progress: ExportProgress) => void;
   signal?: AbortSignal;
@@ -50,8 +56,16 @@ const holding = <T>(make: () => T): T => {
   }
 };
 
+const holdingLater = async <T>(make: () => Promise<T>): Promise<T> => {
+  try {
+    return await make();
+  } catch (error) {
+    throw isOutOfMemory(error) ? new MovMemoryError(error) : error;
+  }
+};
+
 /** The movie as a file, read back at its end so a file the browser could not keep stops here, not in the download. */
-async function movFile(parts: Uint8Array<ArrayBuffer>[]): Promise<Blob> {
+async function movFile(parts: MovPart[]): Promise<Blob> {
   const blob = holding(() => new Blob(parts, { type: 'video/quicktime' }));
   try {
     if (blob.size > 0) await blob.slice(blob.size - 1).arrayBuffer();
@@ -62,8 +76,10 @@ async function movFile(parts: Uint8Array<ArrayBuffer>[]): Promise<Blob> {
 }
 
 /**
- * Draws every frame on a clear surface into a QuickTime Animation movie with the sound. A movie too big for the
- * browser to hold stops with a {@link MovMemoryError}, its bytes let go.
+ * Draws every frame on a clear surface into a QuickTime Animation movie with the sound. The frames wait on disk where
+ * the browser can take them, so a long movie does not fill the page's memory; the movie is made of them, and they are
+ * let go once nothing reads it. A movie too big for the browser to hold stops with a {@link MovMemoryError}, its bytes
+ * let go.
  */
 export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> {
   const { plan, signal } = options;
@@ -73,7 +89,23 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
   const sound = options.audio === null ? null : options.audio.then((audio) => holding(() => movSound(audio)));
   const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, options.onProgress, signal, options.audioHeadway);
   const target = (options.surface ?? createAlphaSurface)(plan);
-  const writer = (options.writer ?? createMovWriter)({ width: plan.width, height: plan.height, fps: plan.fps, keyEvery: settings.keyEvery, repeats: settings.repeats });
+  const onDisk = await (options.frames ?? (() => framesOnDisk()))();
+  const writer = (() => {
+    try {
+      return (options.writer ?? createMovWriter)({
+        width: plan.width,
+        height: plan.height,
+        fps: plan.fps,
+        keyEvery: settings.keyEvery,
+        repeats: settings.repeats,
+        ...(onDisk !== null ? { frames: onDisk } : {}),
+      });
+    } catch (error) {
+      onDisk?.release();
+      throw error;
+    }
+  })();
+  let made = false;
   try {
     const held = await renderExportFrames({
       plan,
@@ -85,16 +117,21 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
       draw: (bitmap, index) => {
         if (bitmap !== null || index === 0) target.paint(bitmap);
       },
-      commit: () => {
+      commit: async () => {
         holding(() => writer.add(target.pixels()));
+        // Drawn no faster than kept: frames waiting to be written to disk would be in memory.
+        await holdingLater(() => writer.kept());
       },
       ...(sound !== null ? { alongside: sound } : {}),
     });
     const pcm = soundAfterFrames === null ? null : await soundAfterFrames();
     options.onProgress?.({ done: plan.frames, total: plan.frames, phase: 'mux' });
-    const blob = await movFile(holding(() => writer.finish(pcm)));
+    const blob = await movFile(await holdingLater(() => writer.finish(pcm)));
+    if (onDisk !== null) (options.releaseWhenUnread ?? releaseWhenUnread)(blob, onDisk.release);
+    made = true;
     return { blob, held, ms: performance.now() - startedAt };
   } finally {
     writer.dispose();
+    if (!made) onDisk?.release();
   }
 }

@@ -7,7 +7,9 @@
 // screen reader scene section, read-only inline iframe (#view-inline), a clip's own sound, captions and a counting
 // figure, video scenes trimmed, split, added and removed by hand, and a film in the current format whose scenes come
 // on over the one before (stills in an entrance, the whole film played, and its standalone HTML), a point
-// comment's pin dragged to another spot of the frame, and titles a person writes on a scene with Theme's Colors.
+// comment's pin dragged to another spot of the frame, titles a person writes on a scene with Theme's Colors, and the
+// export dialog's estimate held against the export's own time, with the frames a second its progress says, and a
+// MOV of hundreds of megabytes whose frames wait on disk, the page's memory not growing with it.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -3571,5 +3573,218 @@ describe(`${TYPE} MOV export`, { skip: skip() || (browserSkip && 'no Chrome') },
     }, 20_000, 1000);
     const head = fs.readFileSync(file).subarray(0, 12);
     assert.equal(head.subarray(4, 12).toString('latin1'), 'ftypqt  ', 'a QuickTime movie');
+  });
+});
+
+// Each line of each frame of this scene is a pixel of each of five colors in turn, and the stripes move a pixel a
+// frame: a MOV keeps about four bytes a pixel of every frame, 3.7 MB at 720p.
+const STRIPES_SCENE = `kit.scene('stripes', {
+  init(kit) {
+    kit.stage.append(kit.h('<div class="stripes"></div>'));
+    this.stripes = kit.stage.querySelector('.stripes');
+  },
+  render(t) {
+    this.stripes.style.translate = (Math.round(t * 30) % 5) + 'px 0';
+  },
+});`;
+
+/** The MOV frames waiting in the page's origin private file system: each movie's folder and the bytes in it. */
+const DISK_FRAMES = `(async () => {
+  let all;
+  try {
+    all = await (await navigator.storage.getDirectory()).getDirectoryHandle('open-artifacts-mov-frames');
+  } catch {
+    return '[]';
+  }
+  const found = [];
+  // What is removed while it is looked at is gone.
+  const size = (file) => file.getFile().then((read) => read.size, () => 0);
+  try {
+    for await (const [name, folder] of all.entries()) {
+      let bytes = 0;
+      if (folder.kind === 'directory') for await (const [, file] of folder.entries()) if (file.kind === 'file') bytes += await size(file);
+      found.push({ name, bytes });
+    }
+  } catch {}
+  return JSON.stringify(found.filter((folder) => folder.bytes > 0));
+})()`;
+
+// A MOV's frames wait on disk as they are written, so the page's own memory stays about where it was however big the
+// movie (what it grows by is frames not yet collected, about 70 MB here): it grew by the whole movie when every frame
+// stayed in the page until the end (2.8 GB for a 7-minute film at 720p). Once the page is gone, the next one removes
+// the frames.
+describe(`${TYPE} long MOV`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
+  let run, browser, page, downloads, url;
+  const READY = `document.querySelector('[data-video-transport] button[aria-label="Play"], [data-video-transport] button[aria-label="Pause"]')`;
+  const DIALOG = `document.querySelector('[role="dialog"]')`;
+  const MOV = `document.querySelector('[role="dialog"] button[aria-label="A MOV that keeps the transparent background, for a video editor"]')`;
+  const movFiles = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads).filter((file) => file.endsWith('.mov')) : []);
+  const MB = 1_048_576;
+
+  before(async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    const home = tmpDir('motion-long-mov-home');
+    downloads = path.join(home, 'Downloads');
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-long-mov-state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    const root = path.join(tmpDir('motion-long-mov-film'), 'film');
+    const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Stripes', '--json']);
+    const scenes = { ...SCENES_JSON, scenes: [{ id: 'stripes', name: 'Stripes', dur: 4, desc: 'Stripes a pixel wide that move a pixel a frame.' }] };
+    const writes = [
+      { op: 'set', path: 'film/meta', data: { v: 1, title: 'Stripes', updatedAt: Date.now() } },
+      { op: 'set', path: 'modules/scenes.json', data: { kind: 'json', text: JSON.stringify(scenes) } },
+      { op: 'set', path: 'modules/base.css', data: { kind: 'css', text: '.stripes { width: calc(100% + 10px); height: 100%; margin-left: -10px; background: repeating-linear-gradient(90deg, #e4572e 0 1px, #29335c 1px 2px, #f3a712 2px 3px, #669bbc 3px 4px, #a8c686 4px 5px); }' } },
+      { op: 'set', path: 'modules/scene-stripes.js', data: { kind: 'js', text: STRIPES_SCENE } },
+      { op: 'set', path: 'film/script', data: { code: 'window.CUT = kit.scenes();' } },
+    ];
+    const wrote = await run.run(['write-db', root, JSON.stringify(writes)]);
+    assert.equal(wrote.code, 0, wrote.stdout + wrote.stderr);
+    url = new URL('index.html', publicUrl).href;
+    browser = await launch({ args: ['--enable-precise-memory-info'] });
+    page = await browser.load(url, { ready: READY });
+  });
+
+  after(async () => {
+    await browser?.close();
+    await run?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('writes a MOV of hundreds of megabytes with its frames on disk, the page’s memory staying about where it was', { ...T, timeout: 240_000 }, async (t) => {
+    await page.evaluate(`document.querySelector('button[aria-label="Export"]').click()`);
+    assert.ok(await page.waitFor(`${DIALOG} && !${DIALOG}.textContent.includes('Checking this browser')`, 15_000), 'the export dialog opens');
+    assert.ok(await page.waitFor(`!!${MOV}`, 5_000), 'MOV is offered');
+    await page.evaluate(`${MOV}.click()`);
+    assert.ok(await page.waitFor(`${DIALOG}.textContent.includes('per second')`, 60_000), 'the MOV estimate is said per second');
+    const used = async () => Number(await page.evaluate('performance.memory.usedJSHeapSize'));
+    await page.cdp('HeapProfiler.collectGarbage').catch(() => {});
+    const before = await used();
+    let most = before;
+    await page.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === 'Export').click()`);
+    // Until the file is saved: the frames are drawn and written, the file made and handed on.
+    assert.ok(
+      await until(async () => {
+        most = Math.max(most, await used().catch(() => most));
+        return movFiles().length === 1;
+      }, 180_000, 100),
+      'a MOV file is saved',
+    );
+    const file = path.join(downloads, movFiles()[0]);
+    let size = -1;
+    await until(() => {
+      const now = fs.statSync(file).size;
+      const still = now > 0 && now === size;
+      size = now;
+      return still;
+    }, 60_000, 1000);
+    assert.ok(size > 300 * MB, `120 frames of stripes come to ${Math.round(size / MB)} MB`);
+    assert.equal(fs.readFileSync(file).subarray(4, 12).toString('latin1'), 'ftypqt  ', 'a QuickTime movie');
+    const grew = most - before;
+    t.diagnostic(`the page's memory grew by ${Math.round(grew / MB)} MB at most while a ${Math.round(size / MB)} MB MOV was written`);
+    assert.ok(grew < size / 3, `the page’s memory grew by ${Math.round(grew / MB)} MB while a ${Math.round(size / MB)} MB MOV was written`);
+    const waiting = JSON.parse(await page.evaluate(DISK_FRAMES));
+    assert.equal(waiting.length, 1, 'the movie’s frames wait in a folder of its own');
+    assert.ok(waiting[0].bytes > size * 0.9, `${Math.round(waiting[0].bytes / MB)} MB of frames on disk, while the movie may still be read`);
+
+    // The page goes: the next one removes what it left, a little after it opens.
+    await page.close();
+    page = await browser.load(url, { ready: READY });
+    assert.ok(await until(async () => (await page.evaluate(DISK_FRAMES)) === '[]', 30_000, 500), 'the frames left are removed');
+  });
+});
+
+// Going to a moment of this scene takes a quarter of a second (its render waits that long, as one that fetches or
+// works out what the moment needs would), and the next frame almost nothing: an export draws one moment after another,
+// so it is quick. The dialog's estimate must say about as long; it said about five minutes when it timed only the
+// first frame at each moment it went to. (The stage's performance.now() keeps film time, so the wait is a timer.)
+const SLOW_SEEK_SCENE = `kit.scene('long', {
+  init(kit) {
+    kit.stage.append(kit.h('<div class="wrap"><h1 class="headline">Long take</h1></div>'));
+    this.headline = kit.stage.querySelector('.headline');
+    this.last = -1;
+  },
+  render(t) {
+    const jumped = !(t >= this.last && t - this.last < 0.25);
+    this.last = t;
+    this.headline.style.translate = Math.round(Math.sin(t) * 40) + 'px 0';
+    if (jumped) return new Promise((resolve) => setTimeout(resolve, 250));
+  },
+});`;
+
+/** The dialog's "under a minute" or "about N minutes" as the seconds it may mean: [least, most]. */
+function saidSeconds(text) {
+  if (/under a minute/.test(text)) return [0, 60];
+  const minutes = Number(text.match(/about (\d+) minutes?/)?.[1]);
+  return Number.isFinite(minutes) ? [(minutes - 0.5) * 60, (minutes + 0.5) * 60] : null;
+}
+
+describe(`${TYPE} export estimate`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
+  let run, browser, page, downloads;
+  const READY = `document.querySelector('[data-video-transport] button[aria-label="Play"], [data-video-transport] button[aria-label="Pause"]')`;
+  const DIALOG = `document.querySelector('[role="dialog"]')`;
+  const MP4 = `document.querySelector('[role="dialog"] button[aria-label="An MP4 video with its sound"]')`;
+  const mp4Files = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads).filter((file) => file.endsWith('.mp4')) : []);
+
+  before(async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    const home = tmpDir('motion-estimate-home');
+    downloads = path.join(home, 'Downloads');
+    run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-estimate-state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    const root = path.join(tmpDir('motion-estimate-film'), 'film');
+    const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--title', 'Long take', '--json']);
+    const scenes = { ...SCENES_JSON, scenes: [{ id: 'long', name: 'Long take', dur: 40, desc: 'A headline that sways for forty seconds.' }] };
+    const writes = [
+      { op: 'set', path: 'film/meta', data: { v: 1, title: 'Long take', updatedAt: Date.now() } },
+      { op: 'set', path: 'modules/scenes.json', data: { kind: 'json', text: JSON.stringify(scenes) } },
+      { op: 'set', path: 'modules/base.css', data: { kind: 'css', text: BASE_CSS } },
+      { op: 'set', path: 'modules/scene-long.js', data: { kind: 'js', text: SLOW_SEEK_SCENE } },
+      { op: 'set', path: 'film/script', data: { code: 'window.CUT = kit.scenes();' } },
+    ];
+    const wrote = await run.run(['write-db', root, JSON.stringify(writes)]);
+    assert.equal(wrote.code, 0, wrote.stdout + wrote.stderr);
+    browser = await launch();
+    page = await browser.load(new URL('index.html', publicUrl).href, { ready: READY });
+  });
+
+  after(async () => {
+    await browser?.close();
+    await run?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('says about as long as the MP4 then takes, and how many frames a second it draws as it goes', { ...T, timeout: 300_000 }, async (t) => {
+    await page.evaluate(`document.querySelector('button[aria-label="Export"]').click()`);
+    assert.ok(await page.waitFor(`${DIALOG} && !${DIALOG}.textContent.includes('Checking this browser')`, 15_000), 'the export dialog opens');
+    if (!(await page.evaluate(`!!${MP4}`))) {
+      await page.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      t.skip('this browser cannot make an MP4');
+      return;
+    }
+    await page.evaluate(`${MP4}.click()`);
+    assert.ok(await page.waitFor(`!!${MP4} && ${MP4}.getAttribute('aria-pressed') === 'true'`, 10_000), 'MP4 is picked');
+    assert.ok(
+      await page.waitFor(`!${DIALOG}.textContent.includes('Estimating') && /under a minute|about \\d+ minutes?/.test(${DIALOG}.textContent)`, 60_000),
+      'the dialog says how long the export takes',
+    );
+    const text = String(await page.evaluate(`${DIALOG}.textContent`));
+    const said = saidSeconds(text);
+    assert.ok(said !== null, text);
+    await page.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === 'Export').click()`);
+    const began = Date.now();
+    // While the frames are drawn, the progress says how many a second.
+    let rate = null;
+    const watching = (async () => {
+      while (rate === null && mp4Files().length === 0 && Date.now() - began < 240_000) {
+        const now = String(await page.evaluate(`${DIALOG}?.textContent ?? ''`).catch(() => ''));
+        rate = now.match(/\d+ \/ 1200 frames · \d+% · ([\d.]+) fps/)?.[1] ?? null;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    })();
+    assert.ok(await until(() => mp4Files().length === 1, 240_000, 250), 'an MP4 file is saved');
+    const took = (Date.now() - began) / 1000;
+    await watching;
+    assert.ok(rate !== null && Number(rate) > 0, 'the progress said how many frames a second it drew');
+    // The same order as the export: at most twice as long, and at least half as long, as it took.
+    assert.ok(said[0] <= took * 2 + 10, `the estimate (${text.match(/under a minute|about \d+ minutes?/)?.[0]}) is too long for an export of ${took.toFixed(1)} s`);
+    assert.ok(said[1] >= took / 2, `the estimate (${text.match(/under a minute|about \d+ minutes?/)?.[0]}) is too short for an export of ${took.toFixed(1)} s`);
   });
 });
