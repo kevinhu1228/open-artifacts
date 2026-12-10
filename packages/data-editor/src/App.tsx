@@ -10,6 +10,8 @@ import { DEFAULT_DASHBOARD_TITLE } from '@openartifactsai/data-core';
 import { LoaderCircle } from 'lucide-react';
 import { Announcer } from '@openartifactsai/editor-kit/react';
 import { EmptyState } from '@openartifactsai/ui';
+import { typeLineBreakOnAltEnter } from '@openartifactsai/ui/keys';
+import { inSafari, watchTextareaArrows } from '@openartifactsai/ui/textarea-arrows';
 import { AskBox } from './ask/AskBox.tsx';
 import { SourcesNotice } from './data/SourcesNotice.tsx';
 import { maybeDataEngine } from './data/engine.ts';
@@ -140,7 +142,7 @@ function Dashboard(): ReactElement {
   const checkWorking = view.working && files.length > 0 && !editing && !viewingOther && view.notice !== 'fixing' && !styleShown;
 
   return (
-    <div className="dash-app">
+    <div className="dash-app" onKeyDown={typeLineBreakOnAltEnter}>
       {inline ? null : <Toolbar data={data} text={toolbarText} empty={empty} checkWorking={checkWorking} />}
       <div className="dash-body">
         {/* The content takes focus from script only (when a bar it replaced goes away), never from Tab. */}
@@ -206,6 +208,7 @@ function Opening(): ReactElement {
 export function App(): ReactElement {
   const phase = useAppPhase((state) => state.phase);
   const error = useAppPhase((state) => state.error);
+  useEffect(() => (inSafari(window) ? watchTextareaArrows(document) : undefined), []);
   return (
     <>
       {phase === 'ready' ? <Dashboard /> : phase === 'failed' ? <EmptyState title={OPEN_FAILED_TITLE}>{error}</EmptyState> : <Opening />}

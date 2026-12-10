@@ -32,6 +32,7 @@ import {
   spokenShortcut,
   swallowFollowUpClicks,
   useMenuShortcutPopup,
+  useTipClosesOnDialogEscape,
   type KeyChord,
 } from '@openartifactsai/ui';
 import { menuFit } from './menu-fit.ts';
@@ -70,9 +71,10 @@ export function Tip({
   disabled?: boolean;
   children: ReactElement<Record<string, unknown>>;
 }): ReactNode {
+  const escape = useTipClosesOnDialogEscape();
   return (
-    <BaseTooltip.Root disabled={disabled}>
-      <BaseTooltip.Trigger render={children} />
+    <BaseTooltip.Root disabled={disabled} actionsRef={escape.actionsRef} onOpenChange={escape.onOpenChange}>
+      <BaseTooltip.Trigger ref={escape.triggerRef} render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side={side} sideOffset={8} className="z-[1000]">
           <BaseTooltip.Popup onMouseDown={keepFocusOnTipPress} className="flex max-w-80 items-center gap-1.5 rounded-[6px] bg-tip px-2 py-[5px] text-[13px] leading-[18px] text-tip-fg shadow-[0_1px_2px_rgb(11_11_11/0.06),0_2px_8px_rgb(11_11_11/0.08)] transition-opacity data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
@@ -198,6 +200,7 @@ export function ChromeMenu({
   sideOffset = 6,
   mark,
   popupBase = POPUP,
+  tabCloses = false,
 }: {
   trigger: ReactElement<Record<string, unknown>>;
   children: ReactNode;
@@ -214,6 +217,8 @@ export function ChromeMenu({
   mark?: ChromeMark;
   /** Popup classes in place of {@link POPUP}. */
   popupBase?: string;
+  /** Tab closes the menu as Escape does, the focus going back to the trigger (a controlled menu only). */
+  tabCloses?: boolean;
 }): ReactNode {
   const triggerElement = <BaseMenu.Trigger render={trigger} />;
   const { tree, popupProps } = useMenuShortcutPopup();
@@ -228,7 +233,22 @@ export function ChromeMenu({
       )}
       <BaseMenu.Portal>
         <BaseMenu.Positioner side={side} align={align} sideOffset={sideOffset} className="z-[1000]">
-          <BaseMenu.Popup {...marked(mark)} {...popupProps} className={cn(popupBase, className)} style={menuFit(className)}>
+          <BaseMenu.Popup
+            {...marked(mark)}
+            {...popupProps}
+            onKeyDown={(event) => {
+              if (tabCloses && open === true && event.key === 'Tab' && !event.metaKey && !event.ctrlKey) {
+                event.preventDefault();
+                event.preventBaseUIHandler();
+                event.stopPropagation();
+                onOpenChange?.(false);
+                return;
+              }
+              popupProps.onKeyDown(event);
+            }}
+            className={cn(popupBase, className)}
+            style={menuFit(className)}
+          >
             <MenuTreeProvider value={tree}>{children}</MenuTreeProvider>
           </BaseMenu.Popup>
         </BaseMenu.Positioner>

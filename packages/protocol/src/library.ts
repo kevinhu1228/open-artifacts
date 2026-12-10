@@ -204,6 +204,13 @@ export interface ArtifactView {
    * picture of the page when its files change. A cloud host leaves it out.
    */
   thumbnailPicked?: boolean;
+  /**
+   * Set by the daemon: a page names a second picture for the dark scheme (`<link rel="artifact-thumbnail"
+   * media="(prefers-color-scheme: dark)">`); the thumbnail address with `scheme=dark` answers with it.
+   */
+  thumbnailDark?: boolean;
+  /** Set by the daemon: what a page says it is (its `<meta name="description">`), which search matches besides the title. */
+  description?: string;
   /** Shared on the LAN. */
   shared: boolean;
   /** A type server has the page open. */

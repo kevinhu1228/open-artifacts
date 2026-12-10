@@ -53,6 +53,8 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     webShare: a.webShare?.url ? { url: a.webShare.url, manage: webShareAccountUrl(a.webShare.endpoint) } : null,
     thumbnail: thumbnailStamp(a.thumbnail),
     ...(a.thumbnailPicked ? { picked: true } : {}),
+    ...(a.thumbnailDark ? { darkThumbnail: true } : {}),
+    ...(typeof a.description === 'string' && a.description ? { description: a.description } : {}),
     openable: !a.typeMissing,
     viewUrl: a.view_url ?? '',
     folderId: typeof a.folderId === 'string' && a.folderId ? a.folderId : null,

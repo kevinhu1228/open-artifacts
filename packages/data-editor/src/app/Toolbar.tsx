@@ -31,7 +31,7 @@ import { retrySync } from '../sync/index.ts';
 import { pageComments } from './comments.ts';
 import { noteLoadRetry } from './load-retry.ts';
 import type { DashboardData } from './data-view.ts';
-import { togglePanel, usePanel } from './panels.ts';
+import { PANEL_BUTTON_ATTRIBUTE, togglePanel, usePanel } from './panels.ts';
 import { EditModeSlot } from './slots.tsx';
 import {
   DESIGN_DISABLED_BY_COMMENTS,
@@ -274,6 +274,7 @@ export function Toolbar({ data, text, empty, checkWorking }: ToolbarProps): Reac
             disabled={commenting || editing}
             tip={editing ? DESIGN_DISABLED_BY_EDITING : commenting ? DESIGN_DISABLED_BY_COMMENTS : DESIGN_PANEL_NAME}
             onClick={() => togglePanel('design')}
+            {...{ [PANEL_BUTTON_ATTRIBUTE]: 'design' }}
           />
         )}
         {framed || !historyAvailable ? null : (
@@ -286,6 +287,7 @@ export function Toolbar({ data, text, empty, checkWorking }: ToolbarProps): Reac
             disabled={commenting}
             tip={commenting ? HISTORY_DISABLED_BY_COMMENTS : HISTORY_PANEL_NAME}
             onClick={() => togglePanel('history')}
+            {...{ [PANEL_BUTTON_ATTRIBUTE]: 'history' }}
           />
         )}
         {empty ? null : (
@@ -300,6 +302,7 @@ export function Toolbar({ data, text, empty, checkWorking }: ToolbarProps): Reac
               disabled={commenting}
               tip={commenting ? SOURCES_DISABLED_BY_COMMENTS : withNote(sourcesOpen ? HIDE_SOURCES_TIP : countedSourcesTip(sourceCount), attention)}
               onClick={() => togglePanel('sources')}
+              {...{ [PANEL_BUTTON_ATTRIBUTE]: 'sources' }}
             />
             {sourceCount > 0 ? <SourcesCountBadge count={sourceCount} off={commenting} open={sourcesOpen} /> : null}
             {attention === null ? null : <span aria-hidden className="dash-attention" />}

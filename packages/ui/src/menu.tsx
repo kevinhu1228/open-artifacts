@@ -1,12 +1,13 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import type { BaseUIEvent } from '@base-ui/react/types';
 import { Check, ChevronRight } from 'lucide-react';
-import { createContext, useContext, useId, useMemo, type KeyboardEvent, type ReactElement, type ReactNode, type WheelEvent } from 'react';
+import { createContext, useContext, useId, useMemo, useState, type KeyboardEvent, type ReactElement, type ReactNode, type WheelEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { swallowFollowUpClicks } from './clicks.ts';
 import { cn } from './cn.ts';
 import { useEscapeHandoffRef } from './escape-to-popup.ts';
 import { chordAriaKeys, chordLabel, chordSpoken, holdChord, menuTakesChord, onApplePlatform, type KeyChord } from './key-chord.ts';
+import { createMenuLanding } from './menu-landing.ts';
 import { MENU_SHORTCUT_ATTRIBUTE, MENU_TREE_ATTRIBUTE, pressMenuShortcut } from './menu-shortcuts.ts';
 import { preventRepeatedActivation } from './keys.ts';
 
@@ -94,12 +95,26 @@ export function Menu({ trigger, children, side = 'bottom', align = 'start', open
   const x = at?.x;
   const y = at?.y;
   const anchor = useMemo(() => (x === undefined || y === undefined ? undefined : pointAnchor({ x, y })), [x, y]);
+  const [landing] = useState(createMenuLanding);
   return (
-    <BaseMenu.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined} {...(modal === undefined ? {} : { modal })}>
+    <BaseMenu.Root
+      open={open}
+      onOpenChange={(next, details) => {
+        landing.opened(next, details.event);
+        onOpenChange?.(next);
+      }}
+      {...(modal === undefined ? {} : { modal })}
+    >
       <BaseMenu.Trigger render={trigger} onKeyDown={preventRepeatedActivation} />
       <BaseMenu.Portal>
         <BaseMenu.Positioner side={side} align={align} sideOffset={anchor === undefined ? 6 : 2} className="z-[1000]" {...(anchor === undefined ? {} : { anchor })}>
-          <BaseMenu.Popup ref={handoffRef} className={POPUP_CLASS} {...popupProps} {...(onPopupWheel === undefined ? {} : { onWheel: onPopupWheel })}>
+          <BaseMenu.Popup
+            ref={handoffRef}
+            className={POPUP_CLASS}
+            {...popupProps}
+            onFocus={(event) => landing.focused(event.currentTarget, event.target, event.relatedTarget)}
+            {...(onPopupWheel === undefined ? {} : { onWheel: onPopupWheel })}
+          >
             <MenuTreeProvider value={tree}>{children}</MenuTreeProvider>
           </BaseMenu.Popup>
         </BaseMenu.Positioner>
@@ -197,6 +212,39 @@ export function MenuCheckboxItem({
       </span>
       <span className="line-clamp-2 min-w-0 flex-1 break-words">{children}</span>
     </BaseMenu.CheckboxItem>
+  );
+}
+
+/** A set of rows of which one is picked; `onValueChange` gets the picked row's value. */
+export function MenuRadioGroup<Value extends string>({
+  value,
+  onValueChange,
+  children,
+  label,
+}: {
+  value: Value;
+  onValueChange: (value: Value) => void;
+  children: ReactNode;
+  label?: string;
+}) {
+  return (
+    <BaseMenu.RadioGroup value={value} onValueChange={(next: Value) => onValueChange(next)} {...(label === undefined ? {} : { 'aria-label': label })}>
+      {children}
+    </BaseMenu.RadioGroup>
+  );
+}
+
+/** One pick of a {@link MenuRadioGroup}, with a check mark when it is the picked one. Closes the menu when chosen. */
+export function MenuRadioItem({ children, value, disabled }: { children: ReactNode; value: string; disabled?: boolean }) {
+  return (
+    <BaseMenu.RadioItem className={CHECK_ITEM_CLASS} value={value} disabled={disabled} closeOnClick onKeyDown={preventRepeatedActivation}>
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+        <BaseMenu.RadioItemIndicator>
+          <Check className="size-3.5" />
+        </BaseMenu.RadioItemIndicator>
+      </span>
+      <span className="line-clamp-2 min-w-0 flex-1 break-words">{children}</span>
+    </BaseMenu.RadioItem>
   );
 }
 

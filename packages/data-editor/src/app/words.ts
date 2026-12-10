@@ -82,6 +82,7 @@ export const OPEN_FAILED_TITLE = 'This dashboard could not open';
 export const OPENING_LABEL = 'Opening the dashboard';
 export const CLOSE_PANEL_LABEL = 'Close';
 export const RESIZE_PANEL_LABEL = 'Resize the panel';
+export const RESIZE_SHEET_LABEL = 'Resize sheet';
 export const COMMENTS_HINT = 'Turn on commenting and click the page.';
 
 /** "one source needs attention" / "3 sources need attention". */

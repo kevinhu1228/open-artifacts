@@ -42,7 +42,7 @@
      },
      "query": {
       "type": "string",
-      "description": "list: only artifacts whose title contains this text."
+      "description": "list: only artifacts whose title (or, for a page, its description) contains this text."
      },
      "limit": {
       "type": "integer",

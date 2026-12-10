@@ -324,17 +324,62 @@ html.dash-no-page #dash-root {
   background: linear-gradient(to right, transparent 3px, var(--color-chrome-accent) 3px, var(--color-chrome-accent) 5px, transparent 5px);
 }
 
-@media (max-width: 640px) {
-  .dash-side {
-    position: fixed;
-    inset: 48px 0 0 auto;
-    z-index: 6;
-    width: 100% !important;
-    max-width: none;
+/* A narrow window puts the panel in a sheet under the page; its top edge sets its height. */
+@media (max-width: 47.99rem) {
+  .dash-body {
+    flex-direction: column;
   }
 
-  .dash-panel-resizer {
-    display: none;
+  .dash-main {
+    min-height: 0;
+  }
+
+  .dash-side[data-sheet] {
+    width: 100%;
+    max-width: none;
+    border-left: 0;
+    border-top: 1px solid var(--dec-line);
+  }
+}
+
+.dash-sheet-resizer {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  height: 8px;
+  justify-content: center;
+  cursor: row-resize;
+  outline: none;
+  touch-action: none;
+}
+
+.dash-sheet-resizer:hover,
+.dash-sheet-resizer:focus-visible {
+  background: linear-gradient(to bottom, transparent 3px, var(--color-chrome-accent) 3px, var(--color-chrome-accent) 5px, transparent 5px);
+}
+
+/* On touch the edge is hard to hit: a pill marks it and a taller target sits around it. */
+.dash-sheet-grab {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .dash-sheet-resizer {
+    top: -20px;
+    height: 40px;
+    align-items: center;
+    background: none;
+  }
+
+  .dash-sheet-grab {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--dec-line);
   }
 }
 

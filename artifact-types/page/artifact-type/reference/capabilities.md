@@ -278,6 +278,39 @@ Always granted.
 - `manage()`: for a page that declares `sample`, opens the AI models panel, where the person changes the source or
   stops allowing the page; otherwise it does nothing.
 
+### `hot`: the page across a change of its files
+
+Always there, as `window.openArtifacts.hot` (and `use('hot')`), and never declared. When the artifact's files change,
+open views reload and keep the page's scroll, the scroll of boxes with an `id`, and the focused field with what was
+typed in it; `hot` is for the rest of the page's state.
+
+- `snapshot(fn)`: `fn({ timeoutMs })` runs just before the view is replaced. Return (or resolve to, within
+  `timeoutMs`) plain JSON of at most 256 KB; the next view of the same page in the same tab gets it as `data`.
+- `ready(start)`: runs `start(data)` once, after the current script. A promise it returns holds the view back until
+  it settles, for at most 5 seconds.
+- `data`: what the replaced view handed over, or `{}` on a fresh load. `from`: null on a fresh load, otherwise
+  `{ ver, handoff, note? }`, where `handoff` is `ok`, `empty` (no `snapshot`), `snapshot_error`, `snapshot_timeout`,
+  `unclonable`, `oversize` or `unavailable` (no session storage). `gen`: how many handovers led here.
+  `signal`: an `AbortSignal` aborted as the view is about to be replaced.
+- `accept(handle)`: the page decides what a change does. `handle(update)` gets `from.ver`, `to.ver` and `changed`
+  (paths, or null) and calls one of `update.adopt()` (stay; the address moves to the new version, so relative URLs
+  load the new files: fetch what changed and apply it), `update.defer()` (stay as it is until the page calls
+  `restart()`) or `update.restart({ note? })` (reload). Deciding nothing, deciding too late or throwing reloads.
+- `restart({ note?, required? })`: reload now, handing over the snapshot. `note` (lowercase letters, digits and
+  `._:-`, at most 64) comes back in the next view's `from.note`; `required: "hard-reload"` hands nothing over.
+
+```js
+const hot = window.openArtifacts?.hot;
+hot?.accept(async (update) => {
+  if (update.changed?.length === 1 && update.changed[0] === 'scores.json') {
+    update.adopt();                                    // fetch('scores.json') now reads the new file
+    render(await (await fetch('scores.json')).json());
+  } else {
+    update.restart();
+  }
+});
+```
+
 ## Declared, but not served on this computer
 
 These names are accepted in `capabilities`, and `use()` gives a namespace, but every call rejects with this code.

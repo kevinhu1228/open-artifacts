@@ -8,6 +8,18 @@ describe('the place the host is told about', () => {
     assert.equal(placeOf('slides', { openArtifacts: 'current_slide', hash: '#slide-~7.only.2.5' }), '#slide-~7.only.2.5');
     assert.equal(placeOf('docs', { openArtifacts: 'doc_place', hash: '#0123abcd-4567' }), '#0123abcd-4567');
     assert.equal(placeOf('sheets', { openArtifacts: 'sheet_page', page: 'Budget 2' }), '#page=Budget+2');
+    assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '#pricing' }), '#pricing');
+    assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '' }), null);
+  });
+
+  it('keeps a page\'s own views apart from the names the Shell keeps', () => {
+    assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '#comment-c1' }), null);
+    assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '#settings' }), null);
+    assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '#a b' }), null);
+    assert.equal(placeOf('design', { openArtifacts: 'page_anchor', hash: '#pricing' }), null);
+    assert.deepEqual(gotoCommand('page', '#step-2'), { cmd: 'goto_anchor', hash: '#step-2' });
+    assert.equal(gotoCommand('page', '#downloads'), null);
+    assert.equal(gotoCommand('page', '#' + 'a'.repeat(129)), null);
   });
 
   it('ignores places of another type, malformed ones and other messages', () => {

@@ -129,6 +129,7 @@ export function PageTools({ filters, onPoint }: PageToolsProps): ReactElement | 
         adopts={adopts}
         sourceOf={sourceOf}
         onSource={onSource}
+        onPoint={onPoint}
       />
       <AskPill
         root={root}

@@ -21,7 +21,6 @@ import { isComposingKey } from './keys.ts';
 import {
   canOpenLink,
   LINK_COPIED_MS,
-  LINK_CARD_SETTLE_MS,
   linkAddressParts,
   linkCardPlace,
   MAX_SHOWN_ADDRESS_CHARS,
@@ -219,8 +218,7 @@ function cardStops(card: HTMLElement): HTMLElement[] {
  * end; a site too long for the card is cut from its start), and Copy link.
  * The address is a link that opens in a new tab; one that can't be opened
  * from here is greyed out and says so under it. It sits above the link,
- * 6px away, or below it when above does not fit, and
- * takes no clicks for {@link LINK_CARD_SETTLE_MS} after it lands somewhere.
+ * 6px away, or below it when above does not fit.
  */
 export const LinkDetailsCard = forwardRef<HTMLDivElement, LinkDetailsCardProps>(function LinkDetailsCard(
   { href, anchor, avoid = null, openable = canOpenLink(href), onOpen, onCopy, onClose, onTabOut, className, style, onKeyDown, ...rest },
@@ -231,7 +229,6 @@ export const LinkDetailsCard = forwardRef<HTMLDivElement, LinkDetailsCardProps>(
   const [place, setPlace] = useState<LinkCardPlace>(() =>
     linkCardPlace(anchor, LINK_CARD_ESTIMATE, { w: window.innerWidth, h: window.innerHeight }, avoid, LINK_CARD_SHIFT_X_PX),
   );
-  const [settling, setSettling] = useState(true);
   const [copied, setCopied] = useState(false);
   const [cut, setCut] = useState(false);
   const parts = linkAddressParts(href, { trimWww: true, dropControls: true });
@@ -244,13 +241,6 @@ export const LinkDetailsCard = forwardRef<HTMLDivElement, LinkDetailsCardProps>(
     const shown = address.current;
     setCut([...fullText].length > MAX_SHOWN_ADDRESS_CHARS || (shown !== null && [...shown.querySelectorAll<HTMLElement>('[data-link-part]')].some((part) => part.scrollWidth > part.clientWidth)));
   }, [anchor.x, anchor.y, anchor.w, anchor.h, avoid?.x, avoid?.y, avoid?.w, avoid?.h, href]);
-
-  // A card that just landed somewhere takes no clicks for a moment.
-  useEffect(() => {
-    setSettling(true);
-    const timer = setTimeout(() => setSettling(false), LINK_CARD_SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [place.x, place.y]);
 
   useEffect(() => {
     if (!copied) return;
@@ -305,7 +295,7 @@ export const LinkDetailsCard = forwardRef<HTMLDivElement, LinkDetailsCardProps>(
     </a>
   );
 
-  const cardStyle: CSSProperties = { ...style, top: place.y, left: place.x, pointerEvents: settling ? 'none' : style?.pointerEvents };
+  const cardStyle: CSSProperties = { ...style, top: place.y, left: place.x };
   return (
     <div
       ref={(node) => {

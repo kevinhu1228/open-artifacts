@@ -78,6 +78,10 @@ export interface PageArtifact {
   thumbnail: string | null;
   /** Its thumbnail is one the person chose: the host does not take a picture of its page. */
   picked?: boolean;
+  /** Its page names a picture for the dark scheme too: `thumbnailUrl(…, 'dark')` gives it. */
+  darkThumbnail?: boolean;
+  /** What its page says it is (a page's `<meta name="description">`): the search matches it too. */
+  description?: string;
   /** Its type is installed: the page can start. */
   openable: boolean;
   /** The Shell's address (`<daemon>/a/<id>`): the link to copy. */

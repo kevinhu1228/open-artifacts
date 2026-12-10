@@ -52,7 +52,10 @@ or holds (so an artifact kept in the person's Open Artifacts folder is still lis
 | `model_use` | `artifact`, `source`, `running`, `calls`, `tokens` (or `null`), `approx` | yes |
 | `model_notice` | `artifact`, `source`, `scope` (`type` or `all`) | yes |
 
-`place` comes after `shell_ready`, whenever the place changes, and in answer to `goto`. `saved` comes after
+`place` comes after `shell_ready`, whenever the place changes, and in answer to `goto`. A place is the type's own
+fragment: a slide (`#slide-…`), a doc heading, a sheet (`#page=…`), a whiteboard element (`#element=…`), or for a page
+the `#name` of the view it shows (letters, digits and `._~-`; not `#comment-…` nor the Shell's own `#sidebar`,
+`#settings`, `#customize`, `#upgrade`, `#downloads`). `saved` comes after
 `host_hello` and whenever the page's save state or `leaveLosesWork` changes; `state` is `null` before the page reports
 one and while another page loads. `leaveLosesWork: true` means closing now loses work: ask before you close the view.
 An older Shell sends no `saved`.
