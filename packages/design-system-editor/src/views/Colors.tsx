@@ -34,6 +34,7 @@ import { parseCssColor } from '../lib/color.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { askToFixContrast, type ContrastIssue } from '../services/agent.ts';
 import { editTokens } from '../services/edit.ts';
+import { announceAdded, announceDeleted } from '../services/announce.ts';
 import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -203,7 +204,7 @@ function AddColorGroup() {
     const stem = groupStem(name);
     if (!stem) return;
     const first = freeTokenName(raw, 'color', `${stem}-base`);
-    editTokens((current) => addEntry(current, 'color', { name: first, value: '#888888' }));
+    if (editTokens((current) => addEntry(current, 'color', { name: first, value: '#888888' }))) announceAdded(first);
     useView.getState().setFocus({ kind: 'token', family: 'color', name: first });
     useView.getState().go('colors', anchorId('token', first));
     setOpen(false);
@@ -248,12 +249,13 @@ function addToGroup(prefix: string, stem: string, list: readonly ThemedToken[], 
     } while (freeTokenName(raw, 'color', name) !== name);
   }
   const value = last ? (last.declared[Object.keys(last.declared)[0]!] ?? '#888888') : '#888888';
-  editTokens((current) => {
+  const added = editTokens((current) => {
     const next = addEntry(current, 'color', { name, value: aliasTarget(value) ? '#888888' : value });
     const entries = familyEntries(next, 'color');
     const index = last ? entries.findIndex((entry) => entry.name === last.name) + 1 : entries.length;
     return moveEntry(next, 'color', name, index);
   });
+  if (added) announceAdded(name);
   useView.getState().setFocus({ kind: 'token', family: 'color', name });
   useView.getState().go('colors', anchorId('token', name));
 }
@@ -405,7 +407,7 @@ export function Colors() {
             title={`Delete ${removing || 'Palette'}?`} description="Remove this group’s color tokens from the system." confirmLabel="Delete" danger
             onConfirm={() => {
               const list = groups.get(removing ?? '') ?? [];
-              editTokens((current) => list.reduce((doc, color) => removeEntry(doc, 'color', color.name), current));
+              if (editTokens((current) => list.reduce((doc, color) => removeEntry(doc, 'color', color.name), current))) announceDeleted(removing || 'Palette');
               setRemoving(null);
             }} />
           <ContrastTable />

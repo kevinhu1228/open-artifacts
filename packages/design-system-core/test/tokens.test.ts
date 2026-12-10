@@ -128,6 +128,14 @@ describe('system', () => {
     assert.equal(components[0]!.summary, 'Triggers an action.');
   });
 
+  it('keeps what code spans hold when a summary drops emphasis', async () => {
+    const { firstSentence } = await import('../src/index.ts');
+    assert.equal(firstSentence('# Grid\n\nSet `cols * 2` with **bold** and *soft* words.'), 'Set cols * 2 with bold and soft words.');
+    assert.equal(firstSentence('Pass `snake_case` names, ***never*** __shout__.'), 'Pass snake_case names, never shout.');
+    assert.equal(firstSentence('> Quoted ~~old~~ and 3 * 4 stays.'), 'Quoted old and 3 * 4 stays.');
+    assert.equal(firstSentence('Escaped \\*marks\\* lose the backslash, \\<tags\\> and \\$5 keep it.'), 'Escaped *marks* lose the backslash, \\<tags> and \\$5 keep it.');
+  });
+
   it('builds the manifest', () => {
     const manifest = buildManifest(JSON.parse(files.get('design-system.json')!), files);
     assert.equal(manifest.manifestVersion, 3);
@@ -166,6 +174,50 @@ describe('generateSystemFiles', () => {
     assert.ok(Object.keys(out).some((path) => path.startsWith('api/components/Button')));
     assert.ok((out['README.md'] ?? '').startsWith('# Acme UI\n\nRules.'));
     assert.ok((out['README.md'] ?? '').includes(USAGE_START));
+  });
+
+  it('lists the brand book’s further pages in the Index, before the components', async () => {
+    const { emptySystemIndex, generateSystemFiles } = await import('../src/index.ts');
+    const files = new Map<string, string>([
+      ['design-system.json', JSON.stringify({ ...emptySystemIndex('Acme UI'), namespace: 'Acme' })],
+      ['README.md', '# Acme UI\n'],
+      ['docs/voice.md', '# Voice\n'],
+      ['docs/motion.md', '# Motion\n'],
+      ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"}]} */\nwindow.Acme = {};\n'],
+      ['components/Button/preview.html', '<!-- @dsCard height=120 -->\n<div></div>\n'],
+    ]);
+    const readme = generateSystemFiles({ files })['README.md'] ?? '';
+    const line = readme.split('\n').find((text) => text.startsWith('- Guidelines'));
+    assert.ok(line);
+    assert.ok(line.includes('`docs/motion.md` · `docs/voice.md`'));
+    assert.ok(readme.indexOf('- Guidelines') < readme.indexOf('api/components/Button.md'));
+    assert.ok(readme.indexOf('api/tokens.md') < readme.indexOf('- Guidelines'));
+  });
+
+  it('names what fits of the guidelines and counts the rest', async () => {
+    const { guidelinesLine, GUIDELINES_LINE_ROOM } = await import('../src/index.ts');
+    const paths = Array.from({ length: 60 }, (_, n) => `docs/page-${String(n).padStart(2, '0')}.md`);
+    const line = guidelinesLine(paths);
+    assert.match(line, / · \d+ more not named here$/);
+    assert.ok(line.length < GUIDELINES_LINE_ROOM + 40);
+    assert.equal(guidelinesLine([`docs/${'x'.repeat(700)}.md`]), '1 page not named here');
+  });
+
+  it('names the stylesheets bundle.css imports and the files they load', async () => {
+    const { importedStylesheets } = await import('../src/index.ts');
+    const files = new Map<string, string>([
+      ['components/bundle.css', '/* @import "skipped.css"; */\n@import "./base.css";\n@import url("https://cdn.example/x.css");\n.a{}'],
+      ['components/base.css', '@import "../theme/colors.css";\n@font-face{src:url(../fonts/Inter.woff2)}'],
+      ['theme/colors.css', '.b{background:url("../assets/Brand/bg.png")}'],
+      ['fonts/Inter.woff2', ''],
+      ['assets/Brand/bg.png', ''],
+      ['components/skipped.css', ''],
+    ]);
+    assert.deepEqual(importedStylesheets(files), {
+      sheets: ['components/base.css', 'theme/colors.css'],
+      named: ['fonts/Inter.woff2', 'assets/Brand/bg.png'],
+    });
+    assert.deepEqual(importedStylesheets(new Map([['components/bundle.css', '.a{}']])), { sheets: [], named: [] });
   });
 
   it('generates nothing without a readable index', async () => {

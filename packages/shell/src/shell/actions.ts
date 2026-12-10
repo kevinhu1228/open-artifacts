@@ -902,6 +902,9 @@ export function webSharePanelClosed(): void {
 
 let zipping = false;
 
+/** The archive was refused for a reason the person can act on (too large, a type that has none, the site's rule). */
+class ArchiveRefused extends Error {}
+
 /**
  * Downloads the artifact's folder as a zip (the Export tab's last row): a
  * `HEAD` first, so a folder that will not zip (too large, or a type that
@@ -921,12 +924,12 @@ export async function downloadArchive(): Promise<void> {
       throw new Error(t('archiveFailed', { error: errorText(error) }));
     }
     if (!head.ok) {
-      if (head.status === 413) throw new Error(t('archiveTooLarge'));
-      if (head.status === 409) throw new Error(t('archiveUnsupported', { type: boot.typeTitle }));
+      if (head.status === 413) throw new ArchiveRefused(t('archiveTooLarge'));
+      if (head.status === 409) throw new ArchiveRefused(t('archiveUnsupported', { type: boot.typeTitle }));
       // A HEAD has no body: the site's refusal (a plugin's sentence) is read from a GET, refused just as early.
       if (head.status === 403) {
         const refusal = await fetch(url, { cache: 'no-store' }).then((response) => response.json() as Promise<{ message?: unknown }>).catch(() => null);
-        if (typeof refusal?.message === 'string' && refusal.message) throw new Error(refusal.message);
+        if (typeof refusal?.message === 'string' && refusal.message) throw new ArchiveRefused(refusal.message);
       }
       throw new Error(t('archiveFailed', { error: `HTTP ${head.status}` }));
     }
@@ -939,7 +942,9 @@ export async function downloadArchive(): Promise<void> {
     link.remove();
     toast.add({ title: t('archiveStarted', { name: fileNameOf(head.headers.get('Content-Disposition')) || 'folder.zip' }), description: t('archiveHint') });
   } catch (error) {
-    notify(errorText(error));
+    // A refusal says why and what to do instead; anything else is a download that broke.
+    if (error instanceof ArchiveRefused) notify(error.message);
+    else toast.add({ title: errorText(error), type: 'error' });
   } finally {
     zipping = false;
   }

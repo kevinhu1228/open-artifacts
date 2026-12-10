@@ -90,13 +90,108 @@ export function usageBlock(input: GenerateInput, cards = buildApiCards(input)): 
       '',
     );
   }
+  const imported = importedStylesheets(input.files);
+  if (namespace && components.length && imported.sheets.length) {
+    lines.push(
+      `\`components/bundle.css\` imports ${listPaths(imported.sheets)}; keep ${imported.sheets.length === 1 ? 'it' : 'them'} at the same path${imported.sheets.length === 1 ? '' : 's'} beside it${imported.named.length ? `, with the files they name (${listPaths(imported.named)})` : ''}.`,
+      '',
+    );
+  }
   for (const font of tokens.fonts) lines.push(`- ${font.family} (${font.weight}, ${font.style}): \`${font.file}\`.`);
   lines.push('', '## Index (generated — do not edit)', '');
-  for (const path of Object.keys(cards)) {
-    const title = cards[path]!.split('\n', 1)[0]!.replace(/^#\s*/, '');
-    lines.push(`- \`${path}\` — ${title}`);
-  }
+  const indexLine = (path: string): string => `- \`${path}\` — ${cards[path]!.split('\n', 1)[0]!.replace(/^#\s*/, '')}`;
+  const paths = Object.keys(cards);
+  const isComponent = (path: string): boolean => path.startsWith('api/components/');
+  lines.push(...paths.filter((path) => !isComponent(path) && path !== 'api/README.md').map(indexLine));
+  const guidelines = listSections(input.files).sections.map((section) => section.path);
+  if (guidelines.length) lines.push(`- Guidelines (the rest of this brand book, a file each): ${guidelinesLine(guidelines)}`);
+  lines.push(...paths.filter((path) => isComponent(path) || path === 'api/README.md').map(indexLine));
   return lines.join('\n');
+}
+
+/** Longest the Guidelines line of the Index may grow, in characters. */
+export const GUIDELINES_LINE_ROOM = 600;
+
+/** The brand book's further pages as one line: as many paths as fit in {@link GUIDELINES_LINE_ROOM}, then a count. */
+export function guidelinesLine(paths: readonly string[]): string {
+  const shown: string[] = [];
+  let used = 0;
+  for (const path of paths) {
+    const code = `\`${path}\``;
+    if (used + code.length > GUIDELINES_LINE_ROOM) continue;
+    used += code.length + 3;
+    shown.push(code);
+  }
+  const left = paths.length - shown.length;
+  if (left) shown.push(`${left} ${shown.length ? 'more' : left === 1 ? 'page' : 'pages'} not named here`);
+  return shown.join(' · ');
+}
+
+/** Paths as a short list: the first eight in code, then how many more. */
+function listPaths(paths: readonly string[]): string {
+  const shown = paths.slice(0, 8).map((path) => `\`${path}\``);
+  if (paths.length > shown.length) shown.push(`${paths.length - shown.length} more`);
+  return shown.length < 3 ? shown.join(' and ') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+}
+
+/** Most stylesheets followed through `@import` from `components/bundle.css`. */
+const MAX_IMPORTED_SHEETS = 200;
+
+/** `@import` and `url()` references of a stylesheet, comments left out. */
+function cssReferences(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  const out: string[] = [];
+  for (const match of text.matchAll(/@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1/gi)) out.push(match[2]!);
+  for (const match of text.matchAll(/url\(\s*(["']?)([^"')]+?)\1\s*\)/gi)) out.push(match[2]!);
+  return out;
+}
+
+/** A reference made by the stylesheet at `from`, as a project path; `null` when it leaves the project or is absolute. */
+function resolveReference(from: string, reference: string): string | null {
+  const bare = reference.split(/[?#]/, 1)[0]!.trim();
+  if (!bare) return null;
+  // Resolved against a made-up site with the project in a marker folder: a URL with its own scheme or host leaves the
+  // site, and a path that is absolute or climbs out of the project leaves the folder.
+  const site = 'https://files.invalid';
+  const root = '/project/';
+  let url: URL;
+  try {
+    url = new URL(bare, `${site}${root}${from}`);
+  } catch {
+    return null;
+  }
+  if (url.origin !== site || bare.startsWith('/')) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return null;
+  }
+  return path.startsWith(root) && path.length > root.length ? path.slice(root.length) : null;
+}
+
+/**
+ * The stylesheets `components/bundle.css` pulls in through `@import` (following theirs too) and the other files they
+ * name in `url()` (fonts, images), all of them files the system holds: a consumer who copies the bundle needs them at
+ * the same paths.
+ */
+export function importedStylesheets(files: ReadonlyMap<string, string>): { sheets: string[]; named: string[] } {
+  const start = 'components/bundle.css';
+  if (!files.has(start)) return { sheets: [], named: [] };
+  const seen = new Set([start, 'tokens.css']);
+  const queue = [start];
+  const named: string[] = [];
+  for (let at = 0; at < queue.length && queue.length <= MAX_IMPORTED_SHEETS; at++) {
+    const from = queue[at]!;
+    for (const reference of cssReferences(files.get(from) ?? '')) {
+      const path = resolveReference(from, reference);
+      if (!path || seen.has(path) || !files.has(path) || path.startsWith('archived/')) continue;
+      seen.add(path);
+      if (/\.css$/i.test(path)) queue.push(path);
+      else named.push(path);
+    }
+  }
+  return { sheets: queue.slice(1), named };
 }
 
 /** Escapes a table cell. */

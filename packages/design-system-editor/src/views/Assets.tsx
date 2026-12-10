@@ -15,6 +15,7 @@ import { anchorId, useView } from '../state/view.ts';
 import { projectUrl } from '../lib/color.ts';
 import { canSampleTone, sampleTone, toneFromName, type AssetTone } from '../lib/asset-tone.ts';
 import { addAssetGroup, editIndex, editText, relocateAssets, removeAsset, renameAsset, reorderAssets, uploadAssets } from '../services/edit.ts';
+import { announceRemoved } from '../services/announce.ts';
 import { droppedBrandFiles } from '../lib/drop-files.ts';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { CommentBadge } from '../components/Comments.tsx';
@@ -38,7 +39,12 @@ function assetUrl(item: AssetItem): string | null {
   return item.path ? projectUrl(item.path) : null;
 }
 
+/** Pictures a browser does not draw: their bytes are kept and they show as files. */
+const UNDRAWN_TYPE = /^image\/(?:tiff|heic|heif)$/i;
+const UNDRAWN_NAME = /\.(?:tiff?|heic|heif)$/i;
+
 function isImage(item: AssetItem): boolean {
+  if (UNDRAWN_TYPE.test(item.type ?? '') || UNDRAWN_NAME.test(item.name)) return false;
   return (item.type ?? '').startsWith('image/') || IMAGE.test(item.name);
 }
 
@@ -503,7 +509,7 @@ export function Assets() {
         confirmLabel="Remove"
         danger
         onConfirm={() => {
-          if (removing) void removeAsset(removing);
+          if (removing) void removeAsset(removing).then((done) => done && announceRemoved(removing.name, !removing.path));
           useAssetUi.setState({ removing: null, details: null });
         }}
       />
