@@ -348,11 +348,13 @@ test('opencode: on macOS the newest OpenCode Desktop command line is the one, be
   desktop('2.4.0');
   const newest = desktop('2.10.1');
   const mac: AgentsContext = { ...w.ctx, platform: 'darwin' };
+  // Off macOS: this computer's own system (its PATH and file names, `opencode.exe` on Windows), Linux on a Mac.
+  const other: AgentsContext = { ...w.ctx, platform: w.ctx.platform === 'darwin' ? 'linux' : w.ctx.platform };
   assert.equal((await inspect(mac, driverOf('opencode')!)).cli, newest, '2.10 is newer than 2.4');
-  assert.equal((await inspect({ ...w.ctx, platform: 'linux' }, driverOf('opencode')!)).cli, null, 'not looked for off macOS');
+  assert.equal((await inspect(other, driverOf('opencode')!)).cli, null, 'not looked for off macOS');
   const onPath = w.install('opencode');
   assert.equal((await inspect(mac, driverOf('opencode')!)).cli, newest, 'Desktop\'s own is OpenCode 2; one on PATH may be OpenCode 1');
-  assert.equal((await inspect({ ...w.ctx, platform: 'linux' }, driverOf('opencode')!)).cli, onPath);
+  assert.equal((await inspect(other, driverOf('opencode')!)).cli, onPath);
   const named = join(w.other, 'my-opencode');
   mkdirSync(w.other, { recursive: true });
   writeFileSync(named, '');
