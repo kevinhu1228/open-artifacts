@@ -6,8 +6,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BLUEPRINT_CUT_FILL, decodeSvgDataUrl, DRAWING_LOOK_TONES, DRAWING_STYLES, seededLookRandom, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@openartifactsai/whiteboard-core';
-import { applyLookToDrawnSvg, applyPenToDrawnSvg, drawnImageSrc, drawnImageSrcForPen } from '../src/export/drawn-svg.ts';
+import { BLUEPRINT_PALETTES, GRAPHITE_INK, decodeSvgDataUrl, type BoardElement, type ImageElement, DRAWING_LOOK_TONES, DRAWING_STYLES, seededLookRandom, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@openartifactsai/whiteboard-core';
+import { applyLookToDrawnSvg, applyPenToDrawnSvg, drawnImagePenFor, drawnImageSrc, drawnImageSrcForPen, drawnPenScheme } from '../src/export/drawn-svg.ts';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SCALE_RANGE, lookPaintKey, lookPaintKeySource, lookPaintSize, MAX_LOOK_PX } from '../src/lib/drawing-looks.ts';
 import { canvasReadsBackFaithfully, grownOutline, outlineArea, pointInOutline, roughOutline, type ProbeContext } from '../src/lib/look-raster.ts';
 
@@ -117,11 +117,11 @@ describe('outlines of painted looks', () => {
 });
 
 describe('drawings in a look', () => {
-  it('draws draft differently from plain for the same source', () => {
+  it('draws draft differently from plain for the same source, on the board', () => {
     const plain = applyLookToDrawnSvg(drawing, 'plain', 'ink');
     const draft = applyLookToDrawnSvg(drawing, 'draft', 'ink');
     assert.notEqual(draft, plain);
-    assert.match(draft, new RegExp(DRAWING_LOOK_TONES.draft.light.paper ?? '#', 'i'));
+    assert.match(draft, new RegExp(`color="${DRAWING_LOOK_TONES.draft.light.ink}"`, 'i'));
   });
 
   it('draws plain drawings as the board always has, with the pen', () => {
@@ -145,22 +145,64 @@ describe('drawings in a look', () => {
     for (const style of DRAWING_STYLES) assert.equal(decodeSvgDataUrl(drawnImageSrc({ src: unreadable, style }, 'ink')), UNREADABLE_DRAWING_SVG, style);
   });
 
-  it('fills section cuts grey in blueprint only', () => {
-    const plan = `${SVG_OPEN}<rect class="cut" x="20" y="20" width="20" height="60" fill="none"/><rect x="60" y="20" width="20" height="60" fill="none"/></svg>`;
+  it('hatches section cuts in blueprint only', () => {
+    const plan = `${SVG_OPEN}<rect class="cut" x="20" y="20" width="20" height="60" fill="#999999"/><rect x="60" y="20" width="20" height="60" fill="#999999"/></svg>`;
     const marked = svgToBase64DataUrl(plan);
+    const cutHatch = `stroke="${BLUEPRINT_PALETTES.light.ink}" stroke-width="0.7" stroke-opacity="0.95"`;
     const blueprint = decodeSvgDataUrl(drawnImageSrc({ src: marked, style: 'blueprint' }, 'ink')) ?? '';
-    assert.equal(blueprint.split(BLUEPRINT_CUT_FILL.light).length - 1, 1);
+    assert.equal(blueprint.split(cutHatch).length - 1, 1);
     assert.doesNotMatch(blueprint, /\sclass=/);
     for (const style of ['plain', 'draft', 'comic'] as const) {
       const drawn = decodeSvgDataUrl(drawnImageSrc({ src: marked, style }, 'ink')) ?? '';
       assert.notEqual(drawn, UNREADABLE_DRAWING_SVG, style);
-      assert.doesNotMatch(drawn, new RegExp(BLUEPRINT_CUT_FILL.light, 'i'), style);
+      assert.equal(drawn.includes(cutHatch), false, style);
     }
   });
 
   it('gives each look of the dark board its own tone', () => {
     const blueprint = (pen: 'ink' | 'chalk'): string => applyLookToDrawnSvg(drawing, 'blueprint', pen);
-    assert.match(blueprint('ink'), new RegExp(DRAWING_LOOK_TONES.blueprint.light.paper ?? '#', 'i'));
-    assert.match(blueprint('chalk'), new RegExp(DRAWING_LOOK_TONES.blueprint.dark.paper ?? '#', 'i'));
+    assert.match(blueprint('ink'), new RegExp(`color="${BLUEPRINT_PALETTES.light.ink}"`, 'i'));
+    assert.match(blueprint('chalk'), new RegExp(`color="${BLUEPRINT_PALETTES.dark.ink}"`, 'i'));
+  });
+});
+
+describe('the pen of a drawing', () => {
+  const drawingAt = (x: number, y: number, extra: Partial<ImageElement> = {}): ImageElement => ({ id: 'drawing', type: 'image', x, y, w: 100, h: 80, src, style: 'draft', ...extra });
+  const note = (color: string): BoardElement => ({ id: 'note', type: 'note', x: 0, y: 0, w: 200, h: 200, text: '', color } as BoardElement);
+  const darkBox: BoardElement = { id: 'box', type: 'shape', kind: 'rect', x: 0, y: 0, w: 200, h: 200, text: '', color: '#1f2937' };
+
+  it('is ink on a light board and chalk on a dark one', () => {
+    const image = drawingAt(500, 500);
+    assert.equal(drawnImagePenFor(image, [image], 'light'), 'ink');
+    assert.equal(drawnImagePenFor(image, [image], 'dark'), 'chalk');
+  });
+
+  it('turns to graphite on a dark board over a light note, a picture or a page', () => {
+    const image = drawingAt(50, 50);
+    assert.equal(drawnImagePenFor(image, [note('yellow'), image], 'dark'), 'graphite');
+    assert.equal(drawnImagePenFor(image, [note('yellow'), image], 'light'), 'ink');
+    const photo = { id: 'photo', type: 'image', x: 0, y: 0, w: 300, h: 300, src: '/_blob/photo' } as BoardElement;
+    assert.equal(drawnImagePenFor(image, [photo, image], 'dark'), 'graphite');
+  });
+
+  it('keeps the chalk over a dark fill, above the plate, or for a screen sketch', () => {
+    const image = drawingAt(50, 50);
+    assert.equal(drawnImagePenFor(image, [darkBox, image], 'dark'), 'chalk');
+    assert.equal(drawnImagePenFor(image, [note('yellow'), darkBox, image], 'dark'), 'chalk', 'a dark box over the note hides it');
+    assert.equal(drawnImagePenFor(image, [image, note('yellow')], 'dark'), 'chalk', 'a note drawn above does not count');
+    assert.equal(drawnImagePenFor(drawingAt(50, 50, { sketchAt: { w: 100, h: 80 } }), [note('yellow'), image], 'dark'), 'chalk');
+  });
+
+  it('does not count another styled drawing as a plate, but counts watercolor', () => {
+    const image = drawingAt(50, 50);
+    const under = (style: string): BoardElement => ({ id: 'under', type: 'image', x: 0, y: 0, w: 300, h: 300, src, style } as BoardElement);
+    assert.equal(drawnImagePenFor(image, [under('comic'), image], 'dark'), 'chalk');
+    assert.equal(drawnImagePenFor(image, [under('watercolor'), image], 'dark'), 'graphite');
+  });
+
+  it('draws graphite in its grey, as on light paper', () => {
+    assert.equal(drawnPenScheme('graphite'), 'light');
+    assert.match(applyPenToDrawnSvg(drawing, 'graphite'), new RegExp(`color="${GRAPHITE_INK}"`, 'i'));
+    assert.match(applyLookToDrawnSvg(drawing, 'blueprint', 'graphite'), new RegExp(`color="${BLUEPRINT_PALETTES.light.ink}"`, 'i'));
   });
 });

@@ -139,7 +139,7 @@ export async function exportBoardFile(input: BoardFileInput): Promise<BoardFileD
   // Scrub text before drawing the preview too. The live board keeps its working sharing links.
   const board: Board = JSON.parse(JSON.stringify(input.board, boardFileJsonReplacer));
   const elements = board.content.elements;
-  const assets = await loadPictureAssets(elements, 'ink', input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS);
+  const assets = await loadPictureAssets(elements, 'light', input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS);
   try {
     const preview = await renderPreview(elements, board.title, measures, assets);
     const embeds = new Map<string, string>();

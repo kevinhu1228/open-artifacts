@@ -51,8 +51,10 @@ describe('sketch words', () => {
   });
 
   it('read on a blueprint', () => {
-    assert.deepEqual(sketchWordInk(plain, 'blueprint', 'light'), { color: DRAWING_LOOK_TONES.blueprint.light.ink });
+    assert.deepEqual(sketchWordInk(plain, 'blueprint', 'light'), {});
     assert.equal(sketchWordInk({ paper: '#1A1A1A' }, 'blueprint', 'light').color, BOARD_THEME_COLORS.dark.ink);
+    assert.deepEqual(sketchWordInk(onYellow, 'blueprint', 'light'), { color: BOARD_THEME_COLORS.light.ink });
+    assert.deepEqual(sketchWordInk(onYellow, 'blueprint', 'dark'), { color: BOARD_THEME_COLORS.dark.ink });
   });
 
   it('are cut where a moved part lies over them', () => {

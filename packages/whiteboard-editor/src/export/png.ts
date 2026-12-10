@@ -7,7 +7,6 @@
 
 import { optimizePng } from '@openartifactsai/wasm-export';
 import type { BoardElement, ColorScheme, ElementMeasures, PageId } from '@openartifactsai/whiteboard-core';
-import { drawnImagePen } from './drawn-svg.ts';
 import { EXPORT_MAX_PX, exportFrameFor } from './frame.ts';
 import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally } from './images.ts';
 import { canvasToPngBlob, drawBoardCanvas, type PageCardFace } from './paint.ts';
@@ -42,7 +41,7 @@ export interface BoardPng {
 export async function exportBoardPng(input: BoardPngInput): Promise<BoardPng> {
   const frame = exportFrameFor(input.elements, input.measures, input.maxPx ?? EXPORT_MAX_PX);
   if (!frame) throw new Error('The board is empty.');
-  const assets = await loadPictureAssets(input.elements, drawnImagePen(input.scheme), input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks);
+  const assets = await loadPictureAssets(input.elements, input.scheme, input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks);
   try {
     const canvas = drawBoardCanvas({
       elements: input.elements,

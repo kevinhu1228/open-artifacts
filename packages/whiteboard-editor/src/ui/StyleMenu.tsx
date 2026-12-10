@@ -12,14 +12,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Palette, Pin } from 'lucide-react';
 import { BOARD_THEME_COLORS, imageCropCss, type DrawingStyle, type ImageElement } from '@openartifactsai/whiteboard-core';
-import { drawingTakesStyle, drawnImagePen, drawnImageSrc, type DrawnPen } from '../export/drawn-svg.ts';
+import { drawingTakesStyle, drawnImageSrc, type DrawnPen } from '../export/drawn-svg.ts';
+import { useDrawnPen } from '../elements/hooks.ts';
 import { isRasterLook } from '../lib/drawing-looks.ts';
 import { DRAWING_STYLE_NAMES, STYLE_MENU_ORDER, STYLE_MESSAGES, styleTilePlacement } from '../lib/style-menu.ts';
 import { pinDrawingStyle, restyleDrawings } from '../services/actions.ts';
 import { lookRequestKey, requestDrawingLook, retainDrawingLook, type LookRequest } from '../services/drawing-looks.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
 import { useStylePreview } from '../state/style-preview.ts';
-import { useColorScheme } from '../state/theme.ts';
 import { ChromePopover, Tip, TipGroup, ToolButton, type ChromeSide } from './chrome.tsx';
 
 /** Wait before a pointed-at style shows on the board, ms. */
@@ -160,9 +160,8 @@ export function StyleMenuButton({ drawings, value, pinned, side }: StyleMenuButt
   const focusOnOpen = useRef(false);
   const tiles = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const scheme = useColorScheme();
-  const pen = drawnImagePen(scheme);
   const [first] = drawings;
+  const pen = useDrawnPen(first);
   const ids = drawings.map((drawing) => drawing.id);
   const idKey = ids.join(' ');
   const styleKey = drawings.map((drawing) => drawing.style).join(' ');

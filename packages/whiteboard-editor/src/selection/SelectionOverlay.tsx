@@ -85,7 +85,7 @@ import { useVersionHistory } from '../services/version-history.ts';
 import { usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { layerCornerGesture, layerHandleCorners, layerPreviewSrc } from '../services/layer-place.ts';
 import { useLayerPreview } from '../state/layer-preview.ts';
-import { drawnImagePen } from '../export/drawn-svg.ts';
+import { useDrawnPen } from '../elements/hooks.ts';
 import { usePickedScreenPart, type PickedScreenPart } from '../services/screen-parts.ts';
 import { layerFrameBox } from '../lib/layer-picking.ts';
 import { AreaMarquee } from './AreaMarquee.tsx';
@@ -1004,7 +1004,7 @@ function PickedLayerFrame({ picked, camera }: { picked: PickedDrawingLayer; came
   const element = picked.drawing.element;
   const size = picked.drawing.shapes.size;
   const preview = useLayerPreview((state) => (state.preview?.id === element.id && state.preview.ref.n === picked.layer.n ? state.preview : null));
-  const pen = drawnImagePen(useColorScheme());
+  const pen = useDrawnPen(element);
   const coarse = useCoarsePointer();
   const ghost = useMemo(() => (preview === null ? undefined : layerPreviewSrc(preview, element, pen)), [preview, element, pen]);
   const layerBox = preview === null ? picked.shape.box : layerBoxAt(preview.held, preview.next);

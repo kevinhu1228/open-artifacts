@@ -8,10 +8,10 @@
 import { useMemo, type ReactNode } from 'react';
 import { BringToFront, ChevronDown, EyeOff, Layers, SendToBack } from 'lucide-react';
 import { drawingLayerAlone, svgToBase64DataUrl, type DrawingLayer, type LayerBox } from '@openartifactsai/whiteboard-core';
-import { drawnImagePen, drawnImageSrcForPen, type DrawnPen } from '../export/drawn-svg.ts';
+import { drawnImageSrcForPen, type DrawnPen } from '../export/drawn-svg.ts';
+import { useDrawnPen } from '../elements/hooks.ts';
 import { LAYER_MESSAGES, layerLabel, layerNameLabel } from '../lib/layer-picking.ts';
 import { chooseLayer, layerActionRefusals, runLayerAction, type LayeredDrawing, type LayerAction, type PickedDrawingLayer } from '../services/drawing-layers.ts';
-import { useColorScheme } from '../state/theme.ts';
 import { ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ToolButton, type ChromeSide } from './chrome.tsx';
 
 const THUMB_PX = 16;
@@ -48,7 +48,7 @@ function thumbFor(drawing: LayeredDrawing, layer: DrawingLayer, pen: DrawnPen): 
  * and offers to show it.
  */
 export function LayerRows({ drawing, layers, picked, why }: { drawing: LayeredDrawing; layers: readonly DrawingLayer[]; picked: number | undefined; why: string | undefined }): ReactNode {
-  const pen = drawnImagePen(useColorScheme());
+  const pen = useDrawnPen(drawing.element);
   return layers.map((layer) => (
     <ChromeMenuItem
       key={`${String(layer.n)}:${layer.id}`}

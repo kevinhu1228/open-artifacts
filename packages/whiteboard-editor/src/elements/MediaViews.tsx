@@ -13,7 +13,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent a
 import { flushSync } from 'react-dom';
 import { ArrowUpRight, Play } from 'lucide-react';
 import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, elementTurn, imageAltText, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, rotatedBoundingBox, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
-import { drawnImagePen, drawnImageSrc } from '../export/drawn-svg.ts';
+import { drawnImageSrc, drawnPenScheme } from '../export/drawn-svg.ts';
 import { isRasterLook } from '../lib/drawing-looks.ts';
 import { lookRequestKey, requestDrawingLook, retainDrawingLook, type LookRequest } from '../services/drawing-looks.ts';
 import { announce, notify } from '../services/announce.ts';
@@ -23,11 +23,10 @@ import { useDrawingLooks } from '../state/drawing-looks.ts';
 import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
 import { usePreviewedStyle } from '../state/style-preview.ts';
-import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useCoarsePointer } from '../ui/hooks.ts';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
-import { useIsFeatured } from './hooks.ts';
+import { useDrawnPen, useIsFeatured } from './hooks.ts';
 import { useStickerPlay } from '../lib/sticker-party.ts';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl, resolveAssetUrl } from './links.ts';
@@ -111,7 +110,8 @@ function usePaintedLook(request: LookRequest | undefined, view: RefObject<HTMLDi
 
 /** A picture or video, framed and taped unless it is a drawing; optionally linked. */
 export const ImageView = memo(function ImageView({ element }: { element: ImageElement }) {
-  const scheme = useColorScheme();
+  const pen = useDrawnPen(element);
+  const scheme = drawnPenScheme(pen);
   const item = useItemProps(element);
   const plain = isDrawing(element.src);
   const view = useRef<HTMLDivElement>(null);
@@ -119,7 +119,7 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
   const previewed = usePreviewedStyle(element.id);
   const look = previewed === undefined ? element : { ...element, style: previewed };
   const { url: painted, dropKept } = usePaintedLook(plain ? textureRequest(look, scheme, scale) : undefined, view);
-  const src = painted ?? (plain ? drawnImageSrc(look, drawnImagePen(scheme)) : resolveAssetUrl(element.src));
+  const src = painted ?? (plain ? drawnImageSrc(look, pen) : resolveAssetUrl(element.src));
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element), ...(plain ? {} : { padding: IMAGE_FRAME_PADDING }) };
   const crop = element.crop ? (imageCropCss(element.crop) as ViewStyle) : undefined;
   const media =

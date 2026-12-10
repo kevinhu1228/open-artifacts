@@ -5,7 +5,6 @@
  * only when a GIF is made.
  */
 
-import { drawnImagePen } from './drawn-svg.ts';
 import { exportFrameFor } from './frame.ts';
 import { FLOW_GIF_MAX_PX, flowGifFrames } from './flow-frames.ts';
 import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally } from './images.ts';
@@ -30,7 +29,7 @@ export async function exportBoardGif(input: BoardGifInput): Promise<BoardGif> {
   if (!frame) throw new Error('The board is empty.');
   const [{ openGifSession }, assets] = await Promise.all([
     import('@openartifactsai/wasm-motion'),
-    loadPictureAssets(input.elements, drawnImagePen(input.scheme), input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks),
+    loadPictureAssets(input.elements, input.scheme, input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks),
   ]);
   const session = openGifSession({ width: frame.width, height: frame.height, repeat: 0 });
   let finished = false;

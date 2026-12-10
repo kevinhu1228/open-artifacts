@@ -3,7 +3,7 @@
  * what to ask the agent, and the words it shows.
  */
 
-import { BOARD_THEME_COLORS, DRAWING_LOOK_TONES, screenSketchTrouble, strongerContrastColor, type BoardElement, type ColorScheme, type ImageElement, type ScreenSketchTrouble, type SketchWord } from '@openartifactsai/whiteboard-core';
+import { BOARD_THEME_COLORS, blueprintWordInk, screenSketchTrouble, type BoardElement, type ColorScheme, type ImageElement, type ScreenSketchTrouble, type SketchWord } from '@openartifactsai/whiteboard-core';
 
 /** Why a screen sketch could not be drawn, as a sentence. */
 const COULD_NOT_DRAW: Readonly<Record<ScreenSketchTrouble, string>> = {
@@ -63,14 +63,13 @@ export interface SketchWordInk {
 
 /**
  * The ink of a sketch word in a look and scheme. A word on a colored box
- * is set in dark ink (in blueprint, whichever ink reads on the box), and on
- * a dark board it is haloed in the box's color so it reads where the chalk
- * pen darkened the box. Under a blueprint's blue paper other words take its
- * ink.
+ * is set in dark ink (in blueprint, whichever ink reads on the box's blue
+ * fill), and on a dark board it is haloed in the box's color so it reads
+ * where the chalk pen darkened the box. Other words keep the board's ink.
  */
 export function sketchWordInk(word: Pick<SketchWord, 'paper'>, style: string | undefined, scheme: ColorScheme): SketchWordInk {
-  if (word.paper === undefined) return style === 'blueprint' ? { color: DRAWING_LOOK_TONES.blueprint[scheme].ink } : {};
-  const color = style === 'blueprint' ? strongerContrastColor(word.paper, BOARD_THEME_COLORS.dark.ink, BOARD_THEME_COLORS.light.ink) : BOARD_THEME_COLORS.light.ink;
+  if (word.paper === undefined) return {};
+  const color = (style === 'blueprint' ? blueprintWordInk(word.paper, scheme) : undefined) ?? BOARD_THEME_COLORS.light.ink;
   return scheme === 'dark' && color !== BOARD_THEME_COLORS.dark.ink ? { color, halo: word.paper } : { color };
 }
 

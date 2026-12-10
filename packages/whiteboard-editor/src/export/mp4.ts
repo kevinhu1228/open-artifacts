@@ -6,7 +6,6 @@
  * whether it can make one.
  */
 
-import { drawnImagePen } from './drawn-svg.ts';
 import { exportFrameFor } from './frame.ts';
 import { evenVideoFrame, FLOW_VIDEO_FPS, FLOW_VIDEO_FRAMES, FLOW_VIDEO_MAX_PX, flowLoopPhases, flowVideoFrameIndex } from './flow-frames.ts';
 import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally } from './images.ts';
@@ -56,7 +55,7 @@ export async function exportBoardMp4(input: BoardPngInput): Promise<BoardMp4> {
   const frame = evenVideoFrame(found);
   const [module, assets] = await Promise.all([
     loadFramesVideo(),
-    loadPictureAssets(input.elements, drawnImagePen(input.scheme), input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks),
+    loadPictureAssets(input.elements, input.scheme, input.timeoutMs ?? RASTER_IMAGE_LOAD_TIMEOUT_MS, input.looks),
   ]);
   const pictures: ImageBitmap[] = [];
   try {

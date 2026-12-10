@@ -82,9 +82,9 @@ or clear it yourself.
   Shapes are left white and told by their lines: 4 wide around the whole, 2 for the parts, 1 for all the detail that
   makes it real, dimension lines with ticks, straight centre lines dashed as `stroke-dasharray='18 4 3 4'`, and edges
   out of sight dashed as `'8 5'`. Walls are solid dark; mark what the drawing cuts through with `class='cut'` (on the
-  shape or on a `<g>` around the shapes) and the page fills it mid grey. Colour
+  shape or on a `<g>` around the shapes) and give it a grey fill, which the page hatches. Colour
   marks only what moves or flows (its arrowheads filled); a fill stays coloured only if its stroke has that same
-  colour. The page lays the blue sheet and its grid behind it.
+  colour. The page redraws it all in blue ink straight on the board.
 - `marker`: drawn with a pen and coloured with markers, bold and definite. Each part is fully coloured, the strongest
   colour going to what matters most; any ground or floor is a patch with a ragged edge, not a band across the picture.
 - `plain`: flat, clean and exact, seen straight on: a diagram or a mark, with only its own few parts.

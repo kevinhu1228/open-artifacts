@@ -17,6 +17,7 @@
 
 import {
   BOARD_THEME_COLORS,
+  GRAPHITE_INK,
   MAX_CONTRAST_POINTS,
   MAX_CONTRAST_POINTS_HARD,
   MAX_SVG_SOURCE_CHARS,
@@ -30,7 +31,9 @@ import {
   comicDrawnSvg,
   decodeSvgDataUrl,
   drawingCutParts,
+  drawingLookOf,
   drawingLookRenderer,
+  drawingPlate,
   imageDrawingLook,
   hatchSvgFills,
   isSvgBase64DataUrl,
@@ -40,6 +43,7 @@ import {
   sketchDrawnSvg,
   svgToBase64DataUrl,
   unknownSvgParts,
+  type BoardElement,
   type ColorScheme,
   type DrawingStyle,
   type ImageElement,
@@ -47,12 +51,34 @@ import {
   type XmlElement,
 } from '@openartifactsai/whiteboard-core';
 
-/** The pen a drawing is drawn with: `ink` on light paper, `chalk` on dark. */
-export type DrawnPen = 'ink' | 'chalk';
+/**
+ * The pen a drawing is drawn with: `ink` on light paper, `chalk` on dark,
+ * and `graphite` on a dark board for a drawing set on a light plate.
+ */
+export type DrawnPen = 'ink' | 'chalk' | 'graphite';
 
-/** The pen for drawings on a board in a color scheme. */
+/** The pen for drawings on a board in a color scheme, wherever they lie. */
 export function drawnImagePen(scheme: ColorScheme): DrawnPen {
   return scheme === 'light' ? 'ink' : 'chalk';
+}
+
+/**
+ * The pen for one image on a board: on a dark board a drawing in a style
+ * that lies on a light plate (a light note or filled shape, a picture, an
+ * embedded page) is drawn in graphite, as it would be on paper. Drawings
+ * in a style other than watercolor do not count as plates; a screen sketch
+ * keeps the chalk.
+ */
+export function drawnImagePenFor(image: ImageElement, elements: readonly BoardElement[], scheme: ColorScheme): DrawnPen {
+  if (scheme === 'light') return 'ink';
+  if (image.sketchAt !== undefined) return 'chalk';
+  const counts = (element: BoardElement): boolean => element.type !== 'image' || drawingLookOf(element.style) === 'plain' || element.style === 'watercolor';
+  return drawingPlate(image, elements, counts) === undefined ? 'chalk' : 'graphite';
+}
+
+/** The color scheme a pen draws for: graphite draws as on light paper. */
+export function drawnPenScheme(pen: DrawnPen): ColorScheme {
+  return pen === 'chalk' ? 'dark' : 'light';
 }
 
 /** The root `<svg …>` tag at the start of a drawing. */
@@ -232,7 +258,7 @@ export function parseRestylableDrawnSvg(svg: string): RestylableDrawing | undefi
 
 /** The color a pen paints `currentColor` in. */
 function penColor(pen: DrawnPen): string {
-  return pen === 'ink' ? BOARD_THEME_COLORS.light.ink : BOARD_THEME_COLORS.dark.ink;
+  return pen === 'graphite' ? GRAPHITE_INK : BOARD_THEME_COLORS[drawnPenScheme(pen)].ink;
 }
 
 /**
@@ -272,7 +298,7 @@ export function applyPenToDrawnSvg(source: string, pen: DrawnPen): string {
 }
 
 /** Restyled sources by pen, bounded by {@link SVG_VET_CACHE_MAX_CHARS}. */
-const penCache: Record<DrawnPen, Map<string, string>> = { ink: new Map(), chalk: new Map() };
+const penCache: Record<DrawnPen, Map<string, string>> = { ink: new Map(), chalk: new Map(), graphite: new Map() };
 let penCacheChars = 0;
 
 /**
@@ -288,8 +314,7 @@ export function drawnImageSrcForPen(src: string, pen: DrawnPen): string {
   const result = themed === svg ? src : svgToBase64DataUrl(themed);
   penCacheChars += src.length + result.length;
   if (penCacheChars > SVG_VET_CACHE_MAX_CHARS) {
-    penCache.ink.clear();
-    penCache.chalk.clear();
+    for (const cache of Object.values(penCache)) cache.clear();
     penCacheChars = src.length + result.length;
   }
   penCache[pen].set(src, result);
@@ -298,11 +323,6 @@ export function drawnImageSrcForPen(src: string, pen: DrawnPen): string {
 
 /** Longest rewritten drawing a look may produce; longer ones draw plain. */
 export const MAX_LOOK_SVG_CHARS = 1_500_000;
-
-/** The color scheme a pen draws for. */
-function penScheme(pen: DrawnPen): ColorScheme {
-  return pen === 'ink' ? 'light' : 'dark';
-}
 
 /**
  * A vetted drawing in a style's look for a pen. `draft`, `comic` and
@@ -317,7 +337,7 @@ export function applyLookToDrawnSvg(svg: string, look: DrawingStyle, pen: DrawnP
     const drawing = parseRestylableDrawnSvg(look === 'blueprint' ? svg : sketchPaperForPen(svg, pen));
     if (drawing === undefined) return plain();
     const { root, shut, cuts } = drawing;
-    const scheme = penScheme(pen);
+    const scheme = drawnPenScheme(pen);
     const rewritten = look === 'draft' ? sketchDrawnSvg(root, scheme, shut) : look === 'comic' ? comicDrawnSvg(root, scheme, shut) : blueprintDrawnSvg(root, scheme, shut, cuts);
     const result = rewritten ? serializeXml(root) : undefined;
     return result !== undefined && result.length <= MAX_LOOK_SVG_CHARS ? result : plain();

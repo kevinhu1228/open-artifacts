@@ -8,18 +8,21 @@
  * - {@link useIsFeatured}: whether an element is hovered or the only one
  *   selected (where by-chips show);
  * - {@link useElementScreenRect}: an element's box on screen, for popovers
- *   other areas anchor to an element.
+ *   other areas anchor to an element;
+ * - {@link useDrawnPen}: the pen an image's drawing is drawn with.
  *
  * None of them re-render on pan or zoom except the screen rect.
  */
 
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { elementBoundsWithTitle, type BoardElement, type ElementId, type ElementMeasures } from '@openartifactsai/whiteboard-core';
+import { elementBoundsWithTitle, type BoardElement, type ElementId, type ElementMeasures, type ImageElement } from '@openartifactsai/whiteboard-core';
+import { drawnImagePen, drawnImagePenFor, type DrawnPen } from '../export/drawn-svg.ts';
 import { boardToScreen, type Rect } from '../lib/camera.ts';
 import { useBoard, type BoardState } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { reportMeasure, useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { useColorScheme } from '../state/theme.ts';
 import { shownBoardState, useShown } from '../state/shown.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 
@@ -183,4 +186,14 @@ export function useElementScreenRect(id: ElementId | null): Rect | undefined {
     `${id}|${zoomKey}`,
     sameRect,
   );
+}
+
+/* ------------------------------------------------------------------------ */
+/* Pens                                                                     */
+/* ------------------------------------------------------------------------ */
+
+/** The pen `image`'s drawing is drawn with on the board, for what lies under it (the board's pen without an image). */
+export function useDrawnPen(image: ImageElement | undefined): DrawnPen {
+  const scheme = useColorScheme();
+  return useBoard((state) => (image === undefined ? drawnImagePen(scheme) : drawnImagePenFor(image, state.board.content.elements, scheme)));
 }

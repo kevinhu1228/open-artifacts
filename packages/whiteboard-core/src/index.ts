@@ -63,6 +63,7 @@ export * from './drawn-svg/vetting.ts';
 export * from './drawn-svg/restyle.ts';
 export * from './drawn-svg/contrast.ts';
 export * from './drawn-svg/looks.ts';
+export { BLUEPRINT_PALETTES, blueprintLineUnit, blueprintTone, isBlueprintInk, type BlueprintPalette } from './drawn-svg/look-blueprint.ts';
 export * from './drawn-svg/layers.ts';
 export * from './drawn-svg/layer-edits.ts';
 export * from './drawn-svg/layer-place.ts';

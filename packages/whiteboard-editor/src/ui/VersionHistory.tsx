@@ -14,7 +14,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { History, Loader2, RotateCcw, X } from 'lucide-react';
 import { Button, ConfirmDialog, HistoryPanel, cn } from '@openartifactsai/ui';
 import { elementBounds, formatBoardHistoryPath, type Board } from '@openartifactsai/whiteboard-core';
-import { drawnImagePen } from '../export/drawn-svg.ts';
 import { exportFrameFor, type ExportFrame } from '../export/frame.ts';
 import { loadPictureAssets } from '../export/images.ts';
 import { canvasToPngBlob, drawBoardCanvas } from '../export/paint.ts';
@@ -73,7 +72,7 @@ async function paintVersion(board: Board, scheme: 'light' | 'dark'): Promise<Pai
   const measures = currentMeasures();
   const frame = exportFrameFor(elements, measures, PREVIEW_MAX_PX);
   if (!frame) return null;
-  const assets = await loadPictureAssets(elements, drawnImagePen(scheme), PREVIEW_IMAGE_TIMEOUT_MS);
+  const assets = await loadPictureAssets(elements, scheme, PREVIEW_IMAGE_TIMEOUT_MS);
   try {
     const canvas = drawBoardCanvas({
       elements,

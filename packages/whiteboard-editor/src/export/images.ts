@@ -15,11 +15,11 @@
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { iconStickerOf, svgToBase64DataUrl, type BoardElement } from '@openartifactsai/whiteboard-core';
+import { iconStickerOf, svgToBase64DataUrl, type BoardElement, type ColorScheme } from '@openartifactsai/whiteboard-core';
 import { emojiArtKey, notoEmojiArt, stickerEmoji } from '../lib/noto-emoji.ts';
 import { stickerIconComponent } from '../lib/sticker-icons.ts';
 import { iconStickerColor } from '../ui/StickerGlyph.tsx';
-import { drawnImageSrc, type DrawnPen } from './drawn-svg.ts';
+import { drawnImagePenFor, drawnImageSrc } from './drawn-svg.ts';
 
 /** How long pictures may take to load before the export goes on without them, ms. */
 export const RASTER_IMAGE_LOAD_TIMEOUT_MS = 45_000;
@@ -238,16 +238,17 @@ export async function loadBoardFontsWithTimeout(timeoutMs = FONT_LOAD_TIMEOUT_MS
 
 /**
  * Loads everything a board picture draws besides the document: each image
- * element's source (drawings given `pen`), icon sticker art and the font.
+ * element's source (drawings with the pen of a board in `scheme`, by what
+ * lies under them), icon sticker art and the font.
  */
 export async function loadPictureAssets(
   elements: readonly BoardElement[],
-  pen: DrawnPen,
+  scheme: ColorScheme,
   timeoutMs = RASTER_IMAGE_LOAD_TIMEOUT_MS,
   looks: ReadonlyMap<string, string> = new Map(),
 ): Promise<PictureAssets> {
   const imageSources = new Map<string, string>();
-  for (const element of elements) if (element.type === 'image') imageSources.set(element.id, looks.get(element.id) ?? drawnImageSrc(element, pen));
+  for (const element of elements) if (element.type === 'image') imageSources.set(element.id, looks.get(element.id) ?? drawnImageSrc(element, drawnImagePenFor(element, elements, scheme)));
   const objectUrls: string[] = [];
   const [{ loaded, tally }, icons] = await Promise.all([loadRasterImages(imageSources.values(), timeoutMs, objectUrls), loadStickerIcons(elements), loadBoardFontsWithTimeout()]);
   return {
