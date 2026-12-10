@@ -2,16 +2,14 @@
 
 /*
  * Collaboration: claim frames, other people's cursors and selections,
- * comment pins, the idea mark, cursor chat, the Ask panel and the empty
- * board's guidance. Per-person colors arrive as `--wb-peer` (inline).
+ * comment pins, cursor chat, the Ask panel and the empty board's
+ * guidance. Per-person colors arrive as `--wb-peer` (inline).
  */
 
 :root {
   --wb-agent: #6e56cf;
-  --wb-idea: #d97706;
-  --wb-idea-added: #16a34a;
-  --wb-idea-changed: #d97706;
-  --wb-idea-removed: #dc2626;
+  --wb-ask-ok: #16a34a;
+  --wb-ask-failed: #dc2626;
 }
 
 /* ---- Board layer (board units) ------------------------------------------- */
@@ -175,24 +173,6 @@
   background: var(--color-surface);
   cursor: nwse-resize;
   touch-action: none;
-}
-
-.wb-idea-outline {
-  fill: none;
-  stroke-width: 1.5;
-  stroke-dasharray: 6 4;
-}
-
-.wb-idea-added {
-  stroke: var(--wb-idea-added);
-}
-
-.wb-idea-changed {
-  stroke: var(--wb-idea-changed);
-}
-
-.wb-idea-removed {
-  stroke: var(--wb-idea-removed);
 }
 
 .wb-comment-area {
@@ -441,35 +421,6 @@
   outline-offset: 2px;
 }
 
-/* The idea mark */
-
-.wb-idea-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--wb-idea);
-  color: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
-  cursor: pointer;
-}
-
-.wb-idea-mark:focus-visible {
-  outline: 2px solid var(--color-chrome-accent);
-  outline-offset: 2px;
-}
-
-.wb-idea-streaming {
-  animation: wb-idea-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes wb-idea-pulse {
-  50% {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--wb-idea) 25%, transparent);
-  }
-}
-
 /* ---- Chrome ---------------------------------------------------------------- */
 
 .wb-collab-foot {
@@ -528,11 +479,11 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--wb-idea-added);
+  background: var(--wb-ask-ok);
 }
 
 .wb-ask-row:is([data-status="failed"], [data-status="stopped"]) .wb-ask-dot {
-  background: var(--wb-idea-removed);
+  background: var(--wb-ask-failed);
 }
 
 .wb-comments-panel {
@@ -755,8 +706,7 @@
   }
 
   .wb-claim-edge,
-  .wb-shimmer,
-  .wb-idea-streaming {
+  .wb-shimmer {
     animation: none;
   }
 

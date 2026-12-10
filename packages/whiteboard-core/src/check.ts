@@ -22,7 +22,6 @@ import {
   type DocumentValue,
 } from './codec.ts';
 import { UNKNOWN_SVG_PART, unknownSvgParts } from './drawn-svg/vetting.ts';
-import { savedIdeaPath, VERSION_OPTION_LIMITS } from './ideas.ts';
 import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS, UPLOADED_BLOB_PATH_PATTERN, normalizeImageSource } from './image-source.ts';
 import { SCREEN_SKETCH_LIMITS } from './screen-sketch/limits.ts';
 import { escapedJsonByteLength } from './json.ts';
@@ -174,66 +173,7 @@ export function drawingFindings(src: unknown): Array<[BoardCheckLevel, string]> 
   return findings;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Ideas                                                                      */
-/* -------------------------------------------------------------------------- */
-
-/** A saved idea's document path (`data/users/<id>/idea`). */
-export const IDEA_DOCUMENT_PATTERN = /^data\/users\/[^/]+\/idea$/;
-/** Largest saved idea the agent writes, bytes of JSON. */
-export const MAX_IDEA_DOCUMENT_BYTES = 64 * 1024;
-/** Fields of a saved idea and of each option. */
-const IDEA_FIELDS = new Set(['says', 'about', 'read', 'options']);
-const IDEA_OPTION_FIELDS = new Set(['label', 'why', 'edits']);
-
-/** Why a write is refused: a code for programs and a sentence for the agent. */
-export interface DocumentRefusal {
-  code: string;
-  message: string;
-}
-
-const jsonBytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value) ?? '').length;
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/**
- * What is wrong with a saved idea (reference/ideas.md), or `undefined`.
- * Only the document's shape is checked: the page itself drops an option
- * holding a bad edit.
- */
-export function ideaDocumentProblem(data: unknown, path = savedIdeaPath('<id>')): DocumentRefusal | undefined {
-  const refuse = (code: string, message: string): DocumentRefusal => ({ code, message: `${path}: ${message}` });
-  if (!isPlainObject(data)) return refuse('INVALID_IDEA', 'an idea is a JSON object {says, about?, read?, options}.');
-  const extra = Object.keys(data).filter((key) => !IDEA_FIELDS.has(key));
-  if (extra.length) return refuse('INVALID_IDEA', `an idea holds says, about, read and options only (not ${extra.join(', ')}).`);
-  if (typeof data.says !== 'string' || !data.says.trim() || data.says.length > 160) return refuse('INVALID_IDEA', 'says is one plain sentence, at most 160 characters.');
-  if (data.about !== undefined && !(Array.isArray(data.about) && data.about.every((id) => typeof id === 'string'))) return refuse('INVALID_IDEA', 'about is [elementId, …].');
-  if (data.read !== undefined && !(Array.isArray(data.read) && data.read.every((doc) => isPlainObject(doc) && typeof doc.id === 'string'))) {
-    return refuse('INVALID_IDEA', 'read is [the whole document of each element an edit changes or removes, with its id, …].');
-  }
-  const options = data.options;
-  if (!Array.isArray(options) || options.length < 2 || options.length > VERSION_OPTION_LIMITS.versions) {
-    return refuse('IDEA_OPTIONS', `options is 2 to ${VERSION_OPTION_LIMITS.versions} options (it has ${Array.isArray(options) ? options.length : 'none'}).`);
-  }
-  const labels = new Set<string>();
-  for (const [n, option] of options.entries()) {
-    if (!isPlainObject(option)) return refuse('INVALID_IDEA', `options[${n}] is {label, why?, edits}.`);
-    const extraOption = Object.keys(option).filter((key) => !IDEA_OPTION_FIELDS.has(key));
-    if (extraOption.length) return refuse('INVALID_IDEA', `options[${n}] holds label, why and edits only (not ${extraOption.join(', ')}).`);
-    if (typeof option.label !== 'string' || !option.label.trim() || option.label.length > 60) return refuse('INVALID_IDEA', `options[${n}].label is at most 60 characters.`);
-    if (labels.has(option.label.trim())) return refuse('INVALID_IDEA', `options[${n}].label repeats another option's label; each is different.`);
-    labels.add(option.label.trim());
-    if (option.why !== undefined && (typeof option.why !== 'string' || option.why.length > 160)) return refuse('INVALID_IDEA', `options[${n}].why is at most 160 characters.`);
-    const edits = option.edits;
-    if (!Array.isArray(edits) || edits.length === 0 || edits.length > VERSION_OPTION_LIMITS.edits || !edits.every((edit) => isPlainObject(edit) && typeof edit.id === 'string')) {
-      return refuse('IDEA_EDITS', `options[${n}].edits is 1 to ${VERSION_OPTION_LIMITS.edits} edits, each with an id.`);
-    }
-    const bytes = jsonBytes(edits);
-    if (bytes > VERSION_OPTION_LIMITS.bytes) return refuse('IDEA_EDITS_TOO_LARGE', `options[${n}].edits is ${Math.ceil(bytes / 1024)} KB; at most ${VERSION_OPTION_LIMITS.bytes / 1024} KB per option.`);
-  }
-  const bytes = jsonBytes(data);
-  if (bytes > MAX_IDEA_DOCUMENT_BYTES) return refuse('IDEA_TOO_LARGE', `the idea is ${Math.ceil(bytes / 1024)} KB; it stays under ${MAX_IDEA_DOCUMENT_BYTES / 1024} KB.`);
-  return undefined;
-}
 
 /** Hex keys of the inks document. */
 const INK_KEY_PATTERN = /^[0-9a-f]{6}$/;
@@ -360,8 +300,7 @@ function isKnownPath(path: string): boolean {
     path === BOARD_INKS_PATH ||
     path === BOARD_PAGES_PATH ||
     path.startsWith(BOARD_CLAIM_PREFIX) ||
-    path.startsWith(`${ELEMENTS_COLLECTION}/`) ||
-    IDEA_DOCUMENT_PATTERN.test(path)
+    path.startsWith(`${ELEMENTS_COLLECTION}/`)
   );
 }
 
@@ -520,13 +459,6 @@ export function checkBoardDocuments(
         }
       }
     }
-  }
-
-  // Saved ideas.
-  for (const [path, value] of documents) {
-    if (!IDEA_DOCUMENT_PATTERN.test(path)) continue;
-    const problem = ideaDocumentProblem(value, path);
-    if (problem) add(path, 'error', `${problem.message.slice(path.length + 2)} The page drops the idea.`);
   }
 
   // Agent claims: `{}` ends one; one that still frames something should end once the work is written.

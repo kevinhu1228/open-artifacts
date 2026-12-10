@@ -1,8 +1,8 @@
 /**
  * Collaboration and the agent on the board: presence (cursors, selections,
  * cursor chat, following, live gestures), the view context the agent reads, requests to
- * the agent and their status, the agent's claims and activity, comments,
- * ideas and the empty board's guidance.
+ * the agent and their status, the agent's claims and activity, comments
+ * and the empty board's guidance.
  *
  * {@link startCollab} starts every service once the session (and the
  * Shell bridge) has started; the three components draw it:
@@ -20,7 +20,6 @@ import { startPeerColors } from './colors.ts';
 import { startComments } from './comments.ts';
 import { startCursorChat } from './cursor-chat.ts';
 import { startFollow } from './follow.ts';
-import { startIdeas } from './ideas.ts';
 import { startLiveGestures } from './live-gestures.ts';
 import { startMovingWatch } from './moving.ts';
 import { startPresence } from './presence.ts';
@@ -37,7 +36,6 @@ export { askAgent, useAsks, type AskTarget, type AskVia, type LocalAsk } from '.
 export { useClaims } from './claims.ts';
 export { useComments } from './comments.ts';
 export { useCursorChat } from './cursor-chat.ts';
-export { useIdea } from './ideas.ts';
 export { usePeerGestures, type PeerHand } from './live-gestures.ts';
 export { useMoving } from './moving.ts';
 export { useCollabPeers, type CollabPeer } from './peers.ts';
@@ -64,7 +62,6 @@ export function startCollab(): () => void {
     startCursorChat(),
     startAreaPick(),
     startAskKeys(),
-    startIdeas(),
     startActivity(),
   ];
   return () => {

@@ -14,7 +14,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
-import { useIdea } from '../collab/ideas.ts';
 import { focusBoardHome } from '../elements/embed-control.ts';
 import { isApplePlatform } from '../lib/tools.ts';
 import { canEditBoard } from '../services/actions.ts';
@@ -46,7 +45,7 @@ function findBlocked(): boolean {
   return document.fullscreenElement != null || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]') !== null;
 }
 
-/** Hears when the words on the board may have changed (content, editing, an idea's preview). */
+/** Hears when the words on the board may have changed (content, editing). */
 function subscribeBoardWords(listener: () => void): () => void {
   const stops = [
     useBoard.subscribe((state, previous) => {
@@ -54,9 +53,6 @@ function subscribeBoardWords(listener: () => void): () => void {
     }),
     useSelection.subscribe((state, previous) => {
       if (state.editing !== previous.editing) listener();
-    }),
-    useIdea.subscribe((state, previous) => {
-      if (state.hover !== previous.hover || state.idea !== previous.idea) listener();
     }),
   ];
   return () => stops.forEach((stop) => stop());

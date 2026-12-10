@@ -170,6 +170,19 @@ describe('board check', () => {
     assert.ok(has('other/doc', 'info', /does not read/));
   });
 
+  it('only notes an older board\'s saved idea, which the board no longer reads', () => {
+    const findings = checkBoardDocuments(
+      docs({
+        'board/meta': { v: 1, title: 'Board', order: [] },
+        'data/users/u1/idea': { says: 'Try a timeline', options: [{ label: 'A', edits: [] }] },
+      }),
+    );
+    assert.deepEqual(
+      findings.map(({ path, level, message }) => [path, level, message]),
+      [['data/users/u1/idea', 'info', 'The board does not read this document.']],
+    );
+  });
+
   it('requires the meta document', () => {
     const findings = checkBoardDocuments(docs({ 'elements/n1': stored(note('n1', 'a')) }));
     assert.ok(findings.some((finding) => finding.path === 'board/meta' && finding.level === 'error'));

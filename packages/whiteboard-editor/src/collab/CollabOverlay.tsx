@@ -2,7 +2,7 @@
  * Collaboration drawings in screen units, above the board: the labels of
  * the agent's claims, other people's cursors (and edge marks), comment
  * pins and cards, the corner grip of an area being asked or commented
- * about, the idea mark and this viewer's cursor chat line.
+ * about, and this viewer's cursor chat line.
  *
  * The root never takes pointer events itself; only the controls in it do
  * (each carries `data-wb-chrome`, so the board starts no gesture on them).
@@ -15,7 +15,6 @@ import { AreaGrips } from './AreaGrip.tsx';
 import { CommentPins } from './CommentPins.tsx';
 import { CursorChatBox } from './CursorChatBox.tsx';
 import { useClaimViews, useFading } from './hooks.ts';
-import { IdeaMark } from './IdeaMark.tsx';
 import { PeerCursors } from './PeerCursors.tsx';
 
 /** The labels of the agent's claims: what it is doing there, and for whom. */
@@ -51,7 +50,6 @@ export function CollabOverlay() {
       <PeerCursors />
       <AreaGrips />
       <CommentPins />
-      <IdeaMark />
       <CursorChatBox />
     </div>
   );

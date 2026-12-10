@@ -41,8 +41,8 @@ export function validateWhiteboardContext(value: unknown): unknown {
 /**
  * Documents the version history leaves out: the agent's claims (`board/claim-*`,
  * held for seconds while it works), the shared timer (a live control, not an
- * undo step either) and people's private data (`data/users/<id>/idea`, an
- * idea the page deletes once seen). Recording them would bury the board's
+ * undo step either) and people's private data (`data/users/<id>/…`).
+ * Recording them would bury the board's
  * real edits under noise, and bringing one back would revive stale state.
  */
 export function whiteboardHistoryIgnores(path: string): boolean {

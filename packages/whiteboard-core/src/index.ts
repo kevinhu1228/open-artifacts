@@ -78,13 +78,12 @@ export * from './text/placeholder.ts';
 export * from './text/push-down.ts';
 export * from './text/turned-anchor.ts';
 
-// Collaboration: live sync, undo history, claims, ideas, comments, the view
+// Collaboration: live sync, undo history, claims, comments, the view
 // context, the clipboard and board files.
 export * from './sync/index.ts';
 export * from './history.ts';
 export * from './version-board.ts';
 export * from './claims.ts';
-export * from './ideas.ts';
 export * from './comment-anchors.ts';
 export * from './view-context.ts';
 export * from './clipboard.ts';

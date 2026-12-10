@@ -125,9 +125,6 @@ key or anything private.
 A question that need not hold you up can go on the board, where anyone may answer it while you build on your best
 guess: `reference/existing-board.md`, Questions left on the board.
 
-When they ask what you would do, or for options to choose from, change nothing and offer an idea: read
-the board fresh, then `reference/ideas.md`.
-
 ## Writing to a board
 
 **Write a new board at once**, unless you must ask first, and work its layout out as you write: a person
@@ -182,8 +179,7 @@ either, read `reference/links.md`.
   (`e10` above `e9`): never words, because an id sits in plain text (it is the file name under `db/elements/`) and
   what the board says shouldn't.
 - `board/inks`, `board/timer`, `comments/*` and `data/*` belong to the page (custom colours, the shared
-  timer, people's private corners): leave them alone, except `data/users/<you>/idea` as
-  `reference/ideas.md` says.
+  timer, people's private corners): leave them alone.
 
 At most 3,000 elements, 200 KB each, 3.5 MB in all. Never put other files in a board's folder.
 
@@ -289,7 +285,6 @@ local network from the command line, or to keep it in git: `reference/cli.md`.
 | `reference/screens.md` | sketching a screen or changing one |
 | `reference/embeds.md` | writing or changing an embed, or giving one the board to read or change |
 | `reference/links.md` | a link card, a link to an element, making something else from a board |
-| `reference/ideas.md` | offering an idea or options instead of changing the board |
 | `reference/pages.md` | a board with pages, a `page` in the context, adding a page or moving things to one, linking to a page or putting a card of one on the board |
 | `reference/what-people-can-do.md` | someone asks what the board can do, or wants something it may already have |
 | `reference/cli.md` | working standalone; history, undo, archive, sharing from the command line, git |

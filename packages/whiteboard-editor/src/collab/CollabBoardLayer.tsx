@@ -1,15 +1,14 @@
 /**
  * Collaboration drawings in board units, inside the camera layer: the
  * agent's claim frames, other people's selections, the pen strokes and
- * arrows they are drawing (`PeerSketches`), outlines previewing an idea's
- * option, the area being picked to ask about, areas of comments, the
- * marks of requests in flight and the area the Ask panel is about.
+ * arrows they are drawing (`PeerSketches`), the area being picked to ask
+ * about, areas of comments, the marks of requests in flight and the area
+ * the Ask panel is about.
  *
  * One SVG that never takes pointer events; strokes keep their screen width
  * at any zoom (`vector-effect: non-scaling-stroke`).
  */
 
-import { useMemo } from 'react';
 import { CLAIM_FADE_MS, elementBounds, elementLayoutBox, shownTurn, unionBounds, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
@@ -20,8 +19,6 @@ import { isAskPending } from './ask-status.ts';
 import { useAsks } from './asks.ts';
 import { anchorPlace, isCommentDraft, useCommentDrag, useComments } from './comments.ts';
 import { useClaimViews, useFading, useMyColor } from './hooks.ts';
-import { previewIdeaVersion } from './idea-edits.ts';
-import { useIdea } from './ideas.ts';
 import { peersOnPage, useCollabPeers } from './peers.ts';
 import { PeerSketches } from './PeerSketches.tsx';
 
@@ -101,33 +98,6 @@ function PeerSelections() {
   );
 }
 
-/** Outlines of what the hovered idea option would add, change or remove. */
-function IdeaPreview() {
-  const idea = useIdea((state) => state.idea);
-  const hover = useIdea((state) => state.hover);
-  const applied = useIdea((state) => state.applied);
-  const elements = useBoard((state) => state.board.content.elements);
-  const measures = useMeasures((state) => state.measures);
-  const preview = useMemo(() => {
-    const version = hover === null ? undefined : idea?.options[hover]?.version;
-    if (!idea || !version || (hover !== null && applied.has(hover))) return undefined;
-    return previewIdeaVersion(elements, version, idea.read ?? []);
-  }, [idea, hover, applied, elements, measures]);
-  if (!preview) return null;
-  const draw = (list: readonly BoardElement[], kind: string) =>
-    list.flatMap((element) => {
-      const box = elementBounds(element, measures);
-      return box ? [<Rect key={`${kind}:${element.id}`} box={box} className={`wb-idea-outline wb-idea-${kind}`} pad={4} radius={6} />] : [];
-    });
-  return (
-    <>
-      {draw(preview.removed, 'removed')}
-      {draw(preview.changed, 'changed')}
-      {draw(preview.added, 'added')}
-    </>
-  );
-}
-
 /**
  * Marks of requests in flight, this page's and those others share, on their
  * area or selection, until the agent frames a claim there
@@ -197,7 +167,6 @@ export function CollabBoardLayer() {
       <PeerSketches />
       <ClaimFrames />
       <AskAreas />
-      <IdeaPreview />
       <CommentAreas />
     </svg>
   );

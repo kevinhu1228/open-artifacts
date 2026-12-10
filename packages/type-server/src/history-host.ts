@@ -6,7 +6,7 @@
  * Tracked paths: every file under `project/` (`project/canvas.json`) and,
  * for a db-backed type, every document (`db/elements/n1`, kept as two-space
  * JSON) but those the type leaves out ({@link DocFilter}: live state such as
- * the whiteboard's agent claims, shared timer and per-person ideas, which
+ * the whiteboard's agent claims, shared timer and per-person data, which
  * would only add noise and must never be brought back). The server records:
  *
  * - a page's publish or db write, as the viewer's ({@link recordFiles} /

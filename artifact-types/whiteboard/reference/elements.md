@@ -10,8 +10,7 @@ and a table's cell colours and heat.
   (`e10` above `e9`): never words, because an id sits in plain text (it is the file name under `db/elements/`) and
   what the board says shouldn't.
 - `board/inks`, `board/timer`, `comments/*` and `data/*` belong to the page (custom colours, the shared
-  timer, people's private corners): leave them alone, except `data/users/<you>/idea` as
-  `reference/ideas.md` says.
+  timer, people's private corners): leave them alone.
 
 At most 3,000 elements, 200 KB each, 3.5 MB in all. Never put other files in a board's folder.
 
