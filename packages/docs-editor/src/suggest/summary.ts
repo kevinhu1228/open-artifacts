@@ -1,8 +1,21 @@
 /**
  * What a suggestion does, in one short sentence for its card: "Add “…”", "Delete paragraph", "Replace “…” with “…”",
- * "Format: Bold “…”". Pure: it reads the tab's model and nothing else.
+ * "Format: Bold “…”", "Add paragraph break". Pure: it reads the tab's model and nothing else.
  */
-import { isAtom, isContents, MARK_ORDER, type AtomType, type Block, type DocState, type Inline, type MarkName, type Marks } from '@openartifactsai/docs-core';
+import {
+  isAtom,
+  isBreak,
+  isContents,
+  MARK_ORDER,
+  marksWithChanges,
+  readFormatChanges,
+  type AtomType,
+  type Block,
+  type DocState,
+  type Inline,
+  type MarkName,
+  type Marks,
+} from '@openartifactsai/docs-core';
 
 /** A piece of a sentence: plain words, or a quote of the doc's words (drawn in “…”). */
 export interface SentencePart {
@@ -50,11 +63,9 @@ export function quote(text: string): string {
 
 // ---- the parts of a suggestion ---------------------------------------------------------------------------------
 
-type Op = 'ins' | 'del';
-
-/** A block the suggestion adds or takes away whole (its children go with it). */
+/** A block the suggestion adds or takes away whole (its children go with it), or joins to the text block before. */
 export interface BlockPart {
-  op: Op;
+  op: 'ins' | 'del' | 'join';
   name: BlockName;
   text: string;
   /** A paragraph break: an added block whose words were already in the doc (they moved into it). */
@@ -63,9 +74,11 @@ export interface BlockPart {
   listKind?: string;
 }
 
-/** Words and atoms next to each other in one block, all added or all struck. */
+/** Words and atoms next to each other in one block, all added, all struck, or all restyled by one change. */
 export interface InlineRun {
-  op: Op;
+  op: 'ins' | 'del' | 'fmt';
+  /** A restyle's change, as the model spells it (`fmt:+bold`). */
+  change?: string;
   block: string;
   text: string;
   chars: number;
@@ -158,25 +171,28 @@ export function suggestionParts(doc: DocState, id: string): SuggestionParts {
         const inline = block.inline ?? [];
         const listKind = typeof block.attrs?.kind === 'string' ? block.attrs.kind : undefined;
         const heading = headingOf(block);
-        parts.blocks.push({
-          op: block.suggest.op,
+        const part: BlockPart = {
+          op: block.suggest.op === 'del' || block.suggest.op === 'join' ? block.suggest.op : 'ins',
           name: blockName(block),
           text: textOf(block),
-          isBreak: block.suggest.op === 'ins' && inline.length > 0 && inline.every(item => item.suggest?.id !== id),
+          isBreak: inline.length > 0 && isBreak(block),
           ...(heading ? { heading } : {}),
           ...(listKind ? { listKind } : {}),
-        });
-        continue;
+        };
+        parts.blocks.push(part);
+        // A block added or struck whole carries its words with it; the words of a break or a join are the doc's own.
+        if (part.op !== 'join' && !part.isBreak) continue;
       }
       let run: InlineRun | null = null;
       for (const item of block.inline ?? []) {
-        const op = item.suggest?.id === id ? item.suggest.op : null;
-        if (!op) {
+        const held = item.suggest?.id === id ? item.suggest.op : null;
+        if (!held) {
           run = null;
           continue;
         }
-        if (!run || run.op !== op) {
-          run = { op, block: block.id, text: '', chars: 0, atoms: [] };
+        if (!run || (run.change ?? run.op) !== held) {
+          const restyle = held.startsWith('fmt:');
+          run = { op: restyle ? 'fmt' : (held as 'ins' | 'del'), ...(restyle ? { change: held } : {}), block: block.id, text: '', chars: 0, atoms: [] };
           if (item.marks) run.marks = item.marks;
           parts.runs.push(run);
         }
@@ -278,7 +294,28 @@ function formatSentence(old: Marks | undefined, next: Marks | undefined, text: s
   return withQuote(`Format: ${[...added.map(name => `+${name}`), ...removed.map(name => `−${name}`), ...extra].join(', ')}`, text);
 }
 
+/** Two sentences read as one: "Add “a”, Format: Bold “b”". */
+function andThen(first: Sentence, next: Sentence): Sentence {
+  const [lead, ...rest] = next;
+  return lead ? [...first, { text: `, ${lead.text}` }, ...rest] : first;
+}
+
 function runSentence(runs: InlineRun[]): Sentence {
+  const edits = runs.filter(run => run.op !== 'fmt');
+  const restyles = new Map<string, InlineRun[]>();
+  for (const run of runs) if (run.change) restyles.set(run.change, [...(restyles.get(run.change) ?? []), run]);
+  const sentences = [...(edits.length ? [editSentence(edits)] : []), ...[...restyles.values()].map(restyleSentence)];
+  return sentences.reduce(andThen);
+}
+
+/** Words a format change restyles: named by what the change makes of them. */
+function restyleSentence(runs: InlineRun[]): Sentence {
+  const first = runs[0]!;
+  const text = joinRuns(runs);
+  return formatSentence(first.marks, marksWithChanges(first.marks, readFormatChanges(first.change) ?? []), text) ?? withQuote('Format', text);
+}
+
+function editSentence(runs: InlineRun[]): Sentence {
   const added = runs.filter(run => run.op === 'ins');
   const struck = runs.filter(run => run.op === 'del');
   const addedText = joinRuns(added);
@@ -337,11 +374,18 @@ function phrase(op: 'Add' | 'Delete', parts: BlockPart[]): string {
   return name ? `${op} ${countOf(name, parts.length)}` : `${op} ${parts.length} blocks`;
 }
 
+/** "Add paragraph break", "Delete 2 paragraph breaks": breaks the suggestion makes and takes out, or nothing. */
+function breakWordsOf(parts: BlockPart[]): string {
+  const made = parts.filter(part => part.isBreak).length;
+  const taken = parts.filter(part => part.op === 'join').length;
+  const say = (op: string, count: number) => (count > 1 ? `${op} ${count} paragraph breaks` : `${op} paragraph break`);
+  return [...(made ? [say('Add', made)] : []), ...(taken ? [say('Delete', taken)] : [])].join(', ');
+}
+
 function blockSentence(parts: BlockPart[]): Sentence {
-  const breaks = parts.filter(part => part.isBreak);
   const added = parts.filter(part => part.op === 'ins' && !part.isBreak);
   const struck = parts.filter(part => part.op === 'del');
-  const breakWords = breaks.length > 1 ? `Add ${breaks.length} paragraph breaks` : breaks.length ? 'Add paragraph break' : '';
+  const breakWords = breakWordsOf(parts);
   const tail: Sentence = breakWords && (added.length || struck.length) ? [{ text: `, ${breakWords}` }] : [];
   if (!added.length && !struck.length) return words(breakWords || UNRECOGNISED);
   if (added.length && !struck.length) {
@@ -375,8 +419,10 @@ export function describeParts(parts: SuggestionParts): Sentence {
   if (!blocks.length && !runs.length) return words(UNRECOGNISED);
   if (!blocks.length) return runSentence(runs);
   if (!runs.length) return blockSentence(blocks);
-  const [lead, ...rest] = runSentence(runs);
-  return [...blockSentence(blocks), { text: `, ${lead!.text}` }, ...rest];
+  // Words struck over two paragraphs or more, with the breaks between them: the quote shows the breaks (¶).
+  const struckIn = new Set(runs.filter(run => run.op === 'del').map(run => run.block));
+  if (struckIn.size > 1 && blocks.every(part => part.op === 'join')) return runSentence(runs);
+  return andThen(blockSentence(blocks), runSentence(runs));
 }
 
 /** The sentence a card shows for suggestion `id` in the tab. */

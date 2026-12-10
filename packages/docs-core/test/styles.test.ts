@@ -179,3 +179,24 @@ test('a style in content coming in is checked like one in a format', () => {
   assert.equal(paragraph!.attrs?.spaceBefore, 30);
   assert.equal(paragraph!.inline![0]!.marks?.fontSize, '9');
 });
+
+test('a format on one paragraph or heading id marks all its words', () => {
+  const { doc, session } = docOf('# Title\n\nOverdue items\n\n| a |\n| --- |\n| 1 |');
+  const [heading, paragraph, table] = doc.blocks;
+  const result = applyOps(doc, [{ op: 'format', target: { kind: 'blocks', ids: [paragraph!.id] }, add: [{ type: 'bold' }] }], session, { guards: true });
+  assert.match(blocksToMarkdown(result.doc.blocks), /\*\*Overdue items\*\*/);
+  assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: { kind: 'blocks', ids: [heading!.id, paragraph!.id] }, add: [{ type: 'bold' }] }], session, { guards: true })).code, 'bad_target');
+  assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: { kind: 'blocks', ids: [table!.id] }, add: [{ type: 'bold' }] }], session, { guards: true })).code, 'bad_target');
+});
+
+test('a highlight keeps its colour from the op to the page and back', () => {
+  const { doc, session } = docOf('Hello world');
+  const chars = charsOf(doc.blocks[0]!);
+  const result = applyOps(doc, [{ op: 'format', target: { kind: 'chars', range: [chars[0], chars[4]] }, add: [{ type: 'highlight', color: 'Green' }] }], session, { guards: true });
+  const json = docToJson(result.doc);
+  assert.match(JSON.stringify(json), /"type":"highlight","attrs":\{"color":"green"\}/);
+  assert.equal(blocksFromJson((json as { content: unknown }).content, idsFor(session))[0]!.inline![0]!.marks?.highlight, 'green');
+  const yellow = applyOps(doc, [{ op: 'format', target: { kind: 'chars', range: [chars[0], chars[4]] }, add: [{ type: 'highlight', color: 'yellow' }] }], session, { guards: true });
+  assert.match(JSON.stringify(docToJson(yellow.doc)), /\{"type":"highlight"\}/);
+  assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: { kind: 'chars', range: [chars[0], chars[4]] }, add: [{ type: 'highlight', color: 'orange' }] }], session, { guards: true })).code, 'bad_op');
+});

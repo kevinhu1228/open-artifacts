@@ -1,9 +1,9 @@
 /**
  * Suggesting mode in the text: the person's own edits are written as suggestions of theirs instead of changes. Typing,
- * Backspace and Delete, Enter, paste and cut are each worked out as ops (typing.ts) and written to the tab's sync, which
- * shows them in the editor at once; the editor's own change never goes through. Whatever else would change the text
- * (formatting, a table's shape, a picture) is refused with a line saying so. Others' writes, the binding's patches and
- * the editor's own fix-ups pass untouched.
+ * Backspace and Delete, Enter, formatting, paste and cut are each worked out as ops (typing.ts) and written to the tab's
+ * sync, which shows them in the editor at once; the editor's own change never goes through. Whatever else would change
+ * the text (a table's shape, a picture, a block's kind) is refused with a line saying so. Others' writes, the binding's
+ * patches and the editor's own fix-ups pass untouched.
  *
  * An input method composes in the text as usual; once it is done, what it wrote is taken back and written as a
  * suggestion. Undo takes back the person's last suggestion still open (it is withdrawn); Redo brings it back.
@@ -31,6 +31,7 @@ import {
   marksAt,
   planDeleteChar,
   planEnter,
+  planFormat,
   planInsert,
   planRemove,
   textContent,
@@ -122,6 +123,8 @@ function openOf(view: EditorView): OpenTab | null {
 }
 
 function placeCaret(view: EditorView, open: OpenTab, caret: Caret): void {
+  // A format change moves no text: the selection is where the person left it.
+  if ('stay' in caret) return;
   const doc = view.state.doc;
   let selection: Selection | null = null;
   if ('bid' in caret) {
@@ -285,10 +288,9 @@ function letThrough(tr: Transaction, state: EditorState): boolean {
   if (intent.kind === 'refuse') plan = { kind: 'refuse', why: intent.why };
   else {
     const ctx = contextOf(state, open);
-    plan =
-      intent.kind === 'remove'
-        ? planRemove(ctx, intent.from, intent.to, -1)
-        : planInsert(ctx, intent.from, intent.to, intent.content.length ? intent.content : []);
+    if (intent.kind === 'format') plan = planFormat(ctx, intent.ranges, intent.add, intent.remove);
+    else if (intent.kind === 'remove') plan = planRemove(ctx, intent.from, intent.to, -1);
+    else plan = planInsert(ctx, intent.from, intent.to, intent.content.length ? intent.content : []);
   }
   // Written once this dispatch is over, over the text it was worked out for.
   queueMicrotask(() => {

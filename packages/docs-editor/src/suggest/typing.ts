@@ -1,18 +1,19 @@
 /**
- * Suggesting mode's edits as ops: what the person types, deletes or breaks into a new line, worked out against the tab
- * as the editor shows it and written as suggestions of theirs (`suggest: "<id>"` on each op; docs-core proposes the
- * change instead of making it). Typed words are an addition; deleted words stay, struck; words of the person's own
- * still-open addition go outright. One burst of typing or deleting at one place is one suggestion: it joins the
- * person's suggestion right beside it, else it starts a new one.
+ * Suggesting mode's edits as ops: what the person types, deletes, restyles or breaks into a new paragraph, worked out
+ * against the tab as the editor shows it and written as suggestions of theirs (`suggest: "<id>"` on each op; docs-core
+ * proposes the change instead of making it). Typed words are an addition; deleted words stay, struck; words of the
+ * person's own still-open addition go outright. Enter inside a paragraph suggests a paragraph break, Backspace at a
+ * paragraph's start suggests taking the break before it out, and formatting waits on the words as a format change.
+ * One burst at one place is one suggestion: it joins the person's suggestion right beside it, else it starts a new one.
  *
  * Every plan is worked out before anything is written, so a refusal changes nothing. What the model can't hold as a
- * suggestion yet (a block split in two, joined blocks, formatting, tables, pictures) is refused with a line to show.
+ * suggestion yet (a list item split in two, tables, pictures) is refused with a line to show.
  */
-import { type Block, type DocState, type Inline, type Proposal, findBlock } from '@openartifactsai/docs-core';
-import type { Mark, Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
+import { type Block, type DocState, type Inline, type Proposal, findBlock, isText, walk } from '@openartifactsai/docs-core';
+import type { Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
 import type { EditorState, Transaction } from 'prosemirror-state';
-import { ReplaceStep } from 'prosemirror-transform';
-import { schema } from '../editor/schema.ts';
+import { AddMarkStep, RemoveMarkStep, ReplaceStep } from 'prosemirror-transform';
+import { isSuggestionMark, schema } from '../editor/schema.ts';
 
 type Json = Record<string, unknown>;
 
@@ -39,8 +40,11 @@ export interface PlanContext {
   fresh(): string;
 }
 
-/** Where the caret goes once the write is shown: after a character (or at a text block's start), or near a position. */
-export type Caret = { bid: string; after: string | null } | { near: number; bias: -1 | 1 };
+/**
+ * Where the caret goes once the write is shown: after a character (or at a text block's start), near a position, or
+ * nowhere new (`stay`: a format change moves no text, so the selection holds).
+ */
+export type Caret = { bid: string; after: string | null } | { near: number; bias: -1 | 1 } | { stay: true };
 
 export type Plan =
   | { kind: 'write'; ops: Json[]; id: string; caret: Caret }
@@ -51,13 +55,11 @@ const refuse = (why: string): Plan => ({ kind: 'refuse', why });
 const chars = (from: string, to: string = from) => ({ kind: 'chars', range: [from, to] });
 const blocks = (...ids: string[]) => ({ kind: 'blocks', ids });
 
-const isSuggestMark = (mark: Mark) => mark.type === schema.marks.suggestIns || mark.type === schema.marks.suggestDel;
-
 /** The formatting new words take at a place: the stored marks, else those of the words there; never a suggestion's. */
 export function marksAt(state: EditorState, from: number, to = from): Json[] {
   const $from = state.doc.resolve(from);
   const marks = state.storedMarks ?? (from === to ? $from.marks() : ($from.marksAcross(state.doc.resolve(to)) ?? []));
-  return marks.filter(mark => !isSuggestMark(mark)).map(mark => mark.toJSON() as Json);
+  return marks.filter(mark => !isSuggestionMark(mark)).map(mark => mark.toJSON() as Json);
 }
 
 /** Inline content as the op carries it: text with its formatting, and chips. */
@@ -114,14 +116,14 @@ const index = (place: TextPlace, pos: number) => itemIndexAt(place.node, pos - p
 /** A proposal the person may add to, else null. */
 const ownOf = (ctx: PlanContext, proposal: Proposal | undefined) => (proposal && ctx.mine(proposal.id) ? proposal.id : null);
 
-/** The block's own suggestion, when it is an addition of the person's. */
-const ownBlock = (ctx: PlanContext, block: Block) => (block.suggest?.op === 'ins' ? ownOf(ctx, block.suggest) : null);
+/** The block's own suggestion, when it is an addition (or a join) of the person's. */
+const ownBlock = (ctx: PlanContext, block: Block) => (block.suggest?.op === 'ins' || block.suggest?.op === 'join' ? ownOf(ctx, block.suggest) : null);
 
 /** An item of someone else's suggestion among `items`. */
 const foreign = (ctx: PlanContext, items: readonly Inline[]) => items.some(item => item.suggest && !ctx.mine(item.suggest.id));
 
 /** A block that is part of someone else's suggestion, or struck: nothing is added to or struck in it. */
-const closedBlock = (ctx: PlanContext, block: Block) => !!block.suggest && !(block.suggest.op === 'ins' && ctx.mine(block.suggest.id));
+const closedBlock = (ctx: PlanContext, block: Block) => !!block.suggest && !ownBlock(ctx, block);
 
 /**
  * Inline content (typed or pasted words, a line break) going in at `from`..`to` of one text block: added, and the
@@ -160,11 +162,64 @@ export function planInsert(ctx: PlanContext, from: number, to: number, content: 
   return { kind: 'write', ops: [op], id, caret: { bid: block.id, after: ids[count - 1]! } };
 }
 
-/** Words `from`..`to` of one text block struck (the person's own added ones go outright); `dir` says where the caret goes. */
+/**
+ * Words `from`..`to` struck (the person's own added ones go outright); `dir` says where the caret goes. Over several
+ * paragraphs, the breaks between them are struck too: each later one is proposed to join the one before.
+ */
 export function planRemove(ctx: PlanContext, from: number, to: number, dir: -1 | 1): Plan | null {
   const place = textPlace(ctx, from);
-  if (!place || !ctx.state.doc.resolve(to).sameParent(place.$pos)) return refuse(REFUSALS.notYet);
-  return strike(ctx, place, index(place, from), index(place, to), dir);
+  if (place && ctx.state.doc.resolve(to).sameParent(place.$pos)) return strike(ctx, place, index(place, from), index(place, to), dir);
+  return strikeAcross(ctx, from, to, dir);
+}
+
+/** A text block a range runs over, with the items of it inside the range. */
+interface TextSpan {
+  place: TextPlace;
+  a: number;
+  b: number;
+}
+
+/** The text blocks `from`..`to` runs over, and whether anything else (a picture, a rule) is in it too. */
+function textSpans(ctx: PlanContext, from: number, to: number): { spans: TextSpan[]; other: boolean } {
+  const spans: TextSpan[] = [];
+  let other = false;
+  ctx.state.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isTextblock) {
+      const place = textPlace(ctx, pos + 1);
+      if (!place) other = true;
+      else spans.push({ place, a: index(place, Math.max(from, place.start)), b: index(place, Math.min(to, place.start + node.content.size)) });
+      return false;
+    }
+    if (node.isBlock && node.isLeaf) other = true;
+    return true;
+  });
+  return { spans, other };
+}
+
+function strikeAcross(ctx: PlanContext, from: number, to: number, dir: -1 | 1): Plan | null {
+  const { spans, other } = textSpans(ctx, from, to);
+  if (other || spans.length < 2) return refuse(REFUSALS.notYet);
+  const words = spans.flatMap(({ place, a, b }) => place.block.inline!.slice(a, b));
+  if (spans.some(({ place }) => closedBlock(ctx, place.block)) || foreign(ctx, words)) return refuse(REFUSALS.peer);
+  const first = spans[0]!;
+  const last = spans[spans.length - 1]!;
+  const id =
+    words.map(item => ownOf(ctx, item.suggest)).find(Boolean) ??
+    spans.map(({ place }) => ownBlock(ctx, place.block)).find(Boolean) ??
+    ownOf(ctx, first.place.block.inline![first.a - 1]?.suggest) ??
+    ctx.fresh();
+  const ops: Json[] = [];
+  for (const { place, a, b } of spans) {
+    const struck = place.block.inline!.slice(a, b);
+    if (struck.some(item => item.suggest?.op !== 'del')) ops.push({ op: 'delete', target: chars(struck[0]!.id, struck[struck.length - 1]!.id), suggest: id });
+  }
+  // The last break first: a block the person added goes back into the one before at once, which the next join names.
+  for (let k = spans.length - 1; k > 0; k--) ops.push({ op: 'join', target: blocks(spans[k - 1]!.place.block.id, spans[k]!.place.block.id), suggest: id });
+  const caret: Caret =
+    dir < 0
+      ? { bid: first.place.block.id, after: first.place.block.inline![first.a - 1]?.id ?? null }
+      : { bid: last.place.block.id, after: last.place.block.inline![last.b - 1]?.id ?? null };
+  return { kind: 'write', ops, id, caret };
 }
 
 function strike(ctx: PlanContext, place: TextPlace, a: number, b: number, dir: -1 | 1): Plan | null {
@@ -204,8 +259,8 @@ export function planDeleteChar(ctx: PlanContext, pos: number, dir: -1 | 1): Plan
 }
 
 /**
- * Backspace at a text block's start, or Delete at its end: an empty block the person suggested goes; joining two
- * blocks can't be suggested yet.
+ * Backspace at a text block's start, or Delete at the end of the one before: an empty block the person suggested goes;
+ * else the break between the two is suggested to go (planJoin).
  */
 function planEdge(ctx: PlanContext, place: TextPlace, dir: -1 | 1): Plan | null {
   const doc = ctx.state.doc;
@@ -219,7 +274,7 @@ function planEdge(ctx: PlanContext, place: TextPlace, dir: -1 | 1): Plan | null 
     target = found;
   } else if (place.start <= 1 && place.depth === 1) return null;
   const own = ownBlock(ctx, target.block);
-  if (!own || target.block.inline!.length > 0) return refuse(REFUSALS.notYet);
+  if (!own || target.block.suggest?.op !== 'ins' || target.block.inline!.length > 0) return planJoin(ctx, target.block, dir);
   // Its list item goes with it, when the item holds nothing else and is the person's addition too.
   let id = target.block.id;
   let depth = target.depth;
@@ -230,6 +285,23 @@ function planEdge(ctx: PlanContext, place: TextPlace, dir: -1 | 1): Plan | null 
   }
   const caret: Caret = dir < 0 ? { near: target.$pos.before(depth), bias: -1 } : { bid: place.block.id, after: place.block.inline![place.block.inline!.length - 1]?.id ?? null };
   return { kind: 'write', ops: [{ op: 'delete', target: blocks(id), suggest: own }], id: own, caret };
+}
+
+/**
+ * The break before `block` suggested to go: accepting joins it to the text block before. A block the person added
+ * themselves (a paragraph break, a new paragraph) goes back into the one before at once; one already joining is passed.
+ */
+function planJoin(ctx: PlanContext, block: Block, dir: -1 | 1): Plan | null {
+  const texts = [...walk(ctx.shadow.blocks)].map(each => each.block).filter(isText);
+  const before = texts[texts.findIndex(each => each.id === block.id) - 1];
+  if (!before) return null;
+  const endOfBefore: Caret = { bid: before.id, after: before.inline![before.inline!.length - 1]?.id ?? null };
+  const held = block.suggest;
+  if (held?.op === 'join' && ctx.mine(held.id)) return { kind: 'move', caret: dir < 0 ? endOfBefore : { bid: block.id, after: null } };
+  if (closedBlock(ctx, block) || closedBlock(ctx, before)) return refuse(REFUSALS.peer);
+  const id = ownBlock(ctx, block) ?? ownOf(ctx, before.inline![before.inline!.length - 1]?.suggest) ?? ownOf(ctx, block.inline![0]?.suggest) ?? ctx.fresh();
+  const caret: Caret = held?.op === 'ins' || dir > 0 ? endOfBefore : { bid: block.id, after: null };
+  return { kind: 'write', ops: [{ op: 'join', target: blocks(before.id, block.id), suggest: id }], id, caret };
 }
 
 function nextTextblock(doc: PMNode, from: number): number | null {
@@ -260,7 +332,7 @@ export function planEnter(ctx: PlanContext, pos: number): Plan | null {
   const atStart = at === 0 && !atEnd;
   const parent = $pos.node(place.depth - 1);
   const inItem = parent.type === schema.nodes.listItem;
-  if (!atEnd && !atStart) return refuse(inItem ? REFUSALS.itemBreak : REFUSALS.notYet);
+  if (!atEnd && !atStart) return inItem ? refuse(REFUSALS.itemBreak) : planBreak(ctx, block, at);
   if (closedBlock(ctx, block)) return refuse(REFUSALS.peer);
   // In a list item, a new item when the caret is at the item's edge; else a paragraph in the item.
   const edge = atEnd ? $pos.index(place.depth - 1) === parent.childCount - 1 : $pos.index(place.depth - 1) === 0;
@@ -283,6 +355,57 @@ export function planEnter(ctx: PlanContext, pos: number): Plan | null {
   };
   const caret: Caret = atEnd ? { bid: ids[ids.length - 1]!, after: null } : { bid: block.id, after: null };
   return { kind: 'write', ops: [op], id, caret };
+}
+
+/** Enter inside a paragraph or heading: the words after the caret go on in a new block, the suggestion's paragraph break. */
+function planBreak(ctx: PlanContext, block: Block, at: number): Plan {
+  if (closedBlock(ctx, block)) return refuse(REFUSALS.peer);
+  const inline = block.inline!;
+  const id = ownBlock(ctx, block) ?? ownOf(ctx, inline[at - 1]?.suggest) ?? ctx.fresh();
+  const [made] = ctx.take(1);
+  const op = { op: 'split', target: chars(inline[at]!.id), side: 'before', ids: { from: made, count: 1 }, suggest: id };
+  return { kind: 'write', ops: [op], id, caret: { bid: made!, after: null } };
+}
+
+/**
+ * Formatting put on (`add`) or taken off (`remove`) over `ranges` (a selection's, or each cell's of a table's): a
+ * format change the words carry until it is taken. It joins the person's format change already on those words, else
+ * starts a new one. Pictures between the words are passed by; the selection stays.
+ */
+export function planFormat(ctx: PlanContext, ranges: ReadonlyArray<readonly [number, number]>, add: Json[], remove: Json[]): Plan | null {
+  // The words picked in each block, by index: ranges may overlap or come in pieces.
+  const picked = new Map<string, { block: Block; at: Set<number> }>();
+  for (const [from, to] of ranges)
+    for (const { place, a, b } of textSpans(ctx, from, to).spans) {
+      const entry = picked.get(place.block.id) ?? { block: place.block, at: new Set<number>() };
+      for (let k = a; k < b; k++) entry.at.add(k);
+      picked.set(place.block.id, entry);
+    }
+  const runs: Array<{ block: Block; first: number; last: number }> = [];
+  for (const { block, at } of picked.values())
+    for (const k of [...at].sort((x, y) => x - y)) {
+      const run = runs[runs.length - 1];
+      if (run && run.block === block && run.last === k - 1) run.last = k;
+      else runs.push({ block, first: k, last: k });
+    }
+  if (!runs.length) return refuse(REFUSALS.notYet);
+  const words = runs.flatMap(({ block, first, last }) => block.inline!.slice(first, last + 1));
+  if (runs.some(({ block }) => closedBlock(ctx, block)) || foreign(ctx, words)) return refuse(REFUSALS.peer);
+  // The person's format change on these words, else their suggestion the words or blocks are part of (words they
+  // added take the look at once), else a new one.
+  const id =
+    words.map(item => (item.suggest?.op.startsWith('fmt:') ? ownOf(ctx, item.suggest) : null)).find(Boolean) ??
+    words.map(item => ownOf(ctx, item.suggest)).find(Boolean) ??
+    runs.map(({ block }) => ownBlock(ctx, block)).find(Boolean) ??
+    ctx.fresh();
+  const ops = runs.map(({ block, first, last }) => ({
+    op: 'format',
+    target: chars(block.inline![first]!.id, block.inline![last]!.id),
+    ...(add.length ? { add } : {}),
+    ...(remove.length ? { remove } : {}),
+    suggest: id,
+  }));
+  return { kind: 'write', ops, id, caret: { stay: true } };
 }
 
 // ---- what the page pastes, and edits it didn't make itself ------------------------------------------------------
@@ -310,7 +433,7 @@ export function flattenSlice(slice: Slice, code: boolean): Flattened {
   };
   const inlineOf = (node: PMNode) => {
     node.forEach(child => {
-      if (child.isText) push(child.text!, code ? [] : child.marks.filter(mark => !isSuggestMark(mark)).map(mark => mark.toJSON() as Json));
+      if (child.isText) push(child.text!, code ? [] : child.marks.filter(mark => !isSuggestionMark(mark)).map(mark => mark.toJSON() as Json));
       else if (child.type === schema.nodes.hardBreak) {
         joined = true;
         push(gap);
@@ -336,16 +459,43 @@ export function flattenSlice(slice: Slice, code: boolean): Flattened {
   return { content, joined, leftOut };
 }
 
-/** An edit made some other way (cut, a spell check, the keyboard of a phone): what it does, when it is plain text. */
-export type Intent = { kind: 'insert'; from: number; to: number; content: Json[] } | { kind: 'remove'; from: number; to: number } | { kind: 'refuse'; why: string };
+/**
+ * An edit made some other way (cut, a spell check, the keyboard of a phone, a formatting button): what it does, when
+ * it is plain text or formatting.
+ */
+export type Intent =
+  | { kind: 'insert'; from: number; to: number; content: Json[] }
+  | { kind: 'remove'; from: number; to: number }
+  | { kind: 'format'; ranges: Array<[number, number]>; add: Json[]; remove: Json[] }
+  | { kind: 'refuse'; why: string };
+
+/** Formatting steps only: the ranges they cover and the marks they put on and take off (each named once). */
+function formatIntent(tr: Transaction): Intent | null {
+  if (!tr.steps.length || !tr.steps.every(step => step instanceof AddMarkStep || step instanceof RemoveMarkStep)) return null;
+  const add = new Map<string, Json>();
+  const remove = new Map<string, Json>();
+  const ranges = new Map<string, [number, number]>();
+  for (const step of tr.steps as Array<AddMarkStep | RemoveMarkStep>) {
+    if (isSuggestionMark(step.mark)) return { kind: 'refuse', why: REFUSALS.notYet };
+    const json = step.mark.toJSON() as Json;
+    (step instanceof AddMarkStep ? add : remove).set(JSON.stringify(json), json);
+    ranges.set(`${step.from}:${step.to}`, [step.from, step.to]);
+  }
+  return { kind: 'format', ranges: [...ranges.values()], add: [...add.values()], remove: [...remove.values()] };
+}
 
 export function intentOf(tr: Transaction): Intent {
+  const formatting = formatIntent(tr);
+  if (formatting) return formatting;
   const step = tr.steps.length === 1 ? tr.steps[0] : null;
   const pictures = tr.steps.some(each => each instanceof ReplaceStep && sliceHas((each as unknown as { slice: Slice }).slice, schema.nodes.media!));
   if (!step || step.constructor !== ReplaceStep) return { kind: 'refuse', why: pictures ? REFUSALS.uploads : REFUSALS.notYet };
   const { from, to, slice } = step as unknown as { from: number; to: number; slice: Slice };
   const $from = tr.before.resolve(from);
-  if (!$from.parent.isTextblock || !$from.sameParent(tr.before.resolve(to)) || slice.openStart !== slice.openEnd) return { kind: 'refuse', why: REFUSALS.notYet };
+  const $to = tr.before.resolve(to);
+  // Words taken out over several paragraphs: struck, with the breaks between them.
+  if (!slice.content.size && $from.parent.isTextblock && $to.parent.isTextblock) return { kind: 'remove', from, to };
+  if (!$from.parent.isTextblock || !$from.sameParent($to) || slice.openStart !== slice.openEnd) return { kind: 'refuse', why: REFUSALS.notYet };
   if (pictures) return { kind: 'refuse', why: REFUSALS.uploads };
   if (!slice.content.size) return { kind: 'remove', from, to };
   const flat = flattenSlice(slice, $from.parent.type === schema.nodes.codeBlock);

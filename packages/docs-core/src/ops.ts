@@ -11,7 +11,7 @@
  * then from the writing session's counter. The page predicts those counter ids, so the order matters: a block's own id,
  * then its inline items, then its children; typed text one id per code point.
  */
-import { applyMark, atomTypeOf, blocksFromJson, inlineFromJson, type IdSource, textToInline, unknownTextColor } from './content.ts';
+import { applyMark, atomTypeOf, blocksFromJson, inlineFromJson, type IdSource, textToInline, colorAskedOf, unknownTextColor } from './content.ts';
 import { MarkdownError, type MarkdownContext, parseMarkdown, parseMarkdownInline, type Chips } from './markdown.ts';
 import { blockStyleValue, isParagraphStyle, isTableStyle, PARAGRAPH_STYLES, StyleError } from './styles.ts';
 import { afterDecide, beforeDecide, type Decision, type Undecided, undoDecision } from './decisions.ts';
@@ -22,6 +22,7 @@ import {
   type CharPlace,
   type DocState,
   type Inline,
+  type Marks,
   type Proposal,
   type SuggestionInfo,
   ancestors,
@@ -30,7 +31,10 @@ import {
   clone,
   findBlock,
   findChar,
+  highlightColorOf,
   isAtom,
+  isBreak,
+  isFormatProposal,
   isContainer,
   isText,
   newBlock,
@@ -42,8 +46,11 @@ import {
   proposalIds,
   proposalParts,
   SUGGEST_ID,
+  sameMarks,
+  sameProposal,
   suggestionAsOf,
 } from './model.ts';
+import { changesBetween, FORMAT_CHANGE_MARKS, formatChangeOp, marksWithChanges, readFormatChanges } from './format-changes.ts';
 
 /** A style value a write can't have: a bad op, naming the attribute. */
 const styleRefusal = ({ message, law, attr }: StyleError) => new Refusal('bad_op', message, { law, attr });
@@ -401,7 +408,7 @@ class Writer {
     if (own) {
       this.proposal = own;
       this.proposed.add(own);
-      return this.propose(true);
+      return this.proposeOwn();
     }
     if (joined) {
       const changed = this.plain();
@@ -1005,35 +1012,6 @@ class Writer {
     return true;
   }
 
-  private format(): boolean {
-    const target = this.target();
-    const [from, to] = this.charRange(target);
-    const add = Array.isArray(this.op.add) ? this.op.add : [];
-    const remove = Array.isArray(this.op.remove) ? this.op.remove : [];
-    for (const spec of add) {
-      const color = unknownTextColor(spec);
-      if (color !== undefined) throw new Refusal('bad_op', `textColor takes "color": red, yellow, green, teal or purple (got ${JSON.stringify(color)}); remove [{"type": "textColor"}] takes it off`);
-      applyMark(undefined, spec, true);
-    }
-    const order = from.block === to.block ? [from.block] : this.textBlocks().slice(this.textBlocks().indexOf(from.block), this.textBlocks().indexOf(to.block) + 1);
-    let changed = false;
-    order.forEach((block, position) => {
-      const inline = block.inline!;
-      const start = position === 0 ? from.index : 0;
-      const end = position === order.length - 1 ? to.index : inline.length - 1;
-      for (let index = start; index <= end; index++) {
-        const item = inline[index]!;
-        let marks = item.marks;
-        for (const spec of remove) marks = applyMark(marks, spec, false);
-        for (const spec of add) marks = applyMark(marks, spec, true);
-        if (JSON.stringify(marks ?? null) !== JSON.stringify(item.marks ?? null)) changed = true;
-        if (marks) item.marks = marks;
-        else delete item.marks;
-      }
-    });
-    return changed;
-  }
-
   private set(): boolean {
     const target = this.target();
     const attrs = isRecord(this.op.attrs) ? this.op.attrs : isRecord(this.op.set) ? this.op.set : null;
@@ -1318,11 +1296,6 @@ class Writer {
     }
   }
 
-  /** A block words may be added to or struck in: plain, or this suggestion's own addition. */
-  private openHost(block: Block): void {
-    if (block.suggest && !(block.suggest.id === this.mine && block.suggest.op === 'ins')) throw this.inSuggestion(block.id, block.suggest.id);
-  }
-
   private proposeInsert(): boolean {
     const changed = this.insert();
     const minted = new Set(this.ids.minted);
@@ -1507,37 +1480,16 @@ class Writer {
         throw new Refusal('decide_needs_a_person', `accepting or rejecting ${id} is the person's call; an agent withdraws only its own suggestion`, { suggestId: id });
       const asOf = suggestionAsOf(this.doc.blocks, id);
       if (this.op.asOf !== asOf) throw new Refusal('suggestion_changed', `${id} is not as it was read (or asOf is missing); read it again`, { suggestId: id, asOf });
+    } else if (verdict === 'withdraw' && this.options.author !== undefined) {
+      const maker = this.doc.suggestions?.[id]?.by;
+      if (maker && maker !== this.options.author) throw new Refusal('not_yours', `${id} is someone else's suggestion: accept or reject it instead`, { suggestId: id });
     }
-    const goes = verdict === 'accept' ? 'del' : 'ins';
-    const taken = beforeDecide(this.doc.blocks, id, this.doc.suggestions);
-    const emptied: Block[] = [];
-    const settle = (blocks: Block[], parent: Block | null) => {
-      for (let index = blocks.length - 1; index >= 0; index--) {
-        const block = blocks[index]!;
-        if (block.suggest?.id === id && block.suggest.op === goes) {
-          blocks.splice(index, 1);
-          this.retired.push(...subtreeIds(block));
-          if (parent) emptied.push(parent);
-          continue;
-        }
-        if (block.suggest?.id === id) delete block.suggest;
-        if (block.inline) {
-          block.inline = block.inline.filter(item => {
-            if (item.suggest?.id !== id) return true;
-            if (item.suggest.op === goes) {
-              this.retired.push(item.id);
-              return false;
-            }
-            delete item.suggest;
-            return true;
-          });
-        }
-        if (block.children) settle(block.children, block);
-      }
-    };
-    settle(this.doc.blocks, null);
-    for (const parent of emptied) if (findBlock(this.doc, parent.id)) this.prune(parent);
-    if (this.doc.blocks.length === 0) this.doc.blocks.push({ ...newBlock('paragraph', this.ids.take()), inline: [] });
+    const taken = this.settle(id, verdict);
+    if (!this.doc.blocks.length) {
+      // A tab keeps a block to type in, as delete's last_block refusal does: what the decision emptied gets a blank paragraph.
+      const blank: Block = { ...newBlock('paragraph', this.ids.take()), inline: [] };
+      this.doc.blocks.push(blank);
+    }
     this.decided = { suggestId: id, verdict };
     this.decisions.push(afterDecide(this.doc.blocks, id, verdict, taken));
     return true;
@@ -1608,4 +1560,247 @@ class Writer {
       }
     }
   }
+
+  /** format: marks added and taken away on the words of a chars or find target, or on all of one block's words. */
+  private format(): boolean {
+    const target = this.target();
+    const [from, to] = target.kind === 'blocks' ? this.allWordsOf(target) : this.charRange(target);
+    const { add, remove } = this.op;
+    const adding: unknown[] = Array.isArray(add) ? add : [];
+    const removing: unknown[] = Array.isArray(remove) ? remove : [];
+    adding.forEach(refuseUnknownMark);
+    const blocks = this.textBlocks();
+    const span = from.block === to.block ? [from.block] : blocks.slice(blocks.indexOf(from.block), blocks.indexOf(to.block) + 1);
+    const words = span.flatMap((block, n) => block.inline!.slice(n === 0 ? from.index : 0, n === span.length - 1 ? to.index + 1 : undefined));
+    let changed = false;
+    for (const word of words) {
+      const before = JSON.stringify(word.marks ?? null);
+      const marks = adding.reduce<Marks | undefined>((m, spec) => applyMark(m, spec, true), removing.reduce<Marks | undefined>((m, spec) => applyMark(m, spec, false), word.marks));
+      if (marks) word.marks = marks;
+      else delete word.marks;
+      changed ||= JSON.stringify(marks ?? null) !== before;
+    }
+    return changed;
+  }
+
+  /** The first and last character of the one paragraph or heading a blocks target names. */
+  private allWordsOf(target: Json): [CharPlace, CharPlace] {
+    const named = blockList(target) ?? [];
+    if (named.length !== 1) throw new Refusal('bad_target', 'format names one paragraph or heading by id (all its words), or words by find or chars: one op for each block');
+    const { block } = this.block(named[0]);
+    if (!isText(block) || block.type === 'codeBlock') throw new Refusal('bad_target', `${block.id} is a ${block.type}: format takes a paragraph or heading id, or words by find or chars`);
+    const words = block.inline ?? [];
+    if (words.length === 0) throw new Refusal('bad_target', `${block.id} has no words to format`);
+    return [this.char(words[0]!.id), this.char(words[words.length - 1]!.id)];
+  }
+
+  // -- the person's own suggestions: formatting, paragraph breaks, joins --
+
+  /** An op of the page in Suggesting mode: words in and out as an agent's are, and three changes only a person suggests. */
+  private proposeOwn(): boolean {
+    if (this.op.op === 'format') return this.proposeFormat();
+    if (this.op.op === 'split') return this.proposeBreak();
+    if (this.op.op === 'join') return this.proposeJoin();
+    if (this.op.op === 'delete' || this.op.op === 'replace') this.unstyleStruck();
+    return this.propose(true);
+  }
+
+  /**
+   * Words this suggestion restyles that it now strikes drop the format change first, and are struck as plain words: the
+   * change would go with them anyway.
+   */
+  private unstyleStruck(): void {
+    let words: Inline[];
+    try {
+      words = this.struckWords();
+    } catch (error) {
+      if (error instanceof Refusal) return; // propose answers a target it can't read
+      throw error;
+    }
+    for (const word of words) if (word.suggest?.id === this.mine && isFormatProposal(word.suggest)) delete word.suggest;
+  }
+
+  /** The words a delete or replace names: a run in one block, or every word of whole blocks. */
+  private struckWords(): Inline[] {
+    const target = this.target();
+    const run = target.kind === 'chars' || target.kind === 'find' ? this.charRange(target) : null;
+    if (!run) return this.targetBlocks(target).flatMap(place => [...walk([place.block])].flatMap(({ block }) => block.inline ?? []));
+    const [first, last] = run;
+    return first.block === last.block ? first.block.inline!.slice(first.index, last.index + 1) : [];
+  }
+
+  /** A block words may be added to or struck in: plain, or this suggestion's own addition or join. */
+  private openHost(block: Block): void {
+    const held = block.suggest;
+    if (held && !(held.id === this.mine && (held.op === 'ins' || held.op === 'join'))) throw this.inSuggestion(block.id, held.id);
+  }
+
+  /**
+   * A format change (`format` with `suggest`). Words in the doc keep their look and carry the change until the
+   * suggestion is taken; words the suggestion itself adds take the look at once; struck words are passed by.
+   */
+  private proposeFormat(): boolean {
+    const target = this.target();
+    const [from, to] = target.kind === 'blocks' ? this.allWordsOf(target) : this.charRange(target);
+    const adding: unknown[] = Array.isArray(this.op.add) ? this.op.add : [];
+    const removing: unknown[] = Array.isArray(this.op.remove) ? this.op.remove : [];
+    const named = new Set<string>(FORMAT_CHANGE_MARKS);
+    if (![...adding, ...removing].every(spec => isRecord(spec) && named.has(String(spec.type))))
+      throw new Refusal('op_not_proposable', 'a suggested format change is bold, italic, underline, strike, code, a link, a highlight or a text colour');
+    adding.forEach(refuseUnknownMark);
+    const restyle = (marks: Marks | undefined) =>
+      adding.reduce<Marks | undefined>((m, spec) => applyMark(m, spec, true), removing.reduce<Marks | undefined>((m, spec) => applyMark(m, spec, false), marks));
+    const texts = this.textBlocks();
+    const span = texts.slice(texts.indexOf(from.block), texts.indexOf(to.block) + 1);
+    let changed = false;
+    for (const block of span) {
+      if (block.suggest && block.suggest.id !== this.mine) throw this.inSuggestion(block.id, block.suggest.id);
+      const first = block === from.block ? from.index : 0;
+      const last = block === to.block ? to.index : block.inline!.length - 1;
+      for (const word of block.inline!.slice(first, last + 1)) changed = this.restyleWord(word, restyle) || changed;
+    }
+    return changed;
+  }
+
+  /** One word of a format suggestion; answers whether it changed. */
+  private restyleWord(word: Inline, restyle: (marks: Marks | undefined) => Marks | undefined): boolean {
+    const held = word.suggest;
+    if (held && held.id !== this.mine) throw this.pending(word.id, held.id);
+    if (held?.op === 'del') return false;
+    if (held?.op === 'ins') {
+      const marks = restyle(word.marks);
+      const same = sameMarks(marks, word.marks);
+      if (marks) word.marks = marks;
+      else delete word.marks;
+      return !same;
+    }
+    // Counted from the look the word has in the doc, over any change of this suggestion it carries already.
+    const shown = held ? marksWithChanges(word.marks, readFormatChanges(held.op) ?? []) : word.marks;
+    const op = formatChangeOp(changesBetween(word.marks, restyle(shown)));
+    if (op === (held?.op ?? null)) return false;
+    if (op) word.suggest = { id: this.mine, op };
+    else delete word.suggest;
+    return true;
+  }
+
+  /**
+   * Enter inside a paragraph (`split` with `suggest`): the new half, holding the words after the caret, is the
+   * suggestion's paragraph break. In a paragraph or heading, never making a list item.
+   */
+  private proposeBreak(): boolean {
+    const [at] = this.charRange(this.target());
+    const host = at.block;
+    if (host.suggest && host.suggest.id !== this.mine) throw this.inSuggestion(host.id, host.suggest.id);
+    if (host.type !== 'paragraph' || host.suggest?.op === 'join' || explicitIds(this.op).length > 1)
+      throw new Refusal('op_not_proposable', 'a paragraph break is suggested inside a paragraph or heading, without a new list item');
+    const cut = this.op.side === 'before' ? at.index : at.index + 1;
+    const left = host.inline![cut - 1];
+    if (left?.suggest && left.suggest.id !== this.mine && sameProposal(left.suggest, host.inline![cut]?.suggest)) throw this.inSuggestion(left.id, left.suggest.id);
+    const changed = this.split();
+    const made = new Set(this.ids.minted);
+    for (const { block } of walk(this.doc.blocks)) if (made.has(block.id) && !block.suggest) block.suggest = { id: this.mine, op: 'ins' };
+    return changed;
+  }
+
+  /**
+   * Backspace at a paragraph's start (`join` with `suggest`, the two blocks): the later one is marked to join the text
+   * block just before it, which accepting does. Two paragraphs, or headings of one level, in one container or in two
+   * items of a list.
+   */
+  private proposeJoin(): boolean {
+    const [into, joining, ...more] = this.targetBlocks(this.target());
+    if (!into || !joining || more.length) throw new Refusal('bad_target', 'join takes two blocks');
+    const level = (block: Block) => Number(block.attrs?.heading ?? 0);
+    const home = (place: BlockPlace) => (place.parent?.type === 'listItem' ? 'a list item' : (place.parent?.id ?? ''));
+    const fits =
+      into.block.type === 'paragraph' &&
+      joining.block.type === 'paragraph' &&
+      level(into.block) === level(joining.block) &&
+      home(into) === home(joining) &&
+      this.textBefore(joining.block.id) === into.block;
+    if (!fits) throw new Refusal('op_not_proposable', 'joining is suggested for two paragraphs, or headings of one level, one right after the other');
+    if (into.block.suggest && into.block.suggest.id !== this.mine) throw this.pending(into.block.id, into.block.suggest.id);
+    const held = joining.block.suggest;
+    if (held && held.id !== this.mine) throw this.pending(joining.block.id, held.id);
+    if (held?.op === 'join') return false;
+    if (held?.op === 'ins') {
+      // A block this suggestion added (a paragraph break, a new paragraph) goes back into the one before: it was never in the doc.
+      this.joinBlocks(into.block, joining.block);
+      return true;
+    }
+    if (held) throw new Refusal('op_not_proposable', `${joining.block.id} is struck by this suggestion`);
+    joining.block.suggest = { id: this.mine, op: 'join' };
+    return true;
+  }
+
+  /** The text block right before this one, reading the tab in order. */
+  private textBefore(id: string): Block | null {
+    const texts = [...walk(this.doc.blocks)].map(place => place.block).filter(isText);
+    const at = texts.findIndex(block => block.id === id);
+    return at > 0 ? texts[at - 1]! : null;
+  }
+
+  /**
+   * Makes suggestion `id`'s change (verdict `accept`) or leaves the doc as it was without it, and its parts plain. Accepted: what
+   * it adds stays, what it strikes goes, its words take their format changes, its joins are made. Rejected: what it adds
+   * goes, and the words of a paragraph break it made go back onto the end of the text block before. Answers what the
+   * undo journal keeps of the blocks before (beforeDecide).
+   */
+  private settle(id: string, verdict: string): ReturnType<typeof beforeDecide> {
+    const accept = verdict === 'accept';
+    const taken = beforeDecide(this.doc.blocks, id, this.doc.suggestions);
+    // A block's kind is read while its words still carry the suggestion: a break holds words it did not add.
+    const marked = [...walk(this.doc.blocks)].filter(place => place.block.suggest?.id === id).map(place => ({ block: place.block, op: place.block.suggest!.op, broke: isBreak(place.block) }));
+    for (const { block } of walk(this.doc.blocks)) if (block.inline) block.inline = block.inline.filter(item => this.settleWord(item, id, accept));
+    const emptied: Block[] = [];
+    const rejoin: Block[] = [];
+    for (const { block, op, broke } of marked) {
+      delete block.suggest;
+      if (accept ? op === 'join' : broke) rejoin.push(block);
+      else if (accept ? op === 'del' : op === 'ins') {
+        const place = findBlock(this.doc, block.id);
+        if (!place) continue;
+        place.siblings.splice(place.index, 1);
+        this.retired.push(...subtreeIds(block));
+        if (place.parent) emptied.push(place.parent);
+      }
+    }
+    // Last first: a block joins the one before it, which may be joining too.
+    for (const block of rejoin.reverse()) {
+      const into = this.textBefore(block.id);
+      if (into) this.joinBlocks(into, block);
+    }
+    for (const parent of emptied) if (findBlock(this.doc, parent.id)) this.prune(parent);
+    return taken;
+  }
+
+  /** A word of a suggestion being settled; false when it goes. */
+  private settleWord(word: Inline, id: string, accept: boolean): boolean {
+    if (word.suggest?.id !== id) return true;
+    const { op } = word.suggest;
+    delete word.suggest;
+    if (op === (accept ? 'del' : 'ins')) {
+      this.retired.push(word.id);
+      return false;
+    }
+    if (accept) restyle(word, marksWithChanges(word.marks, readFormatChanges(op) ?? []));
+    return true;
+  }
+}
+
+/** Puts marks on a word; none at all leaves it without. */
+function restyle(word: Inline, marks: Marks | undefined): void {
+  word.marks = marks;
+  if (!marks) delete word.marks;
+}
+
+/** A mark the page could not show is refused before any word changes: a colour it lacks, or a spec it cannot read. */
+function refuseUnknownMark(spec: unknown): void {
+  const text = unknownTextColor(spec);
+  if (text !== undefined) throw new Refusal('bad_op', `textColor takes "color": red, yellow, green, teal or purple (got ${JSON.stringify(text)}); remove [{"type": "textColor"}] takes it off`);
+  const asked = colorAskedOf(spec, 'highlight');
+  if (asked !== null && highlightColorOf(asked.color) === undefined) {
+    throw new Refusal('bad_op', `highlight takes "color": yellow (the default), green, blue, pink, purple or grey (got ${JSON.stringify(String(asked.color))})`);
+  }
+  applyMark(undefined, spec, true);
 }

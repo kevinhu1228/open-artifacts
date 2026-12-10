@@ -23,6 +23,24 @@ export interface PageNode {
 /** The marks an open suggestion draws: words proposed to go in, and words proposed to go. */
 export const SUGGEST_INS = 'suggestIns';
 export const SUGGEST_DEL = 'suggestDel';
+export const SUGGEST_FORMAT = 'suggestFormat';
+const FORMAT_PREFIX = 'fmt:';
+
+/** A suggestion's mark on the page: an addition, a strike, or a format change with its `change`. */
+function suggestMark(suggest: Proposal): PageMark {
+  if (suggest.op.startsWith(FORMAT_PREFIX)) return { type: SUGGEST_FORMAT, attrs: { suggestId: suggest.id, change: suggest.op.slice(FORMAT_PREFIX.length) } };
+  return { type: suggest.op === 'ins' ? SUGGEST_INS : SUGGEST_DEL, attrs: { suggestId: suggest.id } };
+}
+
+/** The suggestion a page mark stands for, or null when it is not a suggestion's. */
+function proposalOfMark(mark: PageMark): Proposal | null {
+  const id = mark.attrs?.suggestId;
+  if (typeof id !== 'string' || !id) return null;
+  if (mark.type === SUGGEST_INS) return { id, op: 'ins' };
+  if (mark.type === SUGGEST_DEL) return { id, op: 'del' };
+  if (mark.type === SUGGEST_FORMAT && typeof mark.attrs?.change === 'string' && mark.attrs.change) return { id, op: `${FORMAT_PREFIX}${mark.attrs.change}` };
+  return null;
+}
 
 export const TEXT_BLOCKS = new Set(['paragraph', 'codeBlock']);
 export const ATOMS = new Set<string>(['hardBreak', 'mention', 'date', 'dropdown', 'media']);
@@ -101,7 +119,7 @@ export function marksToPage(marks: Marks | undefined, suggest?: Proposal): PageM
     else if (key === 'fontSize' || key === 'fontFamily' || key === 'baseline') out.push({ type: key, attrs: { [STYLE_MARKS[key]]: value } });
     else out.push({ type: key });
   }
-  if (suggest) out.push({ type: suggest.op === 'ins' ? SUGGEST_INS : SUGGEST_DEL, attrs: { suggestId: suggest.id } });
+  if (suggest) out.push(suggestMark(suggest));
   return out;
 }
 
@@ -171,9 +189,8 @@ export function marksFromPage(marks: readonly PageMark[] | undefined): { marks?:
   let out: Marks | undefined;
   let suggest: Proposal | undefined;
   for (const mark of marks ?? []) {
-    if (mark.type === SUGGEST_INS || mark.type === SUGGEST_DEL) {
-      const id = mark.attrs?.suggestId;
-      if (typeof id === 'string' && id) suggest = { id, op: mark.type === SUGGEST_INS ? 'ins' : 'del' };
+    if (mark.type === SUGGEST_INS || mark.type === SUGGEST_DEL || mark.type === SUGGEST_FORMAT) {
+      suggest = proposalOfMark(mark) ?? suggest;
       continue;
     }
     const spec = mark.type === 'highlight' ? { type: 'highlight', attrs: { color: mark.attrs?.color ?? '' } } : mark;

@@ -161,6 +161,41 @@ describe('blocks', () => {
   });
 });
 
+describe('the person’s own suggestions', () => {
+  const page = (doc: DocState, ops: unknown[], id = 'sg2') => applyOps(doc, ops.map(op => ({ ...(op as object), suggest: id })), session, { author: 'u1' }).doc;
+  const two = docOf('Hello world');
+  const paragraphs = applyOps(two, [{ op: 'split', target: { kind: 'chars', range: rangeOf(two, ' ') }, side: 'before', ids: { from: 's1.90', count: 1 } }], session).doc;
+
+  it('names a format change by what it makes of the words', () => {
+    const doc = page(two, [{ op: 'format', target: { kind: 'chars', range: rangeOf(two, 'Hello') }, add: [{ type: 'bold' }] }]);
+    assert.equal(text(doc, 'sg2'), 'Format: Bold “Hello”');
+    const bold = docOf('**Hello** world');
+    const off = page(bold, [{ op: 'format', target: { kind: 'chars', range: rangeOf(bold, 'Hello') }, remove: [{ type: 'bold' }] }]);
+    assert.equal(text(off, 'sg2'), 'Remove format: Bold “Hello”');
+  });
+
+  it('names a paragraph break', () => {
+    const doc = page(two, [{ op: 'split', target: { kind: 'chars', range: rangeOf(two, ' ') }, side: 'before', ids: { from: 's1.80', count: 1 } }]);
+    assert.equal(text(doc, 'sg2'), 'Add paragraph break');
+  });
+
+  it('names a paragraph break taken out', () => {
+    const [a, b] = paragraphs.blocks.map(block => block.id);
+    const doc = page(paragraphs, [{ op: 'join', target: { kind: 'blocks', ids: [a, b] } }]);
+    assert.equal(text(doc, 'sg2'), 'Delete paragraph break');
+  });
+
+  it('quotes words struck over a paragraph break, the break shown', () => {
+    const [a, b] = paragraphs.blocks.map(block => block.id);
+    const doc = page(paragraphs, [
+      { op: 'delete', target: { kind: 'chars', range: rangeOf(paragraphs, 'llo') } },
+      { op: 'delete', target: { kind: 'chars', range: rangeOf(paragraphs, ' wo') } },
+      { op: 'join', target: { kind: 'blocks', ids: [a, b] } },
+    ]);
+    assert.equal(text(doc, 'sg2'), 'Delete “llo ¶ wo”');
+  });
+});
+
 describe('tables of contents', () => {
   const base = docOf('# Plan\n\nFirst paragraph.\n\n## Steps');
 

@@ -3,6 +3,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { TextSelection } from 'prosemirror-state';
 import { useMemo } from 'react';
 import { currentView, useEditor } from '../editor/format.ts';
+import { isBreakNode } from '../editor/schema.ts';
 
 export interface OutlineHeading {
   /** The heading block's id (or its position, before it has one). */
@@ -17,7 +18,7 @@ export function headingsOf(doc: PMNode): OutlineHeading[] {
   const out: OutlineHeading[] = [];
   doc.forEach((node, pos) => {
     const level = node.type.name === 'paragraph' ? (node.attrs.heading as number | null) : null;
-    if (!level || node.attrs.suggestOp === 'ins') return;
+    if (!level || (node.attrs.suggestOp === 'ins' && !isBreakNode(node))) return;
     const text = node.textContent.replace(/\s+/g, ' ').trim();
     if (!text) return;
     out.push({ key: (node.attrs.bid as string | null) ?? `at-${pos}`, level, text, pos });

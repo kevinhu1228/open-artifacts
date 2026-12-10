@@ -1,5 +1,6 @@
 /**
- * The suggestions in the text: the looked-at one outlined, a suggested line break or empty block given a sign. It also
+ * The suggestions in the text: the looked-at one outlined, a suggested line break, paragraph break, join or empty
+ * block given a sign. It also
  * follows the caret and the pointer into suggestions, and lets the undo keys take back a decision made right before.
  */
 import { keymap } from 'prosemirror-keymap';
@@ -8,7 +9,7 @@ import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirr
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { getDocs, setDocs } from '../app/store.ts';
 import { isSyncedTransaction } from '../editor/binding.ts';
-import { schema } from '../editor/schema.ts';
+import { isBreakNode, schema } from '../editor/schema.ts';
 import { refreshOpenSuggestions } from './model.ts';
 import { rangesOf, suggestionAt } from './positions.ts';
 import { getSuggest, setSuggest } from './store.ts';
@@ -48,13 +49,26 @@ const markedOp = (node: PMNode): string | null => {
   return null;
 };
 
-/** A sign after each suggested line break, and inside each empty block a suggestion adds or strikes. */
+/**
+ * A sign after each suggested line break; at the start of a paragraph break's words (added) or of a block proposed to
+ * join the one before (struck), the break between them; inside each empty block a suggestion adds or strikes.
+ */
 function signsOf(doc: PMNode): DecorationSet {
   const decorations: Decoration[] = [];
+  const atStart = (pos: number, op: 'ins' | 'del') => decorations.push(Decoration.widget(pos + 1, () => sign(SIGN_BLOCK, op), { side: -1, ignoreSelection: true, key: `break-${op}` }));
   doc.descendants((node, pos) => {
     if (node.type === schema.nodes.hardBreak) {
       const op = markedOp(node);
       if (op) decorations.push(Decoration.widget(pos, () => sign(SIGN_LINE, op), { side: -1, ignoreSelection: true, key: `line-${op}` }));
+      return false;
+    }
+    if (isBreakNode(node)) {
+      atStart(pos, 'ins');
+      decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'doc-suggest-break' }));
+      return false;
+    }
+    if (node.isTextblock && node.attrs.suggestOp === 'join') {
+      atStart(pos, 'del');
       return false;
     }
     if (node.isTextblock && node.content.size === 0 && typeof node.attrs.suggestId === 'string' && node.attrs.suggestId) {

@@ -1,4 +1,5 @@
 export * from './model.ts';
+export * from './format-changes.ts';
 export * from './blobs.ts';
 export * from './content.ts';
 export * from './ops.ts';

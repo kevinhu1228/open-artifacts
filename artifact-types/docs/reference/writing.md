@@ -67,13 +67,38 @@ anything the file doesn't hold keeps its words.
 | `insert` | Puts the source `before` or `after` the target (default `after`; `end` for `root`), or at its `start` or `end`: inside a text block that is inline text, inside a list or a cell it is new items or blocks. At a `chars` or `find` target, inline text goes in at that point; blocks split the block there. |
 | `replace` | Puts the source in place of the target. A `chars` or `find` target takes inline text. One text block replaced with `text` keeps its id, kind and level: the way to re-word a heading or a paragraph. Replacing a `pending` block fills it (the answer's notice `pending_ended`). Never with nothing (`empty_source`): delete instead. |
 | `delete` | Removes the blocks, or the characters (a range across blocks joins what is left of the first and last). A tab keeps at least one block. |
-| `format` | `add` and/or `remove` marks on characters: `[{"type": "bold"}]`; `italic`, `strike`, `code`, `underline`, `{"type": "highlight", "color": ""}` (`""`: the default one), `{"type": "link", "href": "…"}`, `{"type": "textColor", "color": "red"}` (`red`, `yellow`, `green`, `teal`, `purple`; any other is refused with `bad_op`; `remove` `[{"type": "textColor"}]` takes it off). A link keeps the link colour. |
-| `set` | `attrs` on blocks: `{"heading": 2}` (`0` makes it a paragraph again), `{"type": "codeBlock", "language": "ts"}` (and `{"type": "paragraph"}` back), `{"kind": "check"}` (on any block of a list), `{"checked": true}` (on a list item), `{"background": "…"}` and `{"header": true}` on a cell (a `blocks` target with the cell's id). On a chip (a `chars` target from its id to its id): `{"value": "2026-11-02"}` on a date, `{"index": 2}` on a dropdown. |
+| `format` | `add` and/or `remove` marks on characters (a `find` or `chars` target, or one paragraph or heading by id, which means all of its words; several blocks take an op each): `[{"type": "bold"}]`; `italic`, `strike`, `code`, `underline`, `{"type": "highlight", "color": ""}` (`""`: the default yellow; also `green`, `blue`, `pink`, `purple`, `grey`), `{"type": "link", "href": "…"}`, `{"type": "textColor", "color": "red"}` (`red`, `yellow`, `green`, `teal`, `purple`; any other is refused with `bad_op`; `remove` `[{"type": "textColor"}]` takes it off; any other highlight colour is `bad_op` too). Links are always drawn in the link colour; adding a link or a colour where one exists overwrites it. |
+| `set` | `attrs` on blocks: `{"heading": 2}` (`0` or `null` turns a heading back into a paragraph), `{"type": "codeBlock", "language": "ts"}` (and `{"type": "paragraph"}` back), `{"kind": "check"}` (on any block of a list), `{"checked": true}` (on a list item; a ticked item's first paragraph is drawn struck through and greyed, so put text that should stay readable in a paragraph under it, or leave the item unticked), and for a cell, the attributes under Tables (a `blocks` target with the cell's id). On a chip (a `chars` target from its id to its id): `{"value": "2026-11-02"}` on a date, `{"index": 2}` on a dropdown. |
 | `move` | Moves the target blocks to `{"to": {"target": …, "side": "before" \| "after" \| "start" \| "end"}}`. |
 | `wrap` | Wraps sibling blocks (a `blocks` target with their ids, or the first one and `"thru": "<last id>"` on the op) `in` `{"type": "blockquote"}` or a list (`{"type": "list", "kind": "bullet" \| "ordered" \| "check"}`). List items wrapped in a list indent under the item before them. `{"type": "figure"}` keeps a picture and the paragraphs under it together as one captioned block. |
 | `unwrap` | On a list item (or the paragraph in it): lifts that item out of its list, its blocks taking its place. On a quote or a list (its id): undoes it, its blocks taking its place. A paragraph in no list, as one in a quote, is `bad_target`. |
 | `split` / `join` | Splits a text block at a char (a `chars` target on it, `side` `before` or `after` it) / joins two text blocks (a `blocks` target with both ids) into the first. |
 | `restore` | `{"op": "restore", "rev": N}`: the whole tab back to a kept version (`versions.md`). Alone in its call. |
+
+## Changing a block's kind without losing its comments
+
+`set`, `join`, `wrap` and `unwrap` change what a block is while its words keep their ids, so the comments on those
+words stay put: `"heading": null` turns a heading into a paragraph, `join` makes two neighbouring blocks one (with no
+space between them: add one with a `find`), `wrap` in a list turns paragraphs into bullets, and `unwrap` turns a list or
+a quote back into paragraphs. Re-word afterwards with `text` or a `find`. Deleting a list and inserting it again to
+change its kind gives every item a new id and leaves its comments pointing at nothing.
+
+A `replace` written as `markdown` rebuilds the block from that markdown only: any chip, line break, colour or mark
+it doesn't spell out is lost. Before such a replace, read the block whole (`--parent <id>`) and spell out all of it;
+to change words only, use `text`, which keeps them.
+
+## Tables
+
+- Column width: `colwidth` in pixels (48–4000), given to all the column's cells by a single `set`:
+  `{"op": "set", "target": {"kind": "blocks", "ids": ["<cell>", "<cell>"]}, "attrs": {"colwidth": [200]}}`. The
+  table itself has no width.
+- Cell fill: `"background"` takes one of seven page colours: gray `#f0efec`, red `#fbebeb`, orange `#f9ece7`, yellow
+  `#f9eeda`, green `#e5f4e4`, blue `#e7f1fb`, purple `#efedff`; `null` takes it off.
+- Cell alignment: `"align"` is `center` or `right`; `null` puts it back to the left. Put `"header": true` on every cell of the top row.
+- To merge cells, in one call: `move` the content of every other non-empty cell to the `end` of the top-left
+  cell, `set` `"colspan": 2` on that cell (`"rowspan"` for cells below; with widths, one number per column it covers:
+  `"colwidth": [200, 150]`), then `delete` the other cells (`ifRev`, plus `ifHash` when it is one cell). To split, set
+  the span back to `null` and insert the cells it frees.
 
 ## Type and paragraph styles
 
@@ -86,7 +111,8 @@ one off. In `blocks` or `inline` content the value sits under the mark's `attrs`
 `set` styles whole blocks. A paragraph takes `indent` (1–360 pt; 0 removes it), `lineSpacing` (50–400 %),
 `spaceBefore` and `spaceAfter` (0–200 pt) and `align` (`left`, `center`, `right`, `justify`). A table, targeted by
 its own id, takes `align` (`left`, `center`, `right`) and `borders` (`none`, `horizontal`). `null` puts any of them
-back to the default. A value outside these is refused with `bad_op`, naming the attribute in `data.attr`. The page
+back to the default. A value outside these is refused with `bad_op`, naming the attribute in `data.attr`. Style only
+what you were asked to. The page
 shows all of them; of the exports, Word, PDF and HTML keep them and Markdown doesn't.
 
 ## Guards

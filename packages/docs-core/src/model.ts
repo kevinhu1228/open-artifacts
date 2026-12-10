@@ -38,6 +38,15 @@ export type MarkName = (typeof MARK_ORDER)[number];
  * Word take these; the page keeps only the name, and drops a colour it doesn't know.
  */
 export const TEXT_COLORS: Record<string, string> = { red: '8e2626', yellow: '734500', green: '006300', teal: '065f49', purple: '4a3aa7' };
+/** The highlight colours, by name, with the fill printing and Word use. No name (`''`) is yellow. */
+export const HIGHLIGHT_COLORS: Record<string, string> = { yellow: 'fff2a8', green: 'd3f0d0', blue: 'd4e6fa', pink: 'fadbe8', purple: 'e4ddfb', grey: 'e6e4df' };
+/** `''` or a highlight colour's name as the page spells it (yellow is `''`); undefined for anything else. */
+export const highlightColorOf = (value: unknown): string | undefined => {
+  const name = value === undefined || value === null ? '' : typeof value === 'string' ? value.trim().toLowerCase() : undefined;
+  if (name === undefined) return undefined;
+  if (name === '' || name === 'yellow') return '';
+  return Object.hasOwn(HIGHLIGHT_COLORS, name) ? name : undefined;
+};
 /** `red`, `Red`: the colour's name as the page spells it; undefined for anything else. */
 export const textColorOf = (value: unknown): string | undefined => {
   const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -51,7 +60,7 @@ export const textColorOf = (value: unknown): string | undefined => {
  */
 export interface Proposal {
   id: string;
-  op: 'ins' | 'del';
+  op: 'ins' | 'del' | 'join' | `fmt:${string}`;
 }
 /** An open suggestion: who laid it (the person's address) and when; `via: 'agent'` = an agent laid it. */
 export interface SuggestionInfo {
@@ -231,8 +240,9 @@ export function suggestionAsOf(blocks: Block[], id: string): string {
 
 /**
  * The tab as it reads with no suggestion taken: proposed words and blocks left out, words and blocks proposed to go
- * kept as plain ones. Exports, printing, the history's preview and the find bar read this; the page and an agent's
- * view read the suggestions themselves.
+ * kept as plain ones, words a paragraph break moved back on the text block before it, joins and format changes not
+ * made. Exports, printing, the history's preview and the find bar read this; the page and an agent's view read the
+ * suggestions themselves.
  */
 export function committed(doc: DocState): DocState {
   if (!proposalIds(doc.blocks).length) return doc;
@@ -241,11 +251,21 @@ export function committed(doc: DocState): DocState {
     const { suggest: _suggest, ...rest } = item;
     return rest as T;
   };
+  const kept = (inline: Inline[]) => inline.filter(item => item.suggest?.op !== 'ins').map(plain);
+  // The text block written last: where the words of a paragraph break go back.
+  let lastText: Block | null = null;
   const keep = (blocks: Block[]): Block[] =>
     blocks.flatMap(block => {
+      if (isBreak(block) && lastText) {
+        lastText.inline!.push(...kept(block.inline!));
+        return [];
+      }
       if (block.suggest?.op === 'ins') return [];
       const { suggest: _suggest, ...out } = block;
-      if (block.inline) out.inline = block.inline.filter(item => item.suggest?.op !== 'ins').map(plain);
+      if (block.inline) {
+        out.inline = kept(block.inline);
+        lastText = out;
+      }
       if (block.children) {
         out.children = keep(block.children);
         // A container left with nothing: everything in it was proposed. A cell keeps an empty paragraph.
@@ -477,8 +497,11 @@ function proposed(pieces: Piece[], form: 'page' | 'agent', around: Proposal | un
     while (end < pieces.length && sameProposal(pieces[end]!.suggest, suggest)) end++;
     const inner = wrapped(pieces.slice(index, end));
     if (!suggest || (form === 'agent' && sameProposal(suggest, around))) out += inner;
-    else if (form === 'page') out += `<suggest suggestId='${escapeAttr(suggest.id)}' op='${suggest.op}'>${inner}</suggest>`;
-    else out += `<${suggest.op} s='${escapeAttr(suggest.id)}'>${inner}</${suggest.op}>`;
+    else if (form === 'page') out += `<suggest suggestId='${escapeAttr(suggest.id)}' op='${escapeAttr(suggest.op)}'>${inner}</suggest>`;
+    else {
+      const [open, close] = proposalTags(suggest);
+      out += `${open}${inner}${close}`;
+    }
     index = end;
   }
   return out;
@@ -635,3 +658,36 @@ function blockFromDisk(block: DiskBlock): Block {
 const withSuggestions = (suggestions: Record<string, SuggestionInfo> | undefined) => (suggestions && Object.keys(suggestions).length ? { suggestions: structuredClone(suggestions) } : {});
 export const docToDisk = (doc: DocState): DiskDoc => ({ rev: doc.rev, blocks: doc.blocks.map(blockToDisk), ...withSuggestions(doc.suggestions) });
 export const docFromDisk = (disk: DiskDoc): DocState => ({ rev: disk.rev, blocks: disk.blocks.map(blockFromDisk), ...withSuggestions(disk.suggestions) });
+
+// -- what a part of a suggestion does --
+
+/**
+ * Beyond `ins` and `del`, the person's own suggestions hold two more kinds of part: a block proposed to join the text
+ * block before it (`join`, a paragraph break taken out), and words whose formatting is proposed to change
+ * (`fmt:+bold -italic`, see format-changes.ts).
+ */
+export type ProposalOp = Proposal['op'];
+
+/** Words whose look a suggestion changes: the op names the change. */
+export function isFormatProposal(proposal?: Proposal): boolean {
+  return proposal?.op.startsWith('fmt:') === true;
+}
+
+/**
+ * A text block a suggestion adds that holds words not its own: a paragraph break (Enter inside a paragraph). The words
+ * after the break were in the doc before it; taken back, they go onto the end of the text block before.
+ */
+export function isBreak(block: Block): boolean {
+  const own = block.suggest;
+  return own?.op === 'ins' && (block.inline ?? []).some(item => !sameProposal(item.suggest, own));
+}
+
+/**
+ * The element an agent's view wraps a suggestion's words in: `<ins s='…'>`, `<del s='…'>`, or for a format change
+ * `<fmt s='…' change='+bold -italic'>`. Answers the opening and the closing tag.
+ */
+export function proposalTags(suggest: Proposal): [string, string] {
+  const s = escapeAttr(suggest.id);
+  if (isFormatProposal(suggest)) return [`<fmt s='${s}' change='${escapeAttr(suggest.op.slice('fmt:'.length))}'>`, '</fmt>'];
+  return [`<${suggest.op} s='${s}'>`, `</${suggest.op}>`];
+}

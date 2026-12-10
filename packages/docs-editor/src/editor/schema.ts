@@ -1,15 +1,30 @@
 /**
  * The editor's schema. Its JSON is the page form of a tab (sync/page.ts): node and mark names, and attrs, are the
  * model's, every block carries its id as `bid`, and a suggestion is a block's `suggestId` / `suggestOp` or the
- * `suggestIns` / `suggestDel` mark.
+ * `suggestIns` / `suggestDel` / `suggestFormat` mark.
  */
 import { type DOMOutputSpec, type Mark, type Node as PMNode, type NodeSpec, type MarkSpec, Schema } from 'prosemirror-model';
-import { DEVICE_FONTS, type DocFont, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, storedBlockStyle, TABLE_STYLES } from '@openartifactsai/docs-core';
+import { DEVICE_FONTS, type DocFont, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, readFormatChanges, storedBlockStyle, TABLE_STYLES } from '@openartifactsai/docs-core';
 import { isAllowedHref, normalizeHref } from '../selbar/link-url.ts';
 import type { EditorView } from 'prosemirror-view';
 import { MEDIA_ATTRS } from '../sync/page.ts';
 
 const blockAttrs = { bid: { default: null }, suggestId: { default: null }, suggestOp: { default: null } };
+
+const SUGGESTION_MARKS = new Set(['suggestIns', 'suggestDel', 'suggestFormat']);
+/** A mark that shows a suggestion, not formatting of the words. */
+export const isSuggestionMark = (mark: Mark): boolean => SUGGESTION_MARKS.has(mark.type.name);
+
+/** A text block a suggestion adds that holds words it did not add: a paragraph break, whose words are in the doc. */
+export function isBreakNode(node: PMNode): boolean {
+  const id = node.attrs.suggestId;
+  if (!node.isTextblock || node.attrs.suggestOp !== 'ins' || typeof id !== 'string') return false;
+  let held = false;
+  node.forEach(child => {
+    if (!child.marks.some(mark => mark.type.name === 'suggestIns' && mark.attrs.suggestId === id)) held = true;
+  });
+  return held;
+}
 
 /** The DOM attrs every block writes: its id, and the suggestion it belongs to. */
 function blockDom(node: PMNode, extra: Record<string, string | null | undefined> = {}): Record<string, string> {
@@ -76,7 +91,7 @@ const nodes: Record<string, NodeSpec> = {
   codeBlock: {
     group: 'block',
     content: 'text*',
-    marks: 'suggestIns suggestDel',
+    marks: 'suggestIns suggestDel suggestFormat',
     code: true,
     defining: true,
     attrs: { ...blockAttrs, language: { default: null } },
@@ -377,16 +392,41 @@ const marks: Record<string, MarkSpec> = {
   suggestIns: {
     attrs: { suggestId: {} },
     inclusive: true,
-    excludes: 'suggestDel',
+    excludes: 'suggestDel suggestFormat',
     toDOM: (mark: Mark) => ['ins', { class: 'doc-suggest doc-suggest-ins', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
   suggestDel: {
     attrs: { suggestId: {} },
     inclusive: false,
-    excludes: 'suggestIns',
+    excludes: 'suggestIns suggestFormat',
     toDOM: (mark: Mark) => ['del', { class: 'doc-suggest doc-suggest-del', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
+  /** Words whose look a suggestion changes (`change` as the model spells it: `+bold -italic`): drawn as they would look. */
+  suggestFormat: {
+    attrs: { suggestId: {}, change: {} },
+    inclusive: false,
+    excludes: 'suggestIns suggestDel',
+    toDOM: (mark: Mark) => ['span', { class: 'doc-suggest doc-suggest-fmt', 'data-suggest-id': mark.attrs.suggestId, ...formatPreviewAttrs(String(mark.attrs.change)) }, 0],
+  },
 };
+
+/**
+ * The look a format suggestion would give, as attributes the stylesheet reads: `data-fmt-on` and `data-fmt-off` name
+ * the marks put on and taken off, `data-fmt-highlight` the highlight put on, and a text colour put on is drawn as one.
+ */
+export function formatPreviewAttrs(change: string): Record<string, string> {
+  const on: string[] = [];
+  const off: string[] = [];
+  const out: Record<string, string> = {};
+  for (const { mark, on: adds, value } of readFormatChanges(`fmt:${change}`) ?? []) {
+    (adds ? on : off).push(mark);
+    if (adds && mark === 'highlight') out['data-fmt-highlight'] = value ?? 'yellow';
+    if (adds && mark === 'textColor' && value) out['data-text-color'] = value;
+  }
+  if (on.length) out['data-fmt-on'] = on.join(' ');
+  if (off.length) out['data-fmt-off'] = off.join(' ');
+  return out;
+}
 
 export const isTable = (node: PMNode): boolean => node.type.spec.tableRole === 'table';
 

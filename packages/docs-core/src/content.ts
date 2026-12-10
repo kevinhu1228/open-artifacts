@@ -3,7 +3,7 @@
  * turned into model blocks and inline items. Ids are taken from an IdSource in document order: a block's own id first,
  * then its inline items, then its children.
  */
-import { type Atom, type AtomType, type Block, type BlockType, type Char, type DocState, type Inline, isAtom, MARK_ORDER, type MarkName, type Marks, CONTAINER_TYPES, sameMarks, TEXT_TYPES, textColorOf } from './model.ts';
+import { type Atom, type AtomType, type Block, type BlockType, type Char, type DocState, type Inline, isAtom, MARK_ORDER, type MarkName, type Marks, CONTAINER_TYPES, sameMarks, TEXT_TYPES, textColorOf, highlightColorOf } from './model.ts';
 import { blockStyleValue, isStyleMark, STYLE_MARKS, styleMarkValue, stylesOf, type StyledBlock } from './styles.ts';
 
 export interface IdSource {
@@ -93,7 +93,11 @@ export function applyMark(marks: Marks | undefined, spec: unknown, on: boolean):
   if (!on) delete next[name];
   else if (isStyleMark(name)) next[name] = styleMarkValue(name, (isRecord(spec.attrs) ? spec.attrs : spec)[STYLE_MARKS[name]]);
   else if (name === 'link') next.link = String((isRecord(spec.attrs) ? spec.attrs.href : spec.href) ?? '');
-  else if (name === 'highlight') next.highlight = String((isRecord(spec.attrs) ? spec.attrs.color : spec.color) ?? '');
+  else if (name === 'highlight') {
+    // A colour's name as the page spells it (yellow, the default, is ''); an imported hex colour is kept as it came.
+    const asked = isRecord(spec.attrs) ? spec.attrs.color : spec.color;
+    next.highlight = highlightColorOf(asked) ?? String(asked);
+  }
   else if (name === 'textColor') {
     // The page sends `{type, color}` (or `attrs.color` in its row spelling) and knows five colours; any other is not a
     // colour it can draw, so it stays off (ops refuses one an agent asks for).
@@ -316,16 +320,6 @@ function blockToJson(block: Block): Json {
   return node;
 }
 
-/** Marks whose value the editor's JSON keeps, by the attribute it goes in. The page keeps no highlight colour. */
-const JSON_MARK_VALUES: Partial<Record<MarkName, string>> = { link: 'href', textColor: 'color', ...STYLE_MARKS };
-
-function marksToJson(marks: Marks | undefined): Json[] {
-  return MARK_ORDER.filter(name => marks?.[name] !== undefined).map(name => {
-    const attr = JSON_MARK_VALUES[name];
-    return attr ? { type: name, attrs: { [attr]: marks![name] } } : { type: name };
-  });
-}
-
 function atomToJson(item: Atom): Json {
   const a = item.attrs ?? {};
   let attrs: Json | undefined;
@@ -373,4 +367,25 @@ function inlineToJson(inline: Inline[]): Json[] {
   }
   flush();
   return out;
+}
+
+/** The colour a spec of this mark carries, in either spelling (`color` or `attrs.color`); null for a spec of another mark. */
+export function colorAskedOf(spec: unknown, mark: MarkName): { color: unknown } | null {
+  if (!isRecord(spec) || markNameOf(spec.type) !== mark) return null;
+  return { color: isRecord(spec.attrs) ? spec.attrs.color : spec.color };
+}
+
+/** Marks whose value the editor's JSON keeps, by the attribute it goes in; a yellow highlight (`''`) has none. */
+const JSON_MARK_VALUES: Partial<Record<MarkName, string>> = { link: 'href', textColor: 'color', highlight: 'color', ...STYLE_MARKS };
+
+/** One mark as the editor's JSON writes it. */
+function markJson(name: MarkName, value: unknown): Json {
+  const attr = JSON_MARK_VALUES[name];
+  const bare = attr === undefined || (name === 'highlight' && value === '');
+  return bare ? { type: name } : { type: name, attrs: { [attr]: value } as Json };
+}
+
+function marksToJson(marks: Marks | undefined): Json[] {
+  const present = MARK_ORDER.filter((name) => marks?.[name] !== undefined);
+  return present.map((name) => markJson(name, marks![name]));
 }

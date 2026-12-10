@@ -143,6 +143,21 @@
   color: inherit;
   border-radius: 1px;
 }
+.doc-text mark[data-color="green"] {
+  background: var(--doc-mark-green);
+}
+.doc-text mark[data-color="blue"] {
+  background: var(--doc-mark-blue);
+}
+.doc-text mark[data-color="pink"] {
+  background: var(--doc-mark-pink);
+}
+.doc-text mark[data-color="purple"] {
+  background: var(--doc-mark-purple);
+}
+.doc-text mark[data-color="grey"] {
+  background: var(--doc-mark-grey);
+}
 
 .doc-text [data-text-color="red"] {
   color: var(--doc-text-red);
@@ -639,6 +654,70 @@
   box-shadow: -3px 0 0 var(--doc-del);
   background: var(--doc-del-bg);
   text-decoration: line-through;
+}
+
+/* A paragraph break's words were in the doc already: only the edge says the block is new. */
+.doc-text .doc-suggest-break[data-suggest-op="ins"] {
+  background: none;
+}
+
+.doc-text [data-suggest-op="join"] {
+  box-shadow: -3px 0 0 var(--doc-del);
+}
+
+/* Words a suggestion restyles, drawn as they would look. */
+.doc-text .doc-suggest-fmt {
+  background: color-mix(in srgb, var(--doc-accent) 10%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--doc-accent) 55%, transparent);
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="bold"] {
+  font-weight: 700;
+}
+.doc-text .doc-suggest-fmt[data-fmt-off~="bold"] {
+  font-weight: 400;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="italic"] {
+  font-style: italic;
+}
+.doc-text .doc-suggest-fmt[data-fmt-off~="italic"] {
+  font-style: normal;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="underline"] {
+  text-decoration-line: underline;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="strike"] {
+  text-decoration-line: line-through;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="underline"][data-fmt-on~="strike"] {
+  text-decoration-line: underline line-through;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="code"] {
+  font-family: var(--doc-mono);
+  font-size: 0.9em;
+}
+.doc-text .doc-suggest-fmt[data-fmt-off~="code"] {
+  font-family: inherit;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="link"] {
+  color: var(--doc-link);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="yellow"] {
+  background: var(--doc-mark);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="green"] {
+  background: var(--doc-mark-green);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="blue"] {
+  background: var(--doc-mark-blue);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="pink"] {
+  background: var(--doc-mark-pink);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="purple"] {
+  background: var(--doc-mark-purple);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="grey"] {
+  background: var(--doc-mark-grey);
 }
 
 .doc-text [data-suggest-id].doc-suggest-focused,

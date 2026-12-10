@@ -7,7 +7,7 @@
 import { DocAnchors, githubSlug, type LinkTarget, uniqueSlugs } from './anchors.ts';
 import { imageInfo } from './blobs.ts';
 import { CONTENTS_PER_FILE, contentsGrouped, contentsOf, isContents } from './contents.ts';
-import { type Atom, type Block, type Inline, isAtom, type Marks, sameMarks, walk } from './model.ts';
+import { type Atom, type Block, HIGHLIGHT_COLORS, type Inline, isAtom, type Marks, sameMarks, walk } from './model.ts';
 import type { DocFont } from './styles.ts';
 
 export type Paper = 'a4' | 'letter';
@@ -286,8 +286,9 @@ export function safeHref(href: string | undefined): string | undefined {
   }
 }
 
-/** `#rrggbb` or `rrggbb` as `rrggbb`; undefined for anything else. */
+/** `#rrggbb` or `rrggbb` as `rrggbb`, and a highlight colour's name as its fill; undefined for anything else. */
 export function hexColor(value: unknown): string | undefined {
+  if (typeof value === 'string' && Object.hasOwn(HIGHLIGHT_COLORS, value)) return HIGHLIGHT_COLORS[value];
   const match = typeof value === 'string' ? /^#?([0-9a-f]{6})$/i.exec(value.trim()) : null;
   return match ? match[1]!.toLowerCase() : undefined;
 }

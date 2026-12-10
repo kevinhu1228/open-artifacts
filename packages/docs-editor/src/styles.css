@@ -58,6 +58,11 @@
   --doc-callout-success-fg: #3c7a36;
   --doc-callout-warning-fg: #a15c00;
   --doc-mark: #fff3a3;
+  --doc-mark-green: #d3f0d0;
+  --doc-mark-blue: #d4e6fa;
+  --doc-mark-pink: #fadbe8;
+  --doc-mark-purple: #e4ddfb;
+  --doc-mark-grey: #e6e4df;
   --doc-ins: #1f7a3d;
   --doc-ins-bg: rgb(46 160 67 / 0.12);
   --doc-del: #b42318;
@@ -113,6 +118,11 @@
     --doc-callout-success-fg: #94d18c;
     --doc-callout-warning-fg: #f2c072;
     --doc-mark: rgb(255 214 0 / 0.3);
+    --doc-mark-green: rgb(60 170 80 / 0.3);
+    --doc-mark-blue: rgb(70 140 230 / 0.32);
+    --doc-mark-pink: rgb(230 90 150 / 0.3);
+    --doc-mark-purple: rgb(140 110 230 / 0.32);
+    --doc-mark-grey: rgb(160 160 160 / 0.28);
     --doc-ins: #6fd08c;
     --doc-ins-bg: rgb(46 160 67 / 0.2);
     --doc-del: #ff8a80;
@@ -160,6 +170,11 @@
     --doc-callout-success-fg: #94d18c;
     --doc-callout-warning-fg: #f2c072;
     --doc-mark: rgb(255 214 0 / 0.3);
+    --doc-mark-green: rgb(60 170 80 / 0.3);
+    --doc-mark-blue: rgb(70 140 230 / 0.32);
+    --doc-mark-pink: rgb(230 90 150 / 0.3);
+    --doc-mark-purple: rgb(140 110 230 / 0.32);
+    --doc-mark-grey: rgb(160 160 160 / 0.28);
     --doc-ins: #6fd08c;
     --doc-ins-bg: rgb(46 160 67 / 0.2);
     --doc-del: #ff8a80;

@@ -38,9 +38,11 @@ import {
   findChar,
   githubSlug,
   isAtom,
+  isBreak,
   isText,
   newBlock,
   proposalIds,
+  proposalTags,
   sameProposal,
   shownWords,
   suggestionAsOf,
@@ -116,33 +118,6 @@ function atomTag(item: Atom): string {
   return `<media${attrs(a)}/>`;
 }
 
-/** A text block's words for the outline: chips as tags, suggested words in `<ins s>`/`<del s>`, cut at OUTLINE_TEXT characters. */
-function outlineText(block: Block): string {
-  let out = '';
-  let count = 0;
-  let open: Proposal | undefined;
-  const close = () => {
-    if (open) out += `</${open.op}>`;
-    open = undefined;
-  };
-  for (const item of block.inline ?? []) {
-    if (count >= OUTLINE_TEXT) {
-      close();
-      return `${out}…`;
-    }
-    const suggest = sameProposal(item.suggest, block.suggest) ? undefined : item.suggest;
-    if (!sameProposal(suggest, open)) {
-      close();
-      if (suggest) out += `<${suggest.op} s='${suggest.id}'>`;
-      open = suggest;
-    }
-    out += isAtom(item) ? atomTag(item) : escapeText(item.ch);
-    count++;
-  }
-  close();
-  return out;
-}
-
 /** One block as the outline shows it: id, hash, attrs; text in full (cut when long); containers folded to a gap. */
 function outlineBlock(block: Block): string {
   const suggest = block.suggest ? { suggest: block.suggest.op, s: block.suggest.id } : {};
@@ -152,9 +127,6 @@ function outlineBlock(block: Block): string {
   return `${head}/>`;
 }
 
-/** The outline leaves out blocks a suggestion adds (the view shows them); words a suggestion adds or strikes are marked. */
-const outlineXml = (doc: DocState, me: string) =>
-  `<doc rev='${doc.rev}'>\n${doc.blocks.filter(block => block.suggest?.op !== 'ins').map(outlineBlock).join('\n')}${suggestionsXml(doc, proposalIds(doc.blocks), me)}\n</doc>`;
 /** Who made a version: `agent` (a CLI call), `human` (the page; with the person) or `system` (from before the history began). */
 /** A rev a read names: a whole number from 1. */
 function positiveRev(value: unknown): number {
@@ -1197,4 +1169,37 @@ export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string
   );
   if (tabs.length === 1) return `${body[0]}\n`;
   return `${tabs.map((tab, index) => `<!-- tab: ${store.tab(tab.id).name} -->\n\n${body[index]}`).join('\n\n')}\n`;
+}
+
+// -- the outline --
+
+/**
+ * The outline: the top blocks and the open suggestions. It leaves out blocks a suggestion adds (the view shows them),
+ * but not a paragraph break's: its words were in the doc. Words a suggestion adds, strikes or restyles are marked.
+ */
+function outlineXml(doc: DocState, me: string): string {
+  const shown = doc.blocks.filter(block => isBreak(block) || block.suggest?.op !== 'ins');
+  return `<doc rev='${doc.rev}'>\n${shown.map(outlineBlock).join('\n')}${suggestionsXml(doc, proposalIds(doc.blocks), me)}\n</doc>`;
+}
+
+/**
+ * A text block's words for the outline, cut at OUTLINE_TEXT characters: chips as tags, and words of a suggestion other
+ * than the block's own in its element (`<ins s>`, `<del s>`, `<fmt s change>`), one element for neighbours of one.
+ */
+function outlineText(block: Block): string {
+  const words = block.inline ?? [];
+  const runs: Array<{ suggest: Proposal | undefined; text: string }> = [];
+  for (const item of words.slice(0, OUTLINE_TEXT)) {
+    const suggest = sameProposal(item.suggest, block.suggest) ? undefined : item.suggest;
+    const text = isAtom(item) ? atomTag(item) : escapeText(item.ch);
+    const last = runs.at(-1);
+    if (last && sameProposal(last.suggest, suggest)) last.text += text;
+    else runs.push({ suggest, text });
+  }
+  const shown = runs.map(({ suggest, text }) => {
+    if (!suggest) return text;
+    const [open, close] = proposalTags(suggest);
+    return `${open}${text}${close}`;
+  });
+  return shown.join('') + (words.length > OUTLINE_TEXT ? '…' : '');
 }
