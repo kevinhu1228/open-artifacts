@@ -372,6 +372,41 @@ Your permissions and usage are kept in the browser too, and signing out forgets 
 a page for its type or every artifact is offered only on artifacts you own on that site. The site's
 operator can turn this off or limit the endpoints ([hosting](hosting.md)). Connectors are not available to pages on a site.
 
+## From another computer, through one port
+
+When Open Artifacts runs on a computer you do not sit at (a server without a screen, reached over SSH or a private
+network such as Tailscale), you open its pages in a browser on your own computer through a forwarded port. One port is
+enough, the daemon's (`serverPort`, 4800 unless you set another): the home page, every artifact's page and the editor of
+every built-in type come through it.
+
+```bash
+ssh -N -L 4800:127.0.0.1:4800 you@server      # on your computer, then open http://127.0.0.1:4800/
+```
+
+Another port on your side works the same (`-L 4801:127.0.0.1:4800`, then `http://127.0.0.1:4801/`): the pages follow
+the port your browser used. The address must be `127.0.0.1` or `localhost`; the daemon refuses any other name, such as
+the server's address on your private network. An agent app whose own web interface shows the pages (DeepSeek
+Harness's `dsh web`) gives them the daemon's own address: there, forward the same port number on both sides, besides
+the app's own port.
+
+Each type's editor and each page keep an origin of their own, `<type>.type.localhost` and
+`<artifact id>.frame.localhost`. Browsers send these names to the loopback address, so they reach the forward too, and
+the daemon passes them to the type's server. What one page keeps in your browser stays out of reach of another.
+
+- **The forward is the key.** Whoever reaches the forwarded port is the owner of the whole library, as if they were at
+  the server. Keep it on your computer's loopback address, which is where `ssh -L` puts it unless you give another.
+- **A type that starts a program of its own** (`entry.start`) comes through the daemon's port when its program says it
+  answers by name (`localNames: true` in its ready line; `serve()` of `@openartifactsai/server-sdk` does with its
+  `localNames` option). Otherwise its page is at the program's own port, which then needs a forward of its own, as an
+  `entry.url` on this computer does.
+- **What an editor kept in your browser starts over once** (the slide you were on, a panel's width): it belongs to the
+  editor's new origin. The artifacts are files on the server and do not change.
+- **To go back** to an address at each type server's own port, start the daemon (or the agent app that starts it) with
+  `OPEN_ARTIFACTS_EDITOR_ADDRESSES=ports`.
+- An export you start in a page goes to your browser's downloads when the server has no screen
+  ([where an export is saved](artifact-types.md#where-an-export-is-saved)). Sharing with other people on the network is
+  the Share panel's **This network** ([Sharing](sharing.md)).
+
 ## Check it: `open-artifacts doctor`
 
 ```bash

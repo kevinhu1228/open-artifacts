@@ -154,6 +154,8 @@ import { OrcaWaker, type OrcaWakerOptions } from './orca-wake.ts';
 import { HOME_HARNESS, Ownership, ownerGoneMs } from './ownership.ts';
 import { ensureDir, expandHome, files, homeResolution, inside, openArtifactsHome, readJson, realInside, writeJson } from './paths.ts';
 import { ACTION_CALL_MS, TypeServers } from './servers.ts';
+import { proxyRequest, proxyUpgrade, type ProxyTarget } from './local-proxy.ts';
+import { artifactHostOf, loopbackHostPort, retargetLocalName, typeHostOf } from '@openartifactsai/protocol/local-names';
 import { badModeVariable, nodeChildren } from './node-children.ts';
 import { readPreset, type CloudPreset } from './preset.ts';
 import { ReleaseGuard, releaseView, writeMarkerRelease } from './release-guard.ts';
@@ -321,7 +323,6 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 /** A static entry's own origin: `http://<artifact id>.frame.localhost:<port>`. */
-const FRAME_HOST = /^(art_[0-9a-z]+)\.frame\.localhost:(\d+)$/;
 
 /** `GET /api/open-artifacts.type.icon?id=`: a type's icon, for the home page (not the Type API, despite its prefix). */
 const TYPE_ICON_ROUTE = 'type.icon';
@@ -608,6 +609,8 @@ interface ShellOpen {
 
 /** An open for the Shell: in flight, or settled at `at`; `taken` once a boot request has had it. */
 interface ShellOpening {
+  /** The Shell origin the open was for (the page registers it with its server). */
+  shell: string | undefined;
   done: Promise<ShellOpen>;
   at: number | null;
   taken: boolean;
@@ -1590,16 +1593,79 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
 
   // ---- requests ----------------------------------------------------------------------------------------------------
 
-  /** Our own names and the static entries' (DNS rebinding gets a 421). */
+  /**
+   * Our own names, the artifacts' (`<id>.frame.localhost`) and the type servers' (`<label>.type.localhost`), on any
+   * port: a forward may give the daemon another one on the person's computer (`ssh -L 4801:127.0.0.1:4800`). A page
+   * elsewhere cannot make a browser send one of these names here (DNS rebinding names its own host: a 421).
+   */
   private hostAllowed(req: IncomingMessage): boolean {
     const host = String(req.headers.host ?? '');
-    return this.hosts.has(host) || this.frameIdOf(host) !== null;
+    return this.hosts.has(host) || loopbackHostPort(host) !== null || artifactHostOf(host) !== null || typeHostOf(host) !== null;
   }
 
-  /** The artifact id of a static entry's host, or `null`. */
+  /** The artifact id of an artifact's own host (a static entry, or a frame type's page origin), or `null`. */
   private frameIdOf(host: string | undefined): string | null {
-    const match = FRAME_HOST.exec(String(host ?? '').toLowerCase());
-    return match && Number(match[2]) === this.port ? match[1]! : null;
+    return artifactHostOf(host)?.id ?? null;
+  }
+
+  /**
+   * The port in the Host a browser reached the daemon by (`''` for the default one), when it names this computer
+   * literally; else the daemon's own. Behind a forward it is the person's side of it, which their pages must use.
+   */
+  private portOf(req: IncomingMessage | undefined): string {
+    return loopbackHostPort(req?.headers.host) ?? String(this.port);
+  }
+
+  /**
+   * Whether pages of type servers that answer by name get addresses on the daemon's port (`<label>.type.localhost`),
+   * so one forwarded port reaches them all. `OPEN_ARTIFACTS_EDITOR_ADDRESSES=ports` keeps each server's own port.
+   */
+  private get editorsByName(): boolean {
+    return process.env.OPEN_ARTIFACTS_EDITOR_ADDRESSES !== 'ports';
+  }
+
+  /**
+   * Where a request on a type server's name goes: the server whose label it is (`<label>.type.localhost`), or the
+   * server of the artifact's type (`<id>.frame.localhost`, a frame type's page origin); `static` for a static entry,
+   * which the daemon answers itself; `null` when no server answers that name.
+   */
+  private async namedTarget(host: string | undefined): Promise<ProxyTarget | 'static' | null> {
+    const typeHost = typeHostOf(host);
+    let at: URL | null = null;
+    if (typeHost) at = await this.servers.byLabel(typeHost.label);
+    else {
+      const id = this.frameIdOf(host);
+      const record = id ? this.store.get(id) : null;
+      const type = record ? this.typeOf(record) : null;
+      if (!record || !type?.entry) return null;
+      if (type.entry.kind === 'static') return 'static';
+      if (typeMismatch(record, type)) return null;
+      at = await this.servers.named(type);
+    }
+    return at ? { host: at.hostname.replace(/^\[|\]$/g, ''), port: Number(at.port) } : null;
+  }
+
+  /**
+   * A request on an artifact's or a type server's name: a static entry, or passed to the type's server as it came.
+   * Never one of the daemon's own routes.
+   */
+  private async namedRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // Static entries and the type servers' pages are for this computer only.
+    if (!isLoopback(req.socket.remoteAddress)) return this.notFound(req, res);
+    const target = await this.namedTarget(req.headers.host);
+    if (target === 'static') return this.staticEntry(req, res, this.frameIdOf(req.headers.host)!, new URL(req.url ?? '/', 'http://local'));
+    if (!target) return this.notFound(req, res);
+    proxyRequest(req, res, target);
+  }
+
+  /** A WebSocket on an artifact's or a type server's name: passed to the type's server ({@link namedRequest}). */
+  private async namedUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const target = isLoopback(req.socket.remoteAddress) ? await this.namedTarget(req.headers.host).catch(() => null) : null;
+    if (!target || target === 'static') {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    proxyUpgrade(req, socket, head, target);
   }
 
   /** A static entry's origin. */
@@ -1701,17 +1767,13 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Misdirected request');
       return;
     }
+    // An artifact's or a type server's name: its page, never one of the daemon's routes (nor renamed like them).
+    if (this.frameIdOf(req.headers.host) !== null || typeHostOf(req.headers.host)) return this.namedRequest(req, res);
     // A peer from before the rename (an adapter, a CLI, a page) uses `/api/open-artifact.*`, `/__open-artifact/*` and
     // `X-Open-Artifact-*`: the same routes.
     if (adoptLegacyRequest(req)) this.legacyRequests.add(req);
     const url = new URL(req.url ?? '/', 'http://local');
     const p = url.pathname;
-    const frameId = this.frameIdOf(req.headers.host);
-    if (frameId) {
-      // Static entries are for this computer only.
-      if (isLoopback(req.socket.remoteAddress)) return this.staticEntry(req, res, frameId, url);
-      return this.notFound(req, res);
-    }
     // The daemon is for this computer; shared pages are the type servers'.
     if (!isLoopback(req.socket.remoteAddress)) return this.notFound(req, res);
     if (p === '/__open-artifacts/health') {
@@ -1873,17 +1935,20 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
    * boot request that follows the page that started it (so a failure is not kept past that pair, and a reload retries).
    */
   private openForShell(record: ArtifactRecord, req: IncomingMessage | undefined, reuse: boolean): Promise<ShellOpen> {
+    const context = { lang: langOf(req), ...(req?.headers.host ? { shell: `http://${req.headers.host}` } : {}) };
+    // The server registers the Shell that asked (its broker's origin, where a stale address goes back to): an open
+    // for a Shell on another origin (another port of a forward) is its own.
     const have = this.shellOpens.get(record.id);
-    if (have && have.at === null) {
+    if (have && have.shell === context.shell && have.at === null) {
       if (reuse) have.taken = true;
       return have.done;
     }
-    if (have && reuse && !have.taken && Date.now() - have.at! < BOOT_REUSE_MS) {
+    if (have && have.shell === context.shell && reuse && !have.taken && Date.now() - have.at! < BOOT_REUSE_MS) {
       this.shellOpens.delete(record.id);
       return have.done;
     }
-    const context = { lang: langOf(req), ...(req?.headers.host ? { shell: `http://${req.headers.host}` } : {}) };
     const opening: ShellOpening = {
+      shell: context.shell,
       at: null,
       taken: false,
       done: this.openPage(record, context).then(
@@ -1912,7 +1977,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     const boot = this.bootOf(record);
     if (boot.empty) return boot;
     const opened = await this.openForShell(record, req, options.reuse ?? false);
-    return { ...boot, page: opened.page?.page ?? null, pageUrl: opened.page?.page_url ?? null, pageKind: opened.page?.kind ?? null, problem: opened.problem };
+    // Addresses by name are on the port this browser reached the daemon by.
+    const port = this.portOf(req);
+    const here = (address: string | undefined): string | null => (address ? retargetLocalName(address, port) : null);
+    return { ...boot, page: here(opened.page?.page), pageUrl: here(opened.page?.page_url), pageKind: opened.page?.kind ?? null, problem: opened.problem };
   }
 
   /**
@@ -1951,7 +2019,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
     // A restricted static type's page stays on a page origin of this daemon: frame-src holds every navigation of the
     // Shell's frame, the page's own too (CSP host sources cannot spell an id with '_': any page origin on this port).
-    const policy = restrictedStatic(this.typeOf(record)) ? `frame-src http://*.frame.localhost:${this.port}` : null;
+    const port = this.portOf(req);
+    const policy = restrictedStatic(this.typeOf(record)) ? `frame-src http://*.frame.localhost${port ? `:${port}` : ''}` : null;
     sendHtml(res, (template ?? FALLBACK_SHELL).replace(BOOT_PLACEHOLDER, () => scriptJson(boot)), policy);
   }
 
@@ -2392,17 +2461,22 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
    */
   private originRefusal(req: IncomingMessage, name: string): string | null {
     const origin = req.headers.origin;
-    if (origin !== undefined && !this.ownOrigin(origin)) return `${name} comes from the open-artifacts command line or this daemon's own page, not from ${origin}.`;
+    if (origin !== undefined && !this.ownOrigin(origin, req)) return `${name} comes from the open-artifacts command line or this daemon's own page, not from ${origin}.`;
     const site = req.headers['sec-fetch-site'];
     if (site !== undefined && site !== 'same-origin' && site !== 'none') return `${name} comes from the open-artifacts command line or this daemon's own page, not from another site.`;
     return null;
   }
 
-  /** An origin of this daemon's own pages (the Shell, the home page): `http://<one of its hosts>`. */
-  private ownOrigin(origin: string): boolean {
+  /**
+   * An origin of this daemon's own pages (the Shell, the home page): `http://<one of its hosts>`, or, behind a forward
+   * that gives the daemon another port, `http://<the request's own host>` when that names this computer literally (a
+   * page on another port of it is still another origin).
+   */
+  private ownOrigin(origin: string, req: IncomingMessage): boolean {
     try {
       const u = new URL(origin);
-      return u.protocol === 'http:' && `${u.protocol}//${u.host}` === origin && this.hosts.has(u.host);
+      if (u.protocol !== 'http:' || `${u.protocol}//${u.host}` !== origin) return false;
+      return this.hosts.has(u.host) || (u.host === req.headers.host && loopbackHostPort(u.host) !== null);
     } catch {
       return false;
     }
@@ -2669,7 +2743,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       this.watchFolder(record);
     } else {
       const got = await this.servers.open(type, record, { ...(context.lang ? { lang: context.lang } : {}), shell: context.shell ?? this.origin });
-      out = { kind, page: got.url, page_url: got.page_url };
+      // By name on the daemon's port when the server answers so: one forwarded port reaches every type's pages.
+      const named = (address: string): string => (this.editorsByName ? this.servers.addressByName(type.id, address, String(this.port)) : address);
+      out = { kind, page: named(got.url), page_url: named(got.page_url) };
     }
     this.pages.set(record.id, { ...out, lastUsed: Date.now() });
     return out;
@@ -2744,8 +2820,11 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     if (typeMismatch(record, type)) return this.notFound(req, res);
     // The Shell's frame address visited as a page of its own (copied, opened from history): the Shell shows it. The
     // bare address (`page_url`, "Open in new tab") stays the page without the Shell.
-    if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document' && (url.searchParams.has(SHELL_PARAMS.shell) || url.searchParams.has(LEGACY_SHELL_PARAMS.shell))) {
-      res.writeHead(302, { Location: this.origin + shellPath(id), 'Cache-Control': 'no-store' }).end();
+    const shell = url.searchParams.get(SHELL_PARAMS.shell) ?? url.searchParams.get(LEGACY_SHELL_PARAMS.shell);
+    if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document' && shell !== null) {
+      // The Shell that framed it, when that is this computer's (another port behind a forward); never anywhere else.
+      const back = /^http:\/\/[^/?#]+$/.test(shell) && loopbackHostPort(shell.slice('http://'.length)) !== null ? shell : this.origin;
+      res.writeHead(302, { Location: back + shellPath(id), 'Cache-Control': 'no-store' }).end();
       return;
     }
     const page = this.pages.get(id);
@@ -3837,14 +3916,15 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           body.host !== false && record.owner
             ? await this.harnesses.hostOpen(record.owner, { url: artifactUrl(record.id), view_url: this.viewUrl(record.id), title: record.title })
             : false;
-        return sendJson(res, 200, { view_url: this.viewUrl(record.id), page: page.page, page_url: page.page_url, shownInHarness: shown });
+        const port = this.portOf(req);
+        return sendJson(res, 200, { view_url: this.viewUrl(record.id), page: retargetLocalName(page.page, port), page_url: retargetLocalName(page.page_url, port), shownInHarness: shown });
       }
       case R.preview: {
         // Start its page without counting as an opening and without the Shell (for thumbnails); the idle sweep stops it.
         const body = await readJsonBody<{ id: string; url: string }>(req);
         const record = this.store.require(body.id ?? body.url);
         const page = await this.openPage(record, { lang: langOf(req) });
-        return sendJson(res, 200, { page_url: page.page_url, view_url: this.viewUrl(record.id) });
+        return sendJson(res, 200, { page_url: retargetLocalName(page.page_url, this.portOf(req)), view_url: this.viewUrl(record.id) });
       }
       case R.create: {
         // From the home page: a type and a title, no session. The artifact belongs to nobody until an agent adopts it.
@@ -4667,7 +4747,16 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
   private onUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     socket.on('error', () => undefined);
     this.lastActivity = Date.now();
-    if (!this.hostAllowed(req) || !this.originOk(req)) {
+    if (!this.hostAllowed(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      return;
+    }
+    // The type server checks who may open its sockets (it sees the same Origin): the daemon only passes them on.
+    if (this.frameIdOf(req.headers.host) !== null || typeHostOf(req.headers.host)) {
+      void this.namedUpgrade(req, socket, head);
+      return;
+    }
+    if (!this.originOk(req)) {
       socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
     }

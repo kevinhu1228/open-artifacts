@@ -526,6 +526,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - When the Shell in the view goes elsewhere itself, as Switch artifact and the close button do (`location.href` in its frame): switched to a second artifact, the bar names it, the Shell is not loaded again, and Send comments (`ui/message`, which the host offers) and Open in browser name the second artifact; closed to the home page `/`, the card shows it as its library, without the bar. In the library, with another app's adapter connected that declared its own host origin (so neither the library page nor the Shell takes the view's `host_hello`), an artifact the frame navigated to itself keeps the Shell's close button and no home button, gets the view's bar with **Library** back once the wait for the Shell's answer ends, and closing back to `/` hides it again.
 - With a Codex card's CSP, the view hears the refusal (`securitypolicyviolation`) and says so before its 4 s wait for `shell_hello` ends: the app does not let the page's address show in the conversation, with Open in browser and the address to copy, no Retry, and the browser's own error page hidden. Open in browser sends `ui/open-link`, and the notice stays as it was after the wait.
 
+**Everything through one forwarded port** (`one-port.test.mjs`, Chrome only)
+
+- A real daemon, started in the test's own process from source in a temporary home; a TCP forward that gives it another port, as `ssh -L 4801:127.0.0.1:4800` does; and Chrome whose every request goes through a proxy that passes that one port only, this computer's own addresses too (`--proxy-bypass-list=<-loopback>`).
+- A slides deck opened at `http://127.0.0.1:<forward>/a/<id>`: the Shell and the editor load (the rail shows the slide), the editor is reached as `slides.type.localhost` on the forward, and the browser never asks for another port of this computer.
+- A page opened the same way: its inner shell (`page.type.localhost`) and its own origin (`<id>.frame.localhost`) come through the forward, and the agent's change to its `index.html` reaches the open page.
+- Screenshots of both go to the folder `EVIDENCE_DIR` names, when it is set.
+
 **Feedback from a page as MCP events** (`mcp-events.test.mjs`, Chrome only)
 
 - A real daemon (`open-artifacts daemon run` from source, in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port) with the built Slides type, and MCP clients on the real stdio bridge (`open-artifacts mcp --events`, one process per session, `OPEN_ARTIFACTS_SESSION` naming it) speaking revision 2026-07-28: no `initialize`, each request's `_meta` naming the revision and declaring the Events extension (`io.modelcontextprotocol/events`).

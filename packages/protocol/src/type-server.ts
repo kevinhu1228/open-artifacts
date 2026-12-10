@@ -60,6 +60,13 @@ export interface ReadyLine {
   openArtifacts: 'ready';
   /** Base URL of the server, e.g. `http://127.0.0.1:4721`. */
   url: string;
+  /**
+   * The server also answers through the daemon's port, by name (`local-names.ts`): it takes any `*.localhost` Host
+   * on any port from this computer, and builds the addresses a browser sees from the request's Host, not its own
+   * port. The daemon then hands browsers `http://<label>.type.localhost:<port>` for its pages; a server without it
+   * keeps its own port's address.
+   */
+  localNames?: boolean;
 }
 
 /** `/__open-artifacts/*` route paths on a type server. */
