@@ -66,6 +66,14 @@ DSH has no separate display text for a user message: the agent and the chat shar
 browser half draws the card from the message's source instead, so a DSH view that does not load it shows that full
 text, fenced selection included.
 
+## OpenCode
+
+The OpenCode plugin is a level-3 integration for OpenCode 2 only (tested with 2.5.1): OpenCode 1's plugins are written
+against another API, and it has no `opencode plugin` command. OpenCode has no page view a plugin can open, so a page
+opens in the computer's browser, and the plugin does not answer `sample.create`: a page that asks a model needs another
+way to answer ([sampling](sampling.md)). `open-artifacts agents` looks for OpenCode Desktop's own command line on macOS
+only; elsewhere it runs the `opencode` on the PATH.
+
 ## Security
 
 Session permissions and person-only commands keep an honest agent on its path; they do not stop code that runs as the

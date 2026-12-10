@@ -80,8 +80,8 @@ If you already have Open Artifacts, let it do this instead, from the plugin it c
 works offline). With Open Artifacts Desktop (**Agent plugins** in the sidebar) or the command line
 (`npm install -g @openartifactsai/cli`), it finds your agent apps, shows the plugin version in each, and installs,
 updates or removes the plugin for Claude Code, Codex, GitHub Copilot CLI, Grok Build, Cursor, Antigravity, Hermes,
-Devin, Pi, OMP, MiniMax Code and DeepSeek Harness (its app on macOS, or npm's `dsh` on PATH), and on macOS Orca and
-WorkBuddy:
+Devin, Pi, OMP, OpenCode, MiniMax Code and DeepSeek Harness (its app on macOS, or npm's `dsh` on PATH), and on macOS
+Orca and WorkBuddy:
 
 ```bash
 open-artifacts agents list
@@ -118,6 +118,7 @@ own repository with the app's own commands. Keep to one way per computer;
 | [DeepSeek Harness](https://www.npmjs.com/package/dsh-open-artifacts) | In Plugins, choose **Add plugin** and enter `dsh-open-artifacts` as the npm package. In the CLI, run `dsh plugin --profile web add dsh-open-artifacts` for the web profile (without dsh installed, `npx -p @deepseek-ai/dsh dsh plugin --profile web add dsh-open-artifacts`; pnpm is needed). |
 | [Pi](plugins/pi/README.md) | Run `pi install npm:pi-open-artifacts`, then start a new Pi session. |
 | [OMP](plugins/omp/README.md) | Run `omp plugin install npm:omp-open-artifacts`, then start a new OMP session. |
+| [OpenCode](plugins/opencode/README.md) (OpenCode 2) | Run `opencode plugin add opencode-open-artifacts`, then start a new session. |
 | [Hermes Agent](plugins/hermes/README.md) | Clone `https://github.com/openartifactsai/open-artifacts-hermes` as `~/.hermes/plugins/open-artifacts`, run `hermes plugins enable open-artifacts`, and allow it to start turns with `hermes config set plugins.entries.open-artifacts.allow_gateway_injection true`. |
 
 To upgrade, run your app's update command from the linked guide (`claude plugin update`, `codex plugin marketplace
@@ -252,7 +253,7 @@ node scripts/build-wasm.mjs   # needs cargo + wasm32-unknown-unknown, wasm-bindg
 
 `node scripts/build-npm.mjs` stages the npm packages in `dist/npm/`: the `@openartifactsai/*` libraries (compiled to
 JavaScript with type declarations), `@openartifactsai/cli` (the `open-artifacts` command with the daemon vendored),
-`dsh-open-artifacts`, `pi-open-artifacts` and `omp-open-artifacts`. To release:
+`dsh-open-artifacts`, `pi-open-artifacts`, `omp-open-artifacts` and `opencode-open-artifacts`. To release:
 
 1. Raise the versions (every package and plugin manifest shares one version).
 2. Run `node scripts/changelog.mjs` for the commits since the last tag, and add a `## [x.y.z] - date` entry at the top

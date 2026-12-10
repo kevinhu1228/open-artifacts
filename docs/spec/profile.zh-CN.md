@@ -238,12 +238,13 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 | `kimi` | L2 | mcp | inbox（`wakesIdle: false`） | `kimi` | — | `KIMI_CODE_SESSION_ID` |
 | `minimax` | L2 | mcp | inbox（`wakesIdle: false`） | `claude-code` | — | —（`--no-workspace`） |
 | `omp` | L3 | harness-api | live、inbox | — | — | `OMP_BASH_SESSION` |
+| `opencode` | L3 | harness-api | live、inbox | — | — | `OPENCODE_SESSION_ID` |
 | `orca` | L1 | mcp | live、inbox | — | — | —（`--session-env ORCA_PANE_KEY`） |
 | `pi` | L3 | harness-api | live、inbox | — | — | `PI_SESSION_ID` |
 | `workbuddy` | L2 | mcp | inbox（`wakesIdle: false`） | `claude-code` | — | `CODEBUDDY_SESSION_ID` |
 | `zcode` | L2 | mcp | inbox（`wakesIdle: false`） | `claude-code` | — | — |
 
-除 `chatgpt`、`dsh`、`kimi` 和 `workbuddy` 外，每个随附的 profile 都写了 `"open": "browser"`。除 `pi`、`omp` 和 `hermes` 外，每个随附的 profile 都写了
+除 `chatgpt`、`dsh`、`kimi` 和 `workbuddy` 外，每个随附的 profile 都写了 `"open": "browser"`。除 `pi`、`omp`、`opencode` 和 `hermes` 外，每个随附的 profile 都写了
 `"policy": { "artifacts": "workspace" }`。
 
 `doubao`（豆包工作，它的个人插件只能带 skill）是 `entry: "cli"`：它的 Agent 运行 skill 里的启动器

@@ -22,6 +22,7 @@ Which one applies, when nothing is set:
 | Claude Code, Codex, Cursor, GitHub Copilot, Antigravity, Grok Build, ZCode, Devin, WorkBuddy, Doubao Work, Kimi Work, MiniMax Code, DeepSeek Harness | `workspace` | In their usual modes the ones that were measured ask before, or refuse, a write outside the working folder ([below](#let-your-app-write-to-the-open-artifacts-folder)); the others are kept the same until they are measured. |
 | ChatGPT on the web (`open-artifacts chatgpt`) | `workspace` | The connector tells its artifacts apart by their path. |
 | Pi, OMP, Hermes Agent, the `open-artifacts` command line, any app without a profile | `home` | Nothing stops the write. |
+| OpenCode | `home` | Its profile sets no default. If OpenCode asks before its agent writes outside the project, allow that folder. |
 | An app that starts the daemon with `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` | `workspace`, always | A confined daemon keeps every folder in the workspace; no setting or call changes that. |
 
 When an app's default puts artifacts in a Git checkout and Open Artifacts has to make the `artifacts/` folder, it also
@@ -96,7 +97,7 @@ write:
 | Cursor CLI | None found: `--add-dir` does not lift it. `--force` allows every write. | 2026.11.13 |
 | Pi | Nothing to set. | 1.6.1 |
 
-These were measured on macOS, in each app's headless mode. Not measured: Antigravity, Grok Build, ZCode, Devin, WorkBuddy, Doubao Work, Kimi Work, MiniMax Code, DeepSeek Harness, OMP, the
+These were measured on macOS, in each app's headless mode. Not measured: Antigravity, Grok Build, ZCode, Devin, WorkBuddy, Doubao Work, Kimi Work, MiniMax Code, DeepSeek Harness, OMP, OpenCode, the
 apps' interactive prompts, the Cursor editor, the Claude desktop app, Windows and Linux. Open Artifacts never changes
 another app's permission settings for you.
 
@@ -142,6 +143,12 @@ you alone, which finishes signing in to Doubao; for Kimi Work, the folder `agent
 Personal plugins, which `agents update` assembles again at the new version), and `agent-plugins/installs.json`, which records only what that command installed or prepared,
 under a lock (`installs.json.lock`) while one action writes it. Leave them to the command: see
 [Install and upgrade](../plugins/README.md#install-and-upgrade).
+
+Nor is `OPEN_ARTIFACTS_NODE`, an environment variable: a path to the `node` (22.18 or later) the OpenCode plugin starts
+the daemon with. OpenCode's executable is built with Bun, so the plugin finds Node.js itself: that variable first, then
+`node` on `PATH`, the one your login shell finds, and the usual places
+([OpenCode](../plugins/opencode/README.md#how-it-starts-the-daemon)). Set it where OpenCode starts when none of those
+has a Node.js new enough.
 
 ### The project's file
 

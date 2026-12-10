@@ -307,6 +307,7 @@ agents' commands and refuses `publish`, `unpublish`, `remote add`, `remote remov
 | `HERMES_AGENT`, `HERMES_SESSION_KEY` | Hermes Agent |
 | `PI_CODING_AGENT`, `PI_SESSION_ID` | Pi |
 | `OMP_BASH_SESSION` | OMP |
+| `OPENCODE_SESSION_ID` | OpenCode |
 | `DOUBAO_OFFICE_AGENT_NAME`, `MCP_VM_CONVERSATION_ID` | Doubao Work |
 | `KIMI_CODE_SESSION_ID` | Kimi Work |
 | the `markers` and `sessionEnv` of each agent app profile | the profiles in `<OPEN_ARTIFACTS_HOME>/harnesses/*.json` and the ones shipped with Open Artifacts (the shipped ones add none beyond the above) |

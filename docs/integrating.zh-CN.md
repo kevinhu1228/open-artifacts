@@ -37,7 +37,7 @@
 | 3. 页面放进你的界面 | `open` 回调和嵌入方式 | 聊天旁边的页面 | 同上，另外 **Ask** 会新建或打开你的会话 |
 | 4. 作品库 | 根据作品事件生成卡片或列表 | 消息下面的卡片，或你自己的作品列表 | 同上 |
 
-已有的集成分布在这些层级：Claude Code、Codex、Cursor、Copilot、Antigravity、Grok Build、ZCode、Devin、WorkBuddy、Kimi Work 和 MiniMax Code 是带 hooks 的第 1 层；DeepSeek Harness（`plugins/dsh`）、Pi（`plugins/pi`）和 OMP（`plugins/omp`）是基于 kit 的完整适配器；Hermes Agent（`plugins/hermes`）是通过 `open-artifacts harness --stdio` 接入的 Python 完整适配器；豆包工作（`plugins/doubao`）是第 0 层，一个靠启动器运行命令行的 skill。[`plugins/README.md`](../plugins/README.md) 列出了它们。
+已有的集成分布在这些层级：Claude Code、Codex、Cursor、Copilot、Antigravity、Grok Build、ZCode、Devin、WorkBuddy、Kimi Work 和 MiniMax Code 是带 hooks 的第 1 层；DeepSeek Harness（`plugins/dsh`）、Pi（`plugins/pi`）、OMP（`plugins/omp`）和 OpenCode（`plugins/opencode`）是基于 kit 的完整适配器；Hermes Agent（`plugins/hermes`）是通过 `open-artifacts harness --stdio` 接入的 Python 完整适配器；豆包工作（`plugins/doubao`）是第 0 层，一个靠启动器运行命令行的 skill。[`plugins/README.md`](../plugins/README.md) 列出了它们。
 
 ## 第 0 层：skill 和命令行
 
@@ -383,5 +383,5 @@ daemon 通过 profile 认识每个 harness：标题、Agent 名字、层级、�
 | 宿主与 Shell 之间的每条消息 | [spec/embed.zh-CN.md](spec/embed.zh-CN.md) |
 | profile 的每个字段 | [spec/profile.zh-CN.md](spec/profile.zh-CN.md) |
 | 可运行的示例 | [examples/README.md](../examples/README.md) |
-| 终端 Agent 基于 kit 的完整适配器（Pi、OMP） | [plugins/pi](../plugins/pi/README.zh-CN.md)、[plugins/omp](../plugins/omp/README.zh-CN.md) |
+| 终端 Agent 基于 kit 的完整适配器（Pi、OMP、OpenCode） | [plugins/pi](../plugins/pi/README.zh-CN.md)、[plugins/omp](../plugins/omp/README.zh-CN.md)、[plugins/opencode](../plugins/opencode/README.zh-CN.md) |
 | 经 `harness --stdio` 接入的 Python 完整适配器（Hermes Agent） | [plugins/hermes](../plugins/hermes/README.zh-CN.md) |

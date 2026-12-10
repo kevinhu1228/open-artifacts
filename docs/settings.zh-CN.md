@@ -21,6 +21,7 @@ agent 的调用没有指定文件夹时，Open Artifacts 自己选一个，并�
 | Claude Code、Codex、Cursor、GitHub Copilot、Antigravity、Grok Build、ZCode、Devin、WorkBuddy、豆包工作、Kimi Work、MiniMax Code、DeepSeek Harness | `workspace` | 实测过的几个在常用模式下，往工作文件夹之外写文件要先确认，或者直接被拒（见[下文](#让你的应用能写-open-artifacts-文件夹)）；其余几个在实测之前保持一致。 |
 | 网页版 ChatGPT（`open-artifacts chatgpt`） | `workspace` | 这个连接器按路径区分自己的作品。 |
 | Pi、OMP、Hermes Agent、`open-artifacts` 命令行、没有 profile 的应用 | `home` | 没有东西拦着写。 |
+| OpenCode | `home` | 它的 profile 没有设默认值。如果 OpenCode 在 agent 往项目外写文件前询问你，允许这个文件夹即可。 |
 | 用 `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` 启动 daemon 的应用 | 始终 `workspace` | 受限的 daemon 把所有文件夹都留在工作区里，任何设置和调用都改不了。 |
 
 如果是应用的默认值让作品落进了 Git 检出目录，而且 `artifacts/` 这个文件夹是 Open Artifacts 这次新建的，它会同时
@@ -85,7 +86,7 @@ agent 用自己的文件工具写作品的文件。多数 agent 应用只让这�
 | Cursor CLI | 没找到：`--add-dir` 不起作用。`--force` 放开所有写入。 | 2026.11.13 |
 | Pi | 不用设置。 | 1.6.1 |
 
-以上是在 macOS 上、用各应用的无界面模式测的。没有测：Antigravity、Grok Build、ZCode、Devin、WorkBuddy、豆包工作、Kimi Work、MiniMax Code、DeepSeek Harness、OMP、各应用交互界面里的
+以上是在 macOS 上、用各应用的无界面模式测的。没有测：Antigravity、Grok Build、ZCode、Devin、WorkBuddy、豆包工作、Kimi Work、MiniMax Code、DeepSeek Harness、OMP、OpenCode、各应用交互界面里的
 确认弹窗、Cursor 编辑器、Claude 桌面应用、Windows 和 Linux。Open Artifacts 不会替你改别的应用的权限设置。
 
 作品的文件夹在 agent 的工作文件夹之外时，新建的结果里会说明。写不进去的 agent 仍然可以填内容：
@@ -125,6 +126,11 @@ daemon 往它的终端输入固定的一行，它的这一轮就开始了：
 以及两次运行 `agents install doubao` 之间最多保留 10 分钟、只有你能读的 `agent-plugins/.doubao-sign-in.json`，用来完成豆包的登录；Kimi Work 是登记到它个人插件里的文件夹 `agent-plugins/kimi`，`agents update` 会按新版本重新组装它），以及 `agent-plugins/installs.json`，里面只记这条命令装过或准备过什么，
 某个操作写它时会加锁（`installs.json.lock`）。别手动改，交给这条命令：见
 [安装与升级](../plugins/README.md#install-and-upgrade)。
+
+环境变量 `OPEN_ARTIFACTS_NODE` 也不是设置：它是 OpenCode 插件用来启动 daemon 的 `node`（22.18 及以上）的路径。OpenCode
+的可执行文件是用 Bun 构建的，所以插件自己找 Node.js：先看这个变量，再找 `PATH` 上的 `node`、登录 shell 找到的那个，
+以及常见位置（[OpenCode](../plugins/opencode/README.zh-CN.md#它怎样启动-daemon)）。这些地方都没有够新的 Node.js 时，
+在 OpenCode 启动的环境里设置它。
 
 ### 项目的文件
 

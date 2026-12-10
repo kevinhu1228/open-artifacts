@@ -257,8 +257,8 @@ page shows and does is the carried command line's `open-artifacts agents … --j
   rest and Show in Finder. **Update all**, in the group's heading, is a plain button (not a main one) with, beside it,
   how many it updates and to which version (`3 to update → 0.26.0`; its tooltip says the same); it runs
   `agents update --all`'s apps as a queue and is off, saying "All up to date, 0.26.0", when none is older. It leaves a
-  move to the new name (Migrate: asked on its own row), a guide app and a repair to the app's own buttons. Hermes, Devin, WorkBuddy, Pi, OMP, DeepSeek Harness, Orca, Doubao Work and Kimi Work install with one
-  click like the others; their ⋯ menu also has Steps… (the main button only when their command line is not found), and
+  move to the new name (Migrate: asked on its own row), a guide app and a repair to the app's own buttons. Hermes, Devin, WorkBuddy, Pi, OMP, OpenCode, DeepSeek Harness, Orca, Doubao Work and Kimi Work install with one
+  click like the others (OpenCode 1 gets only Steps…, with a warning that OpenCode 2 is needed); their ⋯ menu also has Steps… (the main button only when their command line is not found), and
   ZCode, which installs its plugin only in the app, has Steps… alone: a dialog with
   the numbered steps, their commands to copy and folders to show; for Hermes, Devin, WorkBuddy, ZCode and Kimi Work it also has
   Prepare the Folder, which puts the plugin folder in Open Artifacts' managed
@@ -622,8 +622,8 @@ npm test         # builds, then runs test/*.test.ts one file at a time
 - `agents.test.ts`: Agent plugins against the carried command line over a throwaway HOME and a fake Applications
   folder: the sidebar's row opens the section (the page in front, Settings not), the badges, Install (Installing… seen
   while it runs, the result under Cursor's row, put away with ×) and Uninstall (asked first) on Cursor, the old name's
-  folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, Pi installed
-  with one click and Orca's approval asked and given (fake command lines from `e2e/lib/fake-agent-bin.mjs`; Orca on
+  folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, Pi and OpenCode
+  installed with one click and Orca's approval asked and given (fake command lines from `e2e/lib/fake-agent-bin.mjs`; Orca on
   macOS only), the skill's
   global folders listed not installed (the MCP entry says to install one), Install in `~/.agents/skills`, the MCP entry
   in each format and Copy, an older copy in `~/.claude/skills` (the dot) updated, a whole copy into two projects at once

@@ -76,7 +76,7 @@
       {
         "key": "otherAgents",
         "title": "Other agents",
-        "description": "Also speak for agents with no Open Artifacts plugin of their own (OpenCode, Gemini and others), which reach Open Artifacts through an MCP server you add in Orca's Settings, MCP servers: open-artifacts mcp --harness orca --session-env ORCA_PANE_KEY.",
+        "description": "Also speak for agents with no Open Artifacts plugin of their own (Gemini and others), which reach Open Artifacts through an MCP server you add in Orca's Settings, MCP servers: open-artifacts mcp --harness orca --session-env ORCA_PANE_KEY.",
         "type": "boolean",
         "default": false
       },

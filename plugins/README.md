@@ -23,6 +23,7 @@ every type, with each type's own editor and comments inside. `/open-artifacts sl
 | [`dsh/`](dsh/README.md) | DeepSeek Harness | native tools, the Open Artifacts sidebar page, comment cards, `/open-artifacts`, a new session started from an artifact's page with the model and reasoning effort you pick | right away: a new turn when the session idles, added to the running turn otherwise (a full adapter, L3) |
 | [`pi/`](pi/README.md) | Pi (`pi` CLI) | native tools, skill, system prompt section, `/open-artifacts` | right away: the owner's words as a user message (a new turn when Pi is idle, steered into the running turn otherwise), anyone else's as a custom message the model reads (a full adapter, L3) |
 | [`omp/`](omp/README.md) | OMP (`omp` CLI) | native tools, skill, system prompt, `/open-artifacts` | right away: the owner's words as a user message (a new turn when OMP is idle, steered into the running turn otherwise), anyone else's as a custom message the model reads (a full adapter, L3) |
+| [`opencode/`](opencode/README.md) | OpenCode 2 (the `opencode` command line, OpenCode Desktop's included) | native tools, skill, system prompt section, `/open-artifacts`, a new session started from an artifact's page with the model you pick | right away: the owner's words as a user message (a new turn when the session is idle, steered into the running turn otherwise), anyone else's and system messages as a synthetic message labelled "Open Artifacts" that the model reads, which wakes an idle session too (a full adapter, L3) |
 | [`hermes/`](hermes/README.md) | Hermes Agent (CLI and gateway) | native tools, skill | in the gateway, right away: the owner's words as a new turn of the session that owns the artifact; anyone else's wait for its next turn, where the model reads them as data (a full adapter over `open-artifacts harness --stdio`, L3) |
 | [`chatgpt/`](chatgpt/README.md) | ChatGPT on the web | MCP tools over HTTPS, a card | in the next tool result, or when the person presses "Send comments to ChatGPT" on the card |
 | [`../skills/open-artifacts/`](../skills/open-artifacts/SKILL.md) | any other agent that reads skills (`npx skills add openartifactsai/open-artifacts-skills -g`) | the command line | in the result of any call, or by `wait` |
@@ -84,6 +85,7 @@ person picks that app in the consent dialog. The daemon reaches each app by the 
 | Codex, Cursor | its command line (`generate`, run read-only) | listed only when `codex` / `cursor-agent` is found; the dialog says the command line can still read files while it writes |
 | any MCP client that declares `sampling` | MCP sampling (`sampling/createMessage`) | the answer arrives in one piece; through `open-artifacts mcp` or HTTP MCP |
 | Antigravity, ZCode, Devin, Grok Build, WorkBuddy, Kimi Work, MiniMax Code, ChatGPT | MCP sampling only, if their MCP client declares it | no adapter that declares `caps.sample` and no `generate` in their profiles |
+| OpenCode | none | its adapter does not declare `caps.sample`, and its profile has no `generate` |
 | Doubao Work | none | its agent runs the command line: no MCP client, no adapter and no `generate` in its profile |
 
 How far each row was checked: the adapters' rows (Pi, OMP, DeepSeek Harness, Hermes Agent) are what their code and
@@ -164,8 +166,8 @@ terminal:
 ```bash
 open-artifacts agents list                  # each app found, its plugin's state and version, and what can be done
 open-artifacts agents install claude-code   # install: also codex, copilot, grok, cursor, antigravity, hermes,
-                                            # devin, pi, omp, dsh, orca, workbuddy, doubao, kimi,
-                                            # minimax
+                                            # devin, pi, omp, opencode, dsh, orca, workbuddy, doubao,
+                                            # kimi, minimax
 open-artifacts agents update --all          # update every app whose plugin is older than this one
 open-artifacts agents install orca --approve <fingerprint>   # Orca asks once what the plugin may do
 open-artifacts agents guide zcode           # the steps to do it by hand (for ZCode, the only way)
@@ -188,6 +190,7 @@ and you run `update`.
 | MiniMax Code | The plugin folder is copied into MiniMax Code's plugins folder, `<data>/plugins/open-artifacts`, with `.open-artifacts-install.json`. `<data>` is `MINIMAX_DATA_DIR`, else `MAVIS_DATA_DIR`, else the folder MiniMax Code's settings moved its data to (`localRuntimeDataParentDir` in its desktop settings store, then `<it>/.minimax`), else `~/.minimax`. MiniMax Code loads every folder of `plugins/`, dot folders too, and only one plugin of a name, so the new folder is built, and the old one set aside, in `<data>`, beside `plugins/`. Found by `MiniMax Code.app` on macOS, and by `<data>` on any system. No MiniMax command is run, and MiniMax Code need not be running | A new session: MiniMax Code loads the folder by itself, with no restart. A plugin turned off in MiniMax Code stays off after an update |
 | Pi | `pi install npm:pi-open-artifacts@<this version>` (Pi fetches it from npm; pinned, so Pi's own `pi update` leaves it) | `/reload` or a new session |
 | OMP | `omp plugin install omp-open-artifacts@<this version>` (from npm) | A new session |
+| OpenCode (version 2) | `opencode plugin add opencode-open-artifacts@<this version>` (OpenCode fetches it from npm; pinned, so OpenCode's own `plugin update` leaves it). `plugin add` of another version adds a second entry beside the first, so an update or a repair first takes every entry of the package out of OpenCode's `plugins` (`opencode plugin remove <spec>`), then adds the pinned one; `uninstall` removes every entry. The command line is OpenCode Desktop's own on macOS (the newest `~/Library/Application Support/ai.opencode.desktop/cli/<version>-<arch>/opencode-cli`), else `opencode` on PATH. An `opencode` of version 1, which has no `plugin` command, is offered nothing, with a note that OpenCode 2 is needed (`opencode-needs-v2`) | A new session: a running OpenCode reads its changed configuration by itself within a moment (`opencode reload` if it does not) |
 | DeepSeek Harness | `dsh plugin --profile <profile> add dsh-open-artifacts@<this version>` (from npm). The app's own command line first (`DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`, macOS, or a `dsh` on PATH linked to it): the `desktop` profile, the app open or not. Else npm's `dsh` on PATH, any system: the `web` profile, `pnpm` needed on PATH, never the `desktop` profile (`dsh_desktop_profile`) | If the app (or `dsh web`) is running, start it again |
 | Orca (macOS) | The app's own command line, `Orca.app/Contents/Resources/bin/orca plugin install openartifactsai/open-artifacts-orca@v<this version>`. Only the running Orca does it: when `orca status --json` says it is not running, `orca open --json` opens it first, in the background; one that cannot be opened is `app_not_running`. The first install stops with `needs_approval`, which names what the plugin may do and a fingerprint: run it again with `--approve <fingerprint>` (Desktop asks you). An update that asks for nothing new keeps the approval | Nothing |
 | ZCode | Only the steps by hand: `agents guide zcode`, and `agents prepare zcode` assembles the folder they add as a marketplace in `<home>/agent-plugins/zcode/`. ZCode has no command line for plugins, and where it keeps them is not known | Install it in ZCode's plugin store |
@@ -216,7 +219,12 @@ a note says when another folder of its plugins folder holds Open Artifacts too, 
 it (`minimax-name-taken`: the ZIP's `minimax/` folder copied under its own name, or the Claude Code or Codex plugin copied
 there, whose manifests MiniMax Code reads too), and when ours is a link, which MiniMax Code skips (`minimax-link-skipped`). OMP is found by its configuration folder
 (`~/.omp`) and its plugin package file; that detection, and OMP's install commands, have not been confirmed against a
-real OMP install. Orca is set up only on macOS, through the command line inside its `.app`; DeepSeek Harness through the
+real OMP install. OpenCode's is read from `plugins` in the first of `opencode.json`, `opencode.jsonc`,
+`.opencode/opencode.json` and `.opencode/opencode.jsonc` found in its configuration folder (`$OPENCODE_CONFIG_DIR`,
+else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`), and its version from the package OpenCode installed in its
+cache (`~/.cache/opencode/npm/opencode-open-artifacts@<spec>/<n>/node_modules/opencode-open-artifacts`, or under
+`$XDG_CACHE_HOME/opencode`); until OpenCode has fetched it, the version the entry pins. An entry that is a path to a
+folder is `dev`. Orca is set up only on macOS, through the command line inside its `.app`; DeepSeek Harness through the
 one inside its `.app` (macOS), else npm's `dsh` on PATH (its `web` profile, on any system).
 
 An app is found by its command line, its `.app` (macOS) or its configuration folder. Command lines are looked for in
@@ -245,9 +253,9 @@ States in the list:
 
 `remove-legacy` is also offered in every state but `legacy` and `dev` while the old name is installed beside the new
 one. Nothing is offered for an app that is not found, whose command line is not found, or whose folder holds a plugin
-that is not Open Artifacts. Hermes, Devin, Pi, OMP, DeepSeek Harness, Orca, WorkBuddy and Kimi Work also offer `guide` (Desktop: **Steps**)
+that is not Open Artifacts. Hermes, Devin, Pi, OMP, OpenCode, DeepSeek Harness, Orca, WorkBuddy and Kimi Work also offer `guide` (Desktop: **Steps**)
 after these, even when nothing else can be done (their command line not found), and their guide starts with the
-command that does it for you when there is one. ZCode offers only `guide`. Doubao Work offers `install` (absent),
+command that does it for you when there is one (for OpenCode 1, the guide is only the note that OpenCode 2 is needed). ZCode offers only `guide`. Doubao Work offers `install` (absent),
 `update` (outdated) or `install` first (broken) when `dbx` is found, then `guide`; it has no `uninstall`, `repair` or
 `remove-legacy`, and after an upload that no task has loaded yet it offers `install` again after `guide`, to upload once
 more. Kimi Work offers `install` (absent, or broken) or `update` (outdated) when the command line inside its `.app` is
@@ -313,12 +321,6 @@ repositories: Claude Code 2.1.337, Codex CLI 0.171 and Copilot CLI 1.0.121 insta
 refuses `hermes plugins install` for this plugin (its scan reads the minified runtime as obfuscated code), which is
 why its guide clones. Devin's commands are as its help describes them, and were not run.
 
-Each release's Publish to npm run commits the build to every one of them and tags it `vX.Y.Z`
-([Build from source](#build-from-source) says how). Checked with the apps' own command lines against copies of these
-repositories: Claude Code 2.1.337, Codex CLI 0.171 and Copilot CLI 1.0.121 install and upgrade as above; Hermes Agent 0.23.4
-refuses `hermes plugins install` for this plugin (its scan reads the minified runtime as obfuscated code), which is
-why its guide clones. Devin's commands are as its help describes them, and were not run.
-
 GitHub Releases also includes `open-artifacts-plugins.zip` with the same prebuilt plugin folders, the ChatGPT web
 connector and the local marketplace catalogs, for a computer that cannot reach those repositories; each guide has the
 ZIP steps. Doubao Work's plugin has no repository: `agents install doubao` uploads it, and `open-artifacts-doubao.zip`,
@@ -326,7 +328,7 @@ a release asset of its own, is the file to upload in Doubao Work by hand. Kimi W
 `agents install kimi` registers it, and by hand you register the ZIP's `kimi/` folder. Nor has MiniMax Code's:
 `agents install minimax` copies it, and by hand you copy the ZIP's `minimax/` folder to
 `~/.minimax/plugins/open-artifacts`. The [quick start](../README.md#1-as-a-plugin-in-your-agent-app-recommended) covers installation from npm for
-DeepSeek Harness, Pi and OMP.
+DeepSeek Harness, Pi, OMP and OpenCode.
 
 ### For any other agent: the skill
 
@@ -422,6 +424,12 @@ both are loaded as TypeScript as they are. OMP scans the `skills/` folder of an 
 `omp-open-artifacts` carries the skill there (rendered for OMP; an installed copy rewrites it with the installed types once its
 daemon answers). OMP 19.2.1's marketplace installer refuses npm sources, so there is no OMP catalog in `dist/plugins`:
 install `omp-open-artifacts` from npm directly (`omp plugin install npm:omp-open-artifacts`).
+
+`opencode/` is an npm package as well (`opencode-open-artifacts`), staged by `scripts/build-npm.mjs` the same way:
+OpenCode 2 runs its TypeScript as it is, under the Bun built into its own executable, and fetches it from npm itself
+(`opencode plugin add opencode-open-artifacts@<version>`), so it has no catalog in `dist/plugins` either. It carries no
+skill folder: it renders the skill for OpenCode into `~/.agents/open-artifacts/skills/opencode/` and offers it to
+OpenCode as `open-artifacts`.
 
 `orca/` is an Orca app plugin, not an agent plugin: `build-plugins.mjs` bundles its worker (`src/main.mjs`, with
 `harness-kit`) into `dist/main.mjs`, copies the manifest, the panel (`panel/index.tsx`, which Orca compiles when it loads)
@@ -547,7 +555,8 @@ A call that names no folder leaves the choice to the daemon. With nothing set, i
 | Antigravity, ZCode, Devin, Grok Build, WorkBuddy, Kimi Work, MiniMax Code, DeepSeek Harness, the `orca` MCP server | `<workspace>/artifacts/<slug>` | not measured |
 | Doubao Work | `<task folder>/artifacts/<slug>`, the task folder being `~/DoubaoWork/chats/<date>/<slug>` | not measured |
 | ChatGPT on the web | `<workspace>/artifacts/<slug>` | keep the workspace: the connector knows its artifacts by that path |
-| Pi, the skill's command line, an app without a profile | `~/OpenArtifacts/<project>/<slug>` | nothing to set |
+| OpenCode | `~/OpenArtifacts/<project>/<slug>` | nothing to set; if OpenCode asks before its agent writes outside the project, allow that folder |
+| Pi, OMP, Hermes Agent, the skill's command line, an app without a profile | `~/OpenArtifacts/<project>/<slug>` | nothing to set |
 
 The person chooses otherwise with `open-artifacts config set artifactsLocation home | workspace` (`--local` for one
 project, `--project` for the repository's own settings file), and the agent, for one artifact, with `location`. In a

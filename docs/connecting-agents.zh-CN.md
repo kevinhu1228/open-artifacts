@@ -276,6 +276,7 @@ open-artifacts unpublish art_0mwrwt1jtf8c269e185698c2e
 | `HERMES_AGENT`、`HERMES_SESSION_KEY` | Hermes Agent |
 | `PI_CODING_AGENT`、`PI_SESSION_ID` | Pi |
 | `OMP_BASH_SESSION` | OMP |
+| `OPENCODE_SESSION_ID` | OpenCode |
 | `DOUBAO_OFFICE_AGENT_NAME`、`MCP_VM_CONVERSATION_ID` | 豆包工作 |
 | `KIMI_CODE_SESSION_ID` | Kimi Work |
 | 每个 Agent 应用配置的 `markers` 和 `sessionEnv` | `<OPEN_ARTIFACTS_HOME>/harnesses/*.json` 里的配置，以及 Open Artifacts 自带的配置（自带的没有比上面更多的变量） |

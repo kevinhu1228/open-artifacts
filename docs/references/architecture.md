@@ -5,7 +5,7 @@ Load this reference when working across packages, daemon/Shell communication, MC
 ## High-level data flow
 
 ```text
-Agent app (Claude Code, Codex, Cursor, Copilot, Antigravity, Grok Build, ZCode, Devin, WorkBuddy, Doubao Work, Kimi Work, MiniMax Code, DSH, Pi, OMP, ChatGPT, or CLI; Orca's plugin for the agents in its terminals)
+Agent app (Claude Code, Codex, Cursor, Copilot, Antigravity, Grok Build, ZCode, Devin, WorkBuddy, Doubao Work, Kimi Work, MiniMax Code, DSH, Pi, OMP, OpenCode, ChatGPT, or CLI; Orca's plugin for the agents in its terminals)
    │  MCP tools (Artifact, ArtifactData, ArtifactComments, ShowArtifact) or CLI
    ▼
 packages/daemon (local open-artifacts daemon, one per machine)
@@ -69,7 +69,7 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | `packages/host` | Node.js self-hosted site server (`packages/host/README.md`). |
 | `packages/host-cloudflare` | Cloudflare Workers + D1 + Durable Objects site (`deploy/cloudflare/README.md`). |
 | `packages/host-plugin` | Plugin contract for custom auth, permissions, policy rules, webhooks, and invite emails (`packages/host-plugin/README.md`). |
-| `plugins/` | Per-agent-app bundles (MCP stdio bridge, hooks, monitors/extensions, skill), `doubao/`, a light-skill plugin for Doubao Work (a SKILL.md and a launcher, `src/launch.ts`, that runs the runtime of the computer and downloads the plugin's version the first time; no hooks, MCP or runtime; built as `open-artifacts-doubao.zip`), `minimax/`, a light plugin for MiniMax Code (MiniMax's own manifest, `.minimax-plugin/plugin.json`, an MCP server and three hooks that all run the same kind of launcher, `src/launch.ts` on the shared `packages/daemon/src/light-launcher.ts`, and the skill as it is; no runtime), and `orca/`, an Orca app plugin (a trusted worker on `harness-kit` that attaches the agents in Orca's terminals, opens pages in Orca's browser and starts an idle agent's turn by typing one fixed line; a components panel). See `plugins/README.md`. |
+| `plugins/` | Per-agent-app bundles (MCP stdio bridge, hooks, monitors/extensions, skill), the full adapters on `harness-kit` published to npm (`dsh/`, `pi/`, `omp/`, `opencode/`: `*-open-artifacts`), `doubao/`, a light-skill plugin for Doubao Work (a SKILL.md and a launcher, `src/launch.ts`, that runs the runtime of the computer and downloads the plugin's version the first time; no hooks, MCP or runtime; built as `open-artifacts-doubao.zip`), `minimax/`, a light plugin for MiniMax Code (MiniMax's own manifest, `.minimax-plugin/plugin.json`, an MCP server and three hooks that all run the same kind of launcher, `src/launch.ts` on the shared `packages/daemon/src/light-launcher.ts`, and the skill as it is; no runtime), and `orca/`, an Orca app plugin (a trusted worker on `harness-kit` that attaches the agents in Orca's terminals, opens pages in Orca's browser and starts an idle agent's turn by typing one fixed line; a components panel). See `plugins/README.md`. |
 | `examples/` | Runnable agent-app integrations (`harness-node`, `harness-electron`, `harness-stdio`) and host plugins. See `examples/README.md`. |
 
 #### The `agents` command
@@ -84,8 +84,8 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   skill's places: each `SkillInstall` has its `~` path (`display`) and, in a project, its `project` (folder and skills
   folder); each `AgentSkillTarget` names its agent (`title`) and the copy in it (`skill`, an index in `skills`);
   `skillUpdates` counts the copies older than the carried version. A field is only ever added.
-- **Engine** (`engine.ts`): `list` only reads files (the only programs it starts are the login shell that prints its PATH
-  and `node --version`); an action checks what is offered, whether the plugin came from elsewhere (`needs_replace`, `--replace`)
+- **Engine** (`engine.ts`): `list` only reads files (the only programs it starts are the login shell that prints its PATH,
+  `node --version`, and a driver's `programIssue`, OpenCode's `opencode --version`); an action checks what is offered, whether the plugin came from elsewhere (`needs_replace`, `--replace`)
   and whether the daemon runs from a folder it changes (`daemon_in_use`, `--restart-daemon`: stop, change, start), runs the
   driver's steps (`StepIo`: the app's command line, another program, and the engine's own folder swaps, each a labelled
   step), finds the app again (that, not exit codes, decides `ok`; a `recorded` app, whose files do not say, is found
@@ -109,7 +109,17 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   (`plugins/installed_plugins.json`, `plugins/known_marketplaces.json`, `settings.json`'s `enabledPlugins`); Hermes gets a link `~/.hermes/plugins/open-artifacts` to `<home>/agent-plugins/hermes`
   (`linkFolder`), its skill rendered by the runtime in that folder (`node … skill install --harness hermes`), then `hermes
   plugins enable` and `config set`; Devin runs `devin plugins install --local -y <home>/agent-plugins/devin` and is
-  `recorded`; Pi (`pi install npm:…@<version>`), OMP (`omp plugin install …@<version>`), DeepSeek Harness (`dsh plugin
+  `recorded`; Pi (`pi install npm:…@<version>`), OMP (`omp plugin install …@<version>`), OpenCode (`drivers/opencode.ts`:
+  `opencode plugin add opencode-open-artifacts@<version>`; `plugin add` of another version adds a second entry to
+  `plugins`, so an update or a repair first runs `opencode plugin remove <spec>` for every entry of the package, and an
+  uninstall only that; the command line is OpenCode Desktop's own on macOS, the newest
+  `~/Library/Application Support/ai.opencode.desktop/cli/<version>-<arch>/opencode-cli`, looked at before PATH
+  (`programPlaces`, `programPlacesFirst`), else `opencode`; `AgentDriver.programIssue` runs `opencode --version` once
+  the command line is found, and below 2 gives the note `opencode-needs-v2` and no actions; the plugin is read from
+  `plugins` in the first of `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json(c)` in `$OPENCODE_CONFIG_DIR`,
+  else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode` (`readJsoncFile`), its version from OpenCode's npm cache,
+  `$XDG_CACHE_HOME/opencode/npm/opencode-open-artifacts@<spec>/<n>/node_modules/…` (else `~/.cache/opencode/…`), or the
+  entry's pinned version until OpenCode fetched it, a path entry being `dev`; next step `opencode-reload`), DeepSeek Harness (`dsh plugin
   --profile <p> add …@<version>`: the `dsh` inside its `.app`, which alone may change the `desktop` profile, the app open
   or not, else npm's `dsh` on PATH and its `web` profile; a driver's next step with arguments comes from `StepIo.next`) and Orca (the `orca` inside its `.app`,
   `plugin install openartifactsai/open-artifacts-orca@v<version>`, which only the running app does: when `orca status
@@ -927,7 +937,7 @@ at a file that exists in this repository.
   `<project>/.agents/open-artifacts/settings.json` (`PROJECT_SETTINGS_FILE`; only `PROJECT_SETTINGS_KEYS`,
   `artifactsLocation` and a relative `artifactsDir` that stays inside, are read, every other key is ignored since a
   repository is untrusted); the person's `artifactsLocation`; the harness profile's `policy.artifacts` (`workspace` in
-  every shipped profile but `pi`, `omp` and `hermes`); `home`. `artifactsPlacement` reads the files on each call and reports each value's
+  every shipped profile but `pi`, `omp`, `opencode` and `hermes`); `home`. `artifactsPlacement` reads the files on each call and reports each value's
   source. `projectOf(workspace)` walks up to the top of the Git checkout (never past it, never to the home folder,
   never taking the person's own settings file for a project's): the nearest settings file's folder is the project,
   else the checkout's top, else the workspace; a linked worktree (`.git` file with a `commondir`) has the main working
