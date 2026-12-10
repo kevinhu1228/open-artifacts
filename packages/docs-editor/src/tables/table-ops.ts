@@ -2,6 +2,7 @@
  * Table edits that work on the table node itself: header rows and columns, moving a row or column, sorting by a
  * column, column widths and cell colours. Rows and cells are moved as the nodes they are, so their ids go with them.
  */
+import { CELL_FILLS } from '@openartifactsai/docs-core';
 import { Fragment, type Node as PMNode } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { TableMap } from 'prosemirror-tables';
@@ -68,16 +69,13 @@ export interface CellColor {
   value: string | null;
 }
 
-export const CELL_COLORS: readonly CellColor[] = [
-  { label: 'None', value: null },
-  { label: 'Gray', value: '#f0efec' },
-  { label: 'Red', value: '#fbebeb' },
-  { label: 'Orange', value: '#f9ece7' },
-  { label: 'Yellow', value: '#f9eeda' },
-  { label: 'Green', value: '#e5f4e4' },
-  { label: 'Blue', value: '#e7f1fb' },
-  { label: 'Purple', value: '#efedff' },
-];
+export const CELL_COLORS: readonly CellColor[] = [{ label: 'None', value: null }, ...CELL_FILLS.map(fill => ({ label: fill.name, value: fill.value }))];
+
+/** Fills the page draws in the theme's own tint: the menu's, and the ones it offered before it had nine. */
+export const THEMED_CELL_FILLS: ReadonlySet<string> = new Set([
+  ...CELL_FILLS.map(fill => fill.value),
+  '#f0efec', '#fbebeb', '#f9ece7', '#f9eeda', '#e5f4e4', '#e7f1fb', '#efedff',
+]);
 
 export const isHexColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 

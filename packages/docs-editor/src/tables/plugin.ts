@@ -3,6 +3,7 @@
  * marks a table cut off on its left or right, opens the cell menu on a right-click or the Menu key inside a table, and on
  * Mod-Y, with nothing to redo, inserts again the row or column last inserted.
  */
+import { lightTextOn } from '@openartifactsai/docs-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { redo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
@@ -12,7 +13,7 @@ import { CellSelection, TableMap, cellAround, columnResizingPluginKey } from 'pr
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { type DrawnCell, type PageSide, fitTable, measureColumns, tableLead, tableRoom } from './fit.ts';
 import { caretIn, cellSelectionHas, refOf, repeatTableInsert, selectionCell, targetOf } from './table-menu.ts';
-import { isHexColor } from './table-ops.ts';
+import { THEMED_CELL_FILLS, isHexColor } from './table-ops.ts';
 import { openContextMenu, pagePoint } from './store.ts';
 
 /** The widths a table's columns keep while the caret is in it. */
@@ -47,10 +48,12 @@ function tableDecorations(doc: PMNode, lock: Lock | null): DecorationSet {
       const color: unknown = cell.attrs.background;
       const { left, right } = map.findCell(offset);
       const width = locked ? locked.slice(left, right).reduce((sum, each) => sum + each, 0) : 0;
-      const style = [isHexColor(color) ? `--cell-bg: ${color.toLowerCase()}` : '', fit?.style ?? '', width ? `--fit-lock: ${Math.round(width * 1000) / 1000}px` : '']
+      const fill = isHexColor(color) ? color.toLowerCase() : null;
+      const style = [fill ? `--cell-bg: ${fill}` : '', fit?.style ?? '', width ? `--fit-lock: ${Math.round(width * 1000) / 1000}px` : '']
         .filter(Boolean)
         .join('; ');
-      const attrs = { ...(style ? { style } : {}), ...(fit?.wrap ? { 'data-fit-cell': fit.wrap } : {}) };
+      const ink = fill && !THEMED_CELL_FILLS.has(fill) ? (lightTextOn(fill) ? 'light' : 'dark') : null;
+      const attrs = { ...(style ? { style } : {}), ...(fit?.wrap ? { 'data-fit-cell': fit.wrap } : {}), ...(ink ? { 'data-fill-ink': ink } : {}) };
       const at = pos + 1 + offset;
       if (Object.keys(attrs).length) decorations.push(Decoration.node(at, at + cell.nodeSize, attrs));
     }

@@ -92,8 +92,10 @@ to change words only, use `text`, which keeps them.
 - Column width: `colwidth` in pixels (48–4000), given to all the column's cells by a single `set`:
   `{"op": "set", "target": {"kind": "blocks", "ids": ["<cell>", "<cell>"]}, "attrs": {"colwidth": [200]}}`. The
   table itself has no width.
-- Cell fill: `"background"` takes one of seven page colours: gray `#f0efec`, red `#fbebeb`, orange `#f9ece7`, yellow
-  `#f9eeda`, green `#e5f4e4`, blue `#e7f1fb`, purple `#efedff`; `null` takes it off.
+- Cell fill: `"background"` takes one of the page's nine: gray `#e0e0e0`, red `#f9bebe`, orange `#f7d9ca`, yellow
+  `#f9dca4`, green `#caecc8`, teal `#bfeee5`, blue `#cce3fd`, purple `#e4deff`, pink `#fbd6e5`; `null` takes it off.
+  Use some other `#rrggbb` only if the person asks for that colour or the doc uses it already. The page draws the
+  text of a cell with a dark fill in a light colour, so leave its words as they are.
 - Cell alignment: `"align"` is `center` or `right`; `null` puts it back to the left. Put `"header": true` on every cell of the top row.
 - To merge cells, in one call: `move` the content of every other non-empty cell to the `end` of the top-left
   cell, `set` `"colspan": 2` on that cell (`"rowspan"` for cells below; with widths, one number per column it covers:

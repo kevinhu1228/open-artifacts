@@ -1,12 +1,14 @@
-/* Cell colours: the palette's colours follow the theme; any other stored colour is drawn as it is. */
+/* Cell colours: the palette's colours follow the theme; any other stored colour is drawn as it is, its words light or dark to read on it. */
 :root {
-  --table-cell-gray: #f0efec;
-  --table-cell-red: #fbebeb;
-  --table-cell-orange: #f9ece7;
-  --table-cell-yellow: #f9eeda;
-  --table-cell-green: #e5f4e4;
-  --table-cell-blue: #e7f1fb;
-  --table-cell-purple: #efedff;
+  --table-cell-gray: #e0e0e0;
+  --table-cell-red: #f9bebe;
+  --table-cell-orange: #f7d9ca;
+  --table-cell-yellow: #f9dca4;
+  --table-cell-green: #caecc8;
+  --table-cell-teal: #bfeee5;
+  --table-cell-blue: #cce3fd;
+  --table-cell-purple: #e4deff;
+  --table-cell-pink: #fbd6e5;
   --table-drop: var(--doc-accent);
 }
 
@@ -16,8 +18,10 @@
   --table-cell-orange: #3b2a22;
   --table-cell-yellow: #3a3020;
   --table-cell-green: #213325;
+  --table-cell-teal: #1f3533;
   --table-cell-blue: #1f2d3d;
   --table-cell-purple: #2c2740;
+  --table-cell-pink: #3d2430;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,8 +31,10 @@
     --table-cell-orange: #3b2a22;
     --table-cell-yellow: #3a3020;
     --table-cell-green: #213325;
+    --table-cell-teal: #1f3533;
     --table-cell-blue: #1f2d3d;
     --table-cell-purple: #2c2740;
+    --table-cell-pink: #3d2430;
   }
 }
 
@@ -37,22 +43,47 @@
   background-color: var(--cell-bg, transparent);
 }
 
-.doc-text :is(td, th)[data-background="#f0efec"] { background-color: var(--table-cell-gray); }
-.doc-text :is(td, th)[data-background="#fbebeb"] { background-color: var(--table-cell-red); }
-.doc-text :is(td, th)[data-background="#f9ece7"] { background-color: var(--table-cell-orange); }
-.doc-text :is(td, th)[data-background="#f9eeda"] { background-color: var(--table-cell-yellow); }
-.doc-text :is(td, th)[data-background="#e5f4e4"] { background-color: var(--table-cell-green); }
-.doc-text :is(td, th)[data-background="#e7f1fb"] { background-color: var(--table-cell-blue); }
-.doc-text :is(td, th)[data-background="#efedff"] { background-color: var(--table-cell-purple); }
+.doc-text :is(td, th)[data-background="#e0e0e0"] { background-color: var(--table-cell-gray); }
+.doc-text :is(td, th)[data-background="#f9bebe"] { background-color: var(--table-cell-red); }
+.doc-text :is(td, th)[data-background="#f7d9ca"] { background-color: var(--table-cell-orange); }
+.doc-text :is(td, th)[data-background="#f9dca4"] { background-color: var(--table-cell-yellow); }
+.doc-text :is(td, th)[data-background="#caecc8"] { background-color: var(--table-cell-green); }
+.doc-text :is(td, th)[data-background="#bfeee5"] { background-color: var(--table-cell-teal); }
+.doc-text :is(td, th)[data-background="#cce3fd"] { background-color: var(--table-cell-blue); }
+.doc-text :is(td, th)[data-background="#e4deff"] { background-color: var(--table-cell-purple); }
+.doc-text :is(td, th)[data-background="#fbd6e5"] { background-color: var(--table-cell-pink); }
+
+/* The seven colours the menu offered before: drawn as stored, and in the dark theme as the colour of that name. */
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#f0efec"] { background-color: var(--table-cell-gray); }
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#fbebeb"] { background-color: var(--table-cell-red); }
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#f9ece7"] { background-color: var(--table-cell-orange); }
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#f9eeda"] { background-color: var(--table-cell-yellow); }
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#e5f4e4"] { background-color: var(--table-cell-green); }
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#e7f1fb"] { background-color: var(--table-cell-blue); }
+:root[data-theme="dark"] .doc-text :is(td, th)[data-background="#efedff"] { background-color: var(--table-cell-purple); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#f0efec"] { background-color: var(--table-cell-gray); }
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#fbebeb"] { background-color: var(--table-cell-red); }
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#f9ece7"] { background-color: var(--table-cell-orange); }
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#f9eeda"] { background-color: var(--table-cell-yellow); }
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#e5f4e4"] { background-color: var(--table-cell-green); }
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#e7f1fb"] { background-color: var(--table-cell-blue); }
+  :root:not([data-theme="light"]) .doc-text :is(td, th)[data-background="#efedff"] { background-color: var(--table-cell-purple); }
+}
+
+.doc-text :is(td, th)[data-fill-ink="light"] { color: #ffffff; }
+.doc-text :is(td, th)[data-fill-ink="dark"] { color: #1f1e1d; }
 
 [data-cell-swatch="none"] { background: transparent; }
-[data-cell-swatch="#f0efec"] { background: var(--table-cell-gray); }
-[data-cell-swatch="#fbebeb"] { background: var(--table-cell-red); }
-[data-cell-swatch="#f9ece7"] { background: var(--table-cell-orange); }
-[data-cell-swatch="#f9eeda"] { background: var(--table-cell-yellow); }
-[data-cell-swatch="#e5f4e4"] { background: var(--table-cell-green); }
-[data-cell-swatch="#e7f1fb"] { background: var(--table-cell-blue); }
-[data-cell-swatch="#efedff"] { background: var(--table-cell-purple); }
+[data-cell-swatch="#e0e0e0"] { background: var(--table-cell-gray); }
+[data-cell-swatch="#f9bebe"] { background: var(--table-cell-red); }
+[data-cell-swatch="#f7d9ca"] { background: var(--table-cell-orange); }
+[data-cell-swatch="#f9dca4"] { background: var(--table-cell-yellow); }
+[data-cell-swatch="#caecc8"] { background: var(--table-cell-green); }
+[data-cell-swatch="#bfeee5"] { background: var(--table-cell-teal); }
+[data-cell-swatch="#cce3fd"] { background: var(--table-cell-blue); }
+[data-cell-swatch="#e4deff"] { background: var(--table-cell-purple); }
+[data-cell-swatch="#fbd6e5"] { background: var(--table-cell-pink); }
 
 /* The handles drawn by a table (TableGrips.tsx, TableHandle.tsx, TableResize.tsx): their dots, and the pill a grip draws. */
 :root {

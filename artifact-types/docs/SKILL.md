@@ -104,7 +104,8 @@ short line of your reply with an offer to switch.
 ```
 
 The `name` is the title as its reader would say it ("Hiring plan 2027"), never a bare word such as Doc or
-Untitled. The answer's `keys` maps each chip key to the id it got (`s1` → the pending block to replace), `lids.f`
+Untitled. If the person named the doc, use their title as given; if not, capitalise only its first word and proper
+names. The answer's `keys` maps each chip key to the id it got (`s1` → the pending block to replace), `lids.f`
 is the first tab, `lids.n` its body, and `xml` is its outline. A doc that already exists is revised, not made
 again: `create` refuses a folder that holds one (`exists`), except the blank doc `open` made for an empty folder,
 which it fills.
@@ -281,7 +282,8 @@ everyone's edits since, not just yours.
 
 Some of what the page offers reaches nothing from the script: @-mentions of other people in the text (a chip names
 only `me` or a tab), what changed since a rev (`--since` gives the whole tab again),
-charts and drawings, toggles (bullets that fold away: `<details>` stays plain text here, so write plain bullets), a
+charts and drawings, footnotes (put a source in its sentence, or list them at the tab's end), toggles (bullets
+that fold away: `<details>` stays plain text here, so write plain bullets), a
 column added to every row of a table by one op (insert a cell per row instead), sharing with accounts or
 by email (here: a link per role on the local network), and export to other services. Make a copy to send with
 `export`.

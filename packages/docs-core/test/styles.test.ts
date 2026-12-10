@@ -8,7 +8,9 @@ import {
   type DocState,
   docToJson,
   docXml,
+  CELL_FILLS,
   isFontSize,
+  lightTextOn,
   parseMarkdown,
   Refusal,
   type Session,
@@ -199,4 +201,15 @@ test('a highlight keeps its colour from the op to the page and back', () => {
   const yellow = applyOps(doc, [{ op: 'format', target: { kind: 'chars', range: [chars[0], chars[4]] }, add: [{ type: 'highlight', color: 'yellow' }] }], session, { guards: true });
   assert.match(JSON.stringify(docToJson(yellow.doc)), /\{"type":"highlight"\}/);
   assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: { kind: 'chars', range: [chars[0], chars[4]] }, add: [{ type: 'highlight', color: 'orange' }] }], session, { guards: true })).code, 'bad_op');
+});
+
+test('words turn light on a dark cell fill and stay dark on every colour of the menu', () => {
+  assert.deepEqual(CELL_FILLS.map(fill => fill.name), ['Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+  for (const fill of CELL_FILLS) assert.equal(lightTextOn(fill.value), false, fill.name);
+  assert.equal(lightTextOn('#000080'), true);
+  assert.equal(lightTextOn('#1f1e1d'), true);
+  assert.equal(lightTextOn('#ffff00'), false);
+  assert.equal(lightTextOn('#777777'), false);
+  assert.equal(lightTextOn('#666666'), true);
+  assert.equal(lightTextOn('navy'), false);
 });

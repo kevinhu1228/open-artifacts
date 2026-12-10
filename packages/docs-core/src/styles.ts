@@ -124,3 +124,28 @@ export function storedBlockStyle(type: StyledBlock, key: ParagraphStyle | TableS
     return undefined;
   }
 }
+
+/** The fills the page's table menu offers for a cell, in its order. */
+export const CELL_FILLS = [
+  { name: 'Gray', value: '#e0e0e0' },
+  { name: 'Red', value: '#f9bebe' },
+  { name: 'Orange', value: '#f7d9ca' },
+  { name: 'Yellow', value: '#f9dca4' },
+  { name: 'Green', value: '#caecc8' },
+  { name: 'Teal', value: '#bfeee5' },
+  { name: 'Blue', value: '#cce3fd' },
+  { name: 'Purple', value: '#e4deff' },
+  { name: 'Pink', value: '#fbd6e5' },
+] as const;
+
+/** Whether words on a `#rrggbb` fill read better light than dark: the fill is darker than the middle grey. */
+export function lightTextOn(fill: string): boolean {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(fill);
+  if (!match) return false;
+  const [r, g, b] = match.slice(1).map(part => {
+    const channel = parseInt(part, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (luminance + 0.05) / 0.05 < 1.05 / (luminance + 0.05);
+}

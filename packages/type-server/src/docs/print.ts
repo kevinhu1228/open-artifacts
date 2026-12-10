@@ -32,6 +32,7 @@ import {
   isDeviceFont,
   isDocFont,
   isFontSize,
+  lightTextOn,
   linkOf,
   type Marks,
   noteEmbed,
@@ -269,7 +270,7 @@ function tableHtml(block: Block, source: ExportSource, notes: ExportNotes): stri
         const rowspan = spanOf(cell.attrs?.rowspan);
         const align = cell.attrs?.align === 'center' || cell.attrs?.align === 'right' ? `text-align:${cell.attrs.align};` : '';
         const fill = hexColor(cell.attrs?.background);
-        const style = align + (fill ? `background:#${fill};` : '');
+        const style = align + (fill ? `background:#${fill};${lightTextOn(`#${fill}`) ? 'color:#fff;' : ''}` : '');
         return `<${tag}${idOf(cell, source)}${colspan > 1 ? ` colspan="${colspan}"` : ''}${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}${style ? ` style="${style}"` : ''}>${blocksHtml(cell.children ?? [], source, notes)}</${tag}>`;
       })
       .join('')}</tr>`;

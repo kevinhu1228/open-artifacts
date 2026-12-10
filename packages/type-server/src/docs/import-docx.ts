@@ -6,7 +6,7 @@
  *
  * Tracked changes are read as if accepted: what was inserted stays, what was deleted goes.
  */
-import { type Block, blockHref, blocksFromJson, type IdSource, imageInfo, TEXT_COLORS, walk } from '@openartifactsai/docs-core';
+import { type Block, blockHref, blocksFromJson, CELL_FILLS, type IdSource, imageInfo, TEXT_COLORS, walk } from '@openartifactsai/docs-core';
 import { readZip as readSharedZip, ZipError } from '../unzip.ts';
 import { ImportRefusal, type ImportedTab, type ImportImages, type ImportNotes, type Json } from './import.ts';
 
@@ -192,8 +192,8 @@ interface Level {
 
 const MONO_FONT = /^(consolas|courier|courier new|menlo|monaco|sf mono|source code|fira code|jetbrains mono|cascadia|lucida console|andale mono|ibm plex mono|roboto mono|ubuntu mono|dejavu sans mono)/i;
 const HIGHLIGHTS: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#00008b', darkCyan: '#008b8b', darkGreen: '#006400', darkMagenta: '#8b008b', darkRed: '#8b0000', darkYellow: '#808000', darkGray: '#a9a9a9', lightGray: '#d3d3d3' };
-/** The colours the page's cell menu offers: a cell keeps its background only when it is one of them. */
-const CELL_COLOURS = new Set(['f0efec', 'fbebeb', 'f9ece7', 'f9eeda', 'e5f4e4', 'e7f1fb', 'efedff']);
+/** The colours the page's cell menu offers, and the seven it offered before: a cell keeps its background only when it is one of them. */
+const CELL_COLOURS = new Set([...CELL_FILLS.map(fill => fill.value.slice(1)), 'f0efec', 'fbebeb', 'f9ece7', 'f9eeda', 'e5f4e4', 'e7f1fb', 'efedff']);
 /** A run's colour back to the page's text colour it was written as: only those exact colours, any other is left. */
 const TEXT_COLOR_NAMES = new Map(Object.entries(TEXT_COLORS).map(([name, hex]) => [hex, name]));
 const CHECK_OPEN = /[☐□❏❑○◻]|^$|^$/;

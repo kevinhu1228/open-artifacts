@@ -36,6 +36,7 @@ Or start with no agent: on the home page, click the **Docs** tile under **Make s
 - **Move a table**: Point at a table and a handle appears on its left. Drag it to move the whole table between other blocks (not into a table); click it to select all the table's cells.
 - **Resize a table**: Point at a table and drag the ↔ handle at its bottom-right corner. Every column grows or shrinks in proportion, up to the room beside the text, and the table snaps to the text's width or that room as you near them. Undo takes it back in one step.
 - **Add a last row or column**: Point at a table's last column and a **+** bar appears beside the table; point at its last row and one appears below it. Click it to add a column after the last one (or a row after the last one), with the caret in the new cell level with where you clicked.
+- **Cell colours**: A cell's menu offers nine fills: gray, red, orange, yellow, green, teal, blue, purple and pink. A cell keeps any other colour the agent gives it, and text in a cell with a dark fill is drawn light so it stays readable.
 - **Word count**: The **More** menu (⋯) at the foot of the page shows the words and characters of the open tab, and of the selection when there is one. Chinese and Japanese text is counted word by word.
 - **Link to a selection**: Select some words and click **Copy link to selection** (⌘/Ctrl+Alt+L). Opening the link scrolls to those words and highlights them.
 - **Link to a heading**: Point at a heading and a link button appears after its last word. Click it to copy a link to that heading.
