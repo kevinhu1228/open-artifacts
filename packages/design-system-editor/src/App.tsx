@@ -31,7 +31,7 @@ import { Components } from './views/Components.tsx';
 import { Assets } from './views/Assets.tsx';
 import { Files } from './views/Files.tsx';
 import { droppedBrandFiles } from './lib/drop-files.ts';
-import { importBrandFiles } from './services/edit.ts';
+import { goWhereFilesLanded, importBrandFiles } from './services/edit.ts';
 import { useAnchor } from './views/common.tsx';
 import { Welcome } from './views/Welcome.tsx';
 
@@ -141,9 +141,10 @@ export function App() {
         if (event.defaultPrevented || !event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
         const intakeHandler = section === 'files' ? null : intakeDrop.current;
+        const startedIn = section;
         if (!readOnly) void droppedBrandFiles(event.dataTransfer).then(async (files) => {
           if (intakeHandler) await intakeHandler(files);
-          else await importBrandFiles(files);
+          else goWhereFilesLanded(await importBrandFiles(files), startedIn);
         }).catch(() => toast.add({ title: 'Could not read these files' }));
       }}>
       <TopBar />

@@ -6,17 +6,17 @@
  * uploaded to `fonts/`.
  */
 
-import { FolderPlus, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, FolderPlus, Plus, Trash2, Upload } from 'lucide-react';
 import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import { compileTokensCss, updateStyle, type NormalizedStyle, type NormalizedTokens, type RawTokens } from '@openartifactsai/design-system-core';
-import { announceFromField, Button, prepareFieldAnnounce, CommitInput, Dialog, FontPicker, heldAtLimitMessage, IconButton, TextInput, type DesignSystemFont, type FontPick, isComposingKey } from '@openartifactsai/ui';
+import { announceFromField, Button, COMMON_SYSTEM_FONTS, prepareFieldAnnounce, CommitInput, Dialog, FontPicker, heldAtLimitMessage, IconButton, TextInput, type DesignSystemFont, type FontPick, isComposingKey } from '@openartifactsai/ui';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView } from '../state/view.ts';
 import { projectUrl } from '../lib/color.ts';
-import { addTypeGroup, addTypeStyle, addFontFiles, boundLineHeight, ensureFamily, guessFontFace, firstFamily, removeFontFile, removeTypeGroup, removeTypeStyle, setFamilyStack, updateTypeGroup } from '../lib/type-edit.ts';
+import { addTypeGroup, addTypeStyle, addFontFiles, boundLineHeight, ensureFamily, familiesWithoutFiles, guessFontFace, firstFamily, removeFontFile, removeTypeGroup, removeTypeStyle, setFamilyStack, updateTypeGroup } from '../lib/type-edit.ts';
 import { editTokens, uploadFonts } from '../services/edit.ts';
 import { announceAdded, announceDeleted, announceRemoved } from '../services/announce.ts';
-import { linkStylesheet } from '../services/fonts.ts';
+import { linkStylesheet, useHostedFonts } from '../services/fonts.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { InlineText, PageHeader, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 
@@ -236,6 +236,28 @@ function AddTypeSet() {
   );
 }
 
+/** The families the text styles use with nothing behind them: no font file, no system font, no hosted font. */
+function NoFontFileNotice({ tokens }: { tokens: NormalizedTokens }) {
+  const unhosted = useHostedFonts((state) => state.unhosted);
+  const missing = useMemo(() => {
+    const stacks = tokens.groups.flatMap((group) => group.styles.flatMap((style) => {
+      const stack = style.familyKey ? tokens.families[style.familyKey] : style.family;
+      return stack && !stack.startsWith('var(') ? [stack] : [];
+    }));
+    return familiesWithoutFiles(stacks, tokens.fonts.map((font) => font.family), COMMON_SYSTEM_FONTS, new Set(unhosted));
+  }, [tokens, unhosted]);
+  if (!missing.length) return null;
+  const list = missing.join(', ');
+  return (
+    <p className="mb-4 flex items-start gap-2 text-[12px] text-warning">
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+      {missing.length === 1
+        ? `No font file for ${list}, so people who don’t have it installed see a substitute. Add it with Upload font.`
+        : `No font files for ${list}, so people who don’t have them installed see substitutes. Add them with Upload font.`}
+    </p>
+  );
+}
+
 /** "Upload font": font files into `fonts/`, listed in the tokens. */
 function UploadFont() {
   const input = useRef<HTMLInputElement>(null);
@@ -336,6 +358,7 @@ export function Typography() {
           ) : null
         }
       />
+      {editable ? <NoFontFileNotice tokens={tokens} /> : null}
       <TokenNotes filter={(message) => /type|font|style|famil/i.test(message)} />
       {tokens.groups.map((group) => (
         <section key={group.name} className="mb-8">

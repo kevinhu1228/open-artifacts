@@ -16,6 +16,13 @@ import { projectUrl } from '../lib/color.ts';
 import { editText } from '../services/edit.ts';
 import { deleteFiles, ensureLoaded, isGenerated, isTextPath } from '../services/sync.ts';
 import { announceDeletedFiles } from '../services/announce.ts';
+import { useStillPicture } from '../services/still-pictures.ts';
+
+/** A picture file; an SVG stands still when the person asks for reduced motion. */
+function StillImage({ path }: { path: string }) {
+  const src = useStillPicture(projectUrl(path), /\.svg$/i.test(path));
+  return src ? <img src={src} alt={path} className="max-h-[60vh] max-w-full rounded-lg border border-line" /> : null;
+}
 import { ContextMenu, PageHeader } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
@@ -172,7 +179,7 @@ function FileView({ path }: { path: string }) {
       ) : /\.(mp4|webm|ogv|mov)$/i.test(path) ? (
         <video src={projectUrl(path)} controls preload="metadata" className="max-h-[60vh] max-w-full" />
       ) : /\.(png|jpe?g|gif|webp|avif|ico|bmp|svg)$/i.test(path) ? (
-        <img src={projectUrl(path)} alt={path} className="max-h-[60vh] max-w-full rounded-lg border border-line" />
+        <StillImage path={path} />
       ) : (
         <p className="text-[13px] text-fg-subtle">A binary file. Use Open raw to download it.</p>
       )}

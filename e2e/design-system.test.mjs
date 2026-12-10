@@ -327,6 +327,8 @@ editorSuite({
         assert.equal(code, 0, stdout);
         assert.match(stdout, /uploaded brand files/);
         assert.equal(indexOf(root).assetGroups.Other.files['mark.png'].name, 'mark.png');
+        // The page goes to where the files landed.
+        assert.ok(await page.waitFor(`document.querySelector('nav [aria-current=page]')?.textContent.trim().startsWith('Assets')`, 5000), 'Create did not go to Assets');
         assert.deepEqual(page.problems, []);
       } finally {
         w.child.kill('SIGTERM');
@@ -533,6 +535,143 @@ editorSuite({
       }
     });
 
+    it('files dropped on another section go where they landed once they are in', T, async () => {
+      const { root, url } = await ctx.openNew('drop-jump');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Smoke System'), settle: 800 });
+      const current = `document.querySelector('nav [aria-current=page]')?.textContent.trim() ?? ''`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.trim().startsWith('Colors'))`, 'Colors');
+        assert.ok(await page.waitFor(`${current}.startsWith('Colors')`, 5000), await page.evaluate(current));
+        const bytes = [...png([4, 5, 6])];
+        await page.evaluate(`(() => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})], 'Landed.png', { type: 'image/png' }));
+          document.querySelector('[data-system-section=colors]').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        })()`);
+        assert.ok(await until(() => Object.values(indexOf(root).assetGroups ?? {}).some(group => Object.values(group.files ?? {}).some(r => r.name === 'Landed.png')), 15000), 'the dropped file did not land');
+        assert.ok(await page.waitFor(`${current}.startsWith('Assets')`, 5000), `stayed on ${await page.evaluate(current)}`);
+        // Only fonts: Typography, even with the toast that says they were added on screen.
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.trim().startsWith('Colors'))`, 'Colors again');
+        assert.ok(await page.waitFor(`${current}.startsWith('Colors')`, 5000), await page.evaluate(current));
+        await page.evaluate(`(() => {
+          const dt = new DataTransfer();
+          dt.items.add(new File([new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0, 1, 0, 0])], 'Landed-Bold.woff2', { type: 'font/woff2' }));
+          document.querySelector('[data-system-section=colors]').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        })()`);
+        assert.ok(await until(() => fs.existsSync(path.join(root, 'project/fonts/Landed-Bold.woff2')), 15000), 'the dropped font did not land');
+        assert.ok(await page.waitFor(`${current}.startsWith('Typography')`, 5000), `stayed on ${await page.evaluate(current)}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('Shift picks a run of tiles from the last one picked, and Shift on a picked tile lets it go', T, async () => {
+      const { url } = await ctx.openNew('pick-run', (ctx, root) => {
+        ctx.spec.make(ctx, root);
+        const logos = path.join(root, 'project/assets/Logos');
+        fs.mkdirSync(logos, { recursive: true });
+        for (const [i, file] of ['a.png', 'b.png', 'c.png', 'd.png'].entries()) fs.writeFileSync(path.join(logos, file), png([i, 7, 8]));
+      });
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const tap = (name, keys = {}) => page.evaluate(`[...document.querySelectorAll('figure')].find(el => el.innerText.startsWith(${JSON.stringify(name)})).dispatchEvent(new MouseEvent('click', { bubbles: true, ...${JSON.stringify(keys)} }))`);
+      const picked = `[...document.querySelectorAll('figure.ring-2')].map(el => el.querySelector('img')?.alt).sort().join(',')`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Assets'))`, 'Assets');
+        assert.ok(await page.waitFor(`document.querySelectorAll('figure').length >= 4`, 8000));
+        await tap('a.png');
+        await tap('c.png', { shiftKey: true });
+        assert.ok(await page.waitFor(`${picked} === 'a.png,b.png,c.png'`, 3000), await page.evaluate(picked));
+        await tap('b.png', { shiftKey: true });
+        assert.ok(await page.waitFor(`${picked} === 'a.png,c.png'`, 3000), await page.evaluate(picked));
+        await tap('d.png', { metaKey: true });
+        assert.ok(await page.waitFor(`${picked} === 'a.png,c.png,d.png'`, 3000), await page.evaluate(picked));
+        await tap('b.png');
+        assert.ok(await page.waitFor(`${picked} === 'b.png'`, 3000), await page.evaluate(picked));
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('tiles dragged to the top of the view scroll it after a moment', T, async () => {
+      const { url } = await ctx.openNew('edge-scroll', (ctx, root) => {
+        ctx.spec.make(ctx, root);
+        const logos = path.join(root, 'project/assets/Logos');
+        fs.mkdirSync(logos, { recursive: true });
+        for (const [i, file] of ['a.png', 'b.png', 'c.png'].entries()) fs.writeFileSync(path.join(logos, file), png([i, 9, 9]));
+      });
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const scrolled = `document.querySelector('main').scrollTop`;
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Assets'))`, 'Assets');
+        assert.ok(await page.waitFor(`document.querySelectorAll('figure').length >= 3 && ${scrolled} > 200`, 8000), `scrolled ${await page.evaluate(scrolled)}`);
+        await new Promise(resolve => setTimeout(resolve, 600));
+        const from = await page.evaluate(`(() => { const r = [...document.querySelectorAll('figure')].find(el => el.innerText.startsWith('b.png')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 3]; })()`);
+        const top = await page.evaluate(`document.querySelector('main').getBoundingClientRect().top`);
+        let before = 0;
+        let during = 0;
+        await page.dragDrop(from, [from[0], top + 6], {
+          over: async () => {
+            before = await page.evaluate(scrolled);
+            await new Promise(resolve => setTimeout(resolve, 800));
+            during = await page.evaluate(scrolled);
+          },
+        });
+        assert.ok(during < before - 60, `the view did not scroll up: ${before} → ${during}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('under reduced motion, animated SVG assets and component previews stand still, unless that would hide what they show', T, async () => {
+      const spinner = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><rect x="10" y="10" width="20" height="20" fill="#336"><animateTransform attributeName="transform" type="rotate" values="0 20 20;360 20 20" dur="1s" repeatCount="indefinite"/></rect></svg>';
+      const pulse = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="10" fill="#336" opacity="0"><animate attributeName="opacity" values="0;1;0" dur="1s" repeatCount="indefinite"/></circle></svg>';
+      const { url } = await ctx.openNew('still-svg', (ctx, root) => {
+        ctx.spec.make(ctx, root);
+        const logos = path.join(root, 'project/assets/Logos');
+        fs.mkdirSync(logos, { recursive: true });
+        fs.writeFileSync(path.join(logos, 'spinner.svg'), spinner);
+        fs.writeFileSync(path.join(logos, 'pulse.svg'), pulse);
+        const loader = path.join(root, 'project/components/Loader');
+        fs.mkdirSync(loader, { recursive: true });
+        fs.writeFileSync(path.join(loader, 'README.md'), '# Loader\n\nShows that something is on its way.\n');
+        fs.writeFileSync(path.join(loader, 'preview.html'), `<div id="loader">${spinner.replace('<rect', '<rect id="turning"')}${pulse.replace('<circle', '<circle id="fading"')}</div>`);
+      });
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const src = name => `([...document.querySelectorAll('figure img')].find(img => img.alt === ${JSON.stringify(name)})?.getAttribute('src') ?? '')`;
+      const drawn = name => `(() => { const s = ${src(name)}; return s.startsWith('data:image/svg+xml') ? decodeURIComponent(s.slice(s.indexOf(',') + 1)) : ''; })()`;
+      const reduce = value => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+      const inPreview = `(() => { const box = document.getElementById('loader'); if (!box) return undefined; return [box.querySelector('#turning animateTransform').getAttribute('href'), box.querySelector('#fading animate').getAttribute('href')]; })()`;
+      const previewState = async () => (await page.evaluateFrames(inPreview)).values.find(v => Array.isArray(v));
+      try {
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Assets'))`, 'Assets');
+        assert.ok(await page.waitFor(`${src('spinner.svg')}.includes('spinner.svg') && ${src('pulse.svg')}.includes('pulse.svg')`, 8000), await page.evaluate(src('spinner.svg')));
+        await reduce('reduce');
+        // The spinner shows as drawn; the pulse would vanish without its animation, so it keeps running.
+        const still = `(() => { const spin = ${drawn('spinner.svg')}, beat = ${drawn('pulse.svg')}; return spin.includes('animation-duration: 0s') && !spin.includes('animateTransform') && beat.includes('repeatCount="indefinite"'); })()`;
+        assert.ok(await page.waitFor(still, 8000), `${await page.evaluate(src('spinner.svg'))}\n${await page.evaluate(src('pulse.svg'))}`);
+        await reduce('');
+        assert.ok(await page.waitFor(`${src('spinner.svg')}.includes('spinner.svg') && !${src('spinner.svg')}.startsWith('data:')`, 5000), await page.evaluate(src('spinner.svg')));
+
+        await clickOn(page, `[...document.querySelectorAll('nav button')].find(b => b.textContent.startsWith('Components'))`, 'Components');
+        await page.evaluate(`[...document.querySelectorAll('h2, h3')].find(h => h.textContent.trim() === 'Loader')?.scrollIntoView({ block: 'center' })`);
+        assert.ok(await until(async () => (await previewState())?.join() === ',', 10000), `before: ${JSON.stringify(await previewState())}`);
+        await reduce('reduce');
+        // In the preview, the turning square is let go of; the drawing with the fade is left alone.
+        assert.ok(await until(async () => {
+          const [turning, fading] = (await previewState()) ?? [];
+          return turning?.startsWith('#') && fading === null;
+        }, 5000), `reduced: ${JSON.stringify(await previewState())}`);
+        await reduce('');
+        assert.ok(await until(async () => (await previewState())?.join() === ',', 5000), `after: ${JSON.stringify(await previewState())}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('a link in the README opens a card that edits and removes it, and saves the Markdown', T, async () => {
       const { root, url } = await ctx.openNew('link-card');
       const readme = path.join(root, README);
@@ -674,6 +813,50 @@ editorSuite({
         await page.click(at.x, at.y, undoKey);
         assert.ok(await page.waitFor(`window.opened.length === 1`, 3000), 'the modifier click did not open the link');
         assert.equal(await page.evaluate('window.opened[0]'), 'https://example.com/guide');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('Link on selected words opens an address field; an address left behind is kept for those words, Escape drops it, Enter adds the link', T, async () => {
+      const { root, url } = await ctx.openNew('link-field');
+      const readme = path.join(root, README);
+      fs.appendFileSync(readme, '\nRead the style notes first.\n');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Read the style notes first.') });
+      const box = `[...document.querySelectorAll('[role=textbox]')].find(b => b.textContent.includes('the style notes'))`;
+      const pick = `(() => {
+        const box = ${box}; box.focus();
+        const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+        let node; while ((node = walker.nextNode()) && !node.data.includes('style notes'));
+        const at = node.data.indexOf('style notes');
+        document.getSelection().setBaseAndExtent(node, at, node, at + 'style notes'.length);
+        return true;
+      })()`;
+      const linkButton = `document.querySelector('[role=toolbar] button[aria-label="Link"]')`;
+      const field = `document.querySelector('input[aria-label="Link URL"]')`;
+      const said = text => `document.querySelector('[role=status]')?.textContent.includes(${JSON.stringify(text)})`;
+      try {
+        await clickOn(page, box, 'the README text');
+        await page.evaluate(pick);
+        assert.ok(await page.waitFor(`${linkButton} && !${linkButton}.disabled`, 5000), 'Link stayed off with words selected');
+        await clickOn(page, linkButton, 'Link');
+        assert.ok(await page.waitFor(`document.activeElement === ${field}`, 3000), 'the address field did not take the focus');
+        await page.type('example.com/style');
+        // Focus moves back to the text before Enter: the address is kept for these words.
+        await page.evaluate(pick);
+        assert.ok(await page.waitFor(said('It is kept for these words.'), 3000), 'leaving the field did not say the address was kept');
+        await clickOn(page, linkButton, 'Link again');
+        assert.ok(await page.waitFor(`${field}?.value === 'example.com/style'`, 3000), 'the kept address did not come back');
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`!${field} && ${said('The link address was not saved.')} && !${said('kept')}`, 3000), 'Escape did not drop the address');
+        await page.evaluate(pick);
+        await clickOn(page, linkButton, 'Link after Escape');
+        assert.ok(await page.waitFor(`${field}?.value === ''`, 3000), 'Escape kept the address');
+        await page.type('example.com/style');
+        await page.press('Enter');
+        assert.ok(await until(() => fs.readFileSync(readme, 'utf8').includes('Read the [style notes](https://example.com/style) first.'), 10000), fs.readFileSync(readme, 'utf8'));
+        assert.equal(await page.evaluate(said('kept')), false, 'a saved address was said to be kept');
+        assert.deepEqual(page.problems, []);
       } finally {
         await page.close();
       }

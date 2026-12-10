@@ -3,16 +3,17 @@
  * saves as you type and can also be edited as source. Links open project files or web pages.
  */
 
-import { Bold, Check, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListChecks, ListOrdered, Pencil, Quote, Strikethrough } from 'lucide-react';
+import { Bold, Check, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListChecks, ListOrdered, Pencil, Quote, Strikethrough, Unlink, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { Button, IconButton, cn, isComposingKey, toast } from '@openartifactsai/ui';
 import { markdownOf } from '../lib/markdown-dom.ts';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { resolveProjectLink } from '../lib/color.ts';
-import { MOD, isApplePlatform } from '@openartifactsai/editor-kit';
+import { MOD, announce, isApplePlatform } from '@openartifactsai/editor-kit';
+import { LinkDrafts, linkDraftKey, type LinkFieldEnd } from '../lib/link-drafts.ts';
 import { OutsideWrites } from '../lib/outside-writes.ts';
 import { FORMAT_KEYS, applyBlock, applyInline, continueOnEnter, indentList, type BlockFormat, type InlineFormat, type TextEdit } from '../lib/markdown-edit.ts';
-import { isWebLink } from '../lib/link-card.ts';
+import { isWebLink, normalizeTypedLink } from '../lib/link-card.ts';
 import { useComments } from '../services/comments.ts';
 import { LinkCard, linkTarget } from './LinkCard.tsx';
 
@@ -193,6 +194,8 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
   const box = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
   const [link, setLink] = useState<HTMLAnchorElement | null>(null);
+  /** What the selection in the text holds: words to link, and whether it is in code. */
+  const [selected, setSelected] = useState({ words: false, inCode: false });
   const commenting = useComments((s) => s.on);
   const [revision, setRevision] = useState(0);
   const base = useRef(source);
@@ -230,11 +233,15 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
       return;
     }
     const follow = () => {
-      if (wrapper.current?.querySelector('[data-link-card]')?.contains(document.activeElement)) return;
-      const node = document.getSelection()?.anchorNode ?? null;
+      if (wrapper.current?.querySelector('[data-link-card], [data-link-field]')?.contains(document.activeElement)) return;
+      const selection = document.getSelection();
+      const node = selection?.anchorNode ?? null;
       const element = node instanceof Element ? node : node?.parentElement;
       const anchor = element?.closest('a');
       setLink(anchor && box.current?.contains(anchor) ? anchor : null);
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const inside = range !== null && box.current?.contains(range.commonAncestorContainer) === true;
+      setSelected({ words: inside && !range.collapsed && range.toString().trim() !== '', inCode: inside && Boolean(element?.closest('code')) });
     };
     follow();
     document.addEventListener('selectionchange', follow);
@@ -331,6 +338,54 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
     return back !== null;
   };
   const removeLink = (anchor: HTMLAnchorElement): void => recordLinkEdit(dropLink(anchor));
+
+  // Adding a link to the selected words: a field in the strip. An address typed and left behind (focus moved away
+  // before Enter) is kept for those words; closing the field on purpose forgets it.
+  const drafts = useRef(new LinkDrafts());
+  const [field, setField] = useState<{ value: string; kept?: string; invalid: boolean } | null>(null);
+  const fieldAt = useRef<{ range: Range; key: string | null; typed: string | null } | null>(null);
+  const selectRange = (range: Range): void => {
+    box.current?.focus();
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  };
+  const openLinkField = (): void => {
+    const selection = document.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    if (!range || !box.current?.contains(range.commonAncestorContainer)) return;
+    const before = document.createRange();
+    before.setStart(box.current, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    const key = linkDraftKey(before.toString(), range.toString());
+    const kept = drafts.current.get(key);
+    fieldAt.current = { range, key, typed: kept ?? null };
+    setField({ value: kept ?? '', kept, invalid: false });
+  };
+  const closeLinkField = (end: LinkFieldEnd, refocus: boolean): void => {
+    const at = fieldAt.current;
+    if (!at) return;
+    fieldAt.current = null;
+    setField(null);
+    const message = drafts.current.close(end, at.key, at.typed, box.current?.isConnected === true);
+    if (message) announce(message);
+    if (refocus) selectRange(at.range);
+  };
+  const saveLinkField = (): void => {
+    const at = fieldAt.current;
+    const editor = box.current;
+    if (!at || !field || !editor) return;
+    const target = normalizeTypedLink(field.value);
+    const href = target === null ? null : isWebLink(target) ? target : resolveProjectLink(target, from);
+    if (target === null || !href) return setField({ ...field, invalid: true });
+    // Settled first: moving the focus back to the text blurs the field, which would otherwise keep the address.
+    closeLinkField('saved', false);
+    selectRange(at.range);
+    const earlier = new Set(editor.querySelectorAll('a'));
+    document.execCommand('createLink', false, href);
+    for (const anchor of editor.querySelectorAll('a')) if (!earlier.has(anchor)) anchor.dataset.target = target;
+    save();
+  };
   const endEditing = (event: FocusEvent<HTMLDivElement>) => {
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
     if (!focused) return;
@@ -341,10 +396,43 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
 
   return <div ref={wrapper} onBlur={endEditing}>
     {focused && <div role="toolbar" aria-label="Format selection" className="mb-1 flex flex-wrap gap-1">
-      {([['Bold', 'bold', Bold], ['Italic', 'italic', Italic], ['Strikethrough', 'strikeThrough', Strikethrough],
-        ['Bulleted list', 'insertUnorderedList', List], ['Numbered list', 'insertOrderedList', ListOrdered]] as const).map(([label, command, Icon]) =>
-        <IconButton size="sm" key={command} label={label} icon={<Icon className="size-3.5" />}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => document.execCommand(command)} />)}
+      {field ? <div data-link-field className="flex items-center gap-1"
+        onBlur={(event) => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+          closeLinkField('left', false);
+        }}>
+        <input autoFocus value={field.value} placeholder="Paste a link, then Enter" aria-label="Link URL" aria-invalid={field.invalid} spellCheck={false}
+          className={cn('h-7 w-56 min-w-0 rounded-md border border-line bg-surface px-2 text-xs text-fg outline-none placeholder:text-fg-subtle', field.invalid && 'text-danger')}
+          onFocus={(event) => {
+            if (field.kept !== undefined && event.currentTarget.value === field.kept) event.currentTarget.select();
+          }}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (fieldAt.current) fieldAt.current.typed = value.trim() ? value : null;
+            setField({ ...field, value, invalid: false });
+          }}
+          onKeyDown={(event) => {
+            if (isComposingKey(event.nativeEvent)) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              saveLinkField();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              closeLinkField('cancelled', true);
+            }
+          }} />
+        <IconButton size="sm" label="Cancel" icon={<X className="size-3.5" />} onMouseDown={(event) => event.preventDefault()} onClick={() => closeLinkField('cancelled', true)} />
+      </div> : <>
+        {([['Bold', 'bold', Bold], ['Italic', 'italic', Italic], ['Strikethrough', 'strikeThrough', Strikethrough],
+          ['Bulleted list', 'insertUnorderedList', List], ['Numbered list', 'insertOrderedList', ListOrdered]] as const).map(([label, command, Icon]) =>
+          <IconButton size="sm" key={command} label={label} icon={<Icon className="size-3.5" />}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => document.execCommand(command)} />)}
+        {link
+          ? <IconButton size="sm" label="Remove link" icon={<Unlink className="size-3.5" />} onMouseDown={(event) => event.preventDefault()} onClick={() => removeLink(link)} />
+          : <IconButton size="sm" label={selected.inCode ? 'Code can’t carry a link' : 'Link'} icon={<Link className="size-3.5" />} disabled={!selected.words || selected.inCode}
+            onMouseDown={(event) => event.preventDefault()} onClick={openLinkField} />}
+      </>}
     </div>}
     <div key={revision} ref={box} role="textbox" aria-label={from} aria-multiline contentEditable suppressContentEditableWarning
       data-placeholder={placeholder} className="min-h-6 text-[14px] text-fg-muted outline-none empty:before:text-fg-subtle empty:before:content-[attr(data-placeholder)]"

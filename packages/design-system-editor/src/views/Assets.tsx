@@ -16,7 +16,9 @@ import { projectUrl } from '../lib/color.ts';
 import { canSampleTone, sampleTone, toneFromName, type AssetTone } from '../lib/asset-tone.ts';
 import { addAssetGroup, editIndex, editText, relocateAssets, removeAsset, renameAsset, reorderAssets, uploadAssets } from '../services/edit.ts';
 import { announceRemoved } from '../services/announce.ts';
+import { useStillPicture } from '../services/still-pictures.ts';
 import { droppedBrandFiles } from '../lib/drop-files.ts';
+import { EDGE_SCROLL, NO_SELECTION, clickSelection, draggedTiles, edgePull, moveTiles, pruneSelection, type AssetSelection } from '../lib/asset-selection.ts';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { ContextMenu, InlineText, PageHeader, formatSize, useFocusProps } from './common.tsx';
@@ -42,6 +44,11 @@ function assetUrl(item: AssetItem): string | null {
 /** Pictures a browser does not draw: their bytes are kept and they show as files. */
 const UNDRAWN_TYPE = /^image\/(?:tiff|heic|heif)$/i;
 const UNDRAWN_NAME = /\.(?:tiff?|heic|heif)$/i;
+
+/** Whether an asset is an SVG drawing, which may animate. */
+function isSvg(item: AssetItem): boolean {
+  return item.type === 'image/svg+xml' || /\.svg$/i.test(item.name);
+}
 
 function isImage(item: AssetItem): boolean {
   if (UNDRAWN_TYPE.test(item.type ?? '') || UNDRAWN_NAME.test(item.name)) return false;
@@ -133,6 +140,7 @@ function Tile({ item, width, editable, dragging, selected, onSelect, onDragStart
   const setRenaming = (on: boolean): void => useAssetUi.setState({ renaming: on ? itemKey(item) : null });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const url = assetUrl(item);
+  const picture = useStillPicture(url, isSvg(item));
   const size = item.size ?? useFiles.getState().listing[item.path ?? '']?.size;
   const { tone, onLoad } = useAssetTone(item);
   return (
@@ -165,7 +173,7 @@ function Tile({ item, width, editable, dragging, selected, onSelect, onDragStart
       style={{ width }}
     >
       <div className="flex items-center justify-center bg-surface-2" data-tone={tone ?? undefined} style={{ height: width * 0.75, background: checker(tone) }}>
-        {url && isImage(item) ? <img src={url} alt={item.name} draggable={false} className="max-h-full max-w-full object-contain p-3" onLoad={onLoad} /> : url && VIDEO.test(item.name) ? <video src={url} muted preload="metadata" className="max-h-full max-w-full" /> : <FileIcon className="size-8 text-fg-subtle" />}
+        {url && isImage(item) ? <img src={picture ?? url} alt={item.name} draggable={false} className="max-h-full max-w-full object-contain p-3" onLoad={onLoad} /> : url && VIDEO.test(item.name) ? <video src={url} muted preload="metadata" className="max-h-full max-w-full" /> : <FileIcon className="size-8 text-fg-subtle" />}
       </div>
       <figcaption className="flex items-center gap-1 border-t border-line px-2 py-1.5">
         <div className="min-w-0 flex-1">
@@ -216,21 +224,64 @@ function Tile({ item, width, editable, dragging, selected, onSelect, onDragStart
   );
 }
 
+/** The element that scrolls `element` into view: its closest scrolling ancestor, else the page. */
+function scrollerOf(element: HTMLElement | null): HTMLElement {
+  for (let at = element?.parentElement ?? null; at; at = at.parentElement) {
+    const overflow = getComputedStyle(at).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && at.scrollHeight > at.clientHeight) return at;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
+/**
+ * While `active` (tiles are being dragged), a pointer that rests near the top or bottom of the view scrolls it, faster
+ * the nearer it is to the edge.
+ */
+function useEdgeScroll(active: boolean, from: { current: HTMLElement | null }): void {
+  useEffect(() => {
+    if (!active) return;
+    const scroller = scrollerOf(from.current);
+    const page = scroller === document.scrollingElement || scroller === document.documentElement;
+    let y: number | null = null;
+    let near = 0;
+    let last = performance.now();
+    let frame = 0;
+    const track = (event: globalThis.DragEvent): void => void (y = event.clientY);
+    const step = (now: number): void => {
+      const rect = page ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+      const pull = y === null ? 0 : edgePull(y, rect.top, rect.bottom);
+      if (pull === 0) near = 0;
+      else if (near === 0) near = now;
+      else if (now - near >= EDGE_SCROLL.afterMs) scroller.scrollTop += (pull * EDGE_SCROLL.pxPerSecond * (now - last)) / 1000;
+      last = now;
+      frame = requestAnimationFrame(step);
+    };
+    document.addEventListener('dragover', track);
+    frame = requestAnimationFrame(step);
+    return () => {
+      document.removeEventListener('dragover', track);
+      cancelAnimationFrame(frame);
+    };
+  }, [active, from]);
+}
+
 function Group({ name, tile, items, editable }: { name: string; tile: TileSize; items: AssetItem[]; editable: boolean }) {
   const key = name;
   const { index, assets } = useModel();
-  const [selected, setSelected] = useState<string[]>([]);
-  const last = useRef<string | null>(null);
+  const [picked, setSelection] = useState<AssetSelection>(NO_SELECTION);
   const [action, setAction] = useState<'rename' | 'remove' | null>(null);
   const [newName, setNewName] = useState(name);
   const [working, setWorking] = useState(false);
-  const chosen = selected.filter((name) => items.some((item) => item.name === name));
+  const names = items.map((item) => item.name);
+  const selection = pruneSelection(picked, names);
+  const chosen = selection.selected;
+  const section = useRef<HTMLElement>(null);
   const move = async (to: string | null, names?: readonly string[]) => {
     setWorking(true);
     try {
       if (await relocateAssets(name, to, names)) {
         setAction(null);
-        setSelected([]);
+        setSelection(NO_SELECTION);
       }
     } finally {
       setWorking(false);
@@ -240,8 +291,9 @@ function Group({ name, tile, items, editable }: { name: string; tile: TileSize; 
   const note = useFiles((s) => s.texts[notePath]);
   const input = useRef<HTMLInputElement>(null);
   const [order, setOrder] = useState<string[] | null>(null);
-  const [dragged, setDragged] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string[] | null>(null);
   const [dropping, setDropping] = useState(false);
+  useEdgeScroll(moving !== null, section);
 
   // While dragging, tiles show in the provisional order.
   const shown = order ? order.map((n) => items.find((item) => item.name === n)!).filter(Boolean) : items;
@@ -255,6 +307,7 @@ function Group({ name, tile, items, editable }: { name: string; tile: TileSize; 
 
   return (
     <section
+      ref={section}
       id={anchorId('section', `assets/${key}`)}
       className={cn('mb-10 rounded-lg', dropping && 'outline-2 outline-dashed outline-accent')}
       onDragOver={(event) => {
@@ -320,7 +373,7 @@ function Group({ name, tile, items, editable }: { name: string; tile: TileSize; 
           <option value="">Move to group…</option>
           {assets.filter((entry) => entry.name !== name).map((entry) => <option key={entry.name}>{entry.name}</option>)}
         </select>
-        <Button size="sm" onClick={() => setSelected([])}>Clear selection</Button>
+        <Button size="sm" onClick={() => setSelection(NO_SELECTION)}>Clear selection</Button>
       </div>}
       <Dialog open={action === 'rename'} onOpenChange={(open) => { if (!open) setAction(null); }} title="Rename asset group"
         footer={<Button variant="primary" disabled={working || !newName.trim() || newName === name} onClick={() => void move(newName)}>Rename</Button>}>
@@ -337,33 +390,22 @@ function Group({ name, tile, items, editable }: { name: string; tile: TileSize; 
               item={item}
               width={TILE[tile]}
               editable={editable}
-              dragging={dragged === item.name}
+              dragging={moving?.includes(item.name) ?? false}
               selected={chosen.includes(item.name)}
-              onSelect={(event) => {
-                if (event.shiftKey && last.current !== null) {
-                  const start = shown.findIndex((other) => other.name === last.current);
-                  const end = shown.indexOf(item);
-                  if (start >= 0) setSelected(shown.slice(Math.min(start, end), Math.max(start, end) + 1).map((other) => other.name));
-                } else if (event.ctrlKey || event.metaKey) {
-                  setSelected(chosen.includes(item.name) ? chosen.filter((name) => name !== item.name) : [...chosen, item.name]);
-                } else {
-                  setSelected([item.name]);
-                }
-                last.current = item.name;
-              }}
+              onSelect={(event) => setSelection(clickSelection(selection, names, item.name, event))}
               onDragStart={() => {
-                setDragged(item.name);
-                setOrder(items.map((i) => i.name));
+                // A drag from a picked tile carries every picked tile; from another, it picks that one and carries it.
+                if (!chosen.includes(item.name)) setSelection({ selected: [item.name], anchor: item.name });
+                setMoving(draggedTiles(selection, names, item.name));
+                setOrder(names);
               }}
               onDragEnter={() => {
-                if (!dragged || dragged === item.name || !order) return;
-                const next = order.filter((n) => n !== dragged);
-                next.splice(next.indexOf(item.name) + (order.indexOf(dragged) < order.indexOf(item.name) ? 1 : 0), 0, dragged);
-                setOrder(next);
+                if (!moving || !order || moving.includes(item.name)) return;
+                setOrder(moveTiles(order, moving, item.name, order.indexOf(moving[0]!) < order.indexOf(item.name)));
               }}
               onDragEnd={() => {
-                if (order && order.join('\n') !== items.map((i) => i.name).join('\n')) reorderAssets(key, order);
-                setDragged(null);
+                if (order && order.join('\n') !== names.join('\n')) reorderAssets(key, order);
+                setMoving(null);
                 setOrder(null);
               }}
               onDelete={() => useAssetUi.setState({ removing: item })}
@@ -414,6 +456,7 @@ function NewGroup() {
 /** The details of one asset: a larger preview, its facts and actions. */
 function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }) {
   const url = assetUrl(item);
+  const picture = useStillPicture(url, isSvg(item));
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(null);
   const size = item.size ?? useFiles.getState().listing[item.path ?? '']?.size;
   useEffect(() => setDimensions(null), [url]);
@@ -436,7 +479,7 @@ function AssetDetails({ item, editable }: { item: AssetItem; editable: boolean }
       </div>
       <div className="flex h-40 items-center justify-center rounded-md" data-tone={tone ?? undefined} style={{ background: checker(tone) }}>
         {url && isImage(item) ? (
-          <img src={url} alt={item.name} className="max-h-full max-w-full object-contain p-2" onLoad={(event) => {
+          <img src={picture ?? url} alt={item.name} className="max-h-full max-w-full object-contain p-2" onLoad={(event) => {
               setDimensions({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight });
               onLoad(event);
             }} />

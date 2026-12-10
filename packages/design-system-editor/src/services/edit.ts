@@ -9,8 +9,9 @@ import { toast } from '@openartifactsai/ui';
 import { isDirty, useFiles } from '../state/files.ts';
 import { deriveModel } from '../state/model.ts';
 import { session } from './session.ts';
+import { useView, type SectionId } from '../state/view.ts';
 import { deleteFiles, flush, moveFile, publishAssetMove, writeFiles } from './sync.ts';
-import { addFontFiles, ensureFamily, guessFontFace, removeFontFile } from '../lib/type-edit.ts';
+import { addFontFiles, ensureFamily, familyForFontFile, guessFontFace, namedFamilies, removeFontFile } from '../lib/type-edit.ts';
 import { renamedFileName } from '../lib/file-name.ts';
 
 const INDEX = 'design-system.json';
@@ -276,11 +277,14 @@ export async function uploadFonts(files: readonly File[], added?: ImportedFile[]
     return [];
   }
   const taken = Object.keys(useFiles.getState().listing);
+  // A file whose name matches a family the system already names joins it (`InterDisplay-Bold` → "Inter Display").
+  const named = namedFamilies(deriveModel(useFiles.getState()).raw);
   const entries = fonts.map((file) => {
     const wanted = `fonts/${file.name.replace(/[/\\\s]+/g, '-')}`;
     const path = freeName(taken, wanted);
     taken.push(path);
-    return { path, file, face: guessFontFace(file.name) };
+    const face = guessFontFace(file.name);
+    return { path, file, face: { ...face, family: familyForFontFile(file.name, named) ?? face.family } };
   });
   if (!(await writeFiles(entries.map((entry) => ({ path: entry.path, data: entry.file }))))) return [];
   for (const { file, path } of entries) added?.push({ file, fontPath: path });
@@ -315,6 +319,21 @@ export async function importBrandFiles(files: readonly File[]): Promise<Imported
   }
   for (const [group, list] of byGroup) await uploadAssets(group, list, true, added);
   return added;
+}
+
+const TYPING_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
+
+/**
+ * After files dropped on the page have landed, goes where they went: Typography when they were all fonts, else Assets.
+ * Not when nothing landed, the person moved to another section meanwhile (`startedIn` is where they dropped), is
+ * typing in a field, or has a dialog open (a toast is not one, though it is marked up as a dialog).
+ */
+export function goWhereFilesLanded(added: readonly ImportedFile[], startedIn: SectionId): void {
+  if (!added.length || useView.getState().section !== startedIn) return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && (TYPING_TAGS.has(active.tagName) || active.isContentEditable)) return;
+  if (document.querySelector('[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"])')) return;
+  useView.getState().go(added.every((item) => 'fontPath' in item) ? 'typography' : 'assets');
 }
 
 /** Remove exactly the item that landed, even when a duplicate was given a new name. */

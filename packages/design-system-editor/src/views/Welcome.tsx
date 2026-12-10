@@ -26,6 +26,8 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
+  // Where the files went, for going there once the system is asked for: Assets if any landed there, else Typography.
+  const landTo = useRef<'assets' | 'typography' | null>(null);
   const choose = async (files: File[]) => {
     if (!files.length || busy || readOnly) return;
     setPanel(true);
@@ -34,6 +36,7 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
     setNotice('');
     try {
       const saved = await importBrandFiles(files);
+      if (saved.length) landTo.current = landTo.current === 'assets' || saved.some((item) => !('fontPath' in item)) ? 'assets' : 'typography';
       const accepted = new Set(saved.map((item) => item.file));
       const refused = files.filter((file) => !accepted.has(file));
       setKept((previous) => [...previous, ...saved]);
@@ -64,7 +67,11 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
         return;
       }
       const result = await sendPrepared(REQUESTS.fromUploads, '', 'Create design system');
-      if (result && result.status !== 'failed') setIntake(false);
+      if (result && result.status !== 'failed') {
+        setIntake(false);
+        if (landTo.current) useView.getState().go(landTo.current);
+        landTo.current = null;
+      }
     } finally {
       setBusy(false);
     }
@@ -116,7 +123,7 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
             </li>)}
           </ul>
           <div className="flex gap-2">
-            <Button disabled={busy} onClick={() => { setPanel(false); setIntake(false); setPending([]); setKept([]); setNotice(''); }}>Back</Button>
+            <Button disabled={busy} onClick={() => { setPanel(false); setIntake(false); setPending([]); setKept([]); setNotice(''); landTo.current = null; }}>Back</Button>
             {pending.length > 0 && <Button disabled={busy || readOnly} onClick={() => void choose(pending)}>Retry files</Button>}
             <Button variant="primary" disabled={readOnly || busy || !session().isOwner || !kept.length} onClick={() => void create()}>Create design system</Button>
           </div>
