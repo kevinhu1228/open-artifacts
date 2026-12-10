@@ -109,7 +109,8 @@ export interface WorkbookContents {
   sheets: SheetContents[];
   views?: { viewId: string; view: ChartView }[];
   /** The workbook's named ranges; `address` is what each names now ("Sheet1!A2:A9"), null once its cells are gone. */
-  namedRanges?: { namedRangeId: string; namedRange: { name: string }; address?: string | null }[];
+  /** Each name and, while they are there, the cells it stands for (a reference of a formula). */
+  namedRanges?: { namedRangeId: string; namedRange: { name: string; cells?: EngineMessage | null }; address?: string | null }[];
 }
 
 

@@ -136,29 +136,35 @@ describe(TYPE, { skip: skip() }, () => {
     assert.equal(fs.readFileSync(csv.file, 'utf8').trim().split(/\r?\n/).join('|'), 'Item,Cost|Rent,"$1,200.00"|Food,$300.00|Total,"$1,500.00"');
   });
 
-  // Export of a Sheet with protection and default values says in words what Excel loses, never the engine's codes; and
-  // a name whose cells were deleted reads with no address (null), not "#REF!", in readNamedRanges and readSheets.
-  it('export names what a protection and default values lose in words, and a name of deleted cells has no address', T, async () => {
+  // Export of a Sheet with protection and defaults says in words what Excel loses, never the engine's codes; and a name
+  // whose cells were deleted reads with no range (null), not "#REF!", in readSheets.
+  it('export names what a protection and defaults lose in words, and a name of deleted cells has no range', T, async () => {
     const root = path.join(tmpDir('sheets-names'), 'prices');
     fs.mkdirSync(root, { recursive: true });
     await ctx.cli.json(['update', root, edits(1, [
       { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Item', 'Price'], ['Tea', 4], ['Cake', 6]] },
-      { kind: 'saveNamedRange', name: 'Prices', sheet: 'Sheet1', range: 'B2:B3' },
+      { kind: 'setNamedRange', name: 'Prices', range: 'Sheet1!B2:B3' },
       { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'D1', rows: [['=SUM(Prices)']] },
-      { kind: 'setDefaultValues', sheet: 'Sheet1', range: 'B2:B3', defaultValue: 1, limits: { minimum: 0, maximum: 50 } },
-      { kind: 'saveProtection', sheet: 'Sheet1', range: 'A1:B1' },
+      { kind: 'saveAsDefaults', sheet: 'Sheet1', ranges: ['B2:B3'] },
+      { kind: 'setLimits', sheet: 'Sheet1', ranges: ['B2:B3'], minimum: 0, maximum: 50 },
+      { kind: 'setProtection', sheet: 'Sheet1', protection: { range: 'A1:B1' } },
     ])]);
-    const named = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })]);
-    assert.deepEqual(named.namedRanges, [{ name: 'Prices', address: 'Sheet1!B2:B3' }]);
+    const named = await ctx.cli.json(['read', root]);
+    assert.deepEqual(named.namedRanges, [{ name: 'Prices', range: 'Sheet1!B2:B3' }]);
+    const read = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'B2:B3' })]);
+    assert.deepEqual(read.defaults, [{ address: 'B2', default: 4 }, { address: 'B3', default: 6 }]);
+    assert.deepEqual(read.limits, [{ ranges: ['B2:B3'], minimum: 0, maximum: 50 }]);
     const exported = await ctx.cli.json(['export', root]);
     assert.ok(exported.notCarriedOver.includes('Cells can’t be reset to their defaults.'), JSON.stringify(exported.notCarriedOver));
     assert.ok(exported.notCarriedOver.some(words => /anyone who opens the file can unlock them/.test(words)), JSON.stringify(exported.notCarriedOver));
     for (const words of exported.notCarriedOver) assert.match(words, /\s/, `an engine code reached the agent: ${words}`);
-    await ctx.cli.json(['update', root, edits(2, [{ kind: 'deleteColumns', sheet: 'Sheet1', columns: 'B' }])]);
-    const gone = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })]);
-    assert.deepEqual(gone.namedRanges, [{ name: 'Prices', address: null }]);
+    const dropPrices = [{ kind: 'deleteColumns', sheet: 'Sheet1', columns: 'B' }];
+    const guarded = await ctx.cli.run(['update', root, edits(2, dropPrices)]);
+    assert.equal(guarded.code, 1);
+    assert.equal(refusalOf(guarded), 'linesProtected');
+    await ctx.cli.json(['update', root, JSON.stringify({ kind: 'applyEdits', base: 2, edits: dropPrices, changesProtectedCells: true })]);
     const sheets = await ctx.cli.json(['read', root]);
-    assert.deepEqual(sheets.namedRanges, [{ name: 'Prices', address: null }]);
+    assert.deepEqual(sheets.namedRanges, [{ name: 'Prices', range: null }]);
   });
 
   it('open serves the page, and an update while it is open reaches it at once', T, async () => {
@@ -669,8 +675,8 @@ describe(TYPE, { skip: skip() }, () => {
     const book = await ctx.cli.json(['read', root]);
     const [sheet1, summary] = book.sheets;
     const stops = [
-      { at: `#${summary.linkFragment}~B10-C10~E14`, say: 'The profit, worked out below.' },
-      { at: `#${sheet1.linkFragment}~A3`, say: 'The assumptions go here.' },
+      { at: `${summary.linkFragment}~B10-C10~E14`, say: 'The profit, worked out below.' },
+      { at: `${sheet1.linkFragment}~A3`, say: 'The assumptions go here.' },
     ];
     const showGuide = () => ctx.cli.json(['read', root, JSON.stringify({ kind: 'showGuide', guide: { stops } })]);
     assert.deepEqual(await showGuide(), { shown: false }, 'a walkthrough with no page open was shown');
@@ -753,7 +759,7 @@ describe(TYPE, { skip: skip() }, () => {
     const page = await openSheet(opened.url, cellWith('Tea'));
     const NAME = `document.querySelector('input[aria-label="Name"]')`;
     const shots = screenshots();
-    const named = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })])).namedRanges;
+    const named = async () => (await ctx.cli.json(['read', root])).namedRanges ?? [];
     const enter = async () => {
       await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
       await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -995,7 +1001,7 @@ describe(TYPE, { skip: skip() }, () => {
       return waiter;
     };
     let waiter = await listen();
-    const page = await openSheet(`${opened.url}#${customers.linkFragment}`, `Boolean(${emptyTableButton('Load data')})`);
+    const page = await openSheet(`${opened.url}${customers.linkFragment}`, `Boolean(${emptyTableButton('Load data')})`);
     try {
       await clickOnSheet(page, emptyTableButton('Load data'));
       // The first refresh of a call shows the call, and runs once the person says so.
@@ -1048,7 +1054,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting'))), 'the agent did not start listening');
       return waiter;
     };
-    const url = `${opened.url}#${orders.linkFragment}`;
+    const url = `${opened.url}${orders.linkFragment}`;
     let waiter = await listen();
     const first = await openSheet(url, `Boolean(${emptyTableButton('Load data')})`);
     let second = null;

@@ -8,7 +8,7 @@
  *   true / false                              a boolean (a checkbox too)
  *   "Rent", "'02139"                          text; a leading ' marks text that would be read as something else
  *   {"markdown": "**Blocked** on [legal](https://…)"}   text with words in another look
- *   {"formula": "=SUM(B2:B3)", "value": …, "spill"?: "D2:D9"}
+ *   {"formula": "=SUM(B2:B3)", "value": …, "spill"?: {"kind": "fills", "to": "D9"}}
  *   {"error": "#REF!"}                        as a formula's value
  *   {"spilledFrom": "D2", "value": …}         a value another cell's formula spills into it
  *   a dropdown option                         its label

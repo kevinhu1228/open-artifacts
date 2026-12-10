@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import { type Engine, engineOf, isObject, type Json, type JsonObject, type Sheet
 import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
 import { EARLIER_STOCK_CHART_PROGRAMS, STOCK_CHART_PROGRAMS } from '@openartifactsai/sheets-core/stock-charts';
 import { runSheetsCommand } from '../src/sheets/cli.ts';
-import { EDITS_FILE, readEdits, SHEET_DIR, SheetStore, type Viewer } from '../src/sheets/store.ts';
+import { EDITS_FILE, readEdits, SHEET_DIR, SheetStore, type Viewer, WRITE_LOCK_FILE } from '../src/sheets/store.ts';
 
 const folders: string[] = [];
 const stores: SheetStore[] = [];
@@ -280,12 +281,12 @@ describe('SheetStore', () => {
     assert.deepEqual(new Set(told.map((person) => JSON.stringify(person))), new Set([JSON.stringify({ kind: 'user', userId: ownerPage.viewer.personId })]));
   });
 
-  it('keeps a protection, a named range and default values, reads them back, and tells a page whether its person owns the Sheet', () => {
+  it('keeps a protection, a named range and defaults, reads them back, and tells a page whether its person owns the Sheet', () => {
     const { store } = budget();
     assert.deepEqual(store.agentUpdate({ kind: 'applyEdits', base: 2, edits: [
-      { kind: 'saveProtection', sheet: 'Sheet1', range: 'B2:B3' },
-      { kind: 'saveNamedRange', name: 'Costs', sheet: 'Sheet1', range: 'B2:B3' },
-      { kind: 'setDefaultValues', sheet: 'Sheet1', range: 'B2', defaultValue: 1000 },
+      { kind: 'setProtection', sheet: 'Sheet1', protection: { range: 'B2:B3' } },
+      { kind: 'setNamedRange', name: 'Costs', range: 'Sheet1!B2:B3' },
+      { kind: 'saveAsDefaults', sheet: 'Sheet1', ranges: ['B2'] },
     ] }), { revision: 3 });
     const ownerPage = store.snapshotFor(owner);
     assert.equal(ownerPage.viewer.isOwner, true);
@@ -298,19 +299,26 @@ describe('SheetStore', () => {
     const { protectionId, ...protection } = protections[0];
     assert.equal(typeof protectionId, 'string');
     // The agent's protection names the owner, the person its edits are made for, as the one who may edit there.
-    assert.deepEqual(protection, { protects: 'B2:B3', editors: [ownerPage.viewer.personId] });
-    assert.deepEqual(sheets.namedRanges, [{ name: 'Costs', address: 'Sheet1!B2:B3' }]);
-    assert.deepEqual(store.agentRead({ kind: 'readNamedRanges' }), { revision: 3, namedRanges: [{ name: 'Costs', address: 'Sheet1!B2:B3' }] });
+    assert.deepEqual(protection, { range: 'B2:B3', editors: [ownerPage.viewer.personId] });
+    assert.deepEqual(sheets.namedRanges, [{ name: 'Costs', range: 'Sheet1!B2:B3' }]);
+    assert.equal(sheets.sheets[0].cellsChangedFromDefaults, undefined);
 
-    // Rent holds 1200, not its default of 1000; Food has no default.
-    assert.deepEqual(store.agentRead({ kind: 'readCellsChangedFromTheirDefaults', sheet: 'Sheet1' }), {
-      revision: 3,
-      sheet: 'Sheet1',
-      cells: [{ cell: 'B2', holds: '1200', defaultValue: '1000' }],
-    });
-    store.agentUpdate({ kind: 'applyEdits', base: 3, edits: [{ kind: 'resetToDefaultValues', sheet: 'Sheet1', range: 'B2' }] });
-    assert.deepEqual(cells(store, 'B2:B4'), [[1000], [300], [{ formula: '=SUM(B2:B3)', value: 1300 }]]);
-    assert.deepEqual(store.agentRead({ kind: 'readCellsChangedFromTheirDefaults', sheet: 'Sheet1' }), { revision: 4, sheet: 'Sheet1', cells: [] });
+    // The protected cells change only when the update says the person asked for it; other cells change as ever.
+    const rent = { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'B2', rows: [[1500]] };
+    assert.throws(() => store.agentUpdate({ kind: 'applyEdits', base: 3, edits: [rent] }), (error: { body?: { data?: { refusal?: string } } }) => error.body?.data?.refusal === 'cellsProtected');
+    assert.throws(() => store.agentUpdate({ kind: 'applyEdits', base: 3, edits: [rent], changesProtectedCells: 'yes' }), (error: { body?: { data?: { refusal?: string } } }) => error.body?.data?.refusal === 'unreadableEdit');
+    assert.deepEqual(store.agentUpdate({ kind: 'applyEdits', base: 3, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'C2', rows: [['note']] }] }), { revision: 4 });
+
+    // Rent's 1200 is its default now; another number there reads as changed from it, and a reset puts 1200 back.
+    store.agentUpdate({ kind: 'applyEdits', base: 4, edits: [rent], changesProtectedCells: true });
+    const read = store.agentRead({ kind: 'readCells', sheet: 'Sheet1', range: 'B2' });
+    assert.deepEqual(read.defaults, [{ address: 'B2', default: 1200, isChanged: true }]);
+    const changed = store.agentRead({ kind: 'readSheets' });
+    assert.ok(Array.isArray(changed.sheets) && isObject(changed.sheets[0]));
+    assert.equal(changed.sheets[0].cellsChangedFromDefaults, 1);
+    store.agentUpdate({ kind: 'applyEdits', base: 5, edits: [{ kind: 'resetToDefaults', sheet: 'Sheet1', ranges: ['B2'] }], changesProtectedCells: true });
+    assert.deepEqual(cells(store, 'B2:B4'), [[1200], [300], [{ formula: '=SUM(B2:B3)', value: 1500 }]]);
+    assert.deepEqual(store.agentRead({ kind: 'readCells', sheet: 'Sheet1', range: 'B2' }).defaults, [{ address: 'B2', default: 1200 }]);
   });
 
   it('answers that a connected table\'s file is gone', () => {
@@ -365,8 +373,21 @@ describe('SheetStore', () => {
     assert.equal((charts.charts as JsonObject[]).length, 1);
     assert.deepEqual((charts.charts as JsonObject[])[0]!.chart, { ...chart, widget: lids.w });
 
+    // Published code stays as it is: a draft of it is refused, and the chart is drawn another way by a new widget.
+    const redrawn = code.replace("aria-label='Costs'", "aria-label='Costs by item'");
+    assert.throws(() => store.agentWidget({ action: 'draft', widget: lids.w, basePub: 1, code: redrawn }), (error: { body?: { data?: { refusal?: string } } }) => error.body?.data?.refusal === 'widgetIsPublished');
+    assert.deepEqual(store.widget({ verb: 'draft', id: lids.w, basePub: 1, code: redrawn }, owner), { kind: 'refused', refusal: 'widgetIsPublished' });
+    const chartId = (charts.charts as JsonObject[])[0]!.chartId as string;
+    const again = store.agentBatch([
+      { $lid: 'v', verb: 'create', payload: { code: redrawn } },
+      { verb: 'update', payload: { kind: 'applyEdits', base: 3, edits: [{ kind: 'setChart', chartId, chart: { ...chart, widget: '$lid:v' } }] } },
+    ]);
+    const newer = (again.lids as Record<string, string>).v!;
+    assert.equal(((store.agentRead({ kind: 'readCharts', sheet: 'Sheet1' }).charts as JsonObject[])[0]!.chart as JsonObject).widget, newer);
+
     // A widget a chart draws with stays; one no chart uses is deleted.
-    assert.equal(store.widget({ verb: 'delete', id: lids.w }, owner).kind, 'refused');
+    assert.deepEqual(store.widget({ verb: 'delete', id: lids.w }, owner), { kind: 'deleted' });
+    assert.equal(store.widget({ verb: 'delete', id: newer }, owner).kind, 'refused');
     assert.deepEqual(store.widget({ verb: 'delete', id: made.widget.id }, owner), { kind: 'deleted' });
 
     // A refused applyEdits takes back the widgets the batch made.
@@ -474,6 +495,75 @@ describe('SheetStore', () => {
     assert.equal(fs.existsSync(path.join(root, reply.path)), false);
     assert.equal(fs.existsSync(path.join(root, 'sheet/imports/Costs-2.xlsx')), true);
     assert.match(asked[0]!, /Import this Excel file into the Sheet, as new sheets: sheet\/imports\/Costs.xlsx/);
+  });
+});
+
+describe('the edit log\'s writers', () => {
+  const update = (base: number, value: string): JsonObject => ({ kind: 'applyEdits', base, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A5', rows: [[value]] }] });
+  const logOf = (root: string): string => path.join(root, SHEET_DIR, EDITS_FILE);
+
+  it('cuts off what a stopped write left before writing the next edit, and ends a whole last line', () => {
+    const { root, store } = budget();
+    fs.appendFileSync(logOf(root), '{"revision": 3, "v": 1, "ba');
+    assert.deepEqual(store.agentUpdate(update(2, 'After the cut')), { revision: 3 });
+    const { edits, damaged } = readEdits(path.join(root, SHEET_DIR));
+    assert.equal(edits.length, 3);
+    assert.equal(damaged, null);
+    // A whole edit another process wrote, all but its newline.
+    const whole = { revision: 4, v: idsOf(root).v, base: 3, ops: setCell(root, 2, 1, 75), by: 'agent', at: new Date().toISOString() };
+    fs.appendFileSync(logOf(root), JSON.stringify(whole));
+    assert.deepEqual(store.agentUpdate(update(4, 'On top')), { revision: 5 });
+    assert.deepEqual(cells(store, 'B2:B4'), [[1200], [75], [{ formula: '=SUM(B2:B3)', value: 1275 }]]);
+    assert.equal(readEdits(path.join(root, SHEET_DIR)).edits.length, 5);
+  });
+
+  it('takes no more edits from the agent or a page once the log cannot be read to its end', () => {
+    const { root, store } = budget();
+    fs.appendFileSync(logOf(root), 'not an edit\n');
+    assert.throws(
+      () => store.agentUpdate(update(2, 'Lost')),
+      (error: unknown) => isObject(error) && isObject(error.body) && isObject(error.body.data) && error.body.data.refusal === 'logIsDamaged',
+    );
+    const page = store.send({ opId: 'op-after-damage', v: idsOf(root).v, base: 2, ops: setCell(root, 2, 1, 10) }, owner);
+    assert.deepEqual(page, { kind: 'refused', refusal: 'logIsDamaged', revision: 2 });
+    assert.equal(store.info().damagedLine, 3);
+    assert.equal(fs.readFileSync(logOf(root), 'utf8').trimEnd().split('\n').length, 3);
+  });
+
+  it('lets one process write at a time: the second of two updates on one base is refused', async () => {
+    const { root, store } = budget();
+    const lock = path.join(root, SHEET_DIR, WRITE_LOCK_FILE);
+    // This process holds the turn, as a writer in another process would.
+    fs.writeFileSync(lock, `${process.pid}\n`);
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const { runSheetsCommand } = await import(${JSON.stringify(new URL('../src/sheets/cli.ts', import.meta.url).href)});
+         console.log('ready');
+         const answer = await runSheetsCommand(${JSON.stringify(root)}, 'update', [${JSON.stringify(JSON.stringify({ base: 2, edits: update(2, 'Second').edits }))}]).catch((error) => error.body);
+         console.log(JSON.stringify(answer));`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    const exited = new Promise((done) => child.once('exit', done));
+    let out = '';
+    child.stdout.on('data', (chunk) => (out += chunk));
+    while (!out.includes('ready')) {
+      assert.ok(child.exitCode === null && child.signalCode === null, 'the other writer ended before it was ready');
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(readEdits(path.join(root, SHEET_DIR)).edits.length, 2, 'nothing written while the turn was held');
+    // The first update on base 2 lands while the other waits for the turn.
+    fs.rmSync(lock);
+    assert.deepEqual(store.agentUpdate(update(2, 'First')), { revision: 3 });
+    await exited;
+    const answer = JSON.parse(out.slice(out.indexOf('{'))) as JsonObject;
+    assert.equal(isObject(answer.data) && answer.data.refusal, 'baseIsNotTheRevision');
+    assert.equal(readEdits(path.join(root, SHEET_DIR)).edits.length, 3);
+    assert.equal(fs.existsSync(lock), false, 'and the turn was let go of');
   });
 });
 

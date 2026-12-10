@@ -19,6 +19,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { takeWriteLock } from '../write-lock.ts';
 import {
   type Block,
   type DiskDoc,
@@ -223,10 +224,6 @@ const MAX_PAGE_SESSIONS = 200;
 
 /** The lock file every process writing the doc takes (beside the manifest). */
 export const WRITE_LOCK_FILE = '.write.lock';
-/** A lock this old is taken over: its writer died without letting go. */
-const LOCK_STALE_MS = 15_000;
-/** How long a write waits for another process's before it is refused. */
-const LOCK_WAIT_MS = 5_000;
 
 /**
  * How a {@link DocStore} keeps two writers apart: `file`, the lock file every process honours (the server and the
@@ -234,9 +231,6 @@ const LOCK_WAIT_MS = 5_000;
  * only writer (a host's own storage): no file is made and nothing waits.
  */
 export type DocLockMode = 'file' | 'process';
-
-/** Lock files held in this process, by path, and how many calls hold each: a store's call into another store of the same doc does not wait on itself. */
-const holding = new Map<string, number>();
 
 /** What another process wrote, found when this store read the doc again. */
 export interface OutsideWrite {
@@ -247,15 +241,6 @@ export interface OutsideWrite {
   /** The tabs' content as this store held it before, for telling which blocks changed. */
   before: Map<string, DocState>;
 }
-
-const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
 
 export class StoreError extends Error {
   code: string;
@@ -426,7 +411,7 @@ export class DocStore {
   /**
    * Runs `fn` as the doc's only writer: under the doc's write lock, after reading again what another process wrote
    * since this store last looked ({@link onOutsideWrite} hears of it first). A call made inside another runs at once.
-   * Throws BUSY when another process holds the lock past {@link LOCK_WAIT_MS}.
+   * Throws BUSY when another process holds the lock past the wait (write-lock.ts).
    */
   exclusive<T>(fn: () => T): T {
     if (this.depth > 0) {
@@ -456,53 +441,7 @@ export class DocStore {
 
   private takeLock(): () => void {
     const lock = this.files.resolve(path.join(this.root, WRITE_LOCK_FILE), false);
-    const held = holding.get(lock) ?? 0;
-    const letGo = (removeFile: boolean) => () => {
-      const left = (holding.get(lock) ?? 1) - 1;
-      if (left > 0) holding.set(lock, left);
-      else {
-        holding.delete(lock);
-        if (removeFile) fs.rmSync(lock, { force: true });
-      }
-    };
-    if (held > 0 || this.lockMode === 'process') {
-      holding.set(lock, held + 1);
-      return letGo(false);
-    }
-    const started = Date.now();
-    for (;;) {
-      try {
-        const fd = fs.openSync(lock, 'wx');
-        try {
-          fs.writeSync(fd, `${process.pid}\n`);
-        } finally {
-          fs.closeSync(fd);
-        }
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        if (this.lockAbandoned(lock)) {
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-        if (Date.now() - started > LOCK_WAIT_MS) throw new StoreError('BUSY', 'Another process is writing this doc; try again in a moment.');
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-      }
-    }
-    holding.set(lock, 1);
-    return letGo(true);
-  }
-
-  /** Whether the lock's writer is gone: its process ended, or it has held the lock too long to still be writing. */
-  private lockAbandoned(lock: string): boolean {
-    try {
-      const pid = Number.parseInt(fs.readFileSync(lock, 'utf8'), 10);
-      if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && !pidAlive(pid)) return true;
-      return Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
-    } catch {
-      // Let go while we looked: try again.
-      return false;
-    }
+    return takeWriteLock(lock, () => new StoreError('BUSY', 'Another process is writing this doc; try again in a moment.'), this.lockMode === 'process');
   }
 
   /**
