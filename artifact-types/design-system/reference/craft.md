@@ -47,6 +47,10 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
   tokens are declared on, the page's values cannot reach inside: their
   values still go into `tokens.json`, remove nothing, and tell the user
   an edit on the page will not change those previews.
+- **One stylesheet to load.** When the components of the system being
+  cleaned up have stylesheets of their own, the clean-up ALWAYS writes
+  `components/bundle.css`, with its `url()` paths fixed to point from
+  there: previews on the page load that one and no other.
 - **No stale `manifest.json`.** It is generated from the index: a clean-up
   never edits it; `open-artifacts generate` (or the page's next save) rewrites it, dropping
   paths that are gone.

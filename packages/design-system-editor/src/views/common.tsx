@@ -8,6 +8,7 @@ import { useFiles } from '../state/files.ts';
 import { useModel } from '../state/model.ts';
 import { anchorId, useView, type Focus } from '../state/view.ts';
 import { editTokens } from '../services/edit.ts';
+import { announceAdded, announceRemoved } from '../services/announce.ts';
 import { serializeAnchor } from '../lib/comment-anchors.ts';
 
 /** True when the viewer may edit. */
@@ -189,7 +190,7 @@ export function TokenMenu({ family, name }: { family: string; name: string }) {
         >
           Rename
         </MenuItem>
-        <MenuItem danger icon={<Trash2 className="size-3.5" />} onSelect={() => editTokens((raw) => removeEntry(raw, family, name))}>
+        <MenuItem danger icon={<Trash2 className="size-3.5" />} onSelect={() => editTokens((raw) => removeEntry(raw, family, name)) && announceRemoved(name)}>
           Delete
         </MenuItem>
       </Menu>
@@ -221,9 +222,13 @@ export function AddTokenButton({ family, stem, entry }: { family: string; stem: 
   return (
     <Button
       icon={<Plus className="size-3.5" />}
+      // A held Enter adds one token, not one per key repeat.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat) event.preventDefault();
+      }}
       onClick={() => {
         const name = freeTokenName(raw, family, stem);
-        editTokens((current) => addEntry(current, family, { name, ...entry }));
+        if (editTokens((current) => addEntry(current, family, { name, ...entry }))) announceAdded(name);
         useView.getState().setFocus({ kind: 'token', family, name });
         useView.getState().go(useView.getState().section, anchorId('token', name));
       }}

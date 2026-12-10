@@ -327,13 +327,33 @@ export interface ComponentInfo {
   marker: CardMarker | null;
 }
 
+/** The marks a backslash escapes in prose here: the escape goes, the mark stays. A backslash before anything else is kept. */
+const ESCAPED_MARKS = '\\`*_{}[]()#+-.!>~|';
+
+/** Emphasis, strike-through, quote and heading marks taken out of prose that holds no code. */
+function plainProse(text: string): string {
+  return text
+    .replace(/(\*\*\*|\*\*|__|~~)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(^|[^\w*\\])[*_](?=\S)([^*_\n]*?\S)[*_](?![\w*])/g, '$1$2')
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
+    .replace(/^[ \t]*#+[ \t]+/gm, '')
+    .replace(/\\(.)/g, (escape, mark: string) => (ESCAPED_MARKS.includes(mark) ? mark : escape));
+}
+
+/** Markdown inline text as plain words: code spans keep what they hold (a `*` or `_` too), only their backticks go. */
+export function plainInline(markdown: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of markdown.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/g)) {
+    out += plainProse(markdown.slice(last, match.index)) + match[2]!.trim();
+    last = match.index + match[0].length;
+  }
+  return out + plainProse(markdown.slice(last));
+}
+
 /** First sentence of a markdown text (skipping a leading heading). */
 export function firstSentence(markdown: string): string | undefined {
-  const body = markdown
-    .replace(/^\s*#[^\n]*\n/, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/[*_`>#]/g, '')
-    .trim();
+  const body = plainInline(markdown.replace(/^\s*#[^\n]*\n/, '').replace(/```[\s\S]*?```/g, '')).trim();
   const match = /^([\s\S]*?[.!?])(\s|$)/.exec(body);
   const sentence = (match ? match[1]! : body.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim();
   return sentence ? sentence.slice(0, 280) : undefined;

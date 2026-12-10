@@ -5,11 +5,12 @@
 
 import { Bold, Check, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListChecks, ListOrdered, Pencil, Quote, Strikethrough } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
-import { Button, IconButton, cn, isComposingKey } from '@openartifactsai/ui';
+import { Button, IconButton, cn, isComposingKey, toast } from '@openartifactsai/ui';
 import { markdownOf } from '../lib/markdown-dom.ts';
 import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { resolveProjectLink } from '../lib/color.ts';
 import { MOD, isApplePlatform } from '@openartifactsai/editor-kit';
+import { OutsideWrites } from '../lib/outside-writes.ts';
 import { FORMAT_KEYS, applyBlock, applyInline, continueOnEnter, indentList, type BlockFormat, type InlineFormat, type TextEdit } from '../lib/markdown-edit.ts';
 import { isWebLink } from '../lib/link-card.ts';
 import { useComments } from '../services/comments.ts';
@@ -181,6 +182,12 @@ type LinkEdit =
   | { kind: 'removed'; anchor: HTMLAnchorElement; contents: Node[] }
   | { kind: 'restored'; anchor: HTMLAnchorElement };
 
+/** What a Markdown file is called in a message: `README` for a README, otherwise its file name. */
+function fileLabel(path: string): string {
+  const name = path.split('/').pop() ?? path;
+  return /^readme\.md$/i.test(name) ? 'README' : name;
+}
+
 function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownProps) {
   const wrapper = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -191,6 +198,14 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
   const base = useRef(source);
   const original = useRef(new Map<Node, { html: string; source: string }>());
   const leading = useRef('');
+  const writes = useRef<OutsideWrites | null>(null);
+  writes.current ??= new OutsideWrites(source);
+  useEffect(() => writes.current!.seen(source, focused), [source, focused]);
+  const withOutsideWrites = (typed: string): string => {
+    const { text, clashed } = writes.current!.save(typed);
+    if (clashed) toast.add({ title: `${fileLabel(from)} also changed outside the page on the lines you are editing. Your text is kept; the other version is in History.`, type: 'warning' });
+    return text;
+  };
   const shown = focused ? base.current : source;
   const { content, starts } = useMemo(() => {
     const starts: number[] = [];
@@ -205,7 +220,7 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
       const suffix = before?.source.match(/\s*$/)?.[0] ?? '\n\n';
       return markdownOf(node).trimEnd() + suffix;
     });
-    onCommit(leading.current + parts.join(''));
+    onCommit(withOutsideWrites(leading.current + parts.join('')));
   };
 
   // The link card follows the caret while the text is being edited.
@@ -319,6 +334,7 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
   const endEditing = (event: FocusEvent<HTMLDivElement>) => {
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
     if (!focused) return;
+    writes.current!.reset(source);
     setFocused(false);
     setRevision((current) => current + 1);
   };
@@ -335,6 +351,7 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
       onFocus={() => {
         if (focused || !box.current) return;
         base.current = source;
+        writes.current!.reset(source);
         const lines = source.split(/\r?\n/);
         const newline = source.includes('\r\n') ? '\r\n' : '\n';
         const slice = (start: number, end: number) => lines.slice(start, end).join(newline) + (end < lines.length ? newline : '');

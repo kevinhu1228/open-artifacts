@@ -5,6 +5,7 @@ import '@openartifactsai/runtime/legacy-storage';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Toaster, TooltipProvider } from '@openartifactsai/ui';
+import { Announcer } from '@openartifactsai/editor-kit/react';
 import { App } from './App.tsx';
 import './styles.css';
 
@@ -13,6 +14,7 @@ createRoot(document.getElementById('root')!).render(
     <TooltipProvider>
       <App />
       <Toaster />
+      <Announcer />
     </TooltipProvider>
   </StrictMode>,
 );

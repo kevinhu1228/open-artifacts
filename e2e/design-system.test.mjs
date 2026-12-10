@@ -368,6 +368,68 @@ editorSuite({
       }
     });
 
+    it('keeps a README change made on disk while the README editor has focus', T, async () => {
+      const { root, url } = await ctx.openNew('outside');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const readme = path.join(root, README);
+      const editor = `document.querySelector('[contenteditable=true][aria-label="README.md"]')`;
+      const typeAtEnd = text => page.evaluate(`(() => {
+        const range = document.createRange(); range.selectNodeContents((${editor}).querySelector('p')); range.collapse(false);
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        document.execCommand('insertText', false, ${JSON.stringify(text)});
+      })()`);
+      try {
+        await page.evaluate(`(${editor}).focus()`);
+        await typeAtEnd(' Typed first.');
+        assert.ok(await until(() => fs.readFileSync(readme, 'utf8').includes('Typed first.'), 10000), 'the first edit did not save');
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        fs.appendFileSync(readme, '\nWritten on disk by the agent.\n');
+        // The editor shows no sign of a change it holds back while focused: give the page time to take it.
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        await typeAtEnd(' Typed after.');
+        assert.ok(await until(() => fs.readFileSync(readme, 'utf8').includes('Typed after.'), 10000), 'the second edit did not save');
+        assert.match(fs.readFileSync(readme, 'utf8'), /Written on disk by the agent\./, 'the disk change was written over');
+        await page.evaluate(`(${editor}).blur()`);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        await page.evaluate(`(${editor}).focus()`);
+        await typeAtEnd(' Typed last.');
+        assert.ok(await until(() => fs.readFileSync(readme, 'utf8').includes('Typed last.'), 10000), 'the last edit did not save');
+        const text = fs.readFileSync(readme, 'utf8');
+        assert.match(text, /Written on disk by the agent\./, 'a later save dropped the disk change');
+        assert.match(text, /Typed first\. Typed after\./);
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('keeps the typed text and says so when the disk changes the line being typed', T, async () => {
+      const { root, url } = await ctx.openNew('clash');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const readme = path.join(root, README);
+      const editor = `document.querySelector('[contenteditable=true][aria-label="README.md"]')`;
+      const typeAtEnd = text => page.evaluate(`(() => {
+        const range = document.createRange(); range.selectNodeContents((${editor}).querySelector('p')); range.collapse(false);
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        document.execCommand('insertText', false, ${JSON.stringify(text)});
+      })()`);
+      try {
+        await page.evaluate(`(${editor}).focus()`);
+        await typeAtEnd(' Typed first.');
+        assert.ok(await until(() => fs.readFileSync(readme, 'utf8').includes('Typed first.'), 10000), 'the first edit did not save');
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        fs.writeFileSync(readme, fs.readFileSync(readme, 'utf8').replace('Typed first.', 'Typed first. Changed on disk.'));
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        await typeAtEnd(' Typed after.');
+        assert.ok(await until(() => fs.readFileSync(readme, 'utf8').includes('Typed after.'), 10000), 'the second edit did not save');
+        assert.match(fs.readFileSync(readme, 'utf8'), /Typed first\. Typed after\./);
+        assert.ok(await page.waitFor(`document.body.textContent.includes('README also changed outside the page on the lines you are editing')`, 5000), 'no warning');
+        const objects = path.join(root, 'history/objects');
+        assert.ok(fs.readdirSync(objects).some(name => fs.readFileSync(path.join(objects, name), 'utf8').includes('Changed on disk.')), 'History lost the disk version');
+      } finally {
+        await page.close();
+      }
+    });
+
     it('unlocks the editor when an invalid creation marker is repaired on disk', T, async () => {
       const { root, url } = await ctx.openNew('marker', (ctx, root) => {
         ctx.spec.make(ctx, root);

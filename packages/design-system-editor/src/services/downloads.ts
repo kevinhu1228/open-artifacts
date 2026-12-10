@@ -17,10 +17,15 @@ export async function downloadUrl(url: string, name: string): Promise<void> {
       const response = await fetch(url);
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
       const { savedTo } = await downloads.save({ name, data: await response.blob() });
-      toast.add({ title: `Downloaded ${name}`, description: savedTo });
+      toast.add({ title: `Saved ${name}`, description: savedTo });
       return;
     } catch (error) {
-      toast.add({ title: `Could not download ${name}`, description: error instanceof Error ? error.message : String(error), type: 'error' });
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      // The person closed the save prompt: nothing went wrong.
+      if (code === 'declined' || (error instanceof DOMException && error.name === 'AbortError')) return;
+      if (code === 'not_writer') return void toast.add({ title: 'Downloads aren’t available to you for this artifact.' });
+      const message = error instanceof Error ? error.message : String(error);
+      toast.add(/too large/i.test(message) ? { title: 'This file is too large to download here', type: 'error' } : { title: 'The save didn’t go through. Try Download again', description: message, type: 'error' });
       return;
     }
   }

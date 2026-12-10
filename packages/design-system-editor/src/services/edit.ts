@@ -11,19 +11,21 @@ import { deriveModel } from '../state/model.ts';
 import { session } from './session.ts';
 import { deleteFiles, flush, moveFile, publishAssetMove, writeFiles } from './sync.ts';
 import { addFontFiles, ensureFamily, guessFontFace, removeFontFile } from '../lib/type-edit.ts';
+import { renamedFileName } from '../lib/file-name.ts';
 
 const INDEX = 'design-system.json';
 
-/** Edits `tokens.json`. Same-key edits in quick succession are one undo step. */
-export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string): void {
+/** Edits `tokens.json`; true when it changed. Same-key edits in quick succession are one undo step. */
+export function editTokens(update: (raw: RawTokens) => RawTokens, key?: string): boolean {
   const model = deriveModel(useFiles.getState());
   if (model.tokensError) {
     toast.add({ title: 'tokens.json cannot be edited here', description: model.tokensError });
-    return;
+    return false;
   }
   const next = update(model.raw);
-  if (next === model.raw) return;
+  if (next === model.raw) return false;
   useFiles.getState().edit({ 'tokens.json': serializeTokens(next) }, key);
+  return true;
 }
 
 /** Edits the index as raw JSON (unknown keys kept). */
@@ -155,8 +157,8 @@ export function reorderAssets(group: string, names: readonly string[]): void {
 
 /** Renames an asset; a file-backed one is moved on disk. */
 export async function renameAsset(item: AssetItem, to: string): Promise<void> {
-  const name = to.replace(/[/\\]/g, '-').trim();
-  if (!name || name === item.name) return;
+  const name = renamedFileName(item.name, to.trim());
+  if (name === item.name) return;
   if (namesIn(item.group).includes(name)) {
     toast.add({ title: `${name} already exists in ${item.group}` });
     return;

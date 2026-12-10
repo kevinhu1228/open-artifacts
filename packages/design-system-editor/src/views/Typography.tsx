@@ -15,11 +15,18 @@ import { anchorId, useView } from '../state/view.ts';
 import { projectUrl } from '../lib/color.ts';
 import { addTypeGroup, addTypeStyle, addFontFiles, boundLineHeight, ensureFamily, guessFontFace, firstFamily, removeFontFile, removeTypeGroup, removeTypeStyle, setFamilyStack, updateTypeGroup } from '../lib/type-edit.ts';
 import { editTokens, uploadFonts } from '../services/edit.ts';
+import { announceAdded, announceDeleted, announceRemoved } from '../services/announce.ts';
 import { linkStylesheet } from '../services/fonts.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { InlineText, PageHeader, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 
 /** The `@font-face` rules of the system, with URLs into the project, for this page's samples. */
+/** A font file's path inside the folder fonts live in (`fonts/` or `assets/`), as it is named in a message. */
+function inFolder(file: string): string {
+  const folder = ['fonts/', 'assets/'].find((prefix) => file.startsWith(prefix));
+  return folder ? file.slice(folder.length) : file;
+}
+
 function FontFaces({ tokens }: { tokens: NormalizedTokens }) {
   const css = useMemo(
     () =>
@@ -116,7 +123,7 @@ function StyleRow({ style, families, editable }: { style: NormalizedStyle; famil
               className="ml-auto self-center opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
               onClick={(event) => {
                 event.stopPropagation();
-                editTokens((raw) => removeTypeStyle(raw, style.name));
+                if (editTokens((raw) => removeTypeStyle(raw, style.name))) announceRemoved(style.name);
               }}
             />
           ) : null}
@@ -196,7 +203,10 @@ function AddTypeSet() {
     setOpen(false);
     setName('');
     setFont(null);
-    if (made) reveal(made);
+    if (made) {
+      announceAdded(made);
+      reveal(made);
+    }
   };
   return (
     <>
@@ -288,12 +298,15 @@ function GroupHeader({ group, editable }: { group: NormalizedTokens['groups'][nu
                 made = result.name;
                 return result.raw;
               });
-              if (made) reveal(made);
+              if (made) {
+                announceAdded(made);
+                reveal(made);
+              }
             }}
           >
             Add style
           </Button>
-          {!group.styles.length ? <IconButton size="sm" label={`Remove ${group.name}`} icon={<Trash2 className="size-3.5" />} onClick={() => editTokens((raw) => removeTypeGroup(raw, group.name))} /> : null}
+          {!group.styles.length ? <IconButton size="sm" label={`Remove ${group.name}`} icon={<Trash2 className="size-3.5" />} onClick={() => editTokens((raw) => removeTypeGroup(raw, group.name)) && announceDeleted(group.name)} /> : null}
         </>
       ) : null}
     </h2>
@@ -404,7 +417,7 @@ export function Typography() {
                         label={`Stop using ${font.file}`}
                         icon={<Trash2 className="size-3.5" />}
                         className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
-                        onClick={() => editTokens((raw) => removeFontFile(raw, font.file))}
+                        onClick={() => editTokens((raw) => removeFontFile(raw, font.file)) && announceRemoved(inFolder(font.file))}
                       />
                     ) : null}
                   </td>
