@@ -165,6 +165,20 @@ describe('embedArtifact in a frame', () => {
     assert.deepEqual(errors, []);
   });
 
+  it('home sets caps home; onOpenBrowser sets caps browser and hears open_browser', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const seen: string[] = [];
+    embedArtifact(frame, { window: win, home: true, onClose: () => seen.push('close'), onOpenBrowser: (url) => seen.push(`browser:${url}`) });
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.deepEqual(frame.sent[0]!.message.caps, { home: true, browser: true });
+    win.dispatch({ openArtifacts: 'open_browser', url: `${SHELL}/a/art_aaaaaaaaaa#page=Sheet2` }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'open_browser', url: 'javascript:alert(1)' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'close' }, SHELL, frame.contentWindow);
+    assert.deepEqual(seen, [`browser:${SHELL}/a/art_aaaaaaaaaa#page=Sheet2`, 'close'], 'only an http(s) address');
+    assert.deepEqual(win.opened, [], 'the kit opens nothing itself');
+  });
+
   it('model use with the bar hidden: onModelUse and onModelNotice hear the Shell; a bad scope is dropped', () => {
     const win = new FakeWindow();
     const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);

@@ -3,7 +3,7 @@
  * store, so it runs under `node --test`.
  */
 
-import { ELEMENT_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
+import { ELEMENT_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
 import {
   CHROME_PEER_KEY,
   FRAME_DENIED_REASONS,
@@ -306,6 +306,25 @@ export function toHostMessage(host: HostInfo, message: ShellToHost): ShellToHost
  */
 export function offersSwitch(host: Pick<HostInfo, 'caps'> | null): boolean {
   return host?.caps.switcher !== true;
+}
+
+/**
+ * Whether the title menu offers "Open in browser" (in place of "Open in new tab"): when the host opens pages in the
+ * computer's browser (`caps.browser`), as an app whose view opens no tabs of its own does.
+ */
+export function offersBrowser(host: Pick<HostInfo, 'caps'> | null): boolean {
+  return host?.caps.browser === true;
+}
+
+/**
+ * What "Open in browser" opens: the Shell's address without a view ticket, at `place` (the page's last reported place)
+ * when there is one, else at the address's own fragment.
+ */
+export function browserAddress(href: string, place: string | null): string {
+  const url = new URL(href);
+  url.searchParams.delete(VIEW_TICKET_PARAM);
+  if (place) url.hash = place;
+  return url.href;
 }
 
 /**

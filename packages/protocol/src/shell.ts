@@ -559,6 +559,16 @@ export interface HostCaps {
    * "All artifacts", which would navigate its view away from this artifact.
    */
   switcher?: boolean;
+  /**
+   * The host has a home to go back to (its library): the Shell's bar starts with a home button, which sends `close`, in
+   * place of its close button at the right. Ignored with `toolbar`.
+   */
+  home?: boolean;
+  /**
+   * The host opens pages in the computer's browser, and its view opens no tabs of its own: the title menu offers "Open in
+   * browser", which sends `open_browser`, in place of "Open in new tab".
+   */
+  browser?: boolean;
 }
 
 /** What the home page lists when a host asks for less than the whole library (`host_hello`'s `library`). */
@@ -631,6 +641,12 @@ export type ShellToHost =
    * own new-window request.
    */
   | { openArtifacts: 'open_external'; url: string }
+  /**
+   * "Open in browser" in the title menu (offered when the host's caps have `browser`): the host opens `url`, the Shell's
+   * own address with the place it shows (no view ticket), in the computer's browser. Sent to any host that asked for it,
+   * declared or not: it carries only the address the host framed and the place `place` tells it.
+   */
+  | { openArtifacts: 'open_browser'; url: string }
   /**
    * An export was saved to this file (absolute path, by the page's server on the computer that runs it). Only to a
    * declared host. Exports that are browser downloads (the folder's zip, a page with no server) are not reported:
@@ -706,6 +722,10 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       const url = hostText(value.url, 4000);
       return /^https?:\/\//i.test(url) ? { openArtifacts: 'open_external', url } : null;
     }
+    case 'open_browser': {
+      const url = hostText(value.url, 4000);
+      return /^https?:\/\//i.test(url) ? { openArtifacts: 'open_browser', url } : null;
+    }
     case 'saved_file': {
       const path = hostText(value.path, 4096);
       return path ? { openArtifacts: 'saved_file', path } : null;
@@ -752,6 +772,8 @@ export function hostToShellOf(received: unknown): HostToShell | null {
       ...(caps.toolbar === true ? { toolbar: true } : {}),
       ...(caps.artifacts === true ? { artifacts: true } : {}),
       ...(caps.switcher === true ? { switcher: true } : {}),
+      ...(caps.home === true ? { home: true } : {}),
+      ...(caps.browser === true ? { browser: true } : {}),
     },
   };
   if (typeof value.agentName === 'string' && value.agentName.trim()) hello.agentName = value.agentName.trim().slice(0, 80);

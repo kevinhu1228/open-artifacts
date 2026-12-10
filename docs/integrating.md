@@ -331,8 +331,10 @@ Three rules decide whether this works safely:
 The page tells you where the person is (`onPlace`), what they selected (`context()`, feature `view.context`), and asks
 you to start or open sessions (`onNewSession`, `onOpenSession`). It also says its save state (`onSaved`), so your app
 can ask before closing a view that would lose work; `switcher: true` hides the Shell's own artifact switcher when your
-app has tabs. To show an artifact the person picked in your app, with no agent asking, call `oa.view(url)` (feature
-`view.open`). [Embedding](integrating/embedding.md) has the whole
+app has tabs. `home: true` puts a home button at the start of the Shell's bar, back to your library (it calls
+`onClose`), in place of its close button; with `onOpenBrowser`, the title menu's "Open in browser" hands you the address
+to open in the computer's browser, for a view that opens no tabs. To show an artifact the person picked in your app,
+with no agent asking, call `oa.view(url)` (feature `view.open`). [Embedding](integrating/embedding.md) has the whole
 list and a webview checklist; [embed reference](spec/embed.md) has every message.
 
 - **What the person sees:** the page opens beside the chat; **Ask** goes to your session; thumbnails appear in the

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MAX_HOST_DESTINATIONS, MAX_HOST_TEXT, accentVars, type ArtifactView } from '@openartifactsai/protocol';
-import { destinationRequest, hostOf, hostVerdict, offersSwitch, savedMessage, toHostMessage } from '../src/shell/model.ts';
+import { browserAddress, destinationRequest, hostOf, hostVerdict, offersBrowser, offersSwitch, savedMessage, toHostMessage } from '../src/shell/model.ts';
 import { forHost, homeHostOf } from '../src/home/model.ts';
 import { hostsForHellos } from '../src/lib/host-origins.ts';
 
@@ -64,6 +64,28 @@ describe('host handshake', () => {
     assert.equal(offersSwitch(hostOf(hello(), 'app://host', true)), true, 'a host that does not say it: as before');
     assert.equal(offersSwitch(hostOf(hello({ caps: { switcher: 'yes' } }), 'app://host', true)), true, 'only true');
     assert.equal(offersSwitch(null), true, 'no host: as before');
+  });
+
+  it('home and browser: a host with a home and a way to the browser; only true counts', () => {
+    const view = hostOf(hello({ caps: { home: true, browser: true } }), 'https://view.example', false)!;
+    assert.deepEqual(view.caps, { home: true, browser: true });
+    assert.equal(offersBrowser(view), true);
+    assert.deepEqual(hostOf(hello({ caps: { home: 'yes', browser: 1 } }), 'https://view.example', false)!.caps, {}, 'only true');
+    assert.equal(offersBrowser(hostOf(hello(), 'app://host', true)), false, 'a host that does not say it: Open in new tab');
+    assert.equal(offersBrowser(null), false);
+  });
+
+  it('open_browser goes to any host, declared or not: it carries only the address the host framed', () => {
+    const undeclared = hostOf(hello({ caps: { browser: true } }), 'https://view.example', false)!;
+    const message = { openArtifacts: 'open_browser' as const, url: 'http://127.0.0.1:4800/a/art_1#page=Sheet2' };
+    assert.deepEqual(toHostMessage(undeclared, message), message);
+  });
+
+  it('Open in browser opens the Shell address at the page place, without a view ticket', () => {
+    assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1', null), 'http://127.0.0.1:4800/a/art_1');
+    assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1#page=Old', '#page=Sheet2'), 'http://127.0.0.1:4800/a/art_1#page=Sheet2', 'the place the page reported wins');
+    assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1#page=Sheet2', null), 'http://127.0.0.1:4800/a/art_1#page=Sheet2', 'else the address keeps its own');
+    assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1?oa_view=t1&x=1', '#slide=3'), 'http://127.0.0.1:4800/a/art_1?x=1#slide=3', 'the one-time ticket stays out');
   });
 
   it('a top-level view host is the adapter itself: declared', () => {

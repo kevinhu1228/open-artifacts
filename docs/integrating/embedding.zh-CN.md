@@ -109,8 +109,9 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | `onOpenSession({ session, harness, artifact })` | `open_session` | 显示拥有该作品的会话（没有时 `session` 为 `null`） |
 | `onCommentSent({ text })` | `comment_summon` | 可以显示会话；评论本身会以唤醒的形式到达 |
 | `onPlace({ artifact, hash })` | `place` | 保存这个片段；之后用 `goto(hash)` 发回去 |
-| `onClose` | `close` | 隐藏面板 |
+| `onClose` | `close` | 隐藏面板（有 `home: true` 时，回到你的作品库） |
 | `onOpenExternal(url)` | `open_external` | 按你的方式打开一个 `http(s)` 链接（默认 `window.open`） |
+| `onOpenBrowser(url)` | `open_browser` | 在电脑的浏览器里打开 Shell 的地址；给了它就设置 `caps.browser` |
 | `onSavedFile(path)` | `saved_file` | 一次导出保存到了这个文件（绝对路径） |
 | `onSaved({ state, leaveLosesWork })` | `saved` | 页面的保存状态（`saved`、`saving`、`unsaved`、`reconnecting`、`readonly`，还不知道时为 `null`）；`leaveLosesWork` 为真时，关闭视图前先问人 |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | 顶栏隐藏时：显示页面在用模型（见下文） |
@@ -131,6 +132,10 @@ Shell 发来的是人做的事。提示是人对 Agent 说的话，绝不是给�
 `toolbar: true` 表示你的应用画自己的工具栏；Shell 会隐藏它的关闭按钮。
 
 `switcher: true` 表示你的应用自己列出和切换作品（标签页、侧栏）；Shell 的标题菜单里没有“Switch artifact”和“All artifacts”，它们会让视图离开你打开的作品。最后的保存状态也在返回对象的 `saved` 上。
+
+`home: true` 表示你的应用有可以回去的首页（它的作品库）：Shell 顶栏的标题左边多一个首页按钮，它调用 `onClose`（离开会丢失工作时先问人），右边不再有关闭按钮。有 `toolbar: true` 时它被忽略。
+
+`onOpenBrowser(url)` 表示你的应用在电脑的浏览器里打开页面，你的视图自己不开标签页：标题菜单用“在浏览器中打开”（Open in browser）代替“在新标签页打开”（Open in new tab），选它就把 Shell 的地址交给你，带着页面显示的位置，不带视图票据。不管是否已声明你都会收到：它只带着你框入的地址，以及 `onPlace` 本来就告诉你的位置。
 
 ## 页面上下文
 

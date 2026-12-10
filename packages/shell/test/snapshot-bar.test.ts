@@ -63,7 +63,7 @@ describe('what the bar shows, by role and host', () => {
 
   it('the local owner: the title menu, the save state, peers, History, Share, comments, Ask and Close', () => {
     assert.deepEqual(owner, {
-      brand: null, title: 'menu', working: true, saveState: true, aiBadge: true, readOnlyMark: false,
+      brand: null, home: false, title: 'menu', working: true, saveState: true, aiBadge: true, readOnlyMark: false,
       peers: true, history: true, share: true, comments: 'write', ask: true, account: false, close: true,
       snapshot: false, usageNotice: true, short: false,
     });
@@ -71,6 +71,12 @@ describe('what the bar shows, by role and host', () => {
 
   it('a host with its own toolbar: no Close', () => {
     assert.deepEqual(differs(barSlots(base, { hostToolbar: true }), owner), { close: false });
+  });
+
+  it('a host with a home: the home button at the left, in place of Close; not with its own toolbar', () => {
+    assert.deepEqual(differs(barSlots(base, { hostToolbar: false, hostHome: true }), owner), { home: true, close: false });
+    assert.deepEqual(differs(barSlots(base, { hostToolbar: true, hostHome: true }), owner), { close: false });
+    assert.equal(barSlots({ ...base, snapshot: {} }, { hostToolbar: false, hostHome: true }).home, false, 'a snapshot view has its own home link');
   });
 
   it('a type server’s own Shell: the title as text, no Ask, no Close; a viewer only reads the comments', () => {
@@ -97,7 +103,7 @@ describe('what the bar shows, by role and host', () => {
   it('a snapshot view: the title (a menu when it has something to list), the read-only mark and the main action; nothing a snapshot cannot do', () => {
     const snapshot = barSlots({ ...base, typeServer: { role: 'viewer' }, snapshot: {} }, local);
     assert.deepEqual(snapshot, {
-      brand: null, title: 'text', working: false, saveState: false, aiBadge: false, readOnlyMark: true,
+      brand: null, home: false, title: 'text', working: false, saveState: false, aiBadge: false, readOnlyMark: true,
       peers: false, history: false, share: false, comments: null, ask: false, account: false, close: false,
       snapshot: true, usageNotice: false, short: false,
     });

@@ -46,7 +46,7 @@ import { t } from '../lib/i18n.ts';
 import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import {
-  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, browserAddress, exportRequestId, frameDeniedReason,
   hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
   savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
@@ -318,6 +318,16 @@ export function toHost(message: ShellToHost): boolean {
 /** Opens an address outside the Shell: the declared host opens it by its own rules, else a new browser tab. */
 export function openExternal(url: string): void {
   if (/^https?:\/\//i.test(url) && toHost({ openArtifacts: 'open_external', url })) return;
+  window.open(url, '_blank', 'noopener');
+}
+
+/**
+ * "Open in browser": the host opens the Shell's address, at the place the page shows, in the computer's browser
+ * (`caps.browser`); without such a host, a new browser tab.
+ */
+export function openInBrowser(): void {
+  const url = browserAddress(location.href, place);
+  if (toHost({ openArtifacts: 'open_browser', url })) return;
   window.open(url, '_blank', 'noopener');
 }
 

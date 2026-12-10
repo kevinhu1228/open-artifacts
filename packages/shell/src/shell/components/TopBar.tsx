@@ -1,12 +1,12 @@
 /**
- * The Shell's bar: the title menu, the working indicator and the page's save
+ * The Shell's bar: the host's home button (`caps.home`), the title menu, the working indicator and the page's save
  * state on the left; who else is here, History, Share, Translate (when the page
  * can be translated; hidden for now), comments, Ask agent and Close on the right. A snapshot view (`boot.snapshot`) shows the home
  * link, the title (which opens the snapshot's menu) and the read-only mark on
  * the left, and the embedding page's main action on the right.
  */
 
-import { PanelLeft, CloudAlert, History, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
+import { PanelLeft, CloudAlert, History, House, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { StatusDot } from '../../components/OwnerBadge.tsx';
@@ -139,10 +139,11 @@ export function TopBar() {
   const boot = useBoot();
   const title = useTitle();
   const hostToolbar = useShell((state) => !!state.host?.caps.toolbar);
+  const hostHome = useShell((state) => !!state.host?.caps.home);
   const settings = useShell((state) => state.share.view?.cloud?.settings);
   const cloud = useCloud();
   const snapshotRows = useSnapshot((state) => state.menu.length > 0);
-  const bar = barSlots(boot, { hostToolbar, settings, snapshotRows });
+  const bar = barSlots(boot, { hostToolbar, hostHome, settings, snapshotRows });
   const docs = bar.short;
   return (
     <header aria-label={t('artifactOptions')} data-shell-snapshot={bar.snapshot ? '' : undefined} className={cn("flex shrink-0 items-center gap-2 border-b border-line bg-surface pl-2.5 pr-2 max-sm:gap-1 max-sm:px-1.5", docs ? 'h-10' : 'h-12')}>
@@ -153,6 +154,7 @@ export function TopBar() {
           </a>
         ) : null}
         {bar.brand === 'snapshot' ? <SnapshotBrand /> : null}
+        {bar.home ? <IconButton label={t('backHome')} icon={<House className="size-4" />} size="lg" data-shell-home="" onClick={closeShell} /> : null}
         {docs && <button aria-label={t('documentTabs')} className="hidden size-7 shrink-0 items-center justify-center [@media(max-width:480px)_and_(pointer:coarse)]:inline-flex"
           onClick={() => runAction('open_page_list')}><PanelLeft className="size-4" /></button>}
         {bar.title === 'snapshot-menu' ? <SnapshotTitleMenu title={title ?? ''} />

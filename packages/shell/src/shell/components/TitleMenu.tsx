@@ -1,7 +1,8 @@
 /**
  * The title button and the artifact's menu under it (Switch artifact,
  * Share, Export, AI models, the page's own actions, Pin, Rename, Edit thumbnail, Duplicate, Version
- * history, Storage, Delete…), or the rename field in its place.
+ * history, Open in new tab or, for a host that opens pages in the browser, Open in browser, Storage, Delete…), or the
+ * rename field in its place.
  */
 
 import {
@@ -38,7 +39,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSubmenu, TextInput, cn, isComposingKey } from '@openartifactsai/ui';
 import { ago, bytesText } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { command, openExternal, reloadPage, runAction } from '../bridge.ts';
+import { command, openExternal, openInBrowser, reloadPage, runAction } from '../bridge.ts';
 import {
   copyGivenLink,
   copyPath,
@@ -54,7 +55,7 @@ import {
 import { mayEdit } from '../../lib/cloud.ts';
 import { useAgentName, useCanOpenSession, useCloud, useOwner, useRole, useTitle } from '../hooks.ts';
 import { actionLabel, whyText } from '../labels.ts';
-import { actionOf, hasExportTab, menuActions, offersSwitch, switchPool } from '../model.ts';
+import { actionOf, hasExportTab, menuActions, offersBrowser, offersSwitch, switchPool } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
 import { modelsServed } from '../../lib/models-backend.ts';
 import { manageUrl } from '../../lib/web-share.ts';
@@ -176,6 +177,8 @@ export function TitleMenu() {
   const library = useShell((state) => state.library);
   // A host with its own way between artifacts (`caps.switcher`): no Switch artifact, which would navigate its view.
   const switches = useShell((state) => offersSwitch(state.host));
+  // A host that opens pages in the computer's browser, whose view opens no tabs (`caps.browser`): Open in browser.
+  const browser = useShell((state) => offersBrowser(state.host));
   const owner = useOwner();
   const canOpen = useCanOpenSession();
   const agent = useAgentName();
@@ -349,7 +352,11 @@ export function TitleMenu() {
           </MenuItem>
         ) : null}
         <MenuSeparator />
-        {hasPage ? (
+        {browser ? (
+          <MenuItem icon={<ExternalLink className="size-3.5" />} onSelect={openInBrowser}>
+            {t('openInBrowser')}
+          </MenuItem>
+        ) : hasPage ? (
           <MenuItem
             icon={<ExternalLink className="size-3.5" />}
             onSelect={() => openExternal(boot.pageUrl || new URL(boot.page!, location.href).href)}

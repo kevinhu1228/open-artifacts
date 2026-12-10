@@ -198,8 +198,10 @@ It answers `skill.get` (the protocol's template for your caps) and `commands.lis
   `installSkill`, `renderSkill`, `commands`.
 - `./testing`: `startFakeDaemon` (with `sample()` and `sampleDeltas` for `sample.create`, `mcpCall()` for `mcp.callTool`, `startSession()` for `session.start`, and `sessionModels()` for `session.models`).
 - `./embed`: browser code with no Node imports, for the app's renderer: `embedArtifact` (a Shell page in an iframe or a
-  top-level view; `switcher` hides the Shell's artifact switcher, `onSaved` and `saved` give the page's save state,
-  `onModelUse` and `onModelNotice` what the hidden Shell bar's AI mark and notice would show) and
+  top-level view; `switcher` hides the Shell's artifact switcher, `home` puts a home button that calls `onClose` in
+  place of its close button, `onOpenBrowser` gets the title menu's "Open in browser" in place of "Open in new tab",
+  `onSaved` and `saved` give the page's save state, `onModelUse` and `onModelNotice` what the hidden Shell bar's AI
+  mark and notice would show) and
   `embedLibrary` (the home page). Reference: [docs/spec/embed.md](../../docs/spec/embed.md).
 - `./legacy` (also exported from `.`): the names from before 0.23, when Open Artifacts was "Open Artifact", that
   installs still use. `adoptLegacyEnv(env)` copies each `OPEN_ARTIFACT_*` variable to its `OPEN_ARTIFACTS_*` name when

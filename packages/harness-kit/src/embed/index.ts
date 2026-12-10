@@ -139,6 +139,11 @@ export interface EmbedArtifactOptions {
    * and "All artifacts", which would navigate this view to another page. Sets caps `switcher`.
    */
   switcher?: boolean;
+  /**
+   * The host has a home to go back to (its library): the Shell's bar starts with a home button, which calls `onClose`,
+   * in place of its close button at the right. Sets caps `home`; ignored with `toolbar`.
+   */
+  home?: boolean;
   /** The host's colour scheme and accent (`#rrggbb`). */
   theme?: HostTheme;
   /** Places the host sends exports to; the Shell lists at most {@link MAX_HOST_DESTINATIONS} in its Export tab. */
@@ -157,6 +162,11 @@ export interface EmbedArtifactOptions {
   onClose?(): void;
   /** The person followed a link out of the Shell. Without this, the kit opens it with `window.open`. */
   onOpenExternal?(url: string): void;
+  /**
+   * "Open in browser" in the Shell's title menu: open `url` (the Shell's address with its place, no view ticket) in the
+   * computer's browser. Sets caps `browser`, which puts that item in place of "Open in new tab".
+   */
+  onOpenBrowser?(url: string): void;
   /** An export was saved to this file (absolute path on the computer that runs the type's server). */
   onSavedFile?(path: string): void;
   /** The page's save state changed (and once when the Shell is ready). A Shell older than this kit never sends it. */
@@ -283,6 +293,8 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
     if (options.onOpenSession || options.onNewSession) caps.sessions = true;
     if (options.toolbar) caps.toolbar = true;
     if (options.switcher) caps.switcher = true;
+    if (options.home) caps.home = true;
+    if (options.onOpenBrowser) caps.browser = true;
     return {
       openArtifacts: 'host_hello',
       caps,
@@ -351,6 +363,9 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
           if (options.onOpenExternal) options.onOpenExternal(message.url);
           else win?.open?.(message.url, '_blank', 'noopener');
         });
+        break;
+      case 'open_browser':
+        safely(() => options.onOpenBrowser?.(message.url));
         break;
       case 'saved_file':
         safely(() => options.onSavedFile?.(message.path));
