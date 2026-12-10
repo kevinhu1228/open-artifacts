@@ -1636,6 +1636,36 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       }
     });
 
+    it('opens an artboard that leaves out </x-dc>, and an edit writes </x-dc> back', T, async () => {
+      const { root, url } = await ctx.openNew('unclosed', (ctx_, dir) => {
+        copyFixture('design', dir);
+        const board = path.join(dir, BOARD);
+        fs.writeFileSync(board, fs.readFileSync(board, 'utf8').replace('</x-dc>\n', ''));
+      });
+      const boardText = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      assert.ok(!boardText().includes('</x-dc>'));
+      const frame = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `${frame}?.contentDocument?.querySelector('h1')?.textContent === 'Smoke canvas'`, settle: 800 });
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      try {
+        assert.equal(await page.evaluate(`Boolean(document.querySelector('[data-error-notice], [data-error-mark]'))`), false, 'the artboard shows an error');
+        assert.equal(boardText().includes('</x-dc>'), false, 'opening the artboard rewrote it');
+        const at = await page.evaluate(`(() => {
+          const rect = ${frame}.getBoundingClientRect();
+          const box = ${frame}.contentDocument.querySelector('h1').getBoundingClientRect();
+          const zoom = rect.width / ${frame}.offsetWidth;
+          return [rect.left + (box.left + box.width / 2) * zoom, rect.top + (box.top + box.height / 2) * zoom];
+        })()`);
+        await page.click(...at);
+        assert.ok(await page.waitFor(buttonNamed('Lock')), 'the heading was not selected');
+        await page.press('l', mod);
+        assert.ok(await until(() => boardText().includes('data-locked'), 10000), 'the edit was not saved');
+        assert.match(boardText(), /<\/x-dc>\n<script type="text\/x-dc"/);
+        assert.equal(boardText().match(/<\/x-dc>/g).length, 1);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
     it('a pasted image becomes an image note, uploaded and saved in canvas.json', T, async () => {
       const { root, url } = await ctx.openNew('paste');
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });

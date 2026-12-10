@@ -1,5 +1,6 @@
 /** Reading one artboard for the Theme tab: its slots, the look it matches, and what it remembers. */
 
+import { parseDcDocument, replaceTemplate } from '@openartifactsai/dc';
 import { contrast, hue, hueBand, hueCount, isChromatic, lightness, sameFamily, solid } from './color.ts';
 import { collectUses, type Analysis, type ColorUse, type TypeUse } from './analyze.ts';
 import type { El } from './scan.ts';
@@ -309,7 +310,7 @@ export function applyToBoard(reading: Reading, plan: Plan, looks: readonly Look[
   before += html.slice(at, span[1]);
   const next = appendThemeComment(template, memory);
   const changed = template !== before;
-  return { template: next, source: changed ? html.slice(0, span[0]) + next + html.slice(span[1]) : html, changed, unreadable: written.unreadable };
+  return { template: next, source: changed ? replaceTemplate(parseDcDocument(html), next) : html, changed, unreadable: written.unreadable };
 }
 
 export { contrast, isHeadingRole, pickTheme };

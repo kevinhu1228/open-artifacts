@@ -92,6 +92,55 @@ describe('document', () => {
   });
 });
 
+const UNCLOSED = MINIMAL.replace('</x-dc>\n', '');
+
+describe('document: markup that leaves out </x-dc>', () => {
+  it('reads it up to the logic script, the script and props as usual', () => {
+    const closed = parseDcDocument(MINIMAL);
+    const doc = parseDcDocument(UNCLOSED);
+    assert.ok(doc.template);
+    assert.equal(doc.template.closed, false);
+    assert.equal(closed.template!.closed, true);
+    assert.equal(doc.template.text, closed.template!.text);
+    assert.ok(UNCLOSED.startsWith('<script type="text/x-dc"', doc.template.end));
+    assert.deepEqual(doc.props, closed.props);
+    assert.equal(doc.script!.body.text, closed.script!.body.text);
+  });
+
+  it('writes </x-dc> back once the markup changes, and leaves the file alone until then', () => {
+    const doc = parseDcDocument(UNCLOSED);
+    assert.equal(replaceTemplate(doc, doc.template!.text), UNCLOSED);
+    const next = replaceTemplate(doc, '\n<p>x</p>\n');
+    assert.equal(next, replaceTemplate(parseDcDocument(MINIMAL), '\n<p>x</p>\n'));
+    assert.equal(parseDcDocument(next).template!.closed, true);
+    assert.equal(next.match(/<\/x-dc>/g)?.length, 1);
+  });
+
+  it('ends the markup at its own </x-dc> when the logic script holds another', () => {
+    const note = (source: string) => source.replace('class Component', "// the markup ends at '</x-dc>'\nclass Component");
+    const doc = parseDcDocument(note(MINIMAL));
+    assert.equal(doc.template!.text, parseDcDocument(MINIMAL).template!.text);
+    assert.match(doc.script!.body.text, /the markup ends at/);
+    const unclosed = parseDcDocument(note(UNCLOSED));
+    assert.equal(unclosed.template!.text, doc.template!.text);
+    assert.equal(unclosed.template!.closed, false);
+  });
+
+  it('does not read it where a browser would put the elements elsewhere', () => {
+    const cases: Record<string, string> = {
+      'a table': UNCLOSED.replace('<h1>', '<table><tr><td>x</td></tr></table><h1>'),
+      'a second <x-dc>': UNCLOSED.replace('<h1>', '<x-dc><h1>'),
+      'an unclosed <style>': UNCLOSED.replace('<h1>', '<style>h1 { color: red }<h1>'),
+      'a <body> in the markup': UNCLOSED.replace('<h1>', '<body><h1>'),
+      'markup after the logic script': UNCLOSED.replace('</body>', '<p>after</p>\n</body>'),
+      'another script after it': UNCLOSED.replace('</body>', '<script>console.log(1)</script>\n</body>'),
+      'a > in its data-props': UNCLOSED.replace('It&#39;s &amp; more', 'a > b'),
+      '<x-dc> in a comment': UNCLOSED.replace('<x-dc>', '<!-- <x-dc> -->'),
+    };
+    for (const [name, source] of Object.entries(cases)) assert.equal(parseDcDocument(source).template, null, name);
+  });
+});
+
 describe('template addressing', () => {
   const model = parseTemplate(parseDcDocument(MINIMAL).template!.text);
 
@@ -213,6 +262,14 @@ describe('check', () => {
   it('passes the minimal file', () => {
     const errors = checkDcFile('Main.dc.html', MINIMAL).filter((d) => d.level === 'error');
     assert.deepEqual(errors, []);
+  });
+
+  it('errors on markup that leaves out </x-dc>, and still checks the markup', () => {
+    const errors = checkDcFile('Main.dc.html', UNCLOSED.replace('<h1>{{title}}</h1>', '<h1>{{ a + b }}</h1>')).filter((d) => d.level === 'error');
+    const unclosed = errors.find((d) => d.message.includes('never closed'));
+    assert.ok(unclosed, errors.map((d) => d.message).join('\n'));
+    assert.equal(unclosed.line, UNCLOSED.slice(0, UNCLOSED.indexOf('<script type="text/x-dc"')).split('\n').length);
+    assert.ok(errors.some((d) => d.message.includes('{{ a + b }}')), 'the markup is still checked');
   });
 
   it('reports the rules that bite', () => {

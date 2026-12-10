@@ -139,6 +139,15 @@ describe('the Theme tab', () => {
     assert.equal(writeChange(LIGHT, { kind: 'look', look: 'original' }, looks, false), null, 'nothing to go back to');
   });
 
+  it('reads an artboard that leaves out </x-dc>, and a new look writes </x-dc> back', () => {
+    const unclosed = LIGHT.replace('</x-dc>\n', '');
+    assert.ok(isRead(readArtboard(unclosed, looks)));
+    const dark = writeChange(unclosed, { kind: 'look', look: 'harbor', theme: 'dark' }, looks, false);
+    assert.ok(dark);
+    assert.equal(dark, writeChange(LIGHT, { kind: 'look', look: 'harbor', theme: 'dark' }, looks, false));
+    assert.equal(dark.match(/<\/x-dc>/g)?.length, 1);
+  });
+
   it('recolors every use of one row', () => {
     const edited = writeChange(OWN, { kind: 'color', row: 'text #292524', hex: '#000000' }, looks, false);
     assert.ok(edited);

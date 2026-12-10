@@ -65,6 +65,9 @@ export function checkDcFile(path: string, source: string, options: CheckOptions 
     out.push({ level: 'error', message: 'No <x-dc> … </x-dc> template.' });
     return out;
   }
+  if (!doc.template.closed) {
+    out.push({ level: 'error', message: '<x-dc> is never closed: put </x-dc> on its own line after the markup, before the data-dc-script block.', line: lineAt(doc.template.end) });
+  }
   if (!doc.title) out.push({ level: 'warning', message: 'No <title>: give each artboard a short title.' });
   if (!doc.lang) out.push({ level: 'warning', message: 'No lang on <html>.' });
   if (doc.propsError) out.push({ level: 'error', message: doc.propsError, line: doc.script?.propsAttr ? lineAt(doc.script.propsAttr.start) : undefined });
