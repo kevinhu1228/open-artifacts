@@ -82,6 +82,8 @@ type Any = any;
 
   let session: FrameSession | null = null;
   let frame: HTMLIFrameElement | null = null;
+  /** The frame that still shows the last page while the next one loads under it. */
+  let leaving: HTMLIFrameElement | null = null;
   let pageWin: Window | null = null;
   let contentOrigin = '';
   let ver = '';
@@ -286,9 +288,9 @@ type Any = any;
 
   const pageUrl = (v: string): string => `${contentOrigin}/_f/${encodeURIComponent(v)}/${location.hash}`;
 
-  function mountPage(): void {
+  /** A frame that loads the page at `v`. */
+  function pageFrame(v: string): HTMLIFrameElement {
     const f = document.createElement('iframe');
-    frame = f;
     f.title = session?.title || 'Artifact';
     // `*`, not the default (the src's origin): an artifact id has a '_', and the browser does not delegate a feature to
     // an origin whose host has one, so the page got none of these. The outer page's frame-src keeps this frame on page
@@ -299,8 +301,12 @@ type Any = any;
     // src, so the first document has it.
     if (session?.sandbox) f.setAttribute('sandbox', session.sandbox);
     f.name = JSON.stringify({ tab: pageTab });
-    f.src = pageUrl(ver);
+    f.src = pageUrl(v);
     f.addEventListener('load', () => {
+      // A frame put in this one's place loads the page now.
+      if (f !== frame) return;
+      // A page that never spoke (it failed to load) takes the place of the one still shown too.
+      takeOver();
       // A new document in the frame: the old one's model calls have no one to answer.
       dropSamples();
       pageWin = f.contentWindow;
@@ -311,9 +317,14 @@ type Any = any;
       // What the Shell knew of the last document's translation is gone with it.
       toOuter({ openArtifacts: 'translate_status', status: { state: 'idle', lang: null, usable: false }, fresh: true });
     });
+    return f;
+  }
+
+  function mountPage(): void {
+    frame = pageFrame(ver);
     // pageWin stays null until the page loads or speaks: before that the frame holds the initial about:blank, which
     // has this shell's origin, and anything sent there is lost.
-    $('stage').append(f);
+    $('stage').append(frame);
     armReadyTimer();
   }
 
@@ -410,9 +421,29 @@ type Any = any;
     lastSnapshotText = '';
     endPrint(false, 'failed');
     chrome.pendingExport = null;
-    frame.src = pageUrl(nextVer);
+    // A frame of its own for each version, not a new src for the one there: Safari sends a frame's next load with the
+    // referrer policy of the page in it (no-referrer), so the load came without the Referer frame-host checks
+    // (loadedByShell) and was refused. The new frame loads under the one shown, which stays in front and keeps taking
+    // what the person does (the old page records it for the new one) until the new page speaks: as with a new src.
+    const last = frame;
+    frame = pageFrame(nextVer);
+    pageWin = null;
+    // A frame of a reload that did not get to show its page goes; the page shown stays.
+    if (leaving) last.remove();
+    else leaving = last;
+    leaving.before(frame);
     armReadyTimer();
     sendReport();
+  }
+
+  /** The page in `frame` started (or its load ended): it takes the place of the one still shown. */
+  function takeOver(): void {
+    if (!leaving || !frame) return;
+    const focused = document.activeElement === leaving;
+    leaving.remove();
+    leaving = null;
+    // The page puts its own focus back once it loads: the keyboard has to reach it.
+    if (focused) frame.focus();
   }
 
   function armReadyTimer(): void {
@@ -486,6 +517,7 @@ type Any = any;
     if (!m || typeof m !== 'object') return;
     if (frame && ev.source === frame.contentWindow && ev.origin === contentOrigin) {
       pageWin = ev.source as Window;
+      takeOver();
       void fromPage(m);
       return;
     }

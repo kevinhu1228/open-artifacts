@@ -8,6 +8,7 @@
 //   shell prints it at the page's full height; once printing ends the page is as it was.
 // - A file change reloads the page where the person was: the window's scroll and a scrolled box's, and what they typed
 //   and pressed while it reloaded, with any fragment in the address.
+//   Each version loads in a frame of its own, under the one shown, and leaves no step in the tab's history.
 // - A page keeps its own state across that reload (`hot.snapshot`, `hot.ready`), or takes a change of one file without
 //   reloading (`hot.accept`, `adopt`).
 // - A page's `#name` view follows into the Shell's address and back, and opening the Shell with it opens that view.
@@ -289,6 +290,23 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     assert.ok(await until("document.querySelector('h1')?.textContent === 'Fifth' && location.hash === '#zoom=100%' ? true : undefined", 20000), 'the page did not load');
     assert.ok(await until("document.getElementById('list').scrollTop === 420 ? true : undefined", 5000), `the box is at ${await inPage("document.getElementById('list').scrollTop")}`);
     await new Promise(r => setTimeout(r, 500));
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  // 2026-12-09: Safari sends a frame's next load with the referrer policy of the page in it, so a file change that gave
+  // the page's frame a new address loaded with no Referer and frame-host refused it (403): the page stayed on its old
+  // version. In every browser each change also left a step in the tab's history, which Back went through.
+  it("a file change loads the page in a frame of its own and leaves no step in the tab's history", T, async () => {
+    await write(TALL('Sixth'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Sixth' ? true : undefined", 20000), 'the page did not load');
+    assert.ok(await until("document.querySelectorAll('#stage iframe').length === 1 ? true : undefined", 5000, inShell), 'the last frame stayed');
+    await inShell("(document.querySelector('#stage iframe').dataset.e2eShown = '', true)");
+    const steps = await ctx.page.evaluate('history.length');
+    await write(TALL('Seventh'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Seventh' ? true : undefined", 20000), 'the change did not show');
+    assert.ok(await until("document.querySelectorAll('#stage iframe').length === 1 ? true : undefined", 5000, inShell), 'the last frame stayed');
+    assert.equal(await inShell("'e2eShown' in document.querySelector('#stage iframe').dataset"), false, 'the page loaded again in the same frame');
+    assert.equal(await ctx.page.evaluate('history.length'), steps);
     assert.deepEqual(ctx.page.problems, []);
   });
 
