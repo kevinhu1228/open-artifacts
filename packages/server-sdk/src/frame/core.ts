@@ -174,6 +174,18 @@ export function withoutFrameRuntime(html: string): string {
     .replace(new RegExp(`<script src="(?:${[RUNTIME_SRC, LEGACY_RUNTIME_SRC, PAGE_SRC].map((src) => src.replace(/[.]/g, '\\.')).join('|')})"></script>`, 'g'), '');
 }
 
+/** The origins one request is answered with ({@link FrameCore.originsOf}). */
+interface RequestOrigins {
+  /** The inner shell's origin. */
+  shell: string;
+  /** The origins its requests may come from. */
+  shellOrigins: ReadonlySet<string>;
+  /** The page's origin, or null: each viewer's ({@link FrameEnv.pageOrigin}). */
+  content: string | null;
+  connectSrc: readonly string[];
+  frameSrc: string;
+}
+
 /** One open artifact of an original type. */
 export class FrameCore {
   readonly root: string;
@@ -204,6 +216,8 @@ export class FrameCore {
 
   protected readonly env: FrameEnv;
   private readonly shellOrigins: Set<string>;
+  /** The origins of a request that came by the fixed names ({@link originsOf}). */
+  private readonly fixedOrigins: RequestOrigins;
   private readonly config: Record<string, unknown>;
   private flagKeys: string[] = [];
   private typeVer: string;
@@ -245,6 +259,7 @@ export class FrameCore {
     this.contentOrigin = env.origins.content;
     this.shellOrigin = env.origins.shell;
     this.shellOrigins = new Set([env.origins.shell, ...env.origins.shellOrigins]);
+    this.fixedOrigins = { shell: this.shellOrigin, shellOrigins: this.shellOrigins, content: null, connectSrc: env.origins.connectSrc, frameSrc: env.origins.frameSrc };
     // A sandbox with allow-same-origin keeps the page from the inner shell only while the two origins differ.
     if (this.restricted && [...this.shellOrigins].some((o) => originOf(o) === originOf(this.contentOrigin))) {
       throw new FrameError(
@@ -587,7 +602,7 @@ export class FrameCore {
     try {
       if (name === 'events' && req.method === 'GET') return { events: true };
       const viewer = this.viewerOf(req);
-      if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
+      if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer, req));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
@@ -765,10 +780,23 @@ export class FrameCore {
     }
   }
 
+  /**
+   * The origins `req` is answered with: those it came by ({@link FrameEnv.originsFor}), else the fixed ones. One
+   * request never mixes the two: its inner shell is the only one trusted for it.
+   */
+  private originsOf(req?: FrameRequest): RequestOrigins {
+    const named = req ? this.env.originsFor?.(req) : null;
+    if (!named) return this.fixedOrigins;
+    const shellOrigins = new Set([named.shell, ...named.shellOrigins]);
+    // As for the fixed ones (the mount check): a restricted page never shares an origin with its inner shell.
+    if (this.restricted && [...shellOrigins].some((o) => originOf(o) === originOf(named.content))) return this.fixedOrigins;
+    return { shell: named.shell, shellOrigins, content: named.content, connectSrc: named.connectSrc, frameSrc: named.frameSrc };
+  }
+
   /** The inner shell's own requests: from its origin, never from a page elsewhere. */
   private sameOrigin(req: FrameRequest): boolean {
     const origin = req.headers.origin;
-    if (origin !== undefined) return this.shellOrigins.has(origin);
+    if (origin !== undefined) return this.originsOf(req).shellOrigins.has(origin);
     const site = req.headers['sec-fetch-site'];
     return site === undefined || site === 'same-origin' || site === 'none';
   }
@@ -805,8 +833,9 @@ export class FrameCore {
     return out;
   }
 
-  /** What one viewer's inner shell needs to start. */
-  session(viewer: FrameViewer): FrameSession {
+  /** What one viewer's inner shell needs to start, at the origins of the request that asks (`req`). */
+  session(viewer: FrameViewer, req?: FrameRequest): FrameSession {
+    const origins = this.originsOf(req);
     this.capabilitiesChanged();
     const flags: Record<string, boolean> = {};
     const openArtifacts = isObject(this.config.openArtifacts) ? this.config.openArtifacts : {};
@@ -818,8 +847,8 @@ export class FrameCore {
       key: this.declaration.key,
       ver: this.ver,
       contract: CONTRACT,
-      contentOrigin: this.pageOriginFor(viewer),
-      shellOrigin: this.shellOrigin,
+      contentOrigin: this.pageOriginFor(viewer, origins),
+      shellOrigin: origins.shell,
       ...(this.env.origins.outer?.length ? { outerOrigins: [...this.env.origins.outer] } : {}),
       ...(this.env.sampleBy === 'shell' ? { sampleBy: 'shell' as const } : {}),
       brokerGen: this.brokerGen,
@@ -845,8 +874,8 @@ export class FrameCore {
    * The page's origin for one viewer ({@link FrameEnv.pageOrigin}): an origin alone, and, for a restricted page, never
    * one the inner shell runs on (as the mount checks for the instance's).
    */
-  private pageOriginFor(viewer: FrameViewer): string {
-    const raw = this.env.pageOrigin(viewer);
+  private pageOriginFor(viewer: FrameViewer, origins: RequestOrigins = this.fixedOrigins): string {
+    const raw = origins.content ?? this.env.pageOrigin(viewer);
     let origin: string;
     try {
       origin = new URL(raw).origin;
@@ -854,7 +883,7 @@ export class FrameCore {
       throw new FrameError('same_origin', `The page origin ${JSON.stringify(raw)} is not one.`, 500);
     }
     if (origin !== raw.replace(/\/$/, '')) throw new FrameError('same_origin', `The page origin is an origin alone, not ${JSON.stringify(raw)}.`, 500);
-    if (this.restricted && [...this.shellOrigins].some((o) => originOf(o) === origin)) {
+    if (this.restricted && [...origins.shellOrigins].some((o) => originOf(o) === origin)) {
       throw new FrameError('same_origin', `A restricted page needs an origin of its own: ${origin} is the inner shell's.`, 500);
     }
     return origin;
@@ -1425,7 +1454,7 @@ export class FrameCore {
     const referer = req.headers.referer;
     if (!referer) return dest === undefined && site === undefined;
     try {
-      return this.shellOrigins.has(new URL(referer).origin);
+      return this.originsOf(req).shellOrigins.has(new URL(referer).origin);
     } catch {
       return false;
     }
@@ -1446,8 +1475,9 @@ export class FrameCore {
       html = own;
     }
     // The page's origin knows its reader only by the read-only token: what it is given is that viewer's grants.
+    const { shell } = this.originsOf(req);
     const boot: FrameBoot = {
-      shellOrigin: this.shellOrigin,
+      shellOrigin: shell,
       id: this.id,
       key: this.declaration.key,
       grants: this.grantsFor(reader),
@@ -1457,7 +1487,7 @@ export class FrameCore {
     };
     const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
     const inject =
-      `<script>window.__FRAME_PREAMBLE=${safe({ origins: [this.shellOrigin] })};window.__OPEN_ARTIFACTS_FRAME=${safe(boot)};</script>` +
+      `<script>window.__FRAME_PREAMBLE=${safe({ origins: [shell] })};window.__OPEN_ARTIFACTS_FRAME=${safe(boot)};</script>` +
       `<script src="${RUNTIME_SRC}"></script><script src="${PAGE_SRC}"></script>`;
     const head = /<head\b[^>]*>/i.exec(html);
     const out = head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
@@ -1482,6 +1512,7 @@ export class FrameCore {
       return sendFile(req, this.env.client.file(name), name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
     }
     if (name === 'shell.html') {
+      const { connectSrc, frameSrc } = this.originsOf(req);
       return sendFile(req, this.env.client.file(name), 'text/html; charset=utf-8', false, {
         'Content-Security-Policy': [
           "default-src 'none'",
@@ -1490,9 +1521,9 @@ export class FrameCore {
           "img-src 'self' data: blob:",
           // The comment views' font (Inter) is inlined as data: URLs in comments.css.
           "font-src 'self' data:",
-          ["connect-src 'self'", ...this.env.origins.connectSrc].join(' '),
+          ["connect-src 'self'", ...connectSrc].join(' '),
           // CSP host sources cannot spell an id with '_', so: any artifact origin on this server's port.
-          `frame-src ${this.env.origins.frameSrc}`,
+          `frame-src ${frameSrc}`,
           "base-uri 'none'",
           "form-action 'none'",
         ].join('; '),

@@ -333,6 +333,13 @@ describe('type server', () => {
     const action = await fetch(new URL('/__open-artifacts/actions', page), { method: 'POST', headers: { authorization: `Bearer ${secret}` }, body: '{}' });
     assert.equal(action.status, 404);
     assert.equal(((await action.json()) as { code: string }).code, 'unknown_action');
+    // A page's name (the daemon passes pages' requests on by it) never reaches these routes, secret or not.
+    const port = new URL(page).port;
+    for (const host of [`design.type.localhost:${port}`, `design.type.localhost:4801`, `art_x.frame.localhost:${port}`]) {
+      const byName = await raw(new URL('/__open-artifacts/health', page), { Host: host, authorization: `Bearer ${secret}` });
+      assert.equal(byName.status, 403, host);
+    }
+    assert.equal((await raw(new URL('/__open-artifacts/health', page), { Host: `localhost:${port}`, authorization: `Bearer ${secret}` })).status, 200);
   });
 
   it('answers /__open-artifacts/open with the protocol OpenResult', async () => {
