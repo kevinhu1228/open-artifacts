@@ -34,7 +34,7 @@
  * loopback listener `listen()` opens, behind the Bearer secret.
  */
 
-import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, shellComputer, shellPath, type ShellBoot } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, ARTIFACT_INFO_MAX_LINKS, DATA_REFRESH_ACTION, OpenArtifactsError, SHELL_PARAMS, shellComputer, shellPath, type ShellBoot, type TypeApiArtifactInfo } from '@openartifactsai/protocol';
 import { loopbackHostPort } from '@openartifactsai/protocol/local-names';
 import { refreshDataSnapshot } from './data.ts';
 import { groupUploadRecord, prepareSystemUpload, systemUploadLimit } from './design-system-upload.ts';
@@ -67,6 +67,7 @@ import {
   type ServerEventName,
   type ServerEvents,
   type SessionResponse,
+  type ArtifactInfoResponse,
   type DataShareRequest,
   type DataSharedRequest,
   type DataSharedResponse,
@@ -75,7 +76,7 @@ import {
 import { agentPaths, agentStatus, askedAt, ASKING_MAX_MS, clearAsking, drainFolderInbox, forgetPresence, markAsking, normalizeRequest, readEdits, sameSession, sendToAgent, settleTaken } from './agent.ts';
 import { runCheck } from './project-check.ts';
 import type { ActionRequest, TypeServerHealth, OpenResult as OpenArtifactsOpenResult, SelectionSnapshot, WakeSender } from '@openartifactsai/protocol';
-import type { TypeApiLike } from '@openartifactsai/server-sdk';
+import type { TypeApi, TypeApiLike } from '@openartifactsai/server-sdk';
 import { acceptWebSocket } from '@openartifactsai/server-sdk/ws';
 import { reportTouch } from './daemon.ts';
 import { downloadName, saveDownload } from './downloads.ts';
@@ -138,6 +139,12 @@ const MCP_STATUS: Record<string, number> = {
   rate_limited: 429,
   upstream_error: 502,
 };
+
+/** The daemon's client when it looks up linked artifacts (a daemon of this release), else null. */
+function artifactInfoOf(daemon: unknown): Pick<TypeApi, 'artifactInfo'> | null {
+  const api = daemon as Partial<Pick<TypeApi, 'artifactInfo'>> | null;
+  return api && typeof api.artifactInfo === 'function' ? (api as Pick<TypeApi, 'artifactInfo'>) : null;
+}
 
 /** A connector failure as the page API answers it. */
 function mcpHttpError(error: unknown): HttpError {
@@ -1454,12 +1461,15 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       if (route === API.mcpTools || route === API.mcpCall) throw unsupported('Connectors');
       if (route === API.downloads) throw unsupported('Saving a download');
       if (route === API.systemCopy) throw unsupported('Syncing an installed design system');
+      if (route === API.artifactInfo) throw unsupported('Looking up linked artifacts');
       if (SAMPLE_ROUTES.has(route)) throw unsupported('Asking a model');
     }
     // Connectors run on this computer with the owner's credentials: no guest reaches them.
     if ((route === API.mcpTools || route === API.mcpCall) && who.role !== 'owner') throw new HttpError(403, 'not_granted', 'Only the owner can use connectors.');
     // The person's model sources are theirs too.
     if (SAMPLE_ROUTES.has(route) && who.role !== 'owner') throw new HttpError(403, 'not_granted', 'Only the owner can ask a model.');
+    // What else is on this computer is the owner's to know.
+    if (route === API.artifactInfo && who.role !== 'owner') throw new HttpError(403, 'not_granted', 'Only the owner can look up linked artifacts.');
     if (method !== 'GET') {
       assertSameOrigin(artifact, req);
       // A guest's role decides what they may write (their page only hides the rest).
@@ -1485,6 +1495,25 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const state = !diff || diff.skipped ? 'unavailable' : diff.missing ? 'missing' : changed || removed ? 'behind' : 'current';
         return sendJson(res, 200, { state, changed, removed });
       }
+      case API.artifactInfo: {
+        const api = artifactInfoOf(daemon);
+        if (!api) throw new HttpError(404, 'not_found', 'No linked artifacts are looked up here: this server was not started by an Open Artifacts daemon.');
+        if (method !== 'POST') throw new HttpError(405, 'invalid', 'POST required.');
+        const { links } = await readJson<{ links?: unknown }>(req, 1024 * 1024);
+        if (!Array.isArray(links) || links.length > ARTIFACT_INFO_MAX_LINKS || !links.every((link) => typeof link === 'string' && link.length <= 4096)) {
+          throw new HttpError(400, 'invalid', `links: up to ${ARTIFACT_INFO_MAX_LINKS} addresses.`);
+        }
+        let answer: TypeApiArtifactInfo;
+        try {
+          answer = await api.artifactInfo(artifact.id, links);
+        } catch (error) {
+          // A daemon from before linked artifacts were looked up has no such route.
+          if (error instanceof OpenArtifactsError && error.code === 'not_found') throw new HttpError(404, 'not_found', 'This computer’s Open Artifacts does not look up linked artifacts.');
+          throw error;
+        }
+        const body: ArtifactInfoResponse = { artifacts: answer.artifacts ?? {} };
+        return sendJson(res, 200, body);
+      }
       case API.session: {
         const agent = agentFor(artifact.id, who, await refreshStatus(artifact));
         const body: SessionResponse = {
@@ -1494,6 +1523,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
           uploadMaxBytes: uploadLimitOf(artifact.type, hosting !== null),
           stores: {
             ...(artifact.type === 'design' && who.role === 'owner' && !hosting ? { systemCopy: true } : {}),
+            ...(who.role === 'owner' && !hosting && artifactInfoOf(daemon) ? { artifactInfo: true } : {}),
             ...(artifact.db ? { db: artifact.db.documents, comments: TYPES[artifact.type].comments === true } : {}),
             ...(artifact.history ? { history: true } : {}),
             ...(artifact.sheet ? { sheet: true } : {}),

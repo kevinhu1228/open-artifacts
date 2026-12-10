@@ -36,6 +36,7 @@ import {
   ArtifactError,
   type AgentCapability,
   type ArtifactCapability,
+  type LinkedArtifact,
   type ArtifactErrorCode,
   type AssetsCapability,
   type CapabilityMap,
@@ -68,7 +69,7 @@ import { shellOrigin } from './shell.ts';
  * listen to `cap_ev`.
  */
 export const BROKERED_METHODS: { readonly [K in CapabilityName]: readonly string[] } = {
-  artifact: ['title', 'list', 'readText', 'readBytes', 'publish'],
+  artifact: ['title', 'list', 'readText', 'readBytes', 'publish', 'info'],
   assets: ['upload'],
   user: ['me'],
   agent: ['send', 'status'],
@@ -319,6 +320,7 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           readBytes: (path) => c('readBytes', [path]),
           publish: (batch) => c('publish', [batch]),
           onChange: (listener) => listen('artifact', BROKERED_EVENTS.artifact.onChange, listener),
+          ...(config.info === true ? { info: (links: readonly string[]) => c<Record<string, LinkedArtifact>>('info', [links]) } : {}),
         };
         return ns;
       }

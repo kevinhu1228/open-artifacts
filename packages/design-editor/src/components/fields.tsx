@@ -7,13 +7,14 @@
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown, Palette } from 'lucide-react';
-import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { cn, isComposingKey, useSelectAnnouncement } from '@openartifactsai/ui';
 import { historyKeyOf, stepLength } from '../lib/field-keys.ts';
 import { DESIGN_ENTRY_WORDS, refusesKey, settleField, stepField, type NumberFieldRule } from '../lib/number-field.ts';
 import { announce } from '../services/announce.ts';
 import { blurEndsCommitted, COMMITTED_ATTRIBUTE, endsCommitted } from '../lib/input-handoff.ts';
 import { isSaveKey } from '../lib/physical-keys.ts';
+import { setFromVariable } from '../lib/css-vars.ts';
 import { redo, undo } from '../services/commands.ts';
 import { ChromeMenu, ChromeMenuItem, ChromeMenuLabel, Tip } from '@openartifactsai/editor-kit/react';
 
@@ -91,6 +92,8 @@ export interface PInputProps {
   numeric?: boolean;
   /** The field's name in what is said about it; its label when not given. */
   name?: string;
+  /** The written value when the one shown comes from a variable: said on the field. */
+  source?: string;
   'aria-label'?: string;
 }
 
@@ -111,8 +114,10 @@ function numberRule({ min, max, unit, numeric }: Pick<PInputProps, 'min' | 'max'
  * canvas shortcuts with a modifier (⇧X, ⌘L, ⌘]) work from it until it is
  * typed in or left.
  */
-export function PInput({ value, onCommit, placeholder, unit, prefix, disabled, className, mono, step = 1, min, max, numeric, name, ...aria }: PInputProps) {
+export function PInput({ value, onCommit, placeholder, unit, prefix, disabled, className, mono, step = 1, min, max, numeric, name, source, ...aria }: PInputProps) {
   const rule = numberRule({ min, max, unit, numeric });
+  const describedBy = useId();
+  const fromVariable = source ? setFromVariable(source) : undefined;
   const said = name ?? aria['aria-label'];
   const [draft, setDraft] = useState(value);
   const cancelled = useRef(false);
@@ -141,11 +146,17 @@ export function PInput({ value, onCommit, placeholder, unit, prefix, disabled, c
     if (next !== value && trimmed !== value) onCommit(next);
   };
   return (
-    <label className={cn(FIELD, fill(className), 'flex items-center gap-1 px-2', className)}>
+    <label className={cn(FIELD, fill(className), 'flex items-center gap-1 px-2', className)} title={fromVariable}>
       {prefix ? <span className="shrink-0 text-[11px] text-chrome-muted">{prefix}</span> : null}
+      {fromVariable && !disabled ? (
+        <span id={describedBy} className="sr-only">
+          {fromVariable}
+        </span>
+      ) : null}
       <input
         ref={field}
         aria-label={aria['aria-label']}
+        aria-describedby={fromVariable && !disabled ? describedBy : undefined}
         value={draft}
         placeholder={placeholder}
         disabled={disabled}
@@ -237,6 +248,7 @@ export function PSelect({
   placeholder = '—',
   disabled,
   className,
+  source,
   ...aria
 }: {
   value: string | null;
@@ -245,9 +257,13 @@ export function PSelect({
   placeholder?: ReactNode;
   disabled?: boolean;
   className?: string;
+  /** The written value when the one shown comes from a variable: said on the field. */
+  source?: string;
   'aria-label'?: string;
 }) {
   const current = options.find((option) => option.value === value);
+  const describedBy = useId();
+  const fromVariable = source ? setFromVariable(source) : undefined;
   // The new value is said while the trigger has the focus (arrow keys on a closed select, or a pick).
   const announce = useSelectAnnouncement(current ? (typeof current.label === 'string' ? current.label : current.value) : (value ?? ''));
   let lastGroup: string | undefined;
@@ -256,8 +272,15 @@ export function PSelect({
       <BaseSelect.Trigger
         {...announce}
         aria-label={aria['aria-label']}
+        title={fromVariable}
+        aria-describedby={fromVariable && !disabled ? describedBy : undefined}
         className={cn(FIELD, fill(className), 'flex cursor-default items-center gap-1 pl-2 pr-[6px] text-left data-[disabled]:opacity-50', className)}
       >
+        {fromVariable && !disabled ? (
+          <span id={describedBy} className="sr-only">
+            {fromVariable}
+          </span>
+        ) : null}
         <span className={cn('min-w-0 flex-1 truncate', !current && 'text-chrome-muted')}>{current?.label ?? (value || placeholder)}</span>
         <ChevronDown className="size-4 shrink-0 text-chrome-muted" strokeWidth={1.5} />
       </BaseSelect.Trigger>
@@ -402,10 +425,16 @@ export function PColor({
   onCommit,
   disabled,
   swatches,
+  resolved,
+  source,
   ...aria
 }: {
   /** The value as written, or empty when not set. */
   value: string;
+  /** The color a value written with a variable resolves to. */
+  resolved?: string;
+  /** The written value when it uses a variable: said on the field. */
+  source?: string;
   /** The rendered color, shown when nothing is written. */
   placeholder?: string;
   onCommit: (value: string) => void;
@@ -414,13 +443,16 @@ export function PColor({
   swatches?: readonly PSwatch[];
   'aria-label'?: string;
 }) {
-  const shown = value || placeholder || '';
   const token = swatches?.find((swatch) => swatch.value === value);
-  const literal = token?.color ?? /^\s*var\([^,]+,\s*([^)]+)\)\s*$/.exec(value)?.[1];
+  const literal = token?.color ?? resolved ?? /^\s*var\([^,]+,\s*([^)]+)\)\s*$/.exec(value)?.[1];
+  const shown = literal ?? (value || placeholder || '');
   const hex = toHex(literal ?? value) ?? toHex(placeholder) ?? '#000000';
+  // A color from one variable reads as the variable's name; a fixed color typed over it replaces it.
+  const named = token?.label ?? /^\s*var\(\s*--([\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(value)?.[1];
   const field = (
     <PInput
-      value={value}
+      value={named ?? value}
+      source={source}
       placeholder={placeholder ? (toHex(placeholder) ?? placeholder) : 'None'}
       onCommit={onCommit}
       disabled={disabled}

@@ -90,7 +90,7 @@ import { isFontAvailable } from '../lib/fonts.ts';
 import { matchSystemStyle, systemStylePatch, styleById, useDesignSystems, useSystemSwatches, useSystemTextStyles } from '../services/design-systems.ts';
 import { ThemePanel } from './ThemePanel.tsx';
 import { MediaSection } from './MediaSection.tsx';
-import { NoteMediaSection } from './NoteMediaSection.tsx';
+import { NoteMediaSection, NotesVideoSection } from './NoteMediaSection.tsx';
 import { pickFile, replacePicture } from '../services/video-note.ts';
 import { BorderAlignButton } from './BorderAlign.tsx';
 import { readAlignment, SIDES_NEED_INSIDE, type BorderLook } from '../lib/border-align.ts';
@@ -124,6 +124,7 @@ import {
 } from './fields.tsx';
 
 import { isFixedPreset, nextPanelWidth, type PanelWidths } from '../lib/panel-width.ts';
+import { shownStyle } from '../lib/css-vars.ts';
 
 /* --------------------------------- storage -------------------------------- */
 
@@ -166,7 +167,12 @@ export interface ElementContext {
   board: string;
   model: TemplateModel;
   element: HtmlElement;
+  /** The element's own style as written. */
   inline: Record<string, string>;
+  /** The element's own style as the fields show it: values written with variables are resolved. */
+  shown: Record<string, string>;
+  /** The written value of each property shown resolved from variables. */
+  varSources: Record<string, string>;
   computed: Record<string, string>;
   inspection: ElementInspection | null;
   locked: boolean;
@@ -195,7 +201,7 @@ function sizingOf(value: string | undefined): Sizing {
 }
 
 function SizeRow({ ctx, axis }: { ctx: ElementContext; axis: 'width' | 'height' }) {
-  const value = ctx.inline[axis];
+  const value = ctx.shown[axis];
   const mode = sizingOf(value);
   const rendered = Math.round(ctx.inspection?.rect[axis] ?? num(ctx.computed[axis] ?? '0'));
   return (
@@ -206,6 +212,7 @@ function SizeRow({ ctx, axis }: { ctx: ElementContext; axis: 'width' | 'height' 
         placeholder={String(rendered)}
         unit="px"
         disabled={ctx.locked}
+        source={ctx.varSources[axis]}
         onCommit={(next) => ctx.set({ [axis]: next || null })}
       />
       <PSelect
@@ -266,7 +273,7 @@ function SizeSection({ ctx }: { ctx: ElementContext }) {
       </PRow>
       {parentFlex ? (
         <PRow label="Grow">
-          <PInput aria-label="Flex grow" name="Grow" min={0} numeric value={ctx.inline['flex-grow'] ?? ''} placeholder={ctx.computed['flex-grow'] ?? '0'} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'flex-grow': next || null })} />
+          <PInput aria-label="Flex grow" name="Grow" min={0} numeric source={ctx.varSources['flex-grow']} value={ctx.shown['flex-grow'] ?? ''} placeholder={ctx.computed['flex-grow'] ?? '0'} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'flex-grow': next || null })} />
         </PRow>
       ) : null}
       {parentGrid ? (
@@ -293,8 +300,8 @@ function SizeSection({ ctx }: { ctx: ElementContext }) {
             const prop = `${bound}-${axis}`;
             const shown = ctx.computed[prop];
             return (
-              <PInput key={prop} aria-label={`${bound === 'min' ? 'Min' : 'Max'} ${axis}`} prefix={axis === 'width' ? 'W' : 'H'} min={0} unit="px"
-                value={withoutUnit(ctx.inline[prop])} placeholder={!shown || shown === 'none' || shown === 'auto' ? (bound === 'min' ? '0' : 'None') : roundPx(shown)} disabled={ctx.locked}
+              <PInput key={prop} aria-label={`${bound === 'min' ? 'Min' : 'Max'} ${axis}`} prefix={axis === 'width' ? 'W' : 'H'} min={0} unit="px" source={ctx.varSources[prop]}
+                value={withoutUnit(ctx.shown[prop])} placeholder={!shown || shown === 'none' || shown === 'auto' ? (bound === 'min' ? '0' : 'None') : roundPx(shown)} disabled={ctx.locked}
                 onCommit={(next) => ctx.set({ [prop]: next || null })} />
             );
           })}
@@ -346,12 +353,14 @@ interface SidesFieldProps {
   differ?: string;
   /** Starts again (collapsed or not) when this changes. */
   resetKey: unknown;
+  /** The written value when the shared value comes from a variable. */
+  source?: string;
   onOne: (value: string) => void;
   onSides: (values: string[]) => void;
 }
 
 /** One value for all four sides, or a field per side behind a toggle; open while the sides differ. */
-function SidesField({ label, name, sideName, written, rendered, min, disabled, toggle: [expand, collapse], toggleWhy, differ, resetKey, onOne, onSides }: SidesFieldProps) {
+function SidesField({ label, name, sideName, written, rendered, min, disabled, toggle: [expand, collapse], toggleWhy, differ, resetKey, source, onOne, onSides }: SidesFieldProps) {
   const uniform = written.every((v) => v === written[0]) && (written[0] !== '' || rendered.every((v) => v === rendered[0]));
   const [open, setOpen] = useState(!uniform && !toggleWhy);
   useEffect(() => setOpen(!uniform && !toggleWhy), [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -370,7 +379,7 @@ function SidesField({ label, name, sideName, written, rendered, min, disabled, t
   if (!split) {
     return (
       <PRow label={label}>
-        <PInput aria-label={name} {...limits} value={uniform ? withoutUnit(written[0]) : ''} placeholder={uniform ? rendered[0] : (differ ?? rendered[0])} unit="px" disabled={disabled} onCommit={onOne} />
+        <PInput aria-label={name} {...limits} value={uniform ? withoutUnit(written[0]) : ''} placeholder={uniform ? rendered[0] : (differ ?? rendered[0])} unit="px" disabled={disabled} source={source} onCommit={onOne} />
         {button}
       </PRow>
     );
@@ -398,8 +407,8 @@ function SidesField({ label, name, sideName, written, rendered, min, disabled, t
 }
 
 function SidesRow({ ctx, prop, label }: { ctx: ElementContext; prop: 'padding' | 'margin'; label: string }) {
-  const short = expandSides(ctx.inline[prop]);
-  const written = SIDES.map((side, i) => ctx.inline[`${prop}-${side}`] ?? short?.[i] ?? '');
+  const short = expandSides(ctx.shown[prop]);
+  const written = SIDES.map((side, i) => ctx.shown[`${prop}-${side}`] ?? short?.[i] ?? '');
   const rendered = SIDES.map((side) => roundPx(ctx.computed[`${prop}-${side}`]));
   return (
     <SidesField
@@ -413,6 +422,7 @@ function SidesRow({ ctx, prop, label }: { ctx: ElementContext; prop: 'padding' |
       disabled={ctx.locked}
       toggle={['Individual sides', 'Same on all sides']}
       resetKey={ctx.element}
+      source={ctx.varSources[prop]}
       onOne={(next) => {
         const patch: Record<string, string | null> = { [prop]: next || null };
         for (const side of SIDES) patch[`${prop}-${side}`] = null;
@@ -584,7 +594,7 @@ function LayoutSection({ ctx }: { ctx: ElementContext }) {
       ) : null}
       {flex || grid ? (
         <PRow label="Gap">
-          <PInput aria-label="Gap" min={0} value={withoutUnit(ctx.inline.gap)} placeholder={roundPx(ctx.computed['row-gap'] ?? ctx.computed.gap)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ gap: next || null })} />
+          <PInput aria-label="Gap" min={0} source={ctx.varSources.gap} value={withoutUnit(ctx.shown.gap)} placeholder={roundPx(ctx.computed['row-gap'] ?? ctx.computed.gap)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ gap: next || null })} />
         </PRow>
       ) : null}
     </PSection>
@@ -726,18 +736,18 @@ function TextSection({ ctx, source }: { ctx: ElementContext; source: string }) {
         />
       </PRow>
       <PRow label="Weight">
-        <PSelect aria-label="Font weight" value={normalWeight(ctx.inline['font-weight'] ?? ctx.computed['font-weight'])} options={WEIGHTS} disabled={ctx.locked} onChange={(next) => ctx.set({ 'font-weight': next })} />
-        <PInput aria-label="Font size" min={1} max={400} className="w-[76px] shrink-0" value={withoutUnit(ctx.inline['font-size'])} placeholder={roundPx(size)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ 'font-size': next || null })} />
+        <PSelect aria-label="Font weight" source={ctx.varSources['font-weight']} value={normalWeight(ctx.shown['font-weight'] ?? ctx.computed['font-weight'])} options={WEIGHTS} disabled={ctx.locked} onChange={(next) => ctx.set({ 'font-weight': next })} />
+        <PInput aria-label="Font size" min={1} max={400} className="w-[76px] shrink-0" source={ctx.varSources['font-size']} value={withoutUnit(ctx.shown['font-size'])} placeholder={roundPx(size)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ 'font-size': next || null })} />
       </PRow>
       <PRow label="Spacing">
         <Tip label="Line height" side="top">
           <span className="min-w-0 flex-1">
-            <PInput aria-label="Line height" prefix="↕" min={0} step={0.05} value={ctx.inline['line-height'] ?? ''} placeholder={ctx.computed['line-height'] === 'normal' ? 'Auto' : roundPx(ctx.computed['line-height'])} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'line-height': next || null })} />
+            <PInput aria-label="Line height" prefix="↕" min={0} step={0.05} source={ctx.varSources['line-height']} value={ctx.shown['line-height'] ?? ''} placeholder={ctx.computed['line-height'] === 'normal' ? 'Auto' : roundPx(ctx.computed['line-height'])} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'line-height': next || null })} />
           </span>
         </Tip>
         <Tip label="Letter spacing" side="top">
           <span className="min-w-0 flex-1">
-            <PInput aria-label="Letter spacing" prefix="↔" value={ctx.inline['letter-spacing'] ?? ''} placeholder={ctx.computed['letter-spacing'] === 'normal' ? '0' : roundPx(ctx.computed['letter-spacing'])} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'letter-spacing': next || null })} />
+            <PInput aria-label="Letter spacing" prefix="↔" source={ctx.varSources['letter-spacing']} value={ctx.shown['letter-spacing'] ?? ''} placeholder={ctx.computed['letter-spacing'] === 'normal' ? '0' : roundPx(ctx.computed['letter-spacing'])} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'letter-spacing': next || null })} />
           </span>
         </Tip>
       </PRow>
@@ -803,7 +813,7 @@ function TextColorRows({ ctx, swatches }: { ctx: ElementContext; swatches: reado
         {clipped ? (
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-chrome-muted">{gradient ?? 'Background'}</span>
         ) : (
-          <PColor aria-label="Text color" swatches={swatches} value={ctx.inline.color ?? ''} placeholder={ctx.computed.color} disabled={ctx.locked} onCommit={(next) => ctx.set({ color: next || null })} />
+          <PColor aria-label="Text color" swatches={swatches} value={ctx.inline.color ?? ''} resolved={ctx.shown.color} source={ctx.varSources.color} placeholder={ctx.computed.color} disabled={ctx.locked} onCommit={(next) => ctx.set({ color: next || null })} />
         )}
       </PRow>
       {clipped && !ctx.locked ? (
@@ -906,7 +916,7 @@ function BorderRows({ ctx }: { ctx: ElementContext }) {
       {styled ? (
         <>
           <PRow label="Color">
-            <PColor aria-label="Border color" swatches={swatches} value={look?.color ?? borderColorOf(ctx.inline)} placeholder={toHex(computedColor) ?? computedColor ?? ''} disabled={ctx.locked}
+            <PColor aria-label="Border color" swatches={swatches} value={look?.color ?? borderColorOf(ctx.inline)} {...(look ? {} : { resolved: borderColorOf(ctx.shown), source: ctx.varSources['border-color'] ?? ctx.varSources.border })} placeholder={toHex(computedColor) ?? computedColor ?? ''} disabled={ctx.locked}
               onCommit={(next) => (look ? aligned({ color: next }) : ctx.set(borderColorPatch(ctx.inline, next)))} />
           </PRow>
           <SidesField
@@ -971,6 +981,7 @@ function OpacityRow({ ctx, opacity }: { ctx: ElementContext; opacity: string | u
         numeric
         value={mixed || opacity === undefined ? '' : String(shown)}
         placeholder={mixed ? 'Mixed' : String(shown)}
+        source={mixed ? undefined : ctx.varSources.opacity}
         unit="%"
         disabled={ctx.locked}
         onCommit={(next) => {
@@ -1006,7 +1017,7 @@ function AppearanceSection({ ctx }: { ctx: ElementContext }) {
   const plainBackground = background !== undefined && !/gradient|url\(/.test(background);
   const fill = ctx.inline['background-color'] ?? (plainBackground ? background : '') ?? '';
   const computedFill = isTransparent(ctx.computed['background-color']) ? undefined : ctx.computed['background-color'];
-  const opacity = ctx.inline.opacity;
+  const opacity = ctx.shown.opacity;
   // The background paints the text: it is the text's color, edited under Text › Color.
   const textFill = clipsToText(ctx.inline, ctx.computed);
   return (
@@ -1017,6 +1028,8 @@ function AppearanceSection({ ctx }: { ctx: ElementContext }) {
             aria-label="Fill"
             swatches={swatches}
             value={textFill || isClearColor(fill) ? '' : fill}
+            resolved={(ctx.shown['background-color'] ?? (plainBackground ? ctx.shown.background : undefined)) || undefined}
+            source={textFill ? undefined : (ctx.varSources['background-color'] ?? (plainBackground ? ctx.varSources.background : undefined))}
             placeholder={textFill ? 'Text' : (computedFill ?? 'None')}
             disabled={ctx.locked || textFill}
             onCommit={(next) => ctx.set(fillColorPatch(ctx.inline, ctx.computed, next || null))}
@@ -1027,7 +1040,7 @@ function AppearanceSection({ ctx }: { ctx: ElementContext }) {
       {textFill ? <PNote className="pt-0">{FILL_IS_TEXT}</PNote> : <LayersRow ctx={ctx} />}
       <OpacityRow ctx={ctx} opacity={opacity} />
       <PRow label="Radius">
-        <PInput aria-label="Corner radius" prefix="◜" min={0} value={withoutUnit(ctx.inline['border-radius'])} placeholder={roundPx(ctx.computed['border-top-left-radius'])} unit="px" disabled={ctx.locked} onCommit={(next) => {
+        <PInput aria-label="Corner radius" prefix="◜" min={0} source={ctx.varSources['border-radius']} value={withoutUnit(ctx.shown['border-radius'])} placeholder={roundPx(ctx.computed['border-top-left-radius'])} unit="px" disabled={ctx.locked} onCommit={(next) => {
           ctx.set({ 'border-radius': next || null });
           if (next) rememberRadius(next);
         }} />
@@ -1095,12 +1108,16 @@ function useElementContext(board: string): (ElementContext & { many: boolean; dy
   if (!element || !model || !source || selection.kind !== 'elements') return null;
   const dynamic = hasDynamicStyle(element);
   const locked = dynamic || readOnly;
+  const authored = styleMap(attributeValue(element, 'style') ?? '');
+  const { shown, sources } = shownStyle(authored, inspection?.vars ?? {});
   return {
     board,
     model,
     element,
     source,
-    inline: styleMap(attributeValue(element, 'style') ?? ''),
+    inline: authored,
+    shown,
+    varSources: sources,
     computed: inspection?.computed ?? {},
     inspection,
     locked,
@@ -1461,10 +1478,9 @@ function NoteInspector({ id }: { id: string }) {
         </>
       ) : null}
       {note.kind === 'link' ? (
-        <><PRow label="Title"><PInput aria-label="Link title" value={note.title ?? note.text ?? ''} disabled={readOnly} onCommit={value => updateNote(id, { title: value, text: undefined })} /></PRow>
         <PRow label="URL">
           <PInput aria-label="Link" value={note.href ?? ''} disabled={readOnly} onCommit={(value) => updateNote(id, { href: value.trim() || undefined })} />
-        </PRow></>
+        </PRow>
       ) : null}
     </PSection>
     <NoteSizeSection id={id} note={note} readOnly={readOnly} />
@@ -1803,7 +1819,10 @@ function MixedInspector({ selection }: { selection: MixedSelection | ObjectsSele
   if (counts.elementBoards > 1) parts.push(`on ${counts.elementBoards} artboards`);
   if (selection.boards.length) parts.push(`${parts.length ? 'and ' : ''}${selection.boards.length} ${selection.boards.length === 1 ? 'artboard' : 'artboards'}`);
   if (selection.notes.length) parts.push(`${parts.length ? 'and ' : ''}${selection.notes.length} ${selection.notes.length === 1 ? 'note' : 'notes'}`);
+  const videos = !elements.length && !selection.boards.length && notes.length > 1 && notes.every((note) => note.kind === 'image' && note.video);
   return (
+    <>
+    {videos ? <NotesVideoSection ids={selection.notes} notes={notes} readOnly={readOnly} /> : null}
     <PSection title={`${counts.elements + counts.objects} selected`}>
       <PNote className="py-1">{parts.join(' ')}</PNote>
       {position ? (
@@ -1830,6 +1849,7 @@ function MixedInspector({ selection }: { selection: MixedSelection | ObjectsSele
         </PRow>
       ))}
     </PSection>
+    </>
   );
 }
 
@@ -2079,7 +2099,7 @@ function TweaksBody() {
   if (!doc) return null;
   if (doc.propsError) return <PNote className="text-danger">{doc.propsError}</PNote>;
   const entries = tweakEntries(doc.props);
-  if (!entries.length) return empty('This design has no tweakable controls yet. Ask the agent to expose colors, copy or layout options as tweaks.');
+  if (!entries.length) return empty('This design has no tweaks yet. Ask the agent in chat to add some, and they show up here.');
   const groups = new Map<string, [string, PropSpec][]>();
   for (const entry of entries) {
     const key = entry[1].section ?? '';

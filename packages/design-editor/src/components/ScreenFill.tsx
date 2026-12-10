@@ -32,7 +32,7 @@ export function ScreenFill({ path }: { path: string }) {
   }, []);
 
   const navigate = (target: string): void => {
-    if (useDocument.getState().canvas.boards[target]) openScreen(target);
+    if (useDocument.getState().canvas.boards[target]) openScreen(target, false, true);
     else toast.add({ title: 'That artboard is not on the canvas', description: target });
   };
 

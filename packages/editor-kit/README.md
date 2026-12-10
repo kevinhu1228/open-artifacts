@@ -99,7 +99,7 @@ Token helpers for installed design systems (`styleDeclarations`, `styleTag`,
   says which element owns a text node (its key and whether it is the current
   match) or `null` to skip it.
 - **`SystemsLoaderAdapter<R, S>`**. `artifact()`, `records()`,
-  `subscribe(listener)`, `read(record, tokens)` and `loaded(result)`. Call
+  `subscribe(listener)`, `read(record, tokens, text)` and `loaded(result)`. Call
   `start()` once the session is connected. The loader reloads when the
   installed records change or a copy's `tokens.json` changes, and drops reads
   that a newer reload overtook.

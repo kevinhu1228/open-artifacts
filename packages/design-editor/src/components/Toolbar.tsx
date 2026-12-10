@@ -23,6 +23,7 @@ import {
   MessageCircle,
   Play,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Square,
   TriangleAlert,
@@ -51,7 +52,7 @@ import { ArrowIcon, CursorIcon, FrameIcon, LineIcon, NoteIcon, OvalIcon, PencilI
 import { boardsReached } from '../lib/selection.ts';
 import { boardTitle } from './BoardErrors.tsx';
 import { FillFit } from './FocusedView.tsx';
-import { openScreen, screenFills, setCanvasView, setScreenFit, useScreens } from '../services/prototype.ts';
+import { canResetPrototype, openScreen, resetPrototype, screenFills, setCanvasView, setScreenFit, useScreens } from '../services/prototype.ts';
 
 /* ================================ top left ================================ */
 
@@ -457,6 +458,7 @@ export function EndCard() {
   return (
     <Card className="h-9 px-1 py-px">
       <ErrorsList />
+      <ResetPrototype />
       <PlayMenu />
       <Tip label={panelOpen ? 'Hide the properties panel' : 'Show the properties panel'} shortcut={`${MOD}\\`}>
         <ChromeButton square className="mx-0.5" pressed={panelOpen} aria-label={panelOpen ? 'Hide the properties panel' : 'Show the properties panel'} onClick={togglePanel}>
@@ -467,6 +469,22 @@ export function EndCard() {
       {fills ? null : <ZoomMenu />}
       <SaveStatus />
     </Card>
+  );
+}
+
+/** In Prototype view, ↺: the prototype starts over from its first screen. Narrow toolbars leave it out. */
+function ResetPrototype() {
+  const boards = useDocument((s) => s.canvas.boards);
+  const shown = useView((s) => canResetPrototype(s, boards));
+  if (!shown) return null;
+  return (
+    <span className="contents max-[559px]:hidden">
+      <Tip label="Reset prototype">
+        <ChromeButton square className="mx-0.5" aria-label="Reset prototype" data-testid="reset-prototype" onClick={resetPrototype}>
+          <RotateCcw className="size-5" strokeWidth={1.5} />
+        </ChromeButton>
+      </Tip>
+    </span>
   );
 }
 

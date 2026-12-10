@@ -23,6 +23,8 @@ import { useView } from '../state/view.ts';
 import { invalidateAll } from './frames.ts';
 import { artifactPath, projectPath, session } from './session.ts';
 import { remoteCanvasChanged } from './follow.ts';
+import { lostTextEdits } from './text-edit.ts';
+import type { BoardOp } from '../lib/ops.ts';
 
 /** Delay between the last change and the save, ms. */
 const SAVE_DELAY = 600;
@@ -31,7 +33,8 @@ const CANVAS_PATH = 'project/canvas.json';
 /** One pass of remote changes. */
 interface RemoteRun {
   textEdit: ReturnType<typeof useView.getState>['textEdit'];
-  dropped: number;
+  /** Edits that no longer applied, by artboard. */
+  lost: { board: string; ops: BoardOp[] }[];
 }
 
 const sync = createProjectSync<SentBatch, RemoteRun>({
@@ -51,15 +54,19 @@ const sync = createProjectSync<SentBatch, RemoteRun>({
   },
   known: () => [CANVAS_PATH, ...Object.keys(useDocument.getState().boards).map(artifactPath)],
   remote: {
-    begin: () => ({ textEdit: useView.getState().textEdit, dropped: 0 }),
+    begin: () => ({ textEdit: useView.getState().textEdit, lost: [] }),
     file: remoteFile,
-    end({ dropped }) {
-      if (dropped > 0) {
+    end({ lost }) {
+      // Typed words are handed back; other edits are counted.
+      const words = (op: BoardOp) => op.kind === 'richText' && Boolean(op.words?.trim());
+      const others = lost.reduce((sum, { ops }) => sum + ops.filter((op) => !words(op)).length, 0);
+      if (others > 0) {
         toast.add({
           title: 'Merged with a newer version',
-          description: `${dropped} of your edits no longer applied to the updated artboard and were dropped.`,
+          description: `${others} of your edits no longer applied to the updated artboard and were dropped.`,
         });
       }
+      for (const { board, ops } of lost) lostTextEdits(board, ops);
     },
   },
   watchChanges(changed) {
@@ -169,7 +176,7 @@ function remoteFile(path: string, _hash: string | null, run: RemoteRun): RemoteF
     hash: state.boards[project]?.hash,
     held: run.textEdit?.board === project,
     apply(text, hash) {
-      run.dropped += useDocument.getState().remoteBoard(project, text, text === null ? null : hash);
+      useDocument.getState().remoteBoard(project, text, text === null ? null : hash, (ops) => run.lost.push({ board: project, ops }));
     },
   };
 }

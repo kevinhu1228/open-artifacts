@@ -15,6 +15,7 @@ import { captureCover, CoverNotStored, preparationMessage, uploadVideo, VideoRef
 import { ShrinkCancelled, shrinkFailureMessage } from '@openartifactsai/editor-kit/video-shrink';
 import { looksLikeVideo, uploadRefusal, videoRefusalMessage } from '../lib/video-files.ts';
 import { heightForVideo, MEDIA_MESSAGES, MEDIA_UNDO, videoSettingPatch, type VideoToggle } from '../lib/video-settings.ts';
+import { fitPatch } from '../lib/note-look.ts';
 
 /** The note, when it can be changed now. */
 function editable(id: string): CanvasNote | null {
@@ -33,6 +34,30 @@ export function patchNote(id: string, patch: Partial<Record<keyof CanvasNote, un
     for (const [key, value] of Object.entries(patch)) if (value === undefined) delete (next as Record<string, unknown>)[key];
     return { ...canvas, notes: { ...canvas.notes, [id]: next } };
   }, label);
+}
+
+/** Sets how several notes' pictures fit, as one undo step; false when the fit is none a note takes. */
+export function fitNotes(ids: readonly string[], fit: string): boolean {
+  const doc = useDocument.getState();
+  if (doc.readOnly) return false;
+  const patches = new Map(ids.flatMap((id) => {
+    const note = doc.canvas.notes[id];
+    const patch = note && fitPatch(note, fit);
+    return patch ? [[id, patch] as const] : [];
+  }));
+  if (!patches.size) return false;
+  doc.updateCanvas((canvas) => {
+    const notes = { ...canvas.notes };
+    for (const [id, patch] of patches) {
+      const note = notes[id];
+      if (!note) continue;
+      const next = { ...note, ...patch } as CanvasNote;
+      for (const [key, value] of Object.entries(patch)) if (value === undefined) delete (next as Record<string, unknown>)[key];
+      notes[id] = next;
+    }
+    return { ...canvas, notes };
+  });
+  return true;
 }
 
 /** Writes keys of a note's css (null removes one); a value the note doesn't take changes nothing and says false. */

@@ -93,6 +93,16 @@ export type NoteColor = (typeof NOTE_COLORS)[number];
 
 /** Text sizes of notes. */
 export type ArrowHead = 'none' | 'open' | 'filled';
+
+/** What a link card opens, when known. */
+export type LinkKind = 'slides' | 'motion' | 'doc' | 'design' | 'dashboard' | 'whiteboard';
+
+const LINK_KINDS: readonly string[] = ['slides', 'motion', 'doc', 'design', 'dashboard', 'whiteboard'] satisfies readonly LinkKind[];
+
+/** Whether a value is a link card's kind. */
+export function isLinkKind(value: unknown): value is LinkKind {
+  return typeof value === 'string' && LINK_KINDS.includes(value);
+}
 export type NoteSize = number | 's' | 'm' | 'l' | 'xl' | 'xxl';
 
 /** Shared by the canvas renderer and the layout checker. */
@@ -108,7 +118,7 @@ export interface CanvasNote {
   y: number;
   text?: string;
   title?: string;
-  linkKind?: 'slides' | 'motion' | 'doc' | 'design';
+  linkKind?: LinkKind;
   alt?: string;
   /** Style keys a shape, image or line takes (see note-css.ts): only valid ones are kept. */
   css?: NoteCss;
@@ -266,6 +276,9 @@ export function normalizeCanvas(input: unknown): Canvas {
         else delete item.points;
       }
       for (const key of ['title', 'href', 'alt', 'd'] as const) if (typeof item[key] !== 'string') delete item[key];
+      // A link card is titled by what it opens, looked up when shown: a title written on it is not kept.
+      if (item.kind === 'link') delete item.title;
+      if (!isLinkKind(item.linkKind)) delete item.linkKind;
       cleanNoteMedia(item);
       if (typeof item.text !== 'string') delete item.text;
       if ((item.kind === 'line' || item.kind === 'arrow') && Number.isFinite(note.x2) && Number.isFinite(note.y2) && !item.points?.length) {

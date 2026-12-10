@@ -700,6 +700,8 @@ function SwatchButton({ name, color, selected, onPick }: { name: string; color: 
 export interface ColorPickerProps extends ColorPickerPanelProps {
   /** Accessible name of the trigger, e.g. "Fill". */
   'aria-label': string;
+  /** An element that says more about the trigger (a built-in trigger only). */
+  'aria-describedby'?: string;
   /**
    * The trigger: `field` (swatch and the value as text, the default),
    * `swatch` (a 20px swatch alone), or your own element.
@@ -741,6 +743,7 @@ export function ColorPicker({
   open,
   onOpenChange,
   triggerClassName,
+  'aria-describedby': describedBy,
   ...panel
 }: ColorPickerProps) {
   const { value, fallback, swatches } = panel;
@@ -759,6 +762,7 @@ export function ColorPicker({
       <button
         type="button"
         aria-label={`${label}: ${text}`}
+        aria-describedby={describedBy}
         title={text}
         className={cn(
           'size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.15)] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:opacity-45',
@@ -770,6 +774,7 @@ export function ColorPicker({
       <button
         type="button"
         aria-label={`${label}: ${text}`}
+        aria-describedby={describedBy}
         className={cn(
           'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-control border border-line bg-surface-2 pl-1 pr-2 text-left text-[13px] text-fg outline-none',
           'focus-visible:border-accent data-[popup-open]:border-accent disabled:opacity-45',

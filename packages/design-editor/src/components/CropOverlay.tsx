@@ -3,7 +3,8 @@
  * whole element shows uncropped, the parts the crop cuts away are dimmed and
  * the crop frame is drawn with eight handles. Drag a handle (Shift on a
  * corner keeps the aspect) or the frame; the edit lands on release as
- * `clip-path: inset(…)` (lib/crop.ts). Enter or Escape ends cropping.
+ * `clip-path: inset(…)` (lib/crop.ts). Enter or Escape ends cropping; so
+ * does Undo, which leaves each drag already saved for the next Undo.
  */
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -16,7 +17,7 @@ import { templateOf } from '../services/agent.ts';
 import { edit } from '../services/commands.ts';
 import { announce } from '../services/announce.ts';
 import { isTextField } from '@openartifactsai/editor-kit';
-import { endsMode } from '../lib/mode-keys.ts';
+import { endsMode, isUndoKey } from '../lib/mode-keys.ts';
 import { CROP_HANDLES, dragCrop, formatInset, parseInset, type CropHandle, type Insets } from '../lib/crop.ts';
 import { isElementLocked } from '../lib/locks.ts';
 import { refuseLocked } from '../services/locks.ts';
@@ -33,6 +34,9 @@ const CURSOR: Record<CropHandle, string> = {
   move: 'move',
 };
 
+/** Said when Undo ends a cropping whose drags were saved. */
+export const CROP_ENDED_BY_UNDO = 'Cropping ended. Edges you dragged stay cropped. Press Undo again to undo the last drag.';
+
 export function CropOverlay() {
   const crop = useView((s) => s.crop);
   const camera = useLiveCamera(crop !== null);
@@ -41,6 +45,8 @@ export function CropOverlay() {
   const source = useDocument((s) => (crop ? (s.boards[crop.board]?.source ?? null) : null));
   const [live, setLive] = useState<Insets | null>(null);
   const drag = useRef<{ handle: CropHandle; x: number; y: number; start: Insets } | null>(null);
+  // Whether a drag of this cropping was saved.
+  const dragged = useRef(false);
 
   const rect = useMemo(() => {
     if (!crop) return null;
@@ -72,15 +78,18 @@ export function CropOverlay() {
     };
   }, [crop, source]);
 
-  // Enter or Escape ends cropping.
+  // Enter or Escape ends cropping. Undo ends it too: the drags stay saved, and the next Undo takes back the last one.
   useEffect(() => {
     if (!crop) return;
+    dragged.current = false;
     const onKey = (event: KeyboardEvent): void => {
-      if (!endsMode(event, isTextField(event.target))) return;
+      const field = isTextField(event.target);
+      const undo = isUndoKey(event, field);
+      if (!undo && !endsMode(event, field)) return;
       event.preventDefault();
       event.stopPropagation();
       useView.getState().setCrop(null);
-      announce('Crop done');
+      announce(!undo ? 'Crop done' : dragged.current ? CROP_ENDED_BY_UNDO : 'Cropping cancelled.');
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -113,7 +122,7 @@ export function CropOverlay() {
       if (!d) return;
       const next = dragCrop(d.start, d.handle, (e.clientX - d.x) / z, (e.clientY - d.y) / z, width, height, e.shiftKey);
       setLive(null);
-      edit(crop.board, { kind: 'style', targets: [{ tid: crop.tid, path: crop.path }], patch: { 'clip-path': formatInset(next) } }, { coalesce: `crop:${crop.tid}` });
+      if (edit(crop.board, { kind: 'style', targets: [{ tid: crop.tid, path: crop.path }], patch: { 'clip-path': formatInset(next) } })) dragged.current = true;
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

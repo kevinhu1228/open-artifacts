@@ -17,17 +17,19 @@ the new artifact the same way from its source folder. Leave the artboards as the
 one for this.
 
 Then hand it over on the canvas: add one entry to `notes` in `project/canvas.json`, under a key not already there,
-`"deck1":{"kind":"link","x":0,"y":680,"href":"<the new artifact's link>","title":"Spring menu deck"}`: `href` is the
-new artifact's link verbatim (its page's url, or its folder path when it has none), `title` its name (without it the
-card shows the bare link). It draws a card 640 × 112 px that opens the artifact. Put it on bare canvas under what it
+`"deck1":{"kind":"link","x":0,"y":680,"href":"<the new artifact's link>","linkKind":"slides"}`: `href` is the
+new artifact's link verbatim (its page's url, or its folder path when it has none). Write no `title`: the card looks
+the name up. Set `linkKind` to the new artifact's type (slides, motion, doc or design) when it is one of those; otherwise omit it. It draws a card 640 × 112 px that opens the
+artifact. Put it on bare canvas under what it
 was made from: 120 px under that artboard, left edges level (made from a whole row: under the row's first
 artboard). If something stands there or a row below leaves it no room, go down its column to the first bare
 ground, 120 px under the last artboard there. Never right of the rightmost artboard: that is where the next
 artboard goes. It covers nothing: no artboard, name strip, title or note. On a canvas with pages give it that
 artboard's `page`. One card for each artifact; none for an artifact that already has one, none for one that has
 nothing to do with this canvas. No link to give: no card; say in your reply where the new artifact is. Change only
-the index (`revising.md`: read it again right before you write it, change only your key). This is part of delivering
-what was asked, so do it without being asked.
+the index (`revising.md`: read it again right before you write it, change only your key). The card comes with
+the work: add it unprompted. The one exception is a person who asked you to keep the design or canvas as it is;
+then leave the index alone, card included, and tell them you did.
 
 ## Another design tool
 

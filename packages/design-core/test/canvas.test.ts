@@ -57,7 +57,7 @@ describe('canvas', () => {
     assert.equal(canvas.notes.n1499!.x, 1499);
   });
 
-  it('round trips endpoints after moving a line and preserves link and guide metadata', () => {
+  it('round trips endpoints after moving a line, keeps a link card\'s address and kind, and guide metadata', () => {
     const canvas = normalizeCanvas({
       boards: { 'Main.dc.html': { guides: [{ kind: 'grid', hidden: true, extra: 3 }] } },
       notes: { line: { x: 50, y: 80, x2: 10, y2: -10, headStart: 'open', kind: 'arrow' }, card: { x: 3, y: 4, kind: 'link', title: 'Deck', href: 'deck', linkKind: 'slides' } },
@@ -66,7 +66,9 @@ describe('canvas', () => {
     canvas.notes.line!.x += 5;
     const saved = JSON.parse(serializeCanvas(canvas));
     assert.deepEqual(saved.notes.line, { x: 55, y: 80, x2: 15, y2: -10, headStart: 'open', kind: 'arrow' });
-    assert.equal(saved.notes.card.title, 'Deck');
+    assert.equal(saved.notes.card.title, undefined, 'a link card is titled by what it opens');
+    assert.equal(saved.notes.card.linkKind, 'slides');
+    assert.equal(normalizeCanvas({ notes: { card: { x: 0, y: 0, kind: 'link', href: 'deck', linkKind: 'poster' } } }).notes.card!.linkKind, undefined);
     assert.deepEqual(saved.boards['Main.dc.html'].guides, [{ kind: 'grid', hidden: true, extra: 3 }]);
     assert.deepEqual(normalizeCanvas(saved), canvas);
   });

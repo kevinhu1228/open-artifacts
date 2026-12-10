@@ -15,6 +15,7 @@ import { askAgentToFixIndex, startPresence } from './services/agent.ts';
 import { startFollow } from './services/follow.ts';
 import { startShowing } from './services/show.ts';
 import { startShellBridge } from './services/shell.ts';
+import { startLinkedArtifacts } from './services/linked-artifacts.ts';
 import { installKeyboard } from './keyboard.ts';
 import { placeImages } from './services/images.ts';
 import { fillSlot, selectedSlot } from './services/picture-slots.ts';
@@ -85,6 +86,7 @@ async function boot(): Promise<void> {
   startShowing();
   startCollab();
   startShellBridge();
+  startLinkedArtifacts();
   document.title = useDocument.getState().title || 'Design';
 }
 
@@ -102,8 +104,8 @@ function Loading() {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 bg-canvas">
       <Loader2 className="size-5 animate-spin text-fg-subtle" aria-label="Loading" />
-      <div role="status" className="text-[13px] text-fg-muted">
-        {slow ? 'Still loading this design…' : ''}
+      <div role="status" aria-live="polite" className="sr-only">
+        {slow ? 'Still loading.' : ''}
       </div>
     </div>
   );

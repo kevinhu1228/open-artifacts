@@ -4,13 +4,18 @@
  * and the format bar's commands, which act on the board's selection.
  */
 
-import { importTextOutcome, resolveElement, type BoardEvent, type TextFormat } from '@openartifactsai/dc';
+import { importTextOutcome, isTextEditable, resolveElement, type BoardEvent, type TextFormat } from '@openartifactsai/dc';
 import { toast } from '@openartifactsai/ui';
 import { importTargets } from '../lib/text-edit.ts';
 import { templateOf } from './agent.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
-import { attributeSelection, edit } from './commands.ts';
+import { attributeSelection, edit, tryEdit } from './commands.ts';
+import { refuseLocked } from './locks.ts';
+import { createElement } from 'react';
+import { TextNotSaved } from '../components/TextNotSaved.tsx';
+import { announce } from './announce.ts';
+import type { Address, BoardOp } from '../lib/ops.ts';
 import { boardApi } from './frames.ts';
 import { endPlacedText } from './board-draw.ts';
 import { elementsIn } from '../lib/selection.ts';
@@ -92,8 +97,12 @@ export function textEditEvent(board: string, event: BoardEvent): boolean {
       if (endPlacedText(board, event.tid, empty)) return true;
       // Every word deleted: keep the text as it was (an empty element is lost on the canvas).
       if (empty) return true;
+      // Words that can't be written are handed back, with a way to copy them.
+      const outcome = item ? tryEdit(board, { kind: 'richText', target: { tid: item.tid, path: item.path }, html: event.html, words: event.text, ...(event.link != null ? { link: event.link } : {}) }) : null;
+      if (outcome?.kind === 'locked') refuseLocked();
+      else if (outcome?.kind !== 'done') textNotSaved([event.text]);
       // A link just set is selected next.
-      if (item) edit(board, { kind: 'richText', target: { tid: item.tid, path: item.path }, html: event.html, ...(event.link != null ? { link: event.link } : {}) }, { selectCreated: event.link != null });
+      else if (event.link != null && outcome.created.length) view.select({ kind: 'elements', board, items: outcome.created.map((address) => ({ ...address, instance: 0 })) });
       return true;
     }
     case 'text-cancel':
@@ -103,6 +112,60 @@ export function textEditEvent(board: string, event: BoardEvent): boolean {
     default:
       return false;
   }
+}
+
+/** Said when typed words could not be written: the file stays as it was, and the words can be copied. */
+export const TEXT_NOT_SAVED = 'Couldn’t save that change — reverted.';
+
+/**
+ * Hands back words that could not be written (oldest first). `again`
+ * reopens the text with them; it is offered only while that text is there
+ * to edit.
+ */
+export function textNotSaved(words: string[], again?: () => boolean): void {
+  toast.add({ type: 'warning', title: TEXT_NOT_SAVED, description: createElement(TextNotSaved, { words, again }) });
+}
+
+/** Said when the words could not be put back into their text. */
+export const EDIT_AGAIN_FAILED = 'Couldn’t open that text. Use Copy text to get your words.';
+
+/**
+ * Hands back the typed words of text edits that no longer applied after a
+ * change made elsewhere. The last one can be reopened with its words while
+ * its element is still there and editable.
+ */
+export function lostTextEdits(board: string, ops: BoardOp[]): void {
+  const edits = ops.filter((op): op is Extract<BoardOp, { kind: 'richText' }> => op.kind === 'richText' && Boolean(op.words?.trim()));
+  if (!edits.length) return;
+  const words = [...new Set(edits.map((op) => op.words!))];
+  const last = edits.at(-1)!;
+  textNotSaved(words, editableAt(board, last.target) ? () => reopenText(board, last) : undefined);
+}
+
+function editableAt(board: string, target: Address): boolean {
+  const source = useDocument.getState().boards[board]?.source;
+  const element = source ? resolveElement(templateOf(source), target.tid, target.path) : null;
+  return Boolean(element && isTextEditable(element));
+}
+
+/** Opens the text an edit was for, holding the edit's words, all selected. */
+function reopenText(board: string, op: Extract<BoardOp, { kind: 'richText' }>): boolean {
+  const doc = useDocument.getState();
+  if (doc.readOnly || !editableAt(board, op.target)) return false;
+  const api = boardApi(board);
+  if (!api) return false;
+  const previous = useView.getState().textEdit;
+  if (previous) boardApi(previous.board)?.endTextEdit(true);
+  const view = useView.getState();
+  const item = { tid: op.target.tid, path: op.target.path, instance: 0 };
+  view.select({ kind: 'elements', board, items: [item] });
+  view.setTextEdit({ board, tid: item.tid });
+  if (!api.editText(item.tid, 0, { caret: 'all', seed: op.html, props: {}, literals: [] })) {
+    view.setTextEdit(null);
+    return false;
+  }
+  announce('Editing text. Press Escape when done');
+  return true;
 }
 
 /** The board whose text is being edited, if any. */

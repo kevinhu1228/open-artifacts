@@ -13,7 +13,7 @@
  */
 
 import { create } from 'zustand';
-import { emptyCanvas, mergeCanvas, normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
+import { emptyCanvas, jsonEqual, mergeCanvas, normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
 import { applyOp, replayOps, type BoardOp, type OpResult } from '../lib/ops.ts';
 import {
   boardChanges,
@@ -108,7 +108,7 @@ export interface DocumentActions {
   undoLast(): HistoryEntry | null;
   redoLast(): HistoryEntry | null;
   /** Someone else changed an artboard: take theirs, replay our pending operations. Returns dropped count. */
-  remoteBoard(path: string, text: string | null, hash: string | null): number;
+  remoteBoard(path: string, text: string | null, hash: string | null, lost?: (ops: BoardOp[]) => void): number;
   /** Someone else changed the canvas: three-way merge. */
   remoteCanvas(text: string | null, hash: string | null): void;
   /** A save went through. */
@@ -338,7 +338,7 @@ export const useDocument = create<DocumentState & DocumentActions>()((set, get) 
     return entry;
   },
 
-  remoteBoard(path, text, hash) {
+  remoteBoard(path, text, hash, lost) {
     const state = get();
     const board = state.boards[path];
     // Their change rewrites the history of this artboard: our undo steps would revert it.
@@ -348,7 +348,8 @@ export const useDocument = create<DocumentState & DocumentActions>()((set, get) 
       set({ boards: { ...state.boards, [path]: { ...board, saved: null, hash: null, ...(board.pending.length ? {} : { source: null }) } } });
       return 0;
     }
-    const replay = board?.pending.length ? replayOps(text, board.pending) : { source: text, kept: [], dropped: 0 };
+    const replay = board?.pending.length ? replayOps(text, board.pending) : { source: text, kept: [], dropped: 0, lost: [] };
+    if (replay.lost.length) lost?.(replay.lost);
     set({
       boards: { ...state.boards, [path]: { source: replay.source, saved: text, hash, pending: replay.kept } },
       // A file of a deleted artboard written again is theirs now: the next save must not delete it.
@@ -432,6 +433,18 @@ function reverted(state: DocumentState, entry: HistoryEntry, side: 'before' | 'a
     ...(changes.length ? { boards } : {}),
     ...(next ? { canvas: next, trash } : {}),
   };
+}
+
+/**
+ * Whether taking an entry back (`before`) or making it again (`after`) would
+ * change nothing: the canvas has changed since in a way that leaves the step
+ * nothing to do (what it moved is gone, or already where the step puts it).
+ */
+export function stepChangesNothing(state: DocumentState, entry: HistoryEntry, side: 'before' | 'after'): boolean {
+  const files = reverted(state, entry, side);
+  if (!files) return false;
+  if (files.boards && boardChanges(entry).some((change) => files.boards![change.path]?.source !== state.boards[change.path]?.source)) return false;
+  return !files.canvas || jsonEqual(files.canvas, state.canvas);
 }
 
 /** True when something has not reached the server. */

@@ -2,7 +2,8 @@
  * Other people (and the agent) on the design: the shared presence views
  * (`@openartifactsai/editor-kit`, PresenceViews.tsx) fed with the design's world boxes: peers'
  * selected artboards, notes and elements, the artboard each is editing,
- * and the artboards the agent just changed.
+ * the artboards the agent just changed, and the lines peers type in cursor
+ * chat beside their pointers.
  */
 
 import { useMemo, type ReactNode } from 'react';
@@ -63,7 +64,7 @@ export function PresenceLayer(): ReactNode {
   return (
     <div data-presence-layer="" className="contents">
       <PeerBoxes camera={camera} boxes={boxes} />
-      <PeerCursors camera={camera} peers={peers} shown={(peer: DesignPeer) => here(peer.state?.page)} interpolate={false} />
+      <PeerCursors camera={camera} peers={peers} shown={(peer: DesignPeer) => here(peer.state?.page)} interpolate={false} message={(peer: DesignPeer) => peer.state?.chat ?? ''} />
     </div>
   );
 }

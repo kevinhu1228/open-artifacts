@@ -31,7 +31,7 @@ import type {
 } from '../protocol.ts';
 import { TextEditor, textNodeAt } from './text-edit.ts';
 import { guardFocus } from './focus-guard.ts';
-import { createLogicBase, evaluateLogic, type DCLogicClass, type TemplateRenderer } from './logic.ts';
+import { createLogicBase, evaluateLogic, type DCLogicClass, type MountHolder, type TemplateRenderer } from './logic.ts';
 
 /** Deepest chain of nested `<dc-import>`s. */
 const MAX_IMPORT_DEPTH = 8;
@@ -268,10 +268,10 @@ class Board implements BoardApi {
       defaults: defaultProps(doc.props),
       errors,
     };
-    rendererRef.current = (values) => renderTemplate(unit.model, values, this.host(unit, depth));
+    rendererRef.current = (values, logic) => renderTemplate(unit.model, values, this.host(unit, depth, logic));
 
     if (scriptChanged) {
-      const Base = createLogicBase(() => rendererRef.current);
+      const Base = createLogicBase(() => rendererRef.current, { remade: previous !== null });
       try {
         unit.Logic = doc.script ? evaluateLogic(doc.script.body.text, Base, React, path) : Base;
       } catch (error) {
@@ -284,8 +284,9 @@ class Board implements BoardApi {
   }
 
   /** The render host of a unit (the board stamps tids; children do not). */
-  private host(unit: Unit, depth: number): RenderHost {
+  private host(unit: Unit, depth: number, holder?: MountHolder): RenderHost {
     return {
+      holder,
       head: document.head,
       stamp: depth === 0,
       streaming: false,
@@ -656,11 +657,18 @@ class Board implements BoardApi {
     const style = getComputedStyle(element);
     const computed: Record<string, string> = {};
     for (const name of INSPECTED) computed[name] = style.getPropertyValue(name);
+    const vars: Record<string, string> = {};
+    const authored = element.getAttribute('style') ?? '';
+    for (let at = authored.indexOf('var('); at >= 0; at = authored.indexOf('var(', at + 4)) {
+      const name = /^\s*(--[^\s,)]+)/.exec(authored.slice(at + 4))?.[1];
+      if (name) vars[name] = style.getPropertyValue(name).trim();
+    }
     return {
       tid,
       tag: element.tagName.toLowerCase(),
       rect: this.rectOf(element),
       computed,
+      vars,
       parentDisplay: element.parentElement ? getComputedStyle(element.parentElement).display : 'block',
       text: (element.innerText ?? '').slice(0, 200),
     };

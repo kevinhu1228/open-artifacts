@@ -40,6 +40,8 @@ import {
   API,
   type AgentSendRequest,
   type AgentSendResponse,
+  type ArtifactInfoRequest,
+  type ArtifactInfoResponse,
   type CommentCreateRequest,
   type CommentMoveRequest,
   type CommentRemoveRequest,
@@ -315,6 +317,12 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         ...(stores?.systemCopy ? {
           systemCopy: (namespace: string, action: 'sync' | 'status') =>
             json<import('./capabilities.ts').SystemCopyStatus>(API.systemCopy, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ namespace, action }) }),
+        } : {}),
+        ...(stores?.artifactInfo ? {
+          info: async (links: readonly string[]) => {
+            const body: ArtifactInfoRequest = { links: [...links] };
+            return (await json<ArtifactInfoResponse>(API.artifactInfo, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).artifacts;
+          },
         } : {}),
         title: async () => (await json<SessionResponse>(API.session)).artifact.title,
         list: async () => (await json<FilesResponse>(API.files)).files,

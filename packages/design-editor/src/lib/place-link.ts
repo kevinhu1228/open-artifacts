@@ -76,3 +76,19 @@ export function placeFromHash(hash: string, index: PlaceIndex): Place | null {
   if (!path) return null;
   return match[1] === 'play' ? { kind: 'play', path } : { kind: 'artboard', path };
 }
+
+/** Whether the hash is an artboard or play link that names no artboard on the canvas (deleted or misspelled). */
+export function namesMissingArtboard(hash: string, index: PlaceIndex): boolean {
+  const match = /^#(?:artboard|play)-(.+)$/.exec(hash);
+  if (!match) return false;
+  let written: string;
+  try {
+    written = decodeURIComponent(match[1]!);
+  } catch {
+    return false;
+  }
+  const slugs = linkSlugs(written);
+  if (!slugs.length) return false;
+  const paths = Object.keys(index.boards);
+  return !paths.some((path) => slugs.includes(placeSlug(path)) || slugs.includes(placeSlug(fileName(path))));
+}

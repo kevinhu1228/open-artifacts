@@ -60,7 +60,7 @@ import { layerOf } from '../lib/lone-shape.ts';
 import { pinnedAxes } from '../lib/drag-axis.ts';
 import { stackMessage, stacksUp, type StackOrder } from '../lib/stacking.ts';
 import { ALREADY_ALIGNED, alignInfo, alignOffsets, isAligned, notPositionedMessage, parentAlign, TRANSFORMED_MESSAGE, type AlignAction, type AlignBox, type AlignSubject, type ParentAlign } from '../lib/align.ts';
-import { useDocument, type HistoryEntry } from '../state/document.ts';
+import { stepChangesNothing, useDocument, type HistoryEntry } from '../state/document.ts';
 import { pagesOfMove } from '../lib/board-arrange.ts';
 import { NO_SELECTION, useView, type ElementSelection } from '../state/view.ts';
 import { selectionFrom, selectionParts, type BoardElements, type MixedSelection } from '../lib/selection.ts';
@@ -1418,24 +1418,38 @@ function sayHistoryStep(entry: HistoryEntry | null, dir: 'undo' | 'redo'): void 
   announce(dir === 'undo' ? 'Undo' : 'Redo');
 }
 
-export function undo(): void {
-  const entry = useDocument.getState().undoLast();
+/** Said when an undo or redo step had nothing left to change. */
+export const STEP_SKIPPED_MESSAGE = 'Nothing changed. That step was skipped because the canvas is different now.';
+
+/** Whether the next undo (or redo) step would change nothing. */
+function nextStepSkipped(dir: 'undo' | 'redo'): boolean {
+  const state = useDocument.getState();
+  const entry = (dir === 'undo' ? state.undo : state.redo).at(-1);
+  return entry ? stepChangesNothing(state, entry, dir === 'undo' ? 'before' : 'after') : false;
+}
+
+function step(dir: 'undo' | 'redo'): void {
+  const skipped = nextStepSkipped(dir);
+  const doc = useDocument.getState();
+  const entry = dir === 'undo' ? doc.undoLast() : doc.redoLast();
+  if (entry && skipped) {
+    toast.add({ title: STEP_SKIPPED_MESSAGE });
+    return;
+  }
   if (entry) {
     useView.getState().tick();
-    showPageAfter(entry, 'undo');
+    showPageAfter(entry, dir);
     dropVanishedSelection();
   }
-  sayHistoryStep(entry, 'undo');
+  sayHistoryStep(entry, dir);
+}
+
+export function undo(): void {
+  step('undo');
 }
 
 export function redo(): void {
-  const entry = useDocument.getState().redoLast();
-  if (entry) {
-    useView.getState().tick();
-    showPageAfter(entry, 'redo');
-    dropVanishedSelection();
-  }
-  sayHistoryStep(entry, 'redo');
+  step('redo');
 }
 
 /* --------------------------------- flip --------------------------------- */

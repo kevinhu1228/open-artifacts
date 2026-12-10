@@ -34,6 +34,10 @@ import { canTakeRows, joinFromOutline, moveElementsInto, useOutlineInto } from '
 import type { LooseObjects } from '../lib/join.ts';
 import { rowsCanLeave } from '../lib/outline-into.ts';
 import { outlineKeepsKey, outlineKeyStep, type OutlineRowState } from '../lib/outline-keys.ts';
+import { linkCardTitle } from '../lib/link-card.ts';
+import { useLinkedArtifacts } from '../services/linked-artifacts.ts';
+import { setMenuPoint } from '../services/clipboard.ts';
+import { CanvasMenu } from './CanvasMenu.tsx';
 
 /** The row the layers list's one tab stop is on (`data-row-key`). */
 const TabStop = createContext<{ key: string | null; set(key: string): void }>({ key: null, set() {} });
@@ -180,6 +184,12 @@ function TreeRow({
       aria-expanded={hasChildren ? open : undefined}
       data-outline-selected={selected || undefined}
       onMouseDown={(event) => {
+        if (event.button === 2 && !renaming) {
+          // A right-click opens the layer's menu: the focus stays where it is (an open text box stays open).
+          event.preventDefault();
+          if (!selected) onSelect(false);
+          return;
+        }
         if (event.button !== 0 || renaming) return;
         // A click leaves the keys with the canvas, unless the list already has the focus.
         event.preventDefault();
@@ -694,6 +704,7 @@ export function Outline() {
     });
 
   const selectedNotes = selectedNotesOf(selection);
+  const linked = useLinkedArtifacts((state) => state.known);
   const selectNotes = (ids: string[], additive: boolean) => {
     if (additive) shiftNotes(ids, ids.every((id) => selectedNotes.includes(id)));
     else useView.getState().select({ kind: 'objects', boards: [], notes: [...ids] });
@@ -707,7 +718,7 @@ export function Outline() {
   };
   const noteRow = (id: string, level: number) => {
     const note = canvas.notes[id]!;
-    const name = note.title || note.text?.split('\n')[0] || note.alt || note.href || note.kind || 'Sticky';
+    const name = note.kind === 'link' ? linkCardTitle(note, note.href ? linked.get(note.href) : undefined) : note.title || note.text?.split('\n')[0] || note.alt || note.href || note.kind || 'Sticky';
     const glyph = note.kind === 'image' ? 'image' : !note.kind || ['link', 'title1', 'sticky'].includes(note.kind) ? 'text' : 'shape';
     return <TreeRow key={id} rowKey={`n:${id}`} level={level} name={name} glyph={glyph} selected={selectedNotes.includes(id)}
       hovered={false} open={false} hasChildren={false} onHover={on => hoverNote(on ? id : null)} onToggle={() => {}} onSelect={add => selectNotes([id], add)}
@@ -716,7 +727,19 @@ export function Outline() {
 
   return (
     <TabStop.Provider value={tabStop}>
-    <div ref={scroller} role="tree" aria-label="Layers" className="h-full overflow-y-auto px-1.5 py-1.5" onMouseLeave={clearHover}>
+    <CanvasMenu>
+    <div
+      ref={scroller}
+      role="tree"
+      aria-label="Layers"
+      className="h-full overflow-y-auto px-1.5 py-1.5"
+      onMouseLeave={clearHover}
+      onContextMenuCapture={(event) => {
+        // Only a row opens the menu, for what is selected; it pastes nowhere in particular.
+        if (!(event.target as Element).closest('[role="treeitem"]')) event.stopPropagation();
+        else setMenuPoint(null);
+      }}
+    >
       {boards.map(path => <BoardTree key={path} path={path} flipped={flipped} flip={flip} unflip={unflip} carry={carry} autoOpen={boards.length === 1 || path === activeBoard} />)}
       {units.map(({ group, ids }) => {
         if (!group) return noteRow(ids[0]!, 0);
@@ -730,6 +753,7 @@ export function Outline() {
       })}
       {!boards.length && !units.length ? <div className="px-2 py-1 text-[12px] text-chrome-muted">No elements yet</div> : null}
     </div>
+    </CanvasMenu>
     </TabStop.Provider>
   );
 }

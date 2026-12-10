@@ -5,7 +5,8 @@
 
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { useMemo, type ReactElement } from 'react';
-import { cn } from '@openartifactsai/ui';
+import { cn, toast } from '@openartifactsai/ui';
+import { commitTextEdit, KEEP_TEXT_EDIT } from '../services/text-edit.ts';
 import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
@@ -37,6 +38,9 @@ import { resolveElement } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
 import { describeElement } from '../lib/outline.ts';
 
+/** Said when Cut wrote an open text box's words instead of cutting. */
+export const CUT_AGAIN = 'Text updated. Use Cut again to cut the selection.';
+
 /** Why a piece's Rename is off. */
 const LOOSE_PIECE_RENAME = 'A loose piece shows no title on the canvas. Rename it in Layers.';
 
@@ -59,8 +63,21 @@ function MenuPopup() {
   // Read when it opens: the layer names come from the artboard file.
   const sources = useDocument((s) => s.boards);
   const title = useMemo(() => menuTitle(selection), [selection, sources]);
+  // Opened from a layer while a text box is open, the menu keeps it open: choosing an item writes its words first.
+  const writeText = (event: { target: EventTarget }) => {
+    if ((event.target as Element).closest?.('[role="menuitem"]:not([aria-haspopup])')) commitTextEdit();
+  };
   return (
-    <ContextMenu.Popup className={cn(POPUP, 'min-w-[220px]')} style={menuFit()} aria-label={title}>
+    <ContextMenu.Popup
+      className={cn(POPUP, 'min-w-[220px]')}
+      style={menuFit()}
+      aria-label={title}
+      {...{ [KEEP_TEXT_EDIT]: '' }}
+      onClickCapture={writeText}
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') writeText(event);
+      }}
+    >
       <MenuItems />
     </ContextMenu.Popup>
   );
@@ -79,6 +96,8 @@ export function menuTitle(selection: Selection): string {
 
 function MenuItems() {
   const selection = useView((s) => s.selection);
+  // A text box open as the menu opened: its words are written as an item is chosen, and Cut waits for the next try.
+  const typing = useView((s) => s.textEdit !== null);
   const readOnly = useDocument((s) => s.readOnly);
   const elements = selection.kind === 'elements' && selection.items.length > 0;
   const objects = selection.kind === 'objects' && selection.boards.length + selection.notes.length > 0;
@@ -200,7 +219,7 @@ function MenuItems() {
   const tidyWhy = objects ? tidyRefusal() : null;
   return (
     <>
-      <ChromeMenuItem shortcut="⌘X" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => copyToSystem(true)}>
+      <ChromeMenuItem shortcut="⌘X" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => (typing ? toast.add({ title: CUT_AGAIN }) : copyToSystem(true))}>
         Cut
       </ChromeMenuItem>
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>

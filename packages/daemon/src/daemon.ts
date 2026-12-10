@@ -45,6 +45,7 @@ import {
   SHELL_FRAME_NAME,
   SHELL_PARAMS,
   TYPE_API_ROUTES,
+  ARTIFACT_INFO_MAX_LINKS,
   RESTRICTED_FRAME_SANDBOX,
   TYPE_SERVER_ROUTES,
   artifactIdOf,
@@ -58,6 +59,8 @@ import {
   taskMessage,
   type ArtifactDetail,
   type ArtifactRecord,
+  type TypeApiArtifactInfo,
+  type TypeApiArtifactInfoRequest,
   type ArtifactView,
   type AddArtifactRequest,
   type AssignArtifactRequest,
@@ -137,6 +140,7 @@ import { DATA_TYPE, DataRefresher } from './data-refresh.ts';
 import { HarnessHub, SESSION_MODEL_TEXT_MAX, systemBrowse, systemLaunchDesktop, type PollParams } from './harness.ts';
 import { embedOrigins, remoteOf, type ViewSink } from './harness-embed.ts';
 import { Inbox } from './inbox.ts';
+import { linkedArtifacts } from './linked-artifacts.ts';
 import { RequestLedger } from './requests.ts';
 import { LinkHub } from './link.ts';
 import { WebShareHub } from './web-share.ts';
@@ -3041,6 +3045,13 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           // The type server serves a read-only artifact's pages as a viewer's (release-guard.ts).
           ...releaseView(record, this.typeOf(record)?.version ?? null),
         };
+        return sendJson(res, 200, answer);
+      }
+      case TYPE_API_ROUTES.artifactInfo: {
+        const request = body as Partial<TypeApiArtifactInfoRequest>;
+        theirs(request.id);
+        const links = Array.isArray(request.links) ? request.links.filter((link): link is string => typeof link === 'string' && link.length <= 4096).slice(0, ARTIFACT_INFO_MAX_LINKS) : [];
+        const answer: TypeApiArtifactInfo = { artifacts: links.length ? linkedArtifacts(links, this.store.list()) : {} };
         return sendJson(res, 200, answer);
       }
       case TYPE_API_ROUTES.wake: {

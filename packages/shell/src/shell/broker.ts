@@ -180,6 +180,8 @@ export async function want(message: Extract<CapToShell, { openArtifacts: 'cap_wa
   if (!ns) return no();
   const config: Record<string, unknown> = {};
   if (cap === 'artifact') config.id = ns.id;
+  // Whether the page's server tells what the artifacts its links point at are called.
+  if (cap === 'artifact' && typeof ns.info === 'function') config.info = true;
   // A Shell that saves in the browser (cloud-provider.ts) says so: the page then sends its files here for every role.
   if (cap === 'downloads' && ns.browser === true) config.browser = true;
   // How large an upload the page's server takes, so the page knows what to shrink first.

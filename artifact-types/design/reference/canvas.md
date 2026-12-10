@@ -97,11 +97,12 @@ Keyed by id (`[A-Za-z0-9_-]{1,40}`), as many as you need while the whole index s
   group notes with ⌘G and selecting one then selects its whole group. Keep the list when you move or
   restyle a note; drop an id from it only to take the note out of that group. Two or more notes make a
   group; a lone id means nothing.
-- `kind: "link"` is a card that opens another artifact: `{"kind":"link","x":0,"y":680,"href":"<its link>","title":"Spring menu deck"}`,
-  640 × 112 px; `title` is its name (left out, the card shows the bare link). When you make something else (a deck, a document) from
-  artboards, add one under what it was made from: 120 px below that artboard, left edges level, on bare
-  canvas, never right of the rightmost artboard; one per artifact. No link to give: no card; say in
-  your reply where it is.
+- `kind: "link"` is a card that opens another artifact: `{"kind":"link","x":0,"y":680,"href":"<its link>","linkKind":"slides"}`,
+  640 × 112 px. It shows the artifact's current name, looked up when the canvas opens: write no `title` (one is
+  dropped). Set `linkKind` to the artifact's type (slides, motion, doc or design) when it is one of those; otherwise omit it. When you make something else (a deck, a
+  document) from artboards, add one under what it was made from: 120 px below that artboard, left edges level, on
+  bare canvas, never right of the rightmost artboard; one per artifact. No link to give: no card; say in your reply
+  where it is.
 
 Use notes sparingly: a title per group, a sticky for a decision the person should see. Rationale and
 options go in your reply, never on the canvas.

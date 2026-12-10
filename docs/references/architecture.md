@@ -565,6 +565,14 @@ at a file that exists in this repository.
   `sample_permission_r`, as a page's `permissions.request("sample")` does; with no Shell, or one that cannot ask, it is
   `state()`. Consent, usage and the Shell's badge are the page path's. An older type server
   (no `stores.sample`) or Shell (no grant) gives `null`. Sheets wires its `AgentSampler` to it.
+- **Link cards show what they open** (runtime contract 1.9.0): `artifact.info(links)` answers the title and type
+  of the artifacts that links point at, by each link as given. The type server serves it as `_api/artifact-info`
+  (`stores.artifactInfo`, the owner's only, not when a cloud host embeds the server) and asks the daemon's
+  `type.artifact.info`, which reads a link as an `open-artifacts://artifact/` address, a page on this computer
+  (`/a/<id>` at any port), a remote address or a folder (`packages/daemon/src/linked-artifacts.ts`). Under the Shell
+  the grant's `config.info` says whether the page gets the method. Editors follow their link cards with editor-kit's
+  `watchLinkedArtifacts` (up to 200 links at once, again after a minute away; a host that answers `not_granted` or
+  `not_found` is not asked again).
 - **`sample` on a site, with the viewer's key** (`OA_SAMPLE=viewer-key`, the default; `parseSample` in
   `packages/host/src/core/config.ts` and the Cloudflare config): the boot's `cloud.sample` (`{mode, endpoints?}`) tells
   the Shell. The Shell's `models` (`packages/shell/src/lib/models-backend.ts`, the `ModelsBackend` the dialog, the AI

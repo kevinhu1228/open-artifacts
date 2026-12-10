@@ -317,6 +317,33 @@ describe('render', () => {
     assert.match(html, /<button data-variant="primary" data-icon="card">Pay \$5<\/button>/);
   });
 
+  it('draws an element or a list held in a hole, and hands a list to a component as its items', async () => {
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { renderTemplate } = await import('../src/render.ts');
+    const List = (props: { children?: unknown }) => createElement('ol', { 'data-items': Array.isArray(props.children) ? props.children.length : 'one' }, props.children as never);
+    const draw = (source: string, values: Record<string, unknown>) =>
+      renderToStaticMarkup(
+        renderTemplate(parseTemplate(source), values, {
+          importComponent: () => null,
+          globalComponent: (path) => (path === 'Ui.List' ? (List as never) : null),
+          head: null,
+          stamp: false,
+          streaming: false,
+        }) as never,
+      );
+    const items = [createElement('li', { key: 'a' }, 'A'), createElement('li', { key: 'b' }, 'B')];
+    assert.equal(draw('<ul>{{ items }}</ul>', { items }), '<ul><li>A</li><li>B</li></ul>');
+    assert.equal(draw('<p>Hi {{ who }}, {{ n }}</p>', { who: createElement('b', null, 'you'), n: 3 }), '<p>Hi <b>you</b>, 3</p>');
+    assert.equal(draw('<p>{{ words }}</p>', { words: ['a', 'b'] }), '<p>ab</p>');
+    assert.match(draw('<x-import component-from-global-scope="Ui.List">{{ items }}</x-import>', { items: items.slice(0, 1) }), /<ol data-items="1"><li>A<\/li><\/ol>/);
+    assert.match(draw('<x-import component-from-global-scope="Ui.List"> {{ items }} </x-import>', { items }), /<ol data-items="2"><li>A<\/li><li>B<\/li><\/ol>/);
+    assert.match(draw('<x-import component-from-global-scope="Ui.List">{{ one }}</x-import>', { one: items[0] }), /<ol data-items="one"><li>A<\/li><\/ol>/);
+    const loop = '<x-import component-from-global-scope="Ui.List"><sc-for list="{{ rows }}" as="row"><li>{{ row }}</li></sc-for></x-import>';
+    assert.match(draw(loop, { rows: ['A'] }), /<ol data-items="1"><li>A<\/li><\/ol>/, 'a loop of one item is still a list');
+    assert.match(draw(loop, { rows: ['A', 'B', 'C'] }), /<ol data-items="3"><li>A<\/li><li>B<\/li><li>C<\/li><\/ol>/);
+  });
+
   const render = async (source: string, components: Record<string, unknown> = {}) => {
     const { renderToStaticMarkup } = await import('react-dom/server');
     const { renderTemplate } = await import('../src/render.ts');

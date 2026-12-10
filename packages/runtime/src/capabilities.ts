@@ -42,7 +42,7 @@ import type { SampleCapability } from './sample.ts';
 export type { AgentSessionInfo, SelectionSnapshot, SelectionSnapshotItem };
 
 /** Version of the capability contract described in this file. */
-export const CONTRACT_VERSION = '1.8.0';
+export const CONTRACT_VERSION = '1.9.0';
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
@@ -167,9 +167,22 @@ export interface SystemCopyStatus {
   removed: number;
 }
 
+/** What the host knows of an artifact a link points at. */
+export interface LinkedArtifact {
+  title: string;
+  /** Its type's id (`slides`, `docs`, …). */
+  type: string;
+}
+
 export interface ArtifactCapability {
   /** Compare or refresh an installed design system from its recorded source. */
   systemCopy?(namespace: string, action: 'status' | 'sync'): Promise<SystemCopyStatus>;
+  /**
+   * The title and type of the artifacts these links point at (since 1.9.0), by each link as given; links that name
+   * no artifact the host knows are left out. Up to 200 links a call. Absent where the host cannot tell (a guest's
+   * page, a hosted copy).
+   */
+  info?(links: readonly string[]): Promise<Record<string, LinkedArtifact>>;
   /** Stable artifact id. */
   readonly id: string;
   /** Current title as recorded by the host. */

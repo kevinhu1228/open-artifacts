@@ -197,6 +197,8 @@ export interface ElementInspection {
   rect: BoardRect;
   /** Selected computed style properties (kebab case). */
   computed: Record<string, string>;
+  /** The custom properties its own style attribute reads, as the element sees them (`''`: not set). */
+  vars: Record<string, string>;
   /** The parent's display (to offer flex/grid child controls). */
   parentDisplay: string;
   /** Text of the first instance (for the layers list and labels). */

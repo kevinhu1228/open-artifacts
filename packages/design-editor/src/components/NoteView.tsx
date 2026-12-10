@@ -8,6 +8,7 @@
 
 import { imageLook, NOTE_BORDER_WIDTH, noteOpacity, reactStyle, shapeLook, shapeRadius } from '../lib/note-look.ts';
 import { NotePicture } from './NotePicture.tsx';
+import { LinkCardFace } from './LinkCardFace.tsx';
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CanvasNote } from '@openartifactsai/design-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
@@ -272,21 +273,10 @@ export const NoteView = memo(function NoteView({ id, note, bare = false }: NoteV
       <div
         ref={outer}
         data-note={id}
-        className={cn('absolute flex flex-col justify-center gap-1 rounded-lg border px-6', bare ? 'pointer-events-none border-transparent' : 'border-black/10 bg-white shadow-sm')}
+        className={cn('absolute flex items-center gap-5 rounded-lg border py-5 pr-6 pl-5', bare ? 'pointer-events-none border-transparent' : 'border-black/10 bg-white shadow-sm')}
         style={{ ...position, width: note.w ?? 640, height: note.h ?? 112 }}
       >
-        <div className="truncate text-[24px] font-semibold text-[#1d1d1b]">{note.title || note.text || note.href}</div>
-        {note.href ? (
-          <a
-            href={note.href}
-            target="_blank"
-            rel="noreferrer noopener"
-            onPointerDown={(event) => event.stopPropagation()}
-            className="pointer-events-auto truncate text-[16px] text-[#2f6fd6] underline"
-          >
-            {note.href}
-          </a>
-        ) : null}
+        <LinkCardFace note={note} />
       </div>
     );
   }

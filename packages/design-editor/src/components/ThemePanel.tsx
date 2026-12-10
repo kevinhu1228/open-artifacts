@@ -1,5 +1,6 @@
 /**
- * The Theme tab: the design systems installed on this canvas
+ * The Theme tab: the look and the colors of the artboards in reach
+ * (ThemeLooks.tsx), then the design systems installed on this canvas
  * (`project/ds/<folder>/` plus a `designSystems` record in canvas.json),
  * each with its colors, type styles, font families and scales.
  *
@@ -19,9 +20,13 @@ import { useView } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
 import { styleSelection } from '../services/commands.ts';
 import { readmePath, swatchValue, systemStylePatch, useDesignSystems, type InstalledSystem } from '../services/design-systems.ts';
+import { systemName } from '../lib/design-systems.ts';
 import { session } from '../services/session.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PNote, PRow, PSection, PSegments } from './fields.tsx';
+import { ColorsSection, LookSection } from './ThemeLooks.tsx';
+import { pickThemeLook } from '../services/theme.ts';
+import { withRole } from '../lib/theme/look.ts';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { boardsReached, elementGroupsOf } from '../lib/selection.ts';
 
@@ -119,15 +124,14 @@ function SystemCard({ system, target, onReadme }: { system: InstalledSystem; tar
     >
       <PNote className="py-0.5 font-mono text-[11px]">ds/{system.namespace}/{system.version ? ` · v${system.version}` : ''}</PNote>
       <CopyStatus system={system} />
-      {system.looks.length ? <div className="px-3 py-1.5">
+      {system.look?.style.themes.length ? <div className="px-3 py-1.5">
         <div className="mb-1 text-[12px] text-chrome-muted">Apply look to {selected.length ? 'selection' : 'page'}</div>
-        <div className="flex flex-wrap gap-1">{system.looks.map(look => <PButton key={look.id} disabled={readOnly || !paths.length}
-          aria-label={'Apply ' + look.name + ' look'} onClick={() => {
-            const n = useDocument.getState().editBoards(paths, { kind: 'look', look });
-            announce(n ? `Applied ${look.name} to ${n} artboard${n === 1 ? '' : 's'}` : 'No matching styles to change');
+        <div className="flex flex-wrap gap-1">{system.look.style.themes.map(theme => <PButton key={theme.id} disabled={readOnly || !paths.length}
+          aria-label={'Apply ' + theme.name + ' look'} onClick={() => {
+            pickThemeLook(system.namespace, theme.id);
           }}>
-          <span className="inline-flex overflow-hidden rounded-sm" aria-hidden="true">{look.colors.slice(0, 3).map(c => <i key={c.name} className="h-3 w-2" style={{ backgroundColor: c.value }} />)}</span>
-          {look.name}
+          <span className="inline-flex overflow-hidden rounded-sm" aria-hidden="true">{(['background', 'text', 'accent'] as const).map(role => <i key={role} className="h-3 w-2" style={{ backgroundColor: withRole(theme, role)[0]?.value ?? 'transparent' }} />)}</span>
+          {theme.name}
         </PButton>)}</div>
       </div> : null}
       {system.colors.length ? (
@@ -243,6 +247,19 @@ export function ThemePanel() {
 
   return (
     <div className="flex min-w-0 flex-col">
+      <LookSection
+        extra={(system) =>
+          system ? (
+            <>
+              <button type="button" onClick={() => setReadme(system)} className="mx-3 mt-1.5 block text-left text-[12px] text-chrome-secondary underline underline-offset-2 hover:text-chrome-fg">
+                View {systemName(system.title)} design system
+              </button>
+              <CopyStatus system={system} />
+            </>
+          ) : null
+        }
+      />
+      <ColorsSection />
       {systems.length ? (
         <PSection title="Apply colors to">
           <PRow label="Target">

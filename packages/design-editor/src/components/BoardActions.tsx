@@ -1,13 +1,14 @@
 /**
  * The controls at the right of an artboard's title (see lib/board-actions.ts):
- * the error mark, Tweaks, Open full window, Export and Play.
+ * the error mark, Tweaks, Open full window, Export, and on a prototype Reset
+ * and Play.
  *
  * As the title gets narrow, they hide one by one (still there for a screen
  * reader and the keyboard, and back while one has focus or an open menu);
  * Play keeps its icon longest.
  */
 
-import { Download, Maximize2, Play, SlidersHorizontal } from 'lucide-react';
+import { Download, Maximize2, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardEntry } from '@openartifactsai/design-core';
 import { cn, toast } from '@openartifactsai/ui';
@@ -17,6 +18,7 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { openScreen } from '../services/prototype.ts';
 import { session } from '../services/session.ts';
+import { boardApi } from '../services/frames.ts';
 import { exportAllPdf, exportAllPng, exportCanvasZip, exportHtmlZip, exportPdf, exportPng, exportSelectedPdf, pageArtboards, pageOfBoard, pngOptions, type ExportOutcome } from '../services/export.ts';
 import { boardExportItems, boardPlay, playsInPrototype, type BoardExportItem } from '../lib/board-actions.ts';
 import { selectedBoardsOf } from '../lib/selection.ts';
@@ -26,9 +28,10 @@ import { ErrorMark } from './BoardErrors.tsx';
 import { VIEW_ONLY_REASON } from './PropertiesPanel.tsx';
 
 // Visually hidden at a narrow title, unless the control (or something in it) has focus or an open menu.
-const HIDE_PROBLEM = '@max-[12.125rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
-const HIDE_TWEAKS = '@max-[10.5rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
-const HIDE_DOWNLOAD = '@max-[8.75rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
+const HIDE_PROBLEM = '@max-[13.75rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
+const HIDE_TWEAKS = '@max-[12.125rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
+const HIDE_DOWNLOAD = '@max-[10.5rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
+const HIDE_RESET = '@max-[8.75rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
 const HIDE_PLAY = '@max-[3.75rem]/hdr:not-[:focus-visible,[aria-expanded=true],:has(:focus-visible,[aria-expanded=true])]:sr-only';
 // Without Play, each control hides at its own width, by how many come before it.
 const NARROW = [
@@ -127,6 +130,13 @@ export function BoardActions({ path, entry, title, problem, tweakable }: { path:
       <span className={cn('flex', play !== null ? HIDE_DOWNLOAD : NARROW[beforeDownload])}>
         <ExportMenu path={path} entry={entry} title={title} />
       </span>
+      {play !== null ? (
+        <Tip label="Reset prototype">
+          <button type="button" data-board-action="reset" aria-label={`Reset prototype ${title}`} onClick={() => boardApi(path)?.restart()} className={cn(ICON_BUTTON, HIDE_RESET)}>
+            <RotateCcw className="size-3" />
+          </button>
+        </Tip>
+      ) : null}
       {play === 'play' ? (
         <ChromeMenu
           align="end"

@@ -46,6 +46,15 @@ export function waitBeforeTry(tries: number): number {
   return Math.min(LONGEST_WAIT_MS, FIRST_WAIT_MS * 2 ** Math.max(0, tries - TRIES_IN_A_ROW));
 }
 
+/**
+ * Told by the guarded imports in a component's content whether they are failing. A component whose logic replaced an
+ * earlier one (the script was edited) does not mount while one of them is: its `componentDidMount` waits until they
+ * draw again, so it does not reach into content that is not there.
+ */
+export interface MountHolder {
+  importFailing(guard: object, failing: boolean): void;
+}
+
 export interface ImportGuardProps {
   /** Names the component in the error: `Lib.Card in Main`. */
   label: string;
@@ -55,6 +64,8 @@ export interface ImportGuardProps {
   fallback(message: string): ReactNode;
   /** Told after every draw while the component fails (`true`), and once when that error goes away (`false`). */
   onError?(message: string, failing: boolean): void;
+  /** The component whose content this is, told whether it fails (it waits for it to mount). */
+  holder?: MountHolder;
   children: ReactNode;
 }
 
@@ -81,17 +92,20 @@ export class ImportGuard extends Component<ImportGuardProps, GuardState> {
     this.afterDraw();
   }
 
-  override componentDidUpdate(): void {
+  override componentDidUpdate(previous: ImportGuardProps): void {
+    if (previous.holder !== this.props.holder) previous.holder?.importFailing(this, false);
     this.afterDraw();
   }
 
   override componentWillUnmount(): void {
     this.clearTimer();
     this.tell(null);
+    this.props.holder?.importFailing(this, false);
   }
 
   private afterDraw(): void {
     const { error, dueLater, tries } = this.state;
+    this.props.holder?.importFailing(this, error !== null);
     // Said again after each draw: the owner may have cleared its list since (a new template keeps this guard).
     this.tell(error === null ? null : `${this.props.label}: ${error}`);
     if (!dueLater) {

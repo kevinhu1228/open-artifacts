@@ -21,6 +21,11 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
   let offset = 0;
   for (const file of files) {
     if (!file.type.startsWith('image/')) continue;
+    const refusal = isSvgFile(file) ? await svgRefusal(file) : null;
+    if (refusal) {
+      toast.add({ title: refusal });
+      continue;
+    }
     try {
       const record = await assets.upload(file, { name: file.name });
       const size = await imageSize(file);
@@ -38,6 +43,55 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
     } catch (error) {
       toast.add({ title: `Could not upload ${file.name}`, description: error instanceof Error ? error.message : String(error) });
     }
+  }
+}
+
+/** Said when an SVG file can't be drawn as a picture, or its drawing reaches outside it (embedded web content). */
+export const SVG_UNREADABLE = 'This SVG couldn’t be read as an image. Try a PNG or JPEG instead.';
+/** Said when an SVG file doesn't draw within {@link SVG_READ_MS}. */
+export const SVG_SLOW = 'Reading this SVG took too long. Try a PNG or JPEG instead.';
+/** How long an SVG file may take to draw. */
+const SVG_READ_MS = 20_000;
+
+function isSvgFile(file: Blob): boolean {
+  return file.type.split(';')[0]!.trim().toLowerCase() === 'image/svg+xml';
+}
+
+/**
+ * Why an SVG file can't be placed: it doesn't draw, draws too slowly, or
+ * draws what a page can't read back (a canvas it is drawn on is tainted).
+ * Null when it reads as a picture.
+ */
+async function svgRefusal(file: Blob): Promise<string | null> {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    const drawn = await new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => resolve(SVG_SLOW), SVG_READ_MS);
+      image.onload = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      image.onerror = () => {
+        clearTimeout(timer);
+        resolve(SVG_UNREADABLE);
+      };
+      image.src = url;
+    });
+    if (drawn) return drawn;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(image, 0, 0, 1, 1);
+    try {
+      context.getImageData(0, 0, 1, 1);
+    } catch {
+      return SVG_UNREADABLE;
+    }
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }
 

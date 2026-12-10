@@ -67,6 +67,7 @@ import { NoteView } from './NoteView.tsx';
 import { Overlay } from './Overlay.tsx';
 import { CommentCapture, CommentPins } from './comments/CommentPins.tsx';
 import { PresenceLayer } from './Presence.tsx';
+import { CursorChat } from './CursorChat.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { setMenuPoint } from '../services/clipboard.ts';
 import { isLive, liveAll, startLive, useLive } from '../services/live.ts';
@@ -1679,6 +1680,7 @@ export function Canvas() {
       <div className="pointer-events-none absolute inset-0 z-[3]">
         <Overlay boards={boards} engine={renderer === 'engine'} renamingBoard={renamingBoard} onRenameDone={() => useView.getState().setRenamingBoard(null)} />
         <PresenceLayer />
+        <CursorChat />
         <CommentPins />
         {marquee ? <Marquee rect={marquee} /> : null}
         {dropLine ? <DropLine drop={dropLine} /> : null}

@@ -304,7 +304,33 @@ export const TYPE_API_ROUTES = {
   mcpPageDescribe: 'mcp.page.describe',
   /** `GET ?id=&view=` → `FrameMcpState`. */
   mcpPageState: 'mcp.page.state',
+  /**
+   * `POST` `TypeApiArtifactInfoRequest` → `TypeApiArtifactInfo`: the title and type of the artifacts that links on the
+   * asking artifact point at (link cards show them).
+   */
+  artifactInfo: 'artifact.info',
 } as const;
+
+/** The most links one `artifact.info` call looks up. */
+export const ARTIFACT_INFO_MAX_LINKS = 200;
+
+/** `POST /api/open-artifacts.type.artifact.info`: `id` is the asking artifact, `links` the addresses on it. */
+export interface TypeApiArtifactInfoRequest {
+  id: string;
+  links: string[];
+}
+
+/** What is known of a linked artifact. */
+export interface LinkedArtifactInfo {
+  title: string;
+  /** Its type's id (`slides`, `docs`, …). */
+  type: string;
+}
+
+/** The answer to `artifact.info`: by each link exactly as asked; links that name no artifact here are left out. */
+export interface TypeApiArtifactInfo {
+  artifacts: Record<string, LinkedArtifactInfo>;
+}
 
 /** `GET /api/open-artifacts.type.artifact?id=`. */
 export interface TypeApiArtifact {

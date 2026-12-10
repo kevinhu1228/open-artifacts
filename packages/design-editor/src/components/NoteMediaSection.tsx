@@ -10,11 +10,12 @@ import { SliderInput, SwitchInput } from '@openartifactsai/ui';
 import { videoOptions, type CanvasNote } from '@openartifactsai/design-core';
 import { useVideo, videoElements } from '../state/video.ts';
 import { toggleVideoNote } from '../services/video-play.ts';
-import { patchNote, pickFile, replaceVideo, resetCoverImage, setCoverImage, setNoteCssKeys, setVideoSetting } from '../services/video-note.ts';
+import { fitNotes, patchNote, pickFile, replaceVideo, resetCoverImage, setCoverImage, setNoteCssKeys, setVideoSetting } from '../services/video-note.ts';
 import { fitPatch } from '../lib/note-look.ts';
 import { clockTime, coverName, scrubRefusal, VIDEO_TIPS, videoName, type VideoToggle } from '../lib/video-settings.ts';
 import { VIDEO_ACCEPT } from '../lib/video-files.ts';
 import { PButton, PIconButton, PInput, PRow, PSection, PSelect } from './fields.tsx';
+import { MIXED, mergedValue } from '../lib/selection.ts';
 
 const FITS = ['fill', 'contain', 'cover', 'none', 'scale-down'].map((value) => ({ value, label: value === 'scale-down' ? 'Scale down' : value[0]!.toUpperCase() + value.slice(1) }));
 
@@ -64,6 +65,28 @@ function Scrubber({ id }: { id: string }) {
   );
 }
 
+/** A note's fit as its Fit field shows it. */
+const fitOf = (note: CanvasNote) => note.css?.['object-fit'] ?? (note.videoCover ? 'cover' : 'fill');
+
+/** Why the video of several selected videos can't be replaced. */
+export const SELECT_ONE_VIDEO = 'Select one video to replace it.';
+
+/** The Video section of several selected videos: their source (replaced one at a time) and their fit. */
+export function NotesVideoSection({ ids, notes, readOnly }: { ids: readonly string[]; notes: readonly CanvasNote[]; readOnly: boolean }) {
+  const source = mergedValue(notes.map((note) => note.video ?? ''));
+  const fit = mergedValue(notes.map(fitOf));
+  return (
+    <PSection title="Video">
+      <PRow label="Source" title={SELECT_ONE_VIDEO}>
+        <PInput aria-label="Source" value={source === MIXED ? '' : source} placeholder={source === MIXED ? MIXED : undefined} disabled onCommit={() => {}} />
+      </PRow>
+      <PRow label="Fit">
+        <PSelect aria-label="Object fit" value={fit === MIXED ? '' : fit} placeholder={MIXED} options={FITS} disabled={readOnly} onChange={(value) => value && fitNotes(ids, value)} />
+      </PRow>
+    </PSection>
+  );
+}
+
 function Toggle({ label, title, checked, disabled, onChange }: { label: string; title?: string; checked: boolean; disabled: boolean; onChange(on: boolean): void }) {
   return (
     <PRow label={label} title={title}>
@@ -110,7 +133,7 @@ export function NoteMediaSection({ id, note, readOnly }: { id: string; note: Can
       <PRow label="Fit">
         <PSelect
           aria-label="Object fit"
-          value={note.css?.['object-fit'] ?? (note.videoCover ? 'cover' : 'fill')}
+          value={fitOf(note)}
           options={FITS}
           disabled={off}
           onChange={(value) => {

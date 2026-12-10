@@ -94,7 +94,7 @@ const VIDEO_KIT = `(async () => {
 })()`;
 
 // Run the real frame shell and its daemon with the installed type under test.
-async function withDesignShell(ctx, root, ready, check) {
+async function withDesignShell(ctx, root, ready, check, { before } = {}) {
   const home = tmpDir('design-frame-shell');
   const env = {
     ...process.env, HOME: ctx.userHome, OPEN_ARTIFACTS_HOME: home, OPEN_ARTIFACTS_PORT: '0',
@@ -105,13 +105,14 @@ async function withDesignShell(ctx, root, ready, check) {
   const bin = path.join(repoRoot, 'packages/daemon/src/bin/open-artifacts.ts');
   const run = (...args) => promisify(execFile)(process.execPath, [bin, ...args], { cwd: repoRoot, env, timeout: 30000 });
   try {
+    await before?.(run);
     const { stdout } = await run('artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/design', folder: root, title: 'Design test' }), '--workspace', path.dirname(root));
     const browser = await ctx.browser();
     await browser.downloadsTo(ctx.downloads);
     const page = await browser.load(JSON.parse(stdout).view_url, { ready });
     try {
       assert.ok(await page.waitFor(ready), 'Design loaded in the frame shell');
-      await check(page);
+      await check(page, { browser, url: JSON.parse(stdout).view_url });
     } finally { await page.close(); }
   } finally { await run('daemon', 'stop'); }
 }
@@ -371,6 +372,129 @@ editorSuite({
       });
     });
 
+    // A link card is titled by what it opens, as the host says; its stored title is not kept.
+    it('a link card shows the title and kind of the artifact it opens, looked up through the Shell', T, async () => {
+      const { root } = await ctx.openNew('linked');
+      const deck = tmpDir('linked-deck');
+      copyFixture('design', deck);
+      await withDesignShell(ctx, root, `document.querySelector('[data-note="deck"] [data-link-title]')?.textContent === 'Spring menu deck'`, async page => {
+        // The editor is a frame of the Shell: ask every frame.
+        const read = async (expression) => (await page.evaluateAll(`(() => { try { return ${expression}; } catch { return null; } })()`)).find((value) => value !== null && value !== undefined);
+        assert.equal(await read(`document.querySelector('[data-note="deck"] [data-link-subtitle]').textContent`), 'Design');
+        assert.equal(await read(`document.querySelector('[data-note="deck"] [data-link-kind]').dataset.linkKind`), 'design');
+        assert.equal(await read(`document.querySelector('[data-note="deck"] a').getAttribute('aria-label')`), 'Open Spring menu deck');
+        assert.equal(await read(`document.querySelector('[data-note="lost"] [data-link-title]').textContent`), 'Doc');
+      }, {
+        before: async run => {
+          const { stdout } = await run('artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/design', folder: deck, title: 'Spring menu deck' }), '--workspace', path.dirname(deck));
+          const canvas = canvasOf(root);
+          canvas.notes.deck = { x: 0, y: 660, kind: 'link', href: JSON.parse(stdout).view_url, linkKind: 'slides', title: 'Old name' };
+          canvas.notes.lost = { x: 0, y: 820, kind: 'link', href: 'http://localhost:1/a/art_gone000000001', linkKind: 'doc' };
+          fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
+        },
+      });
+    });
+
+    // Cursor chat: `/` opens a line at the pointer that another viewer sees beside this viewer's cursor; left alone, it closes and says so.
+    it('cursor chat: / opens a line another viewer sees by the pointer; left alone it fades, closes and says so', T, async () => {
+      const root = tmpDir('design-cursor-chat');
+      copyFixture('design', root);
+      const board = `document.querySelector('[data-board-title="Main.dc.html"]')`;
+      await withDesignShell(ctx, root, board, async (page, { browser, url }) => {
+        const other = await browser.load(url, { ready: board });
+        try {
+          const shellTop = async tab => tab.evaluate(`document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect().top`);
+          // The editors are inside the Shell's frame: read them in every frame.
+          const read = async (tab, expression) => (await tab.evaluateAll(`(() => { try { return ${expression}; } catch { return null; } })()`)).find(v => v !== null && v !== undefined && v !== false);
+          assert.ok(await until(async () => Boolean(await read(page, `document.querySelector('[data-collab-card]') && document.querySelectorAll('[data-collab-card] .rounded-full').length > 0`)), 15000), 'the first tab sees the other viewer');
+          const top = await shellTop(page);
+          await page.cdp('Page.bringToFront', {});
+          await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 500, y: top + 420 });
+          await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 520, y: top + 440 });
+          // The keys go where the focus is: put it on the canvas first (a click on bare canvas).
+          await page.click(520, top + 440);
+          await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 520, y: top + 440 });
+          await page.type('/');
+          assert.ok(await until(async () => Boolean(await read(page, `document.activeElement?.getAttribute('aria-label') === 'Cursor chat'`)), 5000), 'the line opened with the focus in it');
+          await page.cdp('Input.insertText', { text: 'Look at this' });
+          assert.ok(await until(async () => Boolean(await read(other, `[...document.querySelectorAll('[data-peer-line]')].some(e => e.textContent === 'Look at this')`)), 8000), 'the other viewer sees the line by the pointer');
+          await page.press('Enter');
+          assert.equal(await read(page, `document.querySelector('[data-cursor-chat] input')?.value === ''`), true, 'Enter clears the field');
+          assert.ok(await read(other, `[...document.querySelectorAll('[data-peer-line]')].some(e => e.textContent === 'Look at this')`), 'the sent line stays up');
+          // Left alone: it fades, closes, says so, and the others see the name again.
+          assert.ok(await until(async () => Boolean(await read(page, `[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Cursor chat closed'))`)), 9000), 'it said the chat closed');
+          assert.ok(await until(async () => !(await read(page, `!!document.querySelector('[data-cursor-chat]')`)), 3000), 'the line closed');
+          assert.ok(await until(async () => !(await read(other, `!!document.querySelector('[data-peer-line]')`)), 8000), 'the other viewer no longer sees the line');
+          // Escape with words clears them; with none, it closes at once.
+          await page.type('/');
+          assert.ok(await until(async () => Boolean(await read(page, `document.activeElement?.getAttribute('aria-label') === 'Cursor chat'`)), 5000), 'the line opened again');
+          await page.cdp('Input.insertText', { text: 'Hi' });
+          await page.press('Escape');
+          assert.equal(await read(page, `document.querySelector('[data-cursor-chat] input')?.value === ''`), true, 'Escape cleared the words');
+          await page.press('Escape');
+          assert.ok(await until(async () => !(await read(page, `!!document.querySelector('[data-cursor-chat]')`)), 3000), 'a second Escape closed it');
+        } finally { await other.close(); }
+      });
+    });
+
+    // The Theme tab: the artboards' colors by role, a status row per meaning and part, and a design system's themes as
+    // looks; picking one recolors every use, takes the system's type weights and is remembered, all as one undo step.
+    it('Theme tab: status rows by meaning and part; picking a dark theme recolors, keeps text readable and is one undo step', T, async () => {
+      const PILLS = '<div style="display: flex; gap: 8px"><span style="background: #dcfce7; color: #166534; padding: 2px 6px">Saved</span><span style="background: #fee2e2; color: #991b1b; padding: 2px 6px">Failed</span><span style="background: #16a34a; color: #ffffff; padding: 2px 6px">OK</span></div>';
+      const { root, url } = await ctx.openNew('theme-looks', (_ctx, root) => {
+        copyFixture('design', root);
+        const board = path.join(root, BOARD);
+        fs.writeFileSync(board, fs.readFileSync(board, 'utf8').replace('</p>', `</p>${PILLS}`));
+        const tokens = (name, light, dark) => ({ name, value: { light, dark } });
+        fs.mkdirSync(path.join(root, 'project/ds/harbor'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'project/ds/harbor/tokens.json'), JSON.stringify({
+          color: {
+            themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }],
+            tokens: [
+              tokens('bg', '#fbfbf8', '#14161a'), tokens('ink', '#000000', '#f2f2f2'), tokens('primary', '#1f6feb', '#58a6ff'),
+              tokens('success', '#16a34a', '#3fb950'), tokens('success-soft', '#dcfce7', '#0f2d1a'), tokens('success-text', '#166534', '#7ee2a0'),
+              tokens('danger', '#dc2626', '#f85149'), tokens('danger-soft', '#fee2e2', '#3a1212'), tokens('danger-text', '#991b1b', '#ffa198'),
+            ],
+          },
+          type: { families: { sans: 'system-ui, sans-serif' }, groups: [{ name: 'Text', family: 'sans', styles: [{ name: 'body', fontSize: '15px', lineHeight: '22px', fontWeight: 400 }] }] },
+        }));
+        fs.writeFileSync(path.join(root, 'project/ds/harbor/README.md'), '# Harbor\n');
+        const canvas = canvasOf(root);
+        canvas.designSystems = [{ title: 'Harbor - design system', namespace: 'harbor', artifact: 'designs/harbor', version: null, copiedAt: '2026-12-01T00:00:00Z' }];
+        fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      const boardText = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const row = label => `[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith(${JSON.stringify(label + ': ')}))?.getAttribute('aria-label')`;
+      try {
+        await page.evaluate(`document.querySelector('button[aria-label="Show the properties panel"]')?.click()`);
+        await clickOn(page, `[...document.querySelectorAll('[role=tab]')].find(t => t.textContent.trim() === 'Theme')`, 'the Theme tab');
+        // Colors starts closed.
+        assert.ok(await page.waitFor(`!!${buttonNamed('Expand Colors')}`, 8000), 'the Colors section starts closed');
+        await clickOn(page, buttonNamed('Expand Colors'));
+        assert.ok(await page.waitFor(`${row('Error tint')} === 'Error tint: danger-soft'`, 8000), 'a status tint reads as its token');
+        assert.equal(await page.evaluate(row('Success text')), 'Success text: success-text');
+        assert.equal(await page.evaluate(row('Background')), 'Background: bg');
+        assert.ok(await page.evaluate(`!!${buttonNamed('Design system: Harbor, Light')}`), 'the artboard reads as the Light theme of Harbor');
+        const before = boardText();
+        await clickOn(page, buttonNamed('Design system: Harbor, Light'));
+        await clickOn(page, buttonNamed('Harbor, Dark'));
+        assert.ok(await until(() => /background: #14161a/.test(boardText()), 10000), 'the background took the dark color');
+        const dark = boardText();
+        assert.match(dark, /background: #0f2d1a; color: #7ee2a0/, 'a status tint and its text took theirs');
+        assert.match(dark, /background: #3fb950; color: #14161a/, 'white on the new green, which the theme gives no color, was made readable');
+        assert.match(dark, /<h1[^>]*font-weight: 400/, 'the heading took the system’s weight');
+        assert.match(dark, /<!--dc-theme \[\{"look":"harbor\/dark"/, 'the look is remembered');
+        const swatch = label => `[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith(${JSON.stringify(label + ': ')}))?.querySelector('[style*="background"]')?.style.background ?? ''`;
+        assert.ok(await page.waitFor(`${swatch('Error tint')}.includes('rgb(58, 18, 18)')`, 8000), 'the rows show the new colors');
+        assert.equal(await page.evaluate(row('Error tint')), 'Error tint: #3A1212', 'a color no swatch has shows as its hex');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Theme changed on one artboard.'))`, 5000), 'it says what it did');
+        await page.press('z', mod);
+        assert.ok(await until(() => boardText() === before, 10000), 'one undo takes the whole look back');
+      } finally { await page.close(); }
+    });
+
     for (const renderer of ['default', 'dom']) {
       it(`link cards and prototype navigation in the ${renderer} canvas`, T, async () => {
         const { root, url } = await ctx.openNew('prototype', (_ctx, root) => {
@@ -380,7 +504,7 @@ editorSuite({
           Object.assign(entry, { is_interactive: true, guides: [{ kind: 'columns', count: 3 }, { kind: 'rows', hidden: true }] });
           canvas.boards['Next.dc.html'] = { ...entry, title: 'Next', x: 960, guides: [] };
           canvas.order.push('Next.dc.html');
-          canvas.notes.deck = { x: 0, y: 660, kind: 'link', title: 'Menu deck', href: 'https://example.com/menu' };
+          canvas.notes.deck = { x: 0, y: 660, kind: 'link', title: 'Menu deck', href: 'https://example.com/menu?k=1', linkKind: 'slides' };
           fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
           const source = fs.readFileSync(path.join(root, BOARD), 'utf8');
           fs.writeFileSync(path.join(root, BOARD), source.replace('</p>', '</p><a href="Next.dc.html">Continue</a>'));
@@ -391,7 +515,10 @@ editorSuite({
         if (renderer === 'dom') address.searchParams.set('open_artifacts_engine', 'off');
         const page = await browser.load(address.href, { ready: textIn('Smoke canvas') });
         try {
-          assert.ok(await page.waitFor(textIn('Menu deck')));
+          // A card is titled by what it opens: no host here says, so its kind, with the address under it.
+          assert.ok(await page.waitFor(textIn('Slide deck')));
+          assert.equal(await page.evaluate(`document.querySelector('[data-note="deck"]').textContent.includes('Menu deck')`), false);
+          assert.ok(await page.waitFor(textIn('https://example.com/menu') + ` && !document.querySelector('[data-note="deck"]').textContent.includes('k=1')`));
           assert.equal(await page.evaluate("document.querySelectorAll('[data-layout-guide]').length"), 1);
           await playFromTitle(page, 'Main.dc.html');
           assert.ok(await page.waitFor(`${playingShown('Main.dc.html')} && !document.querySelector('[data-layout-guide]')`));
@@ -417,7 +544,7 @@ editorSuite({
           if (renderer === 'dom') return;
           // Exports and comments are the Shell's; the foot toolbar's own Comment is the only one.
           assert.equal(await page.evaluate(`document.querySelector('[aria-label="Export"],[aria-label="Export canvas"]') !== null || [...document.querySelectorAll('[aria-label="Comment"]')].some((b) => !b.closest('[aria-label="Canvas tools"]'))`), false);
-          await withDesignShell(ctx, root, textIn('Menu deck'), async shell => {
+          await withDesignShell(ctx, root, textIn('Slide deck'), async shell => {
             const dir = ctx.downloads;
             await shellExport(shell, 'HTML · Standalone web page (all artboards on this page)');
             const file = path.join(dir, 'Smoke canvas.html');
@@ -561,6 +688,17 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(screenIs('Next')), 'a link shows the screen it goes to');
         assert.ok(await page.waitFor(`${shown} === 'Next.dc.html'`), 'and only that screen');
 
+        const reset = `document.querySelector('button[aria-label="Reset prototype"]')`;
+        assert.ok(await page.waitFor(`!!${reset}`), 'Prototype view offers Reset prototype');
+        assert.ok(await page.waitFor(inFrame('Next.dc.html', `!!doc.getElementById('bump')`)), 'the second screen runs');
+        await page.evaluate(inFrame('Next.dc.html', `doc.getElementById('bump').click()`));
+        assert.ok(await page.waitFor(inFrame('Next.dc.html', `doc.getElementById('count').textContent === 'Clicks: 1'`)), 'the second screen plays');
+        await page.evaluate(`${reset}.click()`);
+        assert.ok(await page.waitFor(screenIs('Start')), 'Reset prototype goes back to the screen the run started on');
+        assert.ok(await page.waitFor(inFrame('Main.dc.html', `doc.getElementById('count')?.textContent === 'Clicks: 0'`)), 'which starts over');
+        await page.evaluate(inFrame('Main.dc.html', `doc.getElementById('go').click()`));
+        assert.ok(await page.waitFor(screenIs('Next')), 'a link shows the next screen again');
+
         await page.evaluate(`document.querySelector('button[aria-label^="Screen: Next."]').click()`);
         assert.ok(await page.waitFor(`document.querySelectorAll('[role=menuitemcheckbox], [role=menuitemradio], [role=menuitem]').length > 0`), 'the screens menu opened');
         const items = await page.evaluate(`[...document.querySelectorAll('[role=menuitemcheckbox], [role=menuitemradio], [role=menuitem]')].map((e) => e.textContent.trim())`);
@@ -598,7 +736,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: titleAction('Static.dc.html', 'export') });
       try {
         const actions = file => page.evaluate(`[...document.querySelectorAll('[data-board-title="${file}"] [data-board-action]')].map(b => b.dataset.boardAction).join()`);
-        assert.equal(await actions('Main.dc.html'), 'tweaks,export,play', 'an interactive artboard offers Tweaks, Export and PLAY');
+        assert.equal(await actions('Main.dc.html'), 'tweaks,export,reset,play', 'an interactive artboard offers Tweaks, Export, Reset prototype and PLAY');
+        assert.equal(await page.evaluate(`${titleAction('Main.dc.html', 'reset')}.getAttribute('aria-label')`), 'Reset prototype Start');
         assert.equal(await actions('Static.dc.html'), 'tweaks,expand,export', 'a still one opens full window instead of playing');
         assert.equal(await page.evaluate(`${titleAction('Main.dc.html', 'play')}.textContent.trim()`), 'Play');
 
@@ -610,6 +749,9 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
 
         await playFromTitle(page, 'Main.dc.html');
         assert.ok(await page.waitFor(playingShown('Main.dc.html')), 'playing turns PLAY into EDIT');
+        assert.equal(await actions('Main.dc.html'), 'tweaks,export,reset,play', 'Reset prototype stays while it plays');
+        await page.evaluate(`${titleAction('Main.dc.html', 'reset')}.click()`);
+        assert.ok(await page.waitFor(playingShown('Main.dc.html')), 'Reset prototype starts it over and it keeps playing');
         assert.equal(await actions('Static.dc.html'), 'tweaks,expand,export', 'the other artboard keeps its controls');
         await clickOn(page, titleAction('Main.dc.html', 'play'), 'Edit');
         assert.ok(await page.waitFor(`!(${playingShown('Main.dc.html')}) && !!document.querySelector('[data-board-title="Main.dc.html"]').closest('[data-gesture-bound]')`), 'EDIT stops it and selects the artboard');
@@ -4628,6 +4770,17 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.equal(await page.evaluate(`${doc}.querySelector('#tag')?.textContent`), 'Sale', 'the named part is not in the content');
         const dropped = 'a part is missing. Kit.Tag may have no spot called "badge" (dc-slot).';
         assert.ok(await page.waitFor(`[...${doc}.querySelectorAll('[data-dc-errors] div')].filter((line) => line.textContent.includes(${JSON.stringify(dropped)})).length === 1`, 5000), 'the dropped part is reported once');
+        // After its logic is edited, a component whose content holds a failing import waits to mount until it draws.
+        const win = `document.querySelector('iframe[data-board="Main.dc.html"]').contentWindow`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8')
+          .replace('<x-import component-from-global-scope="Kit.Broken" hint-size="200px,60px"></x-import>', '<x-import component-from-global-scope="Kit.Broken" hint-size="200px,60px"><i>inside</i></x-import>')
+          .replace('class Component extends DCLogic {', 'class Component extends DCLogic {\ncomponentDidMount() { window.mountedAt = (window.mountedAt || 0) + 1; }'));
+        assert.ok(await page.waitFor(`${doc}.querySelector('[data-dc-placeholder-error]')?.textContent === 'Kit.Broken or its content in Main: no data yet'`, 10000), 'the edited logic draws with the import still failing');
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assert.equal(await page.evaluate(`${win}.mountedAt ?? 0`), 0, 'it does not mount while the import in its content fails');
+        await page.evaluate(`(() => { const w = ${win}; w.Kit.Broken = (props) => w.React.createElement('span', { id: 'fixed' }, props.children); })()`);
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('padding: 42px', 'padding: 43px'));
+        assert.ok(await page.waitFor(`${doc}.querySelector('#fixed') && ${win}.mountedAt === 1`, 10000), 'once the import draws, the component mounts');
       } finally { await page.close(); }
     });
 

@@ -77,6 +77,8 @@ export const API = {
   historyDismiss: '_api/history/dismiss',
   historyNote: '_api/history/note',
   systemCopy: '_api/design/system-copy',
+  /** `POST` {@link ArtifactInfoRequest} → {@link ArtifactInfoResponse}: the artifacts links on this one point at. */
+  artifactInfo: '_api/artifact-info',
   mcpTools: '_api/mcp/tools',
   mcpCall: '_api/mcp/call',
   /**
@@ -180,6 +182,16 @@ export interface DataRefreshResponse {
 /** Root-relative prefix every upload is served under. */
 export const BLOB_PREFIX = '/_blob/';
 
+/** `POST _api/artifact-info` */
+export interface ArtifactInfoRequest {
+  links: string[];
+}
+
+/** By each link as asked; links that name no artifact here are left out. */
+export interface ArtifactInfoResponse {
+  artifacts: Record<string, { title: string; type: string }>;
+}
+
 /** `GET _api/session` */
 export interface SessionResponse {
   artifact: { id: string; title: string; type: string };
@@ -190,6 +202,8 @@ export interface SessionResponse {
   /** Stores the type keeps beside its files; absent ones are not offered (`db` / `comments` resolve `null`). */
   stores?: {
     systemCopy?: boolean;
+    /** `_api/artifact-info` answers (the owner's, where a daemon knows the other artifacts). */
+    artifactInfo?: boolean;
     db?: boolean;
     comments?: boolean;
     history?: boolean;

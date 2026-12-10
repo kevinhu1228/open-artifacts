@@ -9,7 +9,8 @@ import { pageOf } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { hashForPage, pageFromHash, syncPageHistory } from '@openartifactsai/editor-kit';
-import { placeFromHash } from '../lib/place-link.ts';
+import { toast } from '@openartifactsai/ui';
+import { namesMissingArtboard, placeFromHash } from '../lib/place-link.ts';
 import { pendingFit, zoomToBoards } from './viewport.ts';
 import { openScreen } from './prototype.ts';
 
@@ -24,11 +25,15 @@ export function pageInAddress(): string | null {
 /**
  * Opens the readable place link in the address, if there is one: its page,
  * and the artboard selected (or playing) and in view. Returns whether it did.
+ * A link to an artboard that is not on the canvas says so.
  */
 export function openPlaceInAddress(): boolean {
   const { canvas } = useDocument.getState();
   const place = placeFromHash(location.hash, canvas);
-  if (!place) return false;
+  if (!place) {
+    if (namesMissingArtboard(location.hash, canvas)) toast.add({ title: 'Couldn’t find that artboard. It may have been deleted.' });
+    return false;
+  }
   const view = useView.getState();
   const page = place.kind === 'page' ? place.page : pageOf(canvas, canvas.boards[place.path]!);
   try {

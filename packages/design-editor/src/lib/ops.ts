@@ -10,7 +10,8 @@
  * path disagree) is dropped instead of landing on the wrong element.
  */
 
-import { lookSplices, type ThemeLook } from './theme-look.ts';
+import { writeChange, type ThemeChange } from './theme/apply.ts';
+import type { Look } from './theme/look.ts';
 import {
   applySplices,
   duplicateElements,
@@ -63,15 +64,20 @@ export interface Address {
 export type BoardOp =
   | { kind: 'style'; targets: Address[]; patch: StylePatch }
   /** A different style patch per element, as one edit (nudging, pasting properties). */
-  | { kind: 'look'; look: ThemeLook }
   | { kind: 'styles'; edits: { target: Address; patch: StylePatch }[] }
+  /**
+   * A Theme-tab change (lib/theme/apply.ts), with the looks it was made
+   * against; `holdStatus` when the change keeps every status color.
+   */
+  | { kind: 'theme'; change: ThemeChange; looks: Look[]; holdStatus: boolean }
   | { kind: 'attr'; target: Address; name: string; value: string | null }
   | { kind: 'text'; target: Address; text: string }
   /**
    * The element's content replaced by edited rich text (sanitized here); a
-   * `<p>` that now holds a list or paragraphs becomes a `<div>`.
+   * `<p>` that now holds a list or paragraphs becomes a `<div>`. `words`:
+   * the words as typed, handed back if the edit can't be written.
    */
-  | { kind: 'richText'; target: Address; html: string; link?: number }
+  | { kind: 'richText'; target: Address; html: string; link?: number; words?: string }
   /**
    * Wraps each run of loose words in an element that mixes words with other
    * layout in a `<span>`, so each can be edited;
@@ -203,6 +209,15 @@ function helmetSplice(model: TemplateModel, markup: string): Splice {
  */
 export function applyOp(source: string, op: BoardOp): OpResult | null {
   if (op.kind === 'source') return { source: op.text, created: [] };
+  if (op.kind === 'theme') {
+    try {
+      const next = writeChange(source, op.change, op.looks, op.holdStatus);
+      return next === null ? null : { source: next, created: [] };
+    } catch {
+      // A newer version the Theme tab can't read: the change no longer applies.
+      return null;
+    }
+  }
   const doc = parseDcDocument(source);
 
   if (op.kind === 'props') {
@@ -233,9 +248,6 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
   let splices: Splice[];
   try {
     switch (op.kind) {
-      case 'look':
-        splices = lookSplices(model, op.look);
-        break;
       case 'style': {
         const elements = resolveAll(model, op.targets);
         if (!elements) return null;
@@ -391,15 +403,19 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
   return { source: replaceTemplate(doc, template), created };
 }
 
-/** Replays operations on a newer source; reports how many were dropped. */
-export function replayOps(source: string, ops: readonly BoardOp[]): { source: string; kept: BoardOp[]; dropped: number } {
+/** Replays operations on a newer source; reports those that no longer apply. */
+export function replayOps(source: string, ops: readonly BoardOp[]): { source: string; kept: BoardOp[]; dropped: number; lost: BoardOp[] } {
   let current = source;
   const kept: BoardOp[] = [];
+  const lost: BoardOp[] = [];
   for (const op of ops) {
     const result = applyOp(current, op);
-    if (!result) continue;
+    if (!result) {
+      lost.push(op);
+      continue;
+    }
     current = result.source;
     kept.push(op);
   }
-  return { source: current, kept, dropped: ops.length - kept.length };
+  return { source: current, kept, dropped: lost.length, lost };
 }

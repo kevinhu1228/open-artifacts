@@ -9,6 +9,7 @@
 
 import {
   Fragment,
+  cloneElement,
   createContext,
   createElement,
   isValidElement,
@@ -18,11 +19,11 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { VOID_ELEMENTS, attributeValue, type HtmlAttribute, type HtmlElement, type HtmlNode } from './html.ts';
-import { evaluateHole, interpolate, wholeHole, type Scope } from './holes.ts';
+import { evaluateHole, holeText, interpolate, splitHoles, wholeHole, type Scope } from './holes.ts';
 import { camelCase, kebabCase, parseStyle, toReactStyle } from './style.ts';
 import { STATE_STYLE_ATTRIBUTE, stateOfAttribute, stateStyleSheet, type StateStyle } from './pseudo-style.ts';
 import type { TemplateModel } from './template.ts';
-import { ImportGuard } from './import-guard.ts';
+import { ImportGuard, type MountHolder } from './import-guard.ts';
 import { SLOT_ATTRIBUTE, slotElements, slotLabel, splitSlots } from './slots.ts';
 
 /** Attribute naming the template node a DOM element came from. */
@@ -53,6 +54,8 @@ export interface RenderHost {
   version?: number;
   /** An imported component started failing (`true`), or its error went away (`false`). */
   importError?(message: string, failing: boolean): void;
+  /** The component drawing: imports with content or a `ref` tell it whether they fail, so it can wait to mount. */
+  holder?: MountHolder;
   /** After a draw: whether a named part handed to a component (`dc-slot`) shows up in what it drew. */
   slotSeen?(message: string, seen: boolean): void;
 }
@@ -305,6 +308,78 @@ export function renderTemplate(model: TemplateModel, values: Record<string, unkn
   return createElement(Fragment, null, head, ...body);
 }
 
+/** Fragments that stand for a list (a loop, an array in a hole): a component given one as its content gets the items. */
+const LIST_FRAGMENTS = new WeakSet<object>();
+
+/** A fragment of `children`, marked as a list. */
+function listFragment(props: { key: string | number }, children: ReactNode[]): ReactNode {
+  const fragment = createElement(Fragment, props, ...children);
+  LIST_FRAGMENTS.add(fragment);
+  return fragment;
+}
+
+/** Text that shows: words or a number. */
+const isWords = (node: ReactNode): boolean => typeof node === 'number' || (typeof node === 'string' && /\S/.test(node));
+
+/** The children a list stands for: fragments without words of their own open up into theirs; blank text goes. */
+function itemsOf(nodes: readonly ReactNode[], prefix: string): ReactNode[] {
+  return nodes.flatMap((node, index) => {
+    if (node === null || node === undefined || typeof node === 'boolean' || (typeof node === 'string' && !isWords(node))) return [];
+    if (Array.isArray(node)) return itemsOf(node, `${prefix}${index}:`);
+    if (!isValidElement(node)) return [node];
+    const key = `${prefix}${node.key ?? index}`;
+    if (node.type === Fragment) {
+      const inner = [(node.props as { children?: ReactNode }).children].flat() as ReactNode[];
+      if (!inner.some(isWords)) return itemsOf(inner, `${key}:`);
+    }
+    return [cloneElement(node, { key })];
+  });
+}
+
+/** Whether a node is a fragment that stands for a list. */
+function isListFragment(node: ReactNode): node is ReturnType<typeof createElement> {
+  return isValidElement(node) && LIST_FRAGMENTS.has(node);
+}
+
+/**
+ * A text node's content: its words, where a hole holding an element or a list draws that (a list is marked as one).
+ * Text with only words and plain values stays one string.
+ */
+function renderText(text: string, scopes: readonly Scope[], key: number): ReactNode[] {
+  if (!text.includes('{{')) return [text];
+  const out: ReactNode[] = [];
+  let words = '';
+  splitHoles(text).forEach((part, index) => {
+    if (part.kind === 'text') {
+      words += part.text;
+      return;
+    }
+    const value = evaluateHole(part.hole, scopes);
+    if (!isValidElement(value) && !Array.isArray(value)) {
+      words += holeText(value);
+      return;
+    }
+    if (words) out.push(words);
+    words = '';
+    out.push(Array.isArray(value) ? listFragment({ key: `${key}:${index}` }, value as ReactNode[]) : createElement(Fragment, { key: `${key}:${index}` }, value as ReactNode));
+  });
+  if (words || !out.length) out.push(words);
+  return out;
+}
+
+/**
+ * An import's content as children: a list in it gives its items, each its own child, so the component gets an array
+ * even when the list is all there is. `null` when the content has no list (it is passed as it is).
+ */
+function listedChildren(children: readonly ReactNode[]): ReactNode[] | null {
+  if (!children.some(isListFragment)) return null;
+  return children.flatMap((child, at) => {
+    if (typeof child === 'string' && !/\S/.test(child)) return [];
+    if (!isListFragment(child)) return [child];
+    return itemsOf([(child.props as { children?: ReactNode }).children].flat() as ReactNode[], `${at}:`);
+  });
+}
+
 /** Renders a list of sibling nodes. */
 function renderNodes(
   model: TemplateModel,
@@ -334,7 +409,7 @@ function renderNodes(
         if (!atEdge && !(parent && NO_TEXT_PARENTS.has(parent.tag)) && node.value.length > 0) out.push(' ');
         return;
       }
-      out.push(interpolate(node.value, scopes));
+      out.push(...renderText(node.value, scopes, index));
       return;
     }
     out.push(renderElement(model, node, scopes, host, helmet, index));
@@ -406,10 +481,9 @@ function renderElement(
         const count = Number(attributeValue(element, 'hint-placeholder-count') ?? 0);
         items = Number.isFinite(count) && count > 0 ? Array.from({ length: Math.min(count, 50) }, () => undefined) : [];
       }
-      return createElement(
-        Fragment,
+      return listFragment(
         { key },
-        ...(items ?? []).map((item, $index) =>
+        (items ?? []).map((item, $index) =>
           createElement(
             Fragment,
             { key: $index },
@@ -468,13 +542,15 @@ function renderElement(
         const owner = host.owner ? `${host.owner}: ` : '';
         if (tids.length) checks.push({ message: `${owner}a part is missing. ${path} may have no spot called "${slotLabel(name)}" (dc-slot).`, tids });
       }
+      const listed = listedChildren(children);
       const label = `${path}${element.children.length ? ' or its content' : ''}${host.owner ? ` in ${host.owner}` : ''}`;
       const drawn = createElement(ImportGuard, {
         label,
         version: host.version ?? 0,
         fallback: (error: string) => importPlaceholder(label, hint, `${label}: ${error}`),
         onError: host.importError,
-        children: createElement(Component, props, ...children),
+        holder: element.children.length || attributeValue(element, 'ref') !== null ? host.holder : undefined,
+        children: listed ? createElement(Component, { ...props, children: listed }) : createElement(Component, props, ...children),
       });
       const seen = host.slotSeen;
       const watched = host.stamp && seen && checks.length ? { ...boundary, ref: (box: HTMLElement | null) => box && reportSlots(box, checks, seen) } : boundary;

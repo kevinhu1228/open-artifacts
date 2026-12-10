@@ -14,6 +14,8 @@ import { toWorld, useView } from '../state/view.ts';
 import { liveCamera } from './engine.ts';
 import { projectPath, session } from './session.ts';
 import { elementGroupsOf, selectedBoardsOf, selectedNotesOf } from '../lib/selection.ts';
+import { chatLine } from '../lib/cursor-chat.ts';
+import { useCursorChat } from './cursor-chat.ts';
 
 export { AGENT_COLOR, AGENT_SHOWN_MS, PEER_COLORS, peerColor, peerViews } from '@openartifactsai/editor-kit';
 
@@ -27,6 +29,8 @@ export interface DesignPresence {
   elements: { board: string; tids: number[] } | null;
   /** The artboard whose text is being edited, or whose elements are selected. */
   editing: string | null;
+  /** The line typed in cursor chat (empty when none). */
+  chat: string;
 }
 
 /** A peer as the canvas draws it. */
@@ -43,6 +47,7 @@ export function parseDesignPresence(value: Record<string, unknown>): DesignPrese
     notes: peerValue.strList(value.notes),
     elements: board && tids.length ? { board, tids } : null,
     editing: peerValue.str(value.editing),
+    chat: chatLine(typeof value.chat === 'string' ? value.chat : ''),
   };
 }
 
@@ -61,6 +66,7 @@ function ownPresence(): DesignPresence {
     notes: selectedNotesOf(selection).slice(0, PRESENCE_LIST_MAX),
     elements,
     editing: useDocument.getState().readOnly ? null : (view.textEdit?.board ?? elements?.board ?? null),
+    chat: useCursorChat.getState().said,
   };
 }
 
@@ -69,10 +75,18 @@ export const designPresence = createPresence<DesignPresence>({
   key: 'design',
   snapshot: ownPresence,
   parse: parseDesignPresence,
-  watch: (changed) =>
-    useView.subscribe((state, previous) => {
+  watch: (changed) => {
+    const stopView = useView.subscribe((state, previous) => {
       if (state.selection !== previous.selection || state.page !== previous.page || state.textEdit !== previous.textEdit) changed();
-    }),
+    });
+    const stopChat = useCursorChat.subscribe((state, previous) => {
+      if (state.said !== previous.said) changed();
+    });
+    return () => {
+      stopView();
+      stopChat();
+    };
+  },
   pointer(event) {
     const surface = (event.target instanceof Element ? event.target.closest('[data-canvas-surface]') : null) as HTMLElement | null;
     if (!surface || useView.getState().mode !== 'canvas') return null;
