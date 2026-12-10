@@ -49,6 +49,7 @@ export {
 } from './mov/plan.ts';
 export type { MovChoices, MovPlan, MovSettings } from './mov/plan.ts';
 export { movSeconds } from './mov/estimate.ts';
+export { DISK_FRAMES_FOLDER, sweepDiskFrames } from './mov/disk.ts';
 
 export { failedProblem, gifExportFormat, heldProblem, videoExportFormat } from './problems.ts';
 export {

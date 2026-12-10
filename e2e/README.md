@@ -266,6 +266,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - Its one scene's render waits 250 ms (a timer: the stage's `performance.now()` keeps film time) whenever it goes to a new moment, and not when it steps to the next frame. The dialog's estimate for the default MP4 (720p, sharper text) must be the same order as the export that follows: at most twice as long, and at least half as long, as the export took. Before the fix, it timed only the first frame at each of three moments and said about 5 minutes for an export of a few seconds.
 - While the 1200 frames are drawn, the progress says `… / 1200 frames · N% · X fps`, how many frames a second the export drew over its last two seconds.
 
+**Motion: a MOV of hundreds of megabytes, its frames on disk** (`motion.test.mjs`, "long MOV", a silent 4 s film of its own at 30 fps, Chrome only)
+
+- Its one scene is stripes one pixel wide in five colours that move a pixel a frame, so each of the 120 frames keeps about four bytes a pixel: the MOV (720p, the dialog's defaults) must come to more than 300 MB (423 MB here, under the 512 MB a host saves) and start with `ftypqt  `.
+- `performance.memory.usedJSHeapSize` (Chrome started with `--enable-precise-memory-info`), read every 100 ms from just before Export until the file is saved, must grow by less than a third of the file: about 80 MB, the frames not yet collected and those in the chunk being written. Before the fix, every frame stayed in the page until the end and it grew by 436 MB.
+- After the export, the page's origin private file system holds one folder in `open-artifacts-mov-frames` with at least 90% of the file's bytes: the frames the movie is made of.
+- The page is closed and the film opened again: within 30 s (the editor looks 10 s after it opens) that folder is gone, its page no longer holding its lock.
+
 **Motion: the toolbar** (`motion.test.mjs`, the "floats the playback and action bars on top" case, Chrome only)
 
 - At 1200px two bars float on top. Playback holds Play, Back to the start and Loop, a divider, then the time (and Mute, for a film with sound); Actions ends with Export, Full screen, More and Properties. Neither has a shape menu or a Comments button (comments sit in the Shell's header).
