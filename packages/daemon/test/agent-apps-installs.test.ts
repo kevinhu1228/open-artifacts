@@ -358,7 +358,9 @@ test('opencode: on macOS the newest OpenCode Desktop command line is the one, be
   const named = join(w.other, 'my-opencode');
   mkdirSync(w.other, { recursive: true });
   writeFileSync(named, '');
-  assert.equal((await inspect({ ...mac, env: { ...mac.env, OPEN_ARTIFACTS_OPENCODE_BIN: named } }, driverOf('opencode')!)).cli, named);
+  // Named, it comes first: before Desktop's on macOS, before PATH on Windows (a Windows path is not absolute to macOS).
+  const own = w.ctx.platform === 'win32' ? other : mac;
+  assert.equal((await inspect({ ...own, env: { ...own.env, OPEN_ARTIFACTS_OPENCODE_BIN: named } }, driverOf('opencode')!)).cli, named);
 });
 
 test('omp: install and update pinned, uninstall, the old name after the new one; a file: link is dev', async () => {
