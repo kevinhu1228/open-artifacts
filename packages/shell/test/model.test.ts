@@ -10,6 +10,7 @@ import {
   askOpensByItself,
   assignableSessions,
   handOverChoices,
+  ownerSessionOf,
   handOverPick,
   modelGroups,
   modelPick,
@@ -135,6 +136,16 @@ describe('shell model', () => {
     assert.equal(agentNameOf({ origin: 'x', caps: {}, agentName: 'Helper', declared: false, via: 'frame', theme: null, destinations: [] }, { agentName: 'Boot' }, 'Agent'), 'Helper');
     assert.equal(agentNameOf(null, { agentName: 'Boot' }, 'Agent'), 'Boot');
     assert.equal(agentNameOf(null, { agentName: '' }, 'Agent'), 'Agent');
+  });
+
+  // A page opened before any session owned it was told "Agent": once one does, its app names it.
+  it("names the agent by the owner session's app first, and says which session and model it is", () => {
+    const owner = { harness: 'antigravity', harnessTitle: 'Antigravity', agentName: 'Antigravity', sessionTitle: 'Agent cursor', model: 'Gemini 4 Carbon', effort: 'High' } as unknown as Parameters<typeof ownerSessionOf>[0];
+    assert.equal(agentNameOf(null, { agentName: 'Agent' }, 'Agent', owner), 'Antigravity');
+    assert.equal(agentNameOf(null, { agentName: 'Boot' }, 'Agent', { agentName: '' }), 'Boot');
+    assert.deepEqual(ownerSessionOf(owner), { app: 'Antigravity', title: 'Agent cursor', model: 'Gemini 4 Carbon', effort: 'High' });
+    assert.deepEqual(ownerSessionOf({ harness: 'codex' } as unknown as Parameters<typeof ownerSessionOf>[0]), { app: 'codex', title: null, model: null, effort: null });
+    assert.equal(ownerSessionOf(null), null);
   });
 
   it('is working when the owner runs, or with no owner when the page says busy', () => {

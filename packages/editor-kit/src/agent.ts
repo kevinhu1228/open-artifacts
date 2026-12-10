@@ -4,7 +4,7 @@
  * Pure; the editor shows the message (a toast).
  */
 
-import type { AgentCapability, AgentSendResult, AgentStatus, SelectionSnapshot } from '@openartifactsai/runtime';
+import type { AgentCapability, AgentSendResult, AgentSessionInfo, AgentStatus, SelectionSnapshot } from '@openartifactsai/runtime';
 
 /** What {@link selectionSnapshotOf} takes: the selection as the request's `text` names it, taken when Send is pressed. */
 export interface SelectionSnapshotInput {
@@ -80,6 +80,22 @@ export function agentResultMessage(
     default:
       return { title: 'Could not reach the agent', description: result.reason ?? 'Try again, or copy your request into the conversation.' };
   }
+}
+
+/**
+ * Where the agent works, for the line under "Working…" in a comment thread: the session's title in its app (else the
+ * app), then the model with its effort (`“Fix the header” · Gemini 4 Carbon (High)`); `tip` says each part on a line of
+ * its own. `null` when the status names no session (a guest's page, a host that does not say).
+ */
+export function agentSessionLine(session: AgentSessionInfo | null | undefined): { text: string; tip: string } | null {
+  if (!session) return null;
+  const { app, title, model, effort } = session;
+  const where = title ? `“${title}”` : app;
+  const what = model ? (effort ? `${model} (${effort})` : model) : effort ? `Effort: ${effort}` : undefined;
+  const text = [where, what].filter(Boolean).join(' · ');
+  if (!text || (!title && !model && !effort)) return null;
+  const tip = [title ? `${app ? `${app} session` : 'Session'}: ${title}` : app, model ? `Model: ${model}` : undefined, effort ? `Effort: ${effort}` : undefined].filter(Boolean).join('\n');
+  return { text, tip };
 }
 
 /** Whether the page's language is Chinese (the Shell's rule: `zh*` → Simplified Chinese). */

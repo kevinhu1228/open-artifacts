@@ -75,7 +75,7 @@ export function CommentPins(): ReactNode {
       highlight={highlightOf}
       anchorAt={anchorAt}
       screenTransform
-      agent={{ available: agent.available, name: agent.name, wakesIdle: agent.wakesIdle }}
+      agent={{ available: agent.available, name: agent.name, wakesIdle: agent.wakesIdle, ...(agent.session ? { session: agent.session } : {}) }}
       // "More comments" tabs keep clear of the corner cards and the foot toolbar.
       insets={toolbarTop ? { top: 104 } : { top: 48, bottom: 64 }}
     />

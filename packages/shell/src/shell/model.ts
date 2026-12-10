@@ -346,9 +346,30 @@ export type HostMessage = HostToShell;
 /** Share roles, most rights first. */
 export const ROLES: readonly ShareRole[] = ['editor', 'commenter', 'viewer'];
 
-/** The agent's display name: the host's, else the boot's, else a generic one. */
-export function agentNameOf(host: HostInfo | null, boot: Pick<ShellBoot, 'agentName'> | null, fallback: string): string {
-  return host?.agentName || boot?.agentName || fallback;
+/**
+ * The agent's display name: the owner session's (its app's word for its agent, which follows a hand-over after the page
+ * opened), else the host's, else the boot's, else a generic one.
+ */
+export function agentNameOf(host: HostInfo | null, boot: Pick<ShellBoot, 'agentName'> | null, fallback: string, owner?: Pick<Owner, 'agentName'> | null): string {
+  return owner?.agentName || host?.agentName || boot?.agentName || fallback;
+}
+
+/** What the Shell says of the owner session as its app shows it; each part `null` when it is not known. */
+export interface OwnerSessionView {
+  /** The app it runs in (`Antigravity`). */
+  app: string;
+  /** Its title in that app. */
+  title: string | null;
+  /** Its model (`Gemini 4 Carbon`). */
+  model: string | null;
+  /** Its reasoning effort (`High`). */
+  effort: string | null;
+}
+
+/** The owner session as the Shell shows it, or `null` with no owner. */
+export function ownerSessionOf(owner: Owner | null | undefined): OwnerSessionView | null {
+  if (!owner) return null;
+  return { app: owner.harnessTitle ?? owner.harness, title: owner.sessionTitle || null, model: owner.model || null, effort: owner.effort || null };
 }
 
 /**

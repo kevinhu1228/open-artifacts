@@ -132,7 +132,7 @@ export function CommentPins({ ctx, slide }: { ctx: StageContext; slide: Slide })
         place={place}
         highlight={highlight}
         anchorAt={anchorAt}
-        agent={{ available: agent.available, name: agent.name, wakesIdle: agent.wakesIdle }}
+        agent={{ available: agent.available, name: agent.name, wakesIdle: agent.wakesIdle, ...(agent.session ? { session: agent.session } : {}) }}
         piles={false}
       />
     </div>

@@ -72,7 +72,7 @@ import {
   type DataSharedResponse,
   type DataSharesResponse,
 } from '@openartifactsai/runtime/http-api';
-import { agentPaths, agentStatus, askedAt, ASKING_MAX_MS, clearAsking, drainFolderInbox, forgetPresence, markAsking, normalizeRequest, readEdits, sendToAgent, settleTaken } from './agent.ts';
+import { agentPaths, agentStatus, askedAt, ASKING_MAX_MS, clearAsking, drainFolderInbox, forgetPresence, markAsking, normalizeRequest, readEdits, sameSession, sendToAgent, settleTaken } from './agent.ts';
 import { runCheck } from './project-check.ts';
 import type { ActionRequest, TypeServerHealth, OpenResult as OpenArtifactsOpenResult, SelectionSnapshot, WakeSender } from '@openartifactsai/protocol';
 import type { TypeApiLike } from '@openartifactsai/server-sdk';
@@ -663,7 +663,15 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
    */
   const mayExport = (id: string, who: Viewer): boolean => who.role === 'owner' || hosting?.mayExport?.(id, who) === true;
   /** What a viewer hears of the agent: only a page that may send to it sees it available. */
-  const agentFor = (id: string, who: Viewer, status: AgentStatus): AgentStatus => (mayAskAgent(id, who) ? status : { ...status, available: false });
+  /**
+   * The agent status as one viewer gets it: one who may not ask gets it as unavailable. The owner session's name, model
+   * and effort (`session`) go only to the owner's pages on this computer, never to a guest or from a hosted server.
+   */
+  const agentFor = (id: string, who: Viewer, status: AgentStatus): AgentStatus => {
+    const { session, ...rest } = status;
+    const shown = session && !hosting && who.role === 'owner' ? { ...rest, session } : rest;
+    return mayAskAgent(id, who) ? shown : { ...shown, available: false };
+  };
   /** Who sent something to the agent, when not the owner: named in the agent's message. */
   const senderOf = (who: Viewer): WakeSender | undefined => (who.role === 'owner' ? undefined : { name: who.name, role: who.role });
   /**
@@ -947,7 +955,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       status.waitingForPerson !== was.waitingForPerson ||
       status.queued !== was.queued ||
       requestsKey(status.requests) !== requestsKey(was.requests) ||
-      status.shows?.n !== was.shows?.n
+      status.shows?.n !== was.shows?.n ||
+      !sameSession(status.session, was.session)
     ) {
       artifact.agent = status;
       emit(artifact, 'agent', status);

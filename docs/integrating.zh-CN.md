@@ -338,7 +338,7 @@ daemon 通过 profile 认识每个 harness：标题、Agent 名字、层级、�
 | `adapter` | 同一个文件，`"source": "adapter"` | 你的适配器，在 `hello` 里（`profile`） | 随附的 profile，逐字段覆盖 |
 | `shipped` | 运行时里的 `packages/daemon/harnesses/<name>.json` | Open Artifacts 的发布版本 | 默认值 |
 
-适配器几乎可以报告关于自己的一切，但永远不能设置 `nudge`、`start`、`mcp`、`skillsDir`、`sessionWorkspace`、`source` 或 `name`：`nudge`、`start` 和 `sessionWorkspace` 会让 daemon 运行程序或读取文件，所以只有随 Open Artifacts 发布的文件或人自己添加的文件才能写它们。报告的 profile 永远不会覆盖人自己的文件。[Profile 参考](spec/profile.zh-CN.md) 列出每个字段。
+适配器几乎可以报告关于自己的一切，但永远不能设置 `nudge`、`start`、`mcp`、`skillsDir`、`sessionWorkspace`、`sessionInfo`、`source` 或 `name`：`nudge`、`start`、`sessionWorkspace` 和 `sessionInfo` 会让 daemon 运行程序或读取文件，所以只有随 Open Artifacts 发布的文件或人自己添加的文件才能写它们。报告的 profile 永远不会覆盖人自己的文件。[Profile 参考](spec/profile.zh-CN.md) 列出每个字段。
 
 没有适配器的应用，也能作为“新会话”提供给没有会话拥有的作品：它 profile 里的 `start` 写明 daemon 用哪条命令行去新开会话（[Profile 参考](spec/profile.zh-CN.md#start)）。
 

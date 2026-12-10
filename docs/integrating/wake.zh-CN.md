@@ -246,6 +246,8 @@ harness 无法在空闲会话里运行 hook 时，profile 可以给出 `nudge`�
 
 没有适配器时，daemon 也是靠 hook 知道会话在不在，作品页面上显示的会话状态（`ArtifactView.owner`、`TypeApiPresence.presence`）也由它定。从 `UserPromptSubmit` 到 `Stop`，会话在运行（`Stop` 一直没来时最多算 15 分钟），这一回合动过的作品显示 agent 正在工作。两个回合之间，有 hook、没有 `nudge` 的应用（WorkBuddy、Cursor、Claude Code……）的会话，只要它的某个 hook 在一段时间内运行过，就算空闲；这段时间就是别的会话可以接手它的作品之前要等的时间（两小时，`OPEN_ARTIFACTS_OWNER_GONE_MS`）。超过这段时间，或者还没有任何 hook 运行过，就算离线：hook 只在回合开始和结束时运行，daemon 无从知道这类应用什么时候关掉。有 `nudge` 的应用，则看 nudge 能不能运行。适配器接入过的会话，适配器一断开就算离线，不管它的 hook 之前说过什么。
 
+页面还会按人在应用里认得它的样子说出所有者会话，前提是它的 profile 说了怎么读（`sessionInfo`，Antigravity、Codex 和 Claude Code 随附）：它在应用里的标题、模型和推理强度（`ArtifactView.owner` 的 `sessionTitle`、`model`、`effort`；`TypeApiPresence.session`，页面读到的是 `AgentStatus.session`）。daemon 从这台电脑上那个应用自己的记录里读它们，hook 运行时重新读；只有这台电脑上所有者的页面拿得到，托管的页面拿不到。
+
 如果 harness 的 MCP 客户端收到 channel 通知就开启回合，就不需要 `nudge`：桥加上 `--channel` 运行，有发给它会话的消息在收件箱里等着时，它发一条一行的通知，只说是哪件作品，这一回合的 agent 再用 `ArtifactComments` 读取（见[第 1 层](../integrating.zh-CN.md#第-1-层mcp)）。通知不会从收件箱里取走任何东西，所以应用丢掉通知时，hook 照样会把消息交出去。
 
 没有适配器的 harness 回答不了 `session.start`，但它的 profile 可以给出 `start`：应用自己的、带着第一条消息新开会话的命令行。人为没有会话拥有的作品选了这个应用的“新会话”时（[见上文](#新开一个会话)），daemon 运行它，第一条消息单独作为一个参数。里面的 `models` 列表让人挑模型（没有推理强度），或者用 `modelsFrom` 说明运行中的应用在哪里列出自己的模型（调用它在本机的服务）；`session` 路径从命令打印的 JSON 里读出新会话的 id，这个会话就立刻成为作品的所有者；没有的话，新会话按第一条消息说的自己接手作品。和 `nudge` 一样，`start` 只从随 Open Artifacts 发布的 profile 文件或人自己添加的文件里读，不经过 shell 运行，在 Windows 上只运行 `.exe`。只有找得到它的程序、并且（命令要用到运行中的应用写的文件时）应用正在运行，才会提供这个应用。Antigravity 的 profile 随附了一个（[Profile 参考](../spec/profile.zh-CN.md#start)）。

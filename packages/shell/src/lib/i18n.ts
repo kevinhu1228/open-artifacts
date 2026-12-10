@@ -41,6 +41,10 @@ const EN = {
   statusWaiting: 'Waiting',
   statusOffline: 'Offline',
   working: '{agent} is working…',
+  modelWithEffort: '{model} ({effort})',
+  sessionModel: 'Model: {model}',
+  sessionEffort: 'Effort: {effort}',
+  sessionInApp: '{app} session: {title}',
 
   // ---- the Shell's bar
   artifactOptions: 'Artifact options',
@@ -999,6 +1003,10 @@ const ZH: Partial<Record<MessageKey, string>> = {
   statusWaiting: '等待中',
   statusOffline: '离线',
   working: '{agent} 正在工作…',
+  modelWithEffort: '{model} ({effort})',
+  sessionModel: '模型：{model}',
+  sessionEffort: '推理强度：{effort}',
+  sessionInApp: '{app} 会话：{title}',
   artifactOptions: '作品选项',
   artifactName: '作品名',
   comments: '评论',

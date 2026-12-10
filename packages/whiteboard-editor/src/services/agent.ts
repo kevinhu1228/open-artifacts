@@ -21,6 +21,8 @@ export interface AgentState {
   wakesIdle?: boolean;
   /** Where each request sent about this board stands, by its id; left out when the host does not follow requests. */
   requests?: AgentStatus['requests'];
+  /** The owner session as its app shows it (title, model, effort), when the host says it. */
+  session?: AgentStatus['session'];
 }
 
 export const useAgent = create<AgentState>()(() => ({ available: false, busy: false, name: 'Agent' }));
@@ -74,10 +76,10 @@ export function watchAgent(): () => void {
     } catch { /* Storage is optional in embedded boards. */ }
     settleAgent();
   };
-  const unavailable = () => publish({ available: false, busy: false, name: 'Agent', wakesIdle: undefined, requests: undefined });
+  const unavailable = () => publish({ available: false, busy: false, name: 'Agent', wakesIdle: undefined, requests: undefined, session: undefined });
   if (!agent) unavailable();
   const off = watchAgentStatus(agent, status => publish({
-    available: status.available, busy: status.busy, name: status.name || 'Agent', wakesIdle: status.wakesIdle, requests: status.requests,
+    available: status.available, busy: status.busy, name: status.name || 'Agent', wakesIdle: status.wakesIdle, requests: status.requests, session: status.session,
   }), unavailable);
   return () => {
     off();

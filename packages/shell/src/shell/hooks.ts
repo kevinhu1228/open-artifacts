@@ -7,11 +7,12 @@ import { useDetailsHost } from './details-host.ts';
 import { agentNameOf, canOpenSession, isWorking, ownerState, type OwnerState } from './model.ts';
 import { useShell } from './store.ts';
 
-/** What the Shell calls the agent: the host's name, else the boot's, else "Agent". */
+/** What the Shell calls the agent: the owner session's app's name for it, else the host's, else the boot's, else "Agent". */
 export function useAgentName(): string {
   const host = useShell((state) => state.host);
   const boot = useShell((state) => state.boot);
-  return agentNameOf(host, boot, t('agent'));
+  const owner = useShell((state) => state.artifact?.owner ?? null);
+  return agentNameOf(host, boot, t('agent'), owner);
 }
 
 /** The artifact's title: the library's (it follows renames), else the boot's. */

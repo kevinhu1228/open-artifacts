@@ -373,6 +373,26 @@ export interface TypeApiPresence {
    * ago, oldest first. `waiting` is how many of them wait. Left out by a host that keeps no such record.
    */
   requests?: ArtifactRequest[];
+  /**
+   * The owner session as the person knows it in its app: where what they send goes. The daemon on this computer says
+   * it; a type server passes it only to the owner's own pages, never to a guest's or on a hosted server.
+   */
+  session?: AgentSessionInfo;
+}
+
+/**
+ * The owner session as the person knows it in its app, for the pages that show where what they send goes. Each part is
+ * left out when it is not known.
+ */
+export interface AgentSessionInfo {
+  /** The app it runs in (`Antigravity`, `Codex`). */
+  app?: string;
+  /** Its title in that app. */
+  title?: string;
+  /** The model it works with now (`Gemini 4 Carbon`). */
+  model?: string;
+  /** Its reasoning effort now, as the app names it (`High`). */
+  effort?: string;
 }
 
 /** Events of `GET /api/open-artifacts.type.events?ids=<id,id>` (server-sent, `event:` is the type). */

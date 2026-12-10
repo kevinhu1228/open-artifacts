@@ -459,8 +459,8 @@ session variable, its hook format, and more. Profiles come from three places:
 | `shipped` | `packages/daemon/harnesses/<name>.json` in the runtime | Open Artifacts' release | the defaults |
 
 Your adapter may report almost everything about itself. It may never set `nudge`, `start`, `mcp`, `skillsDir`,
-`sessionWorkspace`, `source` or `name`: `nudge`, `start` and `sessionWorkspace` make the daemon run a program or read
-files, so only a file on disk that ships with Open Artifacts or that the person added may say them. A reported profile
+`sessionWorkspace`, `sessionInfo`, `source` or `name`: `nudge`, `start`, `sessionWorkspace` and `sessionInfo` make the
+daemon run a program or read files, so only a file on disk that ships with Open Artifacts or that the person added may say them. A reported profile
 never overwrites the person's own file. [Profile reference](spec/profile.md) lists every field.
 
 An app with no adapter can still be offered as "New session" for an artifact no session owns: its profile's `start`

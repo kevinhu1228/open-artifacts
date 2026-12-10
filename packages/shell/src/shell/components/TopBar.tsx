@@ -25,17 +25,25 @@ import { CommentsButton } from './CommentsButton.tsx';
 import { TitleMenu } from './TitleMenu.tsx';
 import { TranslateButton } from './TranslateButton.tsx';
 import { AiBadge } from './AiBadge.tsx';
+import { modelText, sessionTip, useOwnerSession } from './OwnerSession.tsx';
 import { SnapshotBrand, SnapshotMain, SnapshotReadOnly, SnapshotTitleMenu } from './SnapshotBar.tsx';
 import { useSnapshot } from '../snapshot.ts';
 
-/** "<Agent> is working…" while the owner session runs. */
+/**
+ * "<Agent> is working…" while the owner session runs, then the session's title in its app and the model with its
+ * effort, as far as the bar has room; the tooltip says them all.
+ */
 function Working() {
   const agent = useAgentName();
+  const session = useOwnerSession();
   if (!useWorking()) return null;
+  const model = modelText(session);
   return (
-    <span role="status" className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-fg-muted">
+    <span role="status" data-testid="shell-working" title={sessionTip(session)} className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-fg-muted">
       <LoaderCircle className="size-3.5 shrink-0 animate-spin text-accent motion-reduce:animate-none" />
       <span className="truncate max-sm:hidden">{t('working', { agent })}</span>
+      {session?.title ? <span className="max-w-[16rem] truncate text-fg-muted/80 max-lg:hidden">· {session.title}</span> : null}
+      {model ? <span className="shrink-0 text-fg-muted/80 max-md:hidden">· {model}</span> : null}
     </span>
   );
 }

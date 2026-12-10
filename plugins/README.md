@@ -31,6 +31,12 @@ every type, with each type's own editor and comments inside. `/open-artifacts sl
 Whatever the app, comments also come back in the `messages` of any Open Artifacts tool result, and an agent can
 wait for them (`ArtifactComments {action: "wait"}`). A full thread ID and its unique prefix identify the same discussion across adapters; for an Ask-pane request (`Request: ask_…`), `ArtifactComments {action: "reply", url, thread_id: "ask_…", text}` (or the turn's final response, in apps with a `Stop` hook) sends the agent's reply back to the Ask pane.
 
+While the owner session works on the artifact, the page says which one: in Antigravity, Codex and Claude Code (their
+profiles' `sessionInfo`), the Shell's bar, the Ask pane and the comment thread being worked on show the session's title
+in its app, its model and its reasoning effort, read from the app's own records on this computer and shown only to the
+owner there; elsewhere they name the app. In a doc, the agent's caret waits at the thread's text, with its name, until
+it writes.
+
 Comments go to the session that owns the artifact. One the person made on the home page or opened from a folder has
 no owner session: what is sent from it waits, and goes once to the session that becomes its owner, by `adopt`, by
 writing it through the tools, or because the person picked that session in the page's Ask pane (under its message box it lists the

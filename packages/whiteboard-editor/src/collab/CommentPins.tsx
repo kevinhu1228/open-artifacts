@@ -40,7 +40,8 @@ export function useAgentBadge(): AgentBadge {
   const available = useAgent((state) => state.available);
   const name = useAgent((state) => state.name);
   const wakesIdle = useAgent((state) => state.wakesIdle);
-  return useMemo(() => ({ available, name, wakesIdle }), [available, name, wakesIdle]);
+  const session = useAgent((state) => state.session);
+  return useMemo(() => ({ available, name, wakesIdle, ...(session ? { session } : {}) }), [available, name, wakesIdle, session]);
 }
 
 /** Every comment pin in view, the open card and the composer. */

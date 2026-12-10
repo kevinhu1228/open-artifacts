@@ -1,6 +1,6 @@
 /** A thread's card: the words it is on, its messages, the agent's progress and the reply box; a reaction shows as a chip. */
 import type { CommentThread } from '@openartifactsai/runtime';
-import { draftedText, queuedNote } from '@openartifactsai/editor-kit';
+import { agentSessionLine, draftedText, queuedNote } from '@openartifactsai/editor-kit';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { ConfirmDialog, cn } from '@openartifactsai/ui';
 import { CircleCheck, UserRound } from 'lucide-react';
@@ -14,6 +14,7 @@ import { seen, useUnread } from './reads.ts';
 import { type Hold, agentName, canAskAgent, canComment, canRemoveAny, docComments, myName, setActive, useCommentUi } from './store.ts';
 import { canDeleteThread, isOwn, reactionCount, resolvedWords } from './threads.ts';
 import { unreadIsReply } from './unread.ts';
+import { workingThreadOf } from '../presence/places.ts';
 
 export interface ThreadCardProps {
   thread: CommentThread;
@@ -47,16 +48,26 @@ function Quote({ thread, hold }: { thread: CommentThread; hold: Hold | undefined
   return <div className="mb-2 line-clamp-2 border-l-2 border-chrome-muted/50 pl-2 text-[12px] text-chrome-muted">{thread.label}</div>;
 }
 
-/** Where the agent is with the thread, under its messages. */
+/** Where the agent is with the thread, under its messages, and the session it works in (its title, model and effort). */
 function AgentProgress({ thread }: { thread: CommentThread }): ReactNode {
   const agent = useCommentUi(state => state.agent);
+  // Sent while the agent was away and taken since: it works on it now, though the thread still says sent.
+  const taken = docComments.store(state => !!agent?.busy && workingThreadOf(state.threads, agent.requests) === thread.id);
   const status = thread.status === 'open' ? thread.agent?.status : undefined;
   if (status !== 'pending' && status !== 'delivered') return null;
   const name = agentName();
+  const session = agentSessionLine(agent?.session);
   return (
-    <div className="flex items-center gap-1.5 text-[12px] text-chrome-muted" role="status">
+    <div className="flex items-start gap-1.5 text-[12px] text-chrome-muted" role="status">
       <Initial name={name} agent size="md" />
-      <span className="truncate">{status === 'pending' ? queuedNote({ name, ...(agent?.wakesIdle !== undefined ? { wakesIdle: agent.wakesIdle } : {}) }) : thread.agent?.drafted ? draftedText(name).label : 'Working…'}</span>
+      <div className="min-w-0 flex-1">
+        <span className="block truncate">{status === 'pending' && !taken ? queuedNote({ name, ...(agent?.wakesIdle !== undefined ? { wakesIdle: agent.wakesIdle } : {}) }) : thread.agent?.drafted ? draftedText(name).label : 'Working…'}</span>
+        {session ? (
+          <span data-agent-session="" title={session.tip} className="block truncate text-[11px] opacity-80">
+            {session.text}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }

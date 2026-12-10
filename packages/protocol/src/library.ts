@@ -183,9 +183,25 @@ export interface ArtifactView {
    * session's current turn works on this artifact (it named, made, opened or wrote it, or took a wake for it), so its
    * pages show the agent at work; a turn about something else leaves it `false`. `wakes`: the daemon can wake this
    * session when it is idle (its app's nudge is ready, or its Orca pane is known), so the Shell does not call it offline.
-   * Left out by older daemons.
+   * `agentName`: what its app calls its agent (`Antigravity`, `Claude`). `sessionTitle`, `model` and `effort`: the
+   * session's title in its app, the model it works with and its reasoning effort, as its profile's `sessionInfo` reads
+   * them from the app's own records on this computer (`SessionInfo`); each left out when not known. Left out by
+   * older daemons.
    */
-  owner: (SessionRef & { live: boolean; status: OwnerStatus; wakeMode?: 'draft'; harnessTitle?: string; working?: boolean; wakes?: boolean }) | null;
+  owner:
+    | (SessionRef & {
+        live: boolean;
+        status: OwnerStatus;
+        wakeMode?: 'draft';
+        harnessTitle?: string;
+        agentName?: string;
+        sessionTitle?: string;
+        model?: string;
+        effort?: string;
+        working?: boolean;
+        wakes?: boolean;
+      })
+    | null;
   pinned: boolean;
   createdAt: string;
   updatedAt: string;

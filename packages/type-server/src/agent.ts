@@ -23,7 +23,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { basename, join } from 'node:path';
 import type { AgentDelivery, AgentRequest, AgentSendResult, AgentStatus } from '@openartifactsai/runtime/capabilities';
 import { sanitizeUntrusted } from '@openartifactsai/runtime/untrusted';
-import { normalizeSelectionSnapshot, normalizeUserText, type ArtifactRequest, type RequestState, type SelectionSnapshot, type WakeSender } from '@openartifactsai/protocol';
+import { normalizeSelectionSnapshot, normalizeUserText, type AgentSessionInfo, type ArtifactRequest, type RequestState, type SelectionSnapshot, type WakeSender } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import type { TypeApiLike } from '@openartifactsai/server-sdk';
 import { wakeRequests } from './daemon.ts';
@@ -389,9 +389,28 @@ const STALE_REQUEST_MS = 24 * 60 * 60_000;
 const PRESENCE_MS = 2_500;
 /** Above this many kept answers of one daemon, stale ones are dropped (a cloud host serves many artifacts). */
 const PRESENCES_KEPT = 256;
-type Said = { name?: string; wakesIdle?: boolean; running?: boolean; waiting?: number; requests?: ArtifactRequest[] };
+type Said = { name?: string; wakesIdle?: boolean; running?: boolean; waiting?: number; requests?: ArtifactRequest[]; session?: AgentSessionInfo };
 
 const REQUEST_STATES = new Set<RequestState>(['waiting', 'drafted', 'taken', 'done', 'stopped', 'failed']);
+
+const SESSION_TEXT_MAX = { app: 60, title: 160, model: 100, effort: 30 } as const;
+
+/** The owner session as the daemon says it, checked: short single lines, the empty ones left out; none when nothing is left. */
+export function sessionInfoOf(raw: unknown): AgentSessionInfo | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: AgentSessionInfo = {};
+  for (const key of Object.keys(SESSION_TEXT_MAX) as Array<keyof typeof SESSION_TEXT_MAX>) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value !== 'string') continue;
+    const line = value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (line) out[key] = [...line].slice(0, SESSION_TEXT_MAX[key]).join('');
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Whether two statuses name the owner session alike. */
+export const sameSession = (a: AgentSessionInfo | undefined, b: AgentSessionInfo | undefined): boolean =>
+  a?.app === b?.app && a?.title === b?.title && a?.model === b?.model && a?.effort === b?.effort;
 
 /** A host's list of where requests stand, checked: entries with an id, a known state and a time. */
 function requestsOf(raw: unknown): ArtifactRequest[] | undefined {
@@ -423,6 +442,7 @@ function presenceOf(daemon: TypeApiLike, id: string, now = Date.now()): Promise<
       ...(p.busy === true ? { running: true } : {}),
       ...(typeof p.waiting === 'number' && Number.isInteger(p.waiting) && p.waiting >= 0 ? { waiting: p.waiting } : {}),
       ...(requestsOf(p.requests) ? { requests: requestsOf(p.requests)! } : {}),
+      ...(sessionInfoOf(p.session) ? { session: sessionInfoOf(p.session)! } : {}),
     }),
     () => ({}),
   );
@@ -461,6 +481,7 @@ export async function agentStatus(root: string, daemon: TypeApiLike | null, chan
     ...(asking ? { waitingForPerson: true } : {}),
     ...(queued !== undefined ? { queued } : {}),
     ...(requests ? { requests } : {}),
+    ...(said.session ? { session: said.session } : {}),
   };
 }
 

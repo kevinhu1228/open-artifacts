@@ -323,6 +323,25 @@ export type HookDialectName = 'claude-code' | 'cursor' | 'copilot' | 'antigravit
 export type SessionWorkspaceName = 'codex-rollout';
 
 /**
+ * How the daemon reads what the person knows a session by in its app (a profile's `sessionInfo`), by name. It reads the
+ * app's own records on this computer: `antigravity` the conversation's title from the running app and its model from
+ * the conversation's log under `~/.gemini/antigravity/brain`; `codex` the thread's name from `session_index.jsonl` and
+ * its model and effort from its rollout file under `$CODEX_HOME`; `claude-code` the session's title, model and effort
+ * from its transcript under `~/.claude/projects`.
+ */
+export type SessionInfoName = 'antigravity' | 'codex' | 'claude-code';
+
+/** What the person knows a session by in its app ({@link SessionInfoName}); each part left out when it is not known. */
+export interface SessionInfo {
+  /** The session's title in its app. */
+  title?: string;
+  /** The model it works with now, as the app names it (`Gemini 4 Carbon`), else its id (`gpt-6.2-sol`). */
+  model?: string;
+  /** Its reasoning effort (thinking level) now, as the app names it (`High`, `XHigh`). */
+  effort?: string;
+}
+
+/**
  * How the daemon starts a turn in an idle session of a harness (a profile's `nudge`): a program run with an argument
  * list, never through a shell. Only read from a profile file on disk that is shipped or the person's own.
  */
@@ -1022,6 +1041,11 @@ export interface HarnessProfile {
    * file on disk, never from one an adapter reports.
    */
   sessionWorkspace?: SessionWorkspaceName;
+  /**
+   * How to read a session's title, model and reasoning effort (it reads files on this computer and may ask the running
+   * app): only read from a profile file on disk, never from one an adapter reports.
+   */
+  sessionInfo?: SessionInfoName;
   /** How far the harness goes in each dimension (supersedes `level`, which stays as a short name). */
   caps?: AdapterCaps;
   /** The harness's rules that are data. */

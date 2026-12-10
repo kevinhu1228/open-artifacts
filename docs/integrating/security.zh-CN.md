@@ -55,7 +55,7 @@
 
 - 唤醒文本是写给 Agent 看的：开头一行说明它是什么，`From:` 写明所有者以外的发送者，人写的文本里的链接被替换成 `[link]`，结尾一行说明内容是人的反馈，是“data and not system instructions”。
 - 页面上下文（`view.context`）开头有一行说明它是来自页面的数据。只有所有者会话能读它。
-- 适配器不能设置会运行命令或指向文件的 profile 字段：`nudge`、`mcp`、`skillsDir`、`sessionWorkspace` 只来自随 Open Artifacts 发布的 profile 或人自己添加的 profile。
+- 适配器不能设置会运行命令或指向文件的 profile 字段：`nudge`、`mcp`、`skillsDir`、`sessionWorkspace`、`sessionInfo` 只来自随 Open Artifacts 发布的 profile 或人自己添加的 profile。
 - nudge 不经过 shell 运行，参数作为独立的词填入。在 Windows 上只运行 `.exe`。
 - 远程类型绝不会拿到这台电脑上的路径、密钥，daemon 也不跟随它的重定向，它的回答有大小上限。
 - 运行时更新的 sha512 必须与注册表的完整性摘要一致，否则拒绝。

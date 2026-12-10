@@ -403,6 +403,12 @@ hooks ran within the time after which another session may take its artifacts ove
 end, so nothing tells the daemon when such an app is closed. For an app with a `nudge`, whether the nudge can run says
 it instead. A session an adapter attached is offline once that adapter goes away, whatever its hooks said.
 
+The page also names the owner session as the person knows it in its app when its profile says how to read that
+(`sessionInfo`, shipped for Antigravity, Codex and Claude Code): its title there, its model and its reasoning effort
+(`ArtifactView.owner`'s `sessionTitle`, `model` and `effort`; `TypeApiPresence.session`, which a page reads as
+`AgentStatus.session`). The daemon reads them from the app's own records on this computer, again when a hook runs, and
+only an owner's page on this computer gets them, never a hosted one.
+
 A harness whose MCP client starts a turn on a channel notice needs no `nudge`: its bridge, run with `--channel`, sends a
 one-line notice naming the artifact when a message for its session waits in the inbox, and the turn's agent reads it
 with `ArtifactComments` ([Level 1](../integrating.md#level-1-mcp)). The notice takes nothing from the

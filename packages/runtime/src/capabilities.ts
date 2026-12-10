@@ -36,10 +36,10 @@ import type {
   DocTabResponse,
   DocVersionResponse,
 } from './doc-api.ts';
-import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
+import type { AgentSessionInfo, ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
 import type { SampleCapability } from './sample.ts';
 
-export type { SelectionSnapshot, SelectionSnapshotItem };
+export type { AgentSessionInfo, SelectionSnapshot, SelectionSnapshotItem };
 
 /** Version of the capability contract described in this file. */
 export const CONTRACT_VERSION = '1.8.0';
@@ -326,6 +326,12 @@ export interface AgentStatus {
   requests?: ArtifactRequest[];
   /** A place the agent asked open pages to bring into view a moment ago (since 1.7.0). Left out: none. */
   shows?: AgentView;
+  /**
+   * The owner session as the person knows it in its app: the app, the session's title there, its model and reasoning
+   * effort, so a page can say where what is sent goes and who works on it. Only the owner's pages on this computer get
+   * it; left out when nothing is known.
+   */
+  session?: AgentSessionInfo;
 }
 
 /**

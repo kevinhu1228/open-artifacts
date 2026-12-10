@@ -33,6 +33,7 @@ import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '.
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
 import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
+import { OwnerSessionCard } from './OwnerSession.tsx';
 
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
 
@@ -260,6 +261,7 @@ export function AskPane() {
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
         <p className="mb-1 mt-0 font-medium">{state}</p>
         {note ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{note}</p> : <div className="mb-3.5" />}
+        {cloudAgent ? null : <OwnerSessionCard />}
         {assignable && choices && !handsOver && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
         <ol ref={log} className="m-0 flex list-none flex-col gap-2.5 p-0">
           {sent.map((message, index) => (
@@ -334,7 +336,7 @@ export function AskPane() {
                 onDone={() => setText('')}
                 submitRef={handOverNow}
                 {...(owner
-                  ? { stay: { label: `${owner.harnessTitle ?? owner.harness} · ${t('currentSession')}`, button: sendLabel, send: () => void submit(), disabled: !canSend, status } }
+                  ? { stay: { label: `${owner.harnessTitle ?? owner.harness} · ${owner.sessionTitle ? `${owner.sessionTitle} · ` : ''}${t('currentSession')}`, button: sendLabel, send: () => void submit(), disabled: !canSend, status } }
                   : {})}
               />
               {owner ? null : <IdleApps choices={choices} />}

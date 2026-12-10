@@ -1092,6 +1092,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       },
     });
     this.harnesses.on('changed', () => this.broadcast({ type: 'harness/changed' }));
+    // A session's title, model or effort was read anew: the Shell and the pages show it.
+    this.harnesses.on('info', () => this.broadcast({ type: 'harness/changed' }));
     // An app that connected with `caps.sample` stays listed once it goes (unavailable, "not connected").
     this.harnesses.on('changed', () => void this.harnessSources.all());
     // An adapter that lent `host:` connectors went away: its tool list is not kept.
@@ -2337,6 +2339,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     const meta = isPageType(type) ? this.pageMeta.of(record.root) : null;
     const live = this.harnesses.statusOf(record.owner);
     const wakes = !live.live && this.wakesSession(record.owner);
+    // The owner session as its app shows it: read for an open artifact's views, only what is known for the lists.
+    const info = this.pages.has(record.id) ? this.harnesses.infos.get(record.owner) : this.harnesses.infos.peek(record.owner);
     return {
       id: record.id,
       url: artifactUrl(record.id),
@@ -2357,6 +2361,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
             session: record.owner.session,
             workspace: record.owner.workspace,
             ...live,
+            agentName: this.harnesses.agentNameOf(record.owner.harness),
+            ...(info.title ? { sessionTitle: info.title } : {}),
+            ...(info.model ? { model: info.model } : {}),
+            ...(info.effort ? { effort: info.effort } : {}),
             working: this.harnesses.workingOn(record.owner, record.id),
             ...(wakes ? { wakes: true } : {}),
           }
@@ -2956,6 +2964,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   private presenceOf(record: ArtifactRecord): TypeApiPresence {
     const live = this.harnesses.statusOf(record.owner);
+    const info = this.harnesses.infos.get(record.owner);
     return {
       presence: live.live ? 'online' : record.owner ? 'offline' : 'none',
       canSend: true,
@@ -2965,6 +2974,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       wakesIdle: this.harnesses.wakesIdle(record.owner?.harness),
       waiting: this.requests.waitingCount(record.id),
       requests: this.requests.of(record.id, { summary: true }),
+      // Where what the person sends goes, when anything is known of it beyond its app: the type server passes it on to
+      // the owner's own pages only.
+      ...(record.owner && (info.title || info.model || info.effort) ? { session: { app: live.harnessTitle ?? record.owner.harness, ...info } } : {}),
     };
   }
 
