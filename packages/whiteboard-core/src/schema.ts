@@ -12,6 +12,7 @@
  * theme colors, so a board reads the same in light and dark themes.
  */
 
+import type { StickerDrawingSlots } from './sticker-drawing/index.ts';
 import type { SketchWord } from './screen-sketch/pen.ts';
 import type { BoardPage, PageId } from './pages.ts';
 
@@ -502,8 +503,12 @@ export type StickerOn =
   | readonly [ElementId, number, number, number, number]
   | readonly [ElementId, number, number, number, number, number, number];
 
-/** A sticker: an emoji or icon from the catalog, or the placer's face (a vote). */
-export interface StickerElement extends ElementBase, BoxGeometry {
+/**
+ * A sticker: an emoji or icon from the catalog, the placer's face (a vote),
+ * or a picture it carries itself: hand-drawn lines (`title` + `strokes`) or
+ * pixels (`title` + `grid`). A sticker with a picture has no `art`.
+ */
+export interface StickerElement extends ElementBase, BoxGeometry, StickerDrawingSlots {
   type: 'sticker';
   /** The emoji shown when the art is unknown, and read by screen readers. */
   glyph: string;

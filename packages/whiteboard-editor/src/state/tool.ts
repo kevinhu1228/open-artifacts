@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import type { FillColor, InkColor, NoteColor, ShapeKind } from '@openartifactsai/whiteboard-core';
+import type { FillColor, InkColor, NoteColor, ShapeKind, StickerDrawing } from '@openartifactsai/whiteboard-core';
 import { NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
@@ -13,10 +13,11 @@ export function randomNoteTilt(random: () => number = Math.random): number {
   return Math.round((random() * 2 - 1) * NEW_NOTE_TILT_RANGE * 10) / 10 || 0.5;
 }
 
-/** A sticker to place: a catalog key or the face art, or a bare emoji. */
+/** A sticker to place: a catalog key or the face art, a bare emoji, or a picture of its own. */
 export interface StickerChoice {
   art?: string;
   glyph?: string;
+  drawing?: StickerDrawing;
 }
 
 export interface ToolState {

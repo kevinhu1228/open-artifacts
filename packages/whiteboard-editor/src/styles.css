@@ -811,6 +811,82 @@ html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb
   letter-spacing: 0.01em;
 }
 
+/* Drawn stickers (ui/DrawnSticker.tsx): lines draw themselves in, then the
+   whole picture moves once; a pixel pose shows while it moves. */
+.wb-sticker-drawn > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.wb-drawn-pose {
+  visibility: hidden;
+}
+.wb-sticker-drawn[data-phase="arrive"] [data-ink] {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: wb-drawn-ink 320ms ease-out forwards;
+}
+.wb-sticker-drawn[data-phase="arrive"] [data-fill] {
+  opacity: 0;
+  animation: wb-drawn-fade 300ms ease-out 600ms forwards;
+}
+.wb-sticker-drawn[data-kind="pixels"][data-phase="arrive"] .wb-drawn-frame {
+  animation: wb-drawn-rows 800ms steps(12, end) both;
+}
+.wb-sticker-drawn[data-kind="pixels"][data-phase="arrive"] [data-fill] {
+  opacity: 1;
+  animation: none;
+}
+/* Longhands: a shorthand without a name is read as `none` and loses the timing. */
+.wb-sticker-drawn[data-phase="move"] > svg {
+  animation-duration: 900ms;
+  animation-timing-function: ease-in-out;
+  animation-fill-mode: both;
+  transform-origin: 50% 60%;
+}
+.wb-sticker-drawn[data-phase="move"] .wb-drawn-pose {
+  animation: wb-drawn-pose-on 900ms linear both;
+}
+.wb-sticker-drawn[data-phase="move"]:has(.wb-drawn-pose) .wb-drawn-frame {
+  animation: wb-drawn-pose-off 900ms linear both;
+}
+.wb-sticker-drawn[data-phase="move"][data-move="hop"] > svg { animation-name: wb-drawn-hop; transform-origin: 50% 100%; }
+.wb-sticker-drawn[data-phase="move"][data-move="bob"] > svg { animation-name: wb-drawn-bob; }
+.wb-sticker-drawn[data-phase="move"][data-move="swing"] > svg { animation-name: wb-drawn-swing; transform-origin: 50% 0%; }
+.wb-sticker-drawn[data-phase="move"][data-move="nod"] > svg { animation-name: wb-drawn-nod; transform-origin: 50% 100%; }
+.wb-sticker-drawn[data-phase="move"][data-move="sway"] > svg { animation-name: wb-drawn-sway; transform-origin: 50% 100%; }
+.wb-sticker-drawn[data-phase="move"][data-move="spin"] > svg { animation-name: wb-drawn-spin; transform-origin: 50% 50%; }
+.wb-sticker-drawn[data-phase="move"][data-move="turn"] > svg { animation-name: wb-drawn-turn; transform-origin: 50% 50%; }
+.wb-sticker-drawn[data-phase="move"][data-move="beat"] > svg { animation-name: wb-drawn-beat; transform-origin: 50% 50%; }
+.wb-sticker-drawn[data-phase="move"][data-move="shake"] > svg { animation-name: wb-drawn-shake; }
+.wb-sticker-drawn[data-phase="move"][data-move="rattle"] > svg { animation-name: wb-drawn-rattle; transform-origin: 50% 50%; }
+.wb-sticker-drawn[data-phase="move"][data-move="flicker"] > svg { animation-name: wb-drawn-flicker; }
+.wb-sticker-drawn[data-phase="move"][data-move="scuttle"] > svg { animation-name: wb-drawn-scuttle; transform-origin: 50% 100%; }
+.wb-sticker-drawn[data-phase="move"][data-move="flutter"] > svg { animation-name: wb-drawn-flutter; transform-origin: 50% 50%; }
+.wb-sticker-drawn[data-phase="move"][data-move="sparkle"] > svg { animation-name: wb-drawn-sparkle; transform-origin: 50% 50%; }
+
+@keyframes wb-drawn-ink { to { stroke-dashoffset: 0; } }
+@keyframes wb-drawn-fade { to { opacity: 1; } }
+@keyframes wb-drawn-rows { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes wb-drawn-pose-on { 0%, 24%, 50%, 74%, 100% { visibility: hidden; } 25%, 49%, 75%, 99% { visibility: visible; } }
+@keyframes wb-drawn-pose-off { 0%, 24%, 50%, 74%, 100% { visibility: visible; } 25%, 49%, 75%, 99% { visibility: hidden; } }
+@keyframes wb-drawn-hop { 0%, 40%, 80%, 100% { transform: none; } 20% { transform: translateY(-14%) scale(1.02, 0.98); } 60% { transform: translateY(-8%); } }
+@keyframes wb-drawn-bob { 0%, 100% { transform: none; } 25% { transform: translateY(-6%); } 75% { transform: translateY(4%); } }
+@keyframes wb-drawn-swing { 0%, 100% { transform: none; } 25% { transform: rotate(12deg); } 50% { transform: rotate(-9deg); } 75% { transform: rotate(5deg); } }
+@keyframes wb-drawn-nod { 0%, 100% { transform: none; } 30% { transform: rotate(-9deg); } 60% { transform: rotate(4deg); } }
+@keyframes wb-drawn-sway { 0%, 100% { transform: none; } 25% { transform: rotate(-7deg); } 75% { transform: rotate(7deg); } }
+@keyframes wb-drawn-spin { from { transform: none; } to { transform: rotate(360deg); } }
+@keyframes wb-drawn-turn { 0%, 100% { transform: none; } 50% { transform: scaleX(-1); } }
+@keyframes wb-drawn-beat { 0%, 40%, 100% { transform: none; } 15% { transform: scale(1.16); } 55% { transform: scale(1.1); } }
+@keyframes wb-drawn-shake { 0%, 100% { transform: none; } 15%, 55% { transform: translateX(-7%); } 35%, 75% { transform: translateX(7%); } }
+@keyframes wb-drawn-rattle { 0%, 100% { transform: none; } 10%, 30%, 50%, 70% { transform: rotate(-5deg); } 20%, 40%, 60%, 80% { transform: rotate(5deg); } }
+@keyframes wb-drawn-flicker { 0%, 100% { opacity: 1; } 20%, 60% { opacity: 0.35; } 40%, 80% { opacity: 1; } }
+@keyframes wb-drawn-scuttle { 0%, 100% { transform: none; } 20% { transform: translate(-6%, -3%); } 40% { transform: translate(5%, 0); } 60% { transform: translate(-4%, -3%); } 80% { transform: translate(3%, 0); } }
+@keyframes wb-drawn-flutter { 0%, 100% { transform: none; } 20%, 60% { transform: scale(1, 0.86) rotate(-4deg); } 40%, 80% { transform: scale(1, 1.06) rotate(4deg); } }
+.wb-drawn-twinkles path { fill: none; stroke: #e8a317; stroke-width: 2.5; stroke-linecap: round; transform: scale(0); animation: wb-drawn-twinkle 520ms ease-out both; }
+@keyframes wb-drawn-twinkle { 0% { transform: scale(0) rotate(-40deg); } 45% { transform: scale(1.1) rotate(0deg); } 100% { transform: scale(0) rotate(20deg); } }
+@keyframes wb-drawn-sparkle { 0%, 100% { transform: none; filter: none; } 30% { transform: scale(1.12) rotate(-6deg); filter: brightness(1.25); } 60% { transform: scale(0.96) rotate(4deg); } }
+
 /* ---- Formatted text editing (elements/TextEditor.tsx, ui/FormatBar.tsx) ---- */
 
 /* The editing surface keeps a nested list right after its item, not inside

@@ -141,6 +141,14 @@ const plansScreen = add({ type: 'image', x: 520, y: 1752, w: 560, by: BY, style:
 // An arrow from one part of a screen to a part of another: its sides name the parts.
 add({ type: 'arrow', from: signInScreen, to: plansScreen, fromSide: 'Sign in', toSide: 'Upgrade', label: 'upgrade', by: BY });
 
+// Stickers with a picture of their own: a flat icon, a coloured doodle, and pixels (12 with a pose, 16).
+add({ type: 'sticker', x: 996, y: 284, w: 44, h: 44, title: 'leaf', strokes: ['M20 80 C20 40 50 15 85 15 C85 50 60 80 20 80 Z', 'M20 80 L60 40'], hue: 'green', fills: 'f-' });
+add({ type: 'sticker', x: 1044, y: 284, w: 44, h: 44, title: 'rain cloud', strokes: ['M20 60 C10 60 10 40 25 40 C25 25 45 22 52 32 C60 20 82 25 80 42 C92 44 92 62 78 62 Z', 'M35 72 L32 80', 'M52 72 L49 80', 'M69 72 L66 80'], hue: 'blue', move: 'bob' });
+const heart = ['............', '..##....##..', '.#rr#..#rr#.', '#rrrr##rrrr#', '#rrrrrrrrrr#', '#rrrrrrrrrr#', '.#rrrrrrrr#.', '..#rrrrrr#..', '...#rrrr#...', '....#rr#....', '.....##.....', '............'];
+add({ type: 'sticker', x: 1092, y: 284, w: 44, h: 44, title: 'heart', grid: heart.join(''), pose: heart.map((row, i) => (i === 3 || i === 4 ? `#rw${row.slice(3)}` : row)).join(''), move: 'hop' });
+const sprout = ['................', '................', '.........kkk....', '.......kkgggk...', '......kgggggk...', '.....kggg5ggk...', '....kggg5gggk...', '....kgg5gggk....', '...kgg5gggk.....', '...kg5gggk......', '...k5ggkk.......', '..k5kkk.........', '..kk............', '.k..............', '................', '................'];
+add({ type: 'sticker', x: 1140, y: 284, w: 36, h: 36, title: 'sprout', grid: sprout.join('') });
+
 // ---------- write ----------
 // sticker sits on the first note
 const stickerEntry = els.find(([, d]) => d.type === 'sticker');

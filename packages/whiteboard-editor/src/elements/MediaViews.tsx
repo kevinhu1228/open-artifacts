@@ -12,7 +12,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUpRight, Play } from 'lucide-react';
-import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, elementTurn, imageAltText, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, rotatedBoundingBox, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
+import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, elementTurn, imageAltText, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, rotatedBoundingBox, stickerDrawingOf, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
 import { drawnImageSrc, drawnPenScheme } from '../export/drawn-svg.ts';
 import { isRasterLook } from '../lib/drawing-looks.ts';
 import { lookRequestKey, requestDrawingLook, retainDrawingLook, type LookRequest } from '../services/drawing-looks.ts';
@@ -27,7 +27,9 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import { useCoarsePointer } from '../ui/hooks.ts';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
 import { useDrawnPen, useIsFeatured } from './hooks.ts';
-import { useStickerPlay } from '../lib/sticker-party.ts';
+import { DrawnSticker } from '../ui/DrawnSticker.tsx';
+import { stickerArrived, useStickerArriving } from '../state/sticker-arrivals.ts';
+import { stickerPlayed, useStickerParty, useStickerPlay } from '../lib/sticker-party.ts';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl, resolveAssetUrl } from './links.ts';
 import { PassiveLink } from './PassiveLink.tsx';
@@ -374,6 +376,9 @@ export const StickerView = memo(function StickerView({ element }: { element: Sti
   const name = useFaceName(face ? element.authorId : undefined);
   const size = Math.min(element.w, element.h) * 0.78;
   const play = useStickerPlay(element);
+  const drawing = stickerDrawingOf(element);
+  const arriving = useStickerArriving(element.id);
+  const round = useStickerParty((state) => state.playing.get(element.id));
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element) };
   return (
     <div
@@ -382,7 +387,17 @@ export const StickerView = memo(function StickerView({ element }: { element: Sti
       style={style}
       title={face ? name : stickerLabel(element)}
     >
-      <StickerGlyph {...(element.art !== undefined ? { art: element.art } : {})} glyph={element.glyph} {...(face ? { who: { id: element.authorId ?? '', name } } : {})} size={size} play={play} />
+      {drawing !== undefined ? (
+        <DrawnSticker
+          drawing={drawing}
+          size={size}
+          play={arriving ? 'arrive' : round !== undefined ? 'move' : undefined}
+          playKey={round ?? 0}
+          onPlayed={() => (arriving ? stickerArrived(element.id) : round !== undefined && stickerPlayed(element.id, round))}
+        />
+      ) : (
+        <StickerGlyph {...(element.art !== undefined ? { art: element.art } : {})} glyph={element.glyph} {...(face ? { who: { id: element.authorId ?? '', name } } : {})} size={size} play={play} />
+      )}
       {face ? <span className="wb-sr">Placed by {name}</span> : null}
       {face && featured ? (
         <span className="wb-by-chip" data-wb-chrome="" dir="auto" aria-hidden="true">

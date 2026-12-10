@@ -16,7 +16,9 @@
 
 import {
   DEFAULT_STICKER_SIZE,
+  DRAWN_STICKER_GLYPH,
   FACE_STICKER_ART,
+  storedDrawing,
   canHostSticker,
   createElementId,
   stickerArtForEmoji,
@@ -83,6 +85,10 @@ export function createStickerAt(choice: StickerChoice, center: Point, context: H
     const corner = { x: center.x - size / 2, y: center.y - size / 2 };
     if (author === null) return { type: 'sticker', id: createElementId(), ...corner, w: size, h: size, glyph: FACE_STICKER_GLYPH };
     return createVote(author, host ? voteSpotOn(host, author, context.elements, context.measures) : corner);
+  }
+  if (choice.drawing !== undefined) {
+    const size = DEFAULT_STICKER_SIZE;
+    return { type: 'sticker', id: createElementId(), x: center.x - size / 2, y: center.y - size / 2, w: size, h: size, glyph: DRAWN_STICKER_GLYPH, ...storedDrawing(choice.drawing) };
   }
   const glyph = (choice.art !== undefined ? stickerGlyphForArt(choice.art) : undefined) ?? choice.glyph;
   if (glyph === undefined) return undefined;
@@ -211,6 +217,8 @@ export function placeSticker(choice: StickerChoice, center: Point, options: Plac
 }
 
 function rememberUse(choice: StickerChoice, sticker: StickerElement): void {
+  // Drawn stickers are not in the recent row: the picker lists those on the board and those picked here.
+  if (choice.drawing !== undefined) return;
   const art = choice.art ?? sticker.art ?? sticker.glyph;
   if (art !== FACE_STICKER_ART) useRecentStickers.getState().use(art);
 }

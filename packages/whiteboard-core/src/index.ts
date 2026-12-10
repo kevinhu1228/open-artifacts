@@ -25,6 +25,7 @@ export * from './links.ts';
 export * from './anchors.ts';
 export * from './stickers.ts';
 export * from './sticker-hosts.ts';
+export * from './sticker-drawing/index.ts';
 export * from './table.ts';
 export * from './table-tints.ts';
 export * from './timer.ts';
@@ -67,6 +68,7 @@ export { BLUEPRINT_PALETTES, blueprintLineUnit, blueprintTone, isBlueprintInk, t
 export * from './drawn-svg/layers.ts';
 export * from './drawn-svg/layer-edits.ts';
 export * from './drawn-svg/layer-place.ts';
+export * from './look-paint/index.ts';
 export * from './text/inline-markdown.ts';
 export * from './text/note-markdown.ts';
 export * from './text/text-arrows.ts';

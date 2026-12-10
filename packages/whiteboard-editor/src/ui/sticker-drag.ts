@@ -11,7 +11,7 @@
  * not also pick the sticker.
  */
 
-import { DEFAULT_STICKER_SIZE } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_STICKER_SIZE, stickerDrawingKey, type StickerDrawing } from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { canEditBoard } from '../services/actions.ts';
@@ -27,6 +27,21 @@ export const STICKER_DRAG_ATTRIBUTE = 'data-sticker-drag';
 export const STICKER_ART_ATTRIBUTE = 'data-sticker-art';
 /** The dragged sticker's bare emoji. */
 export const STICKER_GLYPH_ATTRIBUTE = 'data-sticker-glyph';
+/** The dragged sticker's own picture, by its key (see {@link stickerDrawingAttributes}). */
+export const STICKER_DRAWING_ATTRIBUTE = 'data-sticker-drawing';
+
+/** Pictures picker cells carry, by key. */
+const cellDrawings = new Map<string, StickerDrawing>();
+
+/** The attributes that let a picker cell drag out a drawn sticker. */
+export function stickerDrawingAttributes(drawing: StickerDrawing): Record<string, string> {
+  const key = stickerDrawingKey(drawing);
+  if (!cellDrawings.has(key)) {
+    if (cellDrawings.size > 200) cellDrawings.clear();
+    cellDrawings.set(key, drawing);
+  }
+  return { [STICKER_DRAWING_ATTRIBUTE]: key };
+}
 /** How far a press moves before it drags, px. */
 const DRAG_START_PX = 6;
 /** On a touch screen: how far sideways a press moves before it drags (and how much more sideways than up or down), px. */
@@ -73,6 +88,8 @@ function prefersReducedMotion(): boolean {
 /** The sticker a cell carries, if it can be dragged. */
 function cellChoice(cell: Element): StickerChoice | undefined {
   if (!cell.hasAttribute(STICKER_DRAG_ATTRIBUTE)) return undefined;
+  const drawing = cellDrawings.get(cell.getAttribute(STICKER_DRAWING_ATTRIBUTE) ?? '');
+  if (drawing !== undefined) return { drawing };
   const art = cell.getAttribute(STICKER_ART_ATTRIBUTE) ?? '';
   const glyph = cell.getAttribute(STICKER_GLYPH_ATTRIBUTE) ?? '';
   const choice: StickerChoice = { ...(art !== '' ? { art } : {}), ...(glyph !== '' ? { glyph } : {}) };
@@ -114,8 +131,10 @@ export function dropStickerOnBoard(choice: StickerChoice, client: Point, surface
 }
 
 /** Pointer dragging of the cells inside `panel` (see the module comment). */
-export function useStickerDrag(panel: RefObject<HTMLElement | null>): StickerDrag {
+export function useStickerDrag(panel: RefObject<HTMLElement | null>, onDropped?: (choice: StickerChoice) => void): StickerDrag {
   const dragRef = useRef<Drag | undefined>(undefined);
+  const droppedRef = useRef(onDropped);
+  droppedRef.current = onDropped;
   const justDroppedRef = useRef(false);
   const drag = useMemo(() => {
     const letGo = (): void => {
@@ -155,6 +174,7 @@ export function useStickerDrag(panel: RefObject<HTMLElement | null>): StickerDra
       } finally {
         if (!handed) peel?.end();
       }
+      droppedRef.current?.(current.choice);
     };
     const handlers: StickerDragHandlers = {
       onPointerDown(event) {

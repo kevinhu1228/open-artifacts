@@ -67,6 +67,8 @@ import {
   hasRoomForContainerTitle,
   htmlDocumentTitle,
   iconStickerOf,
+  stickerDrawingKey,
+  stickerDrawingOf,
   imageCropNormalizedViewport,
   inkColorOnFill,
   isEmojiStickerArt,
@@ -122,6 +124,7 @@ import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
 import { gridPitchAtZoom } from '../lib/camera.ts';
 import { iconStickerColor } from '../ui/StickerGlyph.tsx';
 import { emojiArtKey } from '../lib/noto-emoji.ts';
+import { paintPictureMarks, stickerPicture } from '../lib/sticker-picture.ts';
 import { sketchWordInk } from '../lib/screen-sketch.ts';
 import type { ExportFrame } from './frame.ts';
 import {
@@ -485,11 +488,20 @@ function stampStickerArt(scope: PaintScope, el: StickerElement, turn: number, dr
   draw(0);
 }
 
-/** Paints a sticker: a face (avatar disc and initials), a lucide icon or an emoji. */
+/** Paints a sticker: a face (avatar disc and initials), a lucide icon, an emoji or its own picture. */
 function paintSticker(scope: PaintScope, el: StickerElement, turn: number): void {
   const { ctx, options } = scope;
   const side = Math.min(el.w, el.h);
   const [cx, cy] = [el.x + el.w / 2, el.y + el.h / 2];
+  const drawing = stickerDrawingOf(el);
+  if (drawing !== undefined) {
+    const { marks } = stickerPicture(drawing, stickerDrawingKey(drawing));
+    const size = side * EMOJI_ART_SHARE;
+    ctx.save();
+    stampStickerArt(scope, el, turn, (dx) => paintPictureMarks(ctx, marks, cx - size / 2 - dx, cy - size / 2, size));
+    ctx.restore();
+    return;
+  }
   if (el.art === FACE_STICKER_ART && el.authorId !== undefined) {
     const radius = side / 2;
     ctx.save();

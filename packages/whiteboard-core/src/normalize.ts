@@ -9,6 +9,7 @@
  * the sync engine relies on to recognize its own writes coming back.
  */
 
+import { DRAWN_STICKER_GLYPH, readStickerDrawing, storedDrawing } from './sticker-drawing/index.ts';
 import {
   ARROW_HEAD_KINDS,
   ARROW_HEAD_MODES,
@@ -460,8 +461,11 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       };
     }
     case 'sticker': {
-      const art = isStickerArt(input.art) ? input.art : undefined;
-      const glyph = normalizeStickerGlyph(input.glyph) ?? (art !== undefined ? (stickerGlyphForArt(art) ?? (art === FACE_STICKER_ART ? '🙂' : undefined)) : undefined);
+      const drawing = readStickerDrawing(input);
+      const art = drawing === undefined && isStickerArt(input.art) ? input.art : undefined;
+      const glyph =
+        normalizeStickerGlyph(input.glyph) ??
+        (art !== undefined ? (stickerGlyphForArt(art) ?? (art === FACE_STICKER_ART ? '🙂' : undefined)) : drawing !== undefined ? DRAWN_STICKER_GLYPH : undefined);
       if (glyph === undefined) return undefined;
       const authorId = sliceChars(input.authorId, MAX_AUTHOR_ID_CHARS);
       return {
@@ -473,6 +477,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         h: size(input.h, DEFAULT_STICKER_SIZE),
         glyph,
         ...(art !== undefined ? { art } : {}),
+        ...(drawing !== undefined ? storedDrawing(drawing) : {}),
         ...(authorId !== '' ? { authorId } : {}),
         ...normalizeStickerOn(input.on),
       };

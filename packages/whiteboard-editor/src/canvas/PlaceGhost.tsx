@@ -169,7 +169,7 @@ function StickerGhost({ choice, zoom }: { choice: StickerChoice; zoom: number })
   const who = face ? { id: viewer.id ?? '', name: viewer.name ?? '?' } : undefined;
   return (
     <div style={{ position: 'absolute', left: -side / 2, top: -side / 2, width: side, height: side, display: 'grid', placeItems: 'center' }}>
-      <StickerGlyph {...(choice.art !== undefined ? { art: choice.art } : {})} {...(choice.glyph !== undefined ? { glyph: choice.glyph } : {})} {...(who ? { who } : {})} size={side * 0.78} />
+      <StickerGlyph {...(choice.art !== undefined ? { art: choice.art } : {})} glyph={choice.glyph} drawing={choice.drawing} {...(who ? { who } : {})} size={side * 0.78} />
     </div>
   );
 }
