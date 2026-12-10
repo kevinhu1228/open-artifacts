@@ -7,6 +7,7 @@ import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Button } from './button.tsx';
 import { cn } from './cn.ts';
+import { useDialogRoom } from './dialog-room.ts';
 import { fullyInView } from './focusables.ts';
 import { createEscapeHandoff, EscapeHandoffContext, handEscapeToPopup, useEscapeHandoffRef } from './escape-to-popup.ts';
 import { blocksEarlyPress, guardHeldActivation, isSelectAllLetter, preventRepeatedActivation, type EarlyPressTimes } from './keys.ts';
@@ -118,6 +119,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
     setMounted(element !== null);
   }, []);
   useDialogSelectAll(popupRef, open && mounted);
+  useDialogRoom(popupRef, open && mounted);
   useEffect(() => {
     if (open === wasOpen.current) return;
     wasOpen.current = open;

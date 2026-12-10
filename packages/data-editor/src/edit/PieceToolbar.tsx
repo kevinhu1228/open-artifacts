@@ -71,7 +71,8 @@ interface LinkDraft {
   of: WordsVisit;
   url: string;
   bad: boolean;
-  had: boolean;
+  /** The selection's link when the field opened, or null. */
+  from: string | null;
   back(): void;
 }
 
@@ -118,7 +119,7 @@ export function LinkInput({
 }): ReactNode {
   return (
     <span
-      className="flex items-center gap-1"
+      className="group/link flex items-center gap-1"
       {...{ [LINK_MODE_ATTRIBUTE]: '' }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
@@ -127,7 +128,7 @@ export function LinkInput({
         onCancel();
       }}
     >
-      <span aria-hidden="true" className="inline-flex size-7 items-center justify-center text-chrome-muted">
+      <span aria-hidden="true" className="inline-flex size-7 items-center justify-center text-chrome-muted group-focus-within/link:text-chrome-fg">
         <Link className="size-4" />
       </span>
       <input
@@ -189,7 +190,7 @@ export function PieceToolbar({ piece, box, room, visit, onAsk, pressed, rows }: 
       announce(cell.why);
       return;
     }
-    setLinkDraft({ of: visit, url: cell.href ?? '', bad: false, had: cell.href !== null, back: visit.park() });
+    setLinkDraft({ of: visit, url: cell.href ?? '', bad: false, from: cell.href, back: visit.park() });
   };
   const closeLink = (): void => {
     link?.back();
@@ -281,6 +282,7 @@ export function PieceToolbar({ piece, box, room, visit, onAsk, pressed, rows }: 
       <ChromeMenu
         open={menuOpen}
         onOpenChange={setMenuOpen}
+        tabCloses
         mark="data-mc-chrome"
         tip={{ label: MORE_ACTIONS }}
         trigger={
@@ -312,7 +314,7 @@ export function PieceToolbar({ piece, box, room, visit, onAsk, pressed, rows }: 
             }}
             onCancel={closeLink}
             onRemove={
-              link.had
+              link.from !== null
                 ? () => {
                     closeLink();
                     visit.link(null);
@@ -323,6 +325,12 @@ export function PieceToolbar({ piece, box, room, visit, onAsk, pressed, rows }: 
               if ((event.key !== 'Enter' && event.key !== 'Escape') || isComposingKey(event.nativeEvent)) return;
               event.preventDefault();
               if (event.key === 'Escape') {
+                closeLink();
+                return;
+              }
+              if (event.repeat) return;
+              // The address it opened with, unchanged, just closes the field.
+              if (link.url !== '' && link.url === (link.from ?? '')) {
                 closeLink();
                 return;
               }

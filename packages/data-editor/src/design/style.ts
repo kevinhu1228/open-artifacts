@@ -18,7 +18,7 @@ import {
   type StyleTweakChange,
   type StyleTweaks,
 } from '../page/look.ts';
-import { DELETE_FIELD, mergeDocument } from '../sync/index.ts';
+import { DELETE_FIELD, holdLeaveLosesWork, mergeDocument } from '../sync/index.ts';
 
 export const STYLE_SAVE_FAILED_TEXT = 'The style couldn’t be saved. Your changes are still here, so try again.';
 
@@ -35,6 +35,16 @@ export interface StyleEditorState {
 }
 
 export const useStyleEditor = create<StyleEditorState>()(() => ({ pending: null, phase: 'editing', status: null, cleared: 0 }));
+
+let releaseLeave: (() => void) | null = null;
+// An unsaved change is work that leaving the page would lose.
+useStyleEditor.subscribe(({ pending }) => {
+  if (pending !== null && releaseLeave === null) releaseLeave = holdLeaveLosesWork();
+  else if (pending === null && releaseLeave !== null) {
+    releaseLeave();
+    releaseLeave = null;
+  }
+});
 
 let stored: unknown = undefined;
 let storedTweaks: StyleTweaks = {};

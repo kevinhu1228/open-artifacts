@@ -142,6 +142,9 @@ type Report = (doc: string, level: Level, message: string, line?: number) => voi
 const kb = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`);
 const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
+/** An ISO time that carries its hour and a zone (`Z` or an offset); a date alone is read as midnight UTC. */
+const hasClockTime = (at: string): boolean => /T\d{2}:\d{2}/.test(at) && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(at);
+
 /**
  * The `edit` stamp is the page's own: `{by, byAt}`, the person who last changed the document on the page. History
  * names the agent by itself, so a stamp the agent wrote (`{via, at}`) is only noted.
@@ -477,6 +480,8 @@ function checkDataset(
   const updated = isPlainObject(data.updated) ? data.updated : null;
   if (updated === null || typeof updated.at !== 'string' || Number.isNaN(Date.parse(updated.at)))
     issue('needs updated: {at: <ISO time>, by: <who>} on every file write; without it the file shows a warning.');
+  else if (!hasClockTime(updated.at))
+    warn(`updated.at ${JSON.stringify(updated.at)}: write the time now from a clock, in ISO with its hour and Z or an offset; a date alone reads as hours old.`);
   else if (typeof updated.by !== 'string' || !updated.by.trim()) warn('updated.by is empty: say who wrote it.');
   if (data.staleAfterHours !== undefined && !(Number.isInteger(data.staleAfterHours) && (data.staleAfterHours as number) >= 1))
     issue('staleAfterHours is a whole number of hours, 1 or more.');

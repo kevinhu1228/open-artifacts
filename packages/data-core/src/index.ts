@@ -5,6 +5,7 @@ export * from './text.ts';
 export * from './links.ts';
 export * from './paths.ts';
 export * from './tables.ts';
+export { readMentionedNames, readTopLevelNames } from './script-names.ts';
 export * from './saved-rows.ts';
 export * from './rule-pattern.ts';
 export * from './model.ts';

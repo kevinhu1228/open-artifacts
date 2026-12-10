@@ -98,9 +98,9 @@ export function draftText(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** A new draft id: twelve random base-36 characters. */
+/** A new draft id: twelve random hexadecimal digits. */
 export function newDraftId(bytes: Uint8Array = crypto.getRandomValues(new Uint8Array(12))): string {
-  return [...bytes].map((byte) => (byte % 36).toString(36)).join('');
+  return [...bytes].map((byte) => (byte % 16).toString(16)).join('');
 }
 
 /** Plain code-unit order, the same everywhere. */

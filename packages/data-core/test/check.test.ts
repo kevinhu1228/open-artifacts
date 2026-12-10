@@ -194,6 +194,35 @@ describe('check', () => {
     assert.ok(lines.some((line) => line.startsWith('warning edit is the page’s {by, byAt}')));
   });
 
+  it('warns when a file’s updated.at has no clock time or zone', () => {
+    const warnings = (at: string): string[] =>
+      checkDataProject(project({ ...GOOD, 'datasets/costs': { ...GOOD['datasets/costs'], updated: { at, by: 'agent' } } }), CONTEXT)
+        .filter((finding) => finding.file === 'db/datasets/costs.json' && finding.level === 'warning')
+        .map((finding) => finding.message);
+    const dateOnly = warnings('2026-01-01');
+    assert.equal(dateOnly.length, 1);
+    assert.match(dateOnly[0] as string, /^updated\.at "2026-01-01": write the time now from a clock/);
+    assert.equal(warnings('2026-01-01T09:30').length, 1);
+    assert.deepEqual(warnings('2026-01-01T09:30:00+02:00'), []);
+    assert.deepEqual(warnings('2026-01-01T09:30:00.000Z'), []);
+  });
+
+  it('checks each calc against the inputs its own declaration lists', () => {
+    const body = Array.from({ length: 60 }, (_, i) => `const v${i} = ${i};`).join(' ');
+    const page = `<b data-source="sales" data-field="n"></b><div data-source="costs"></div><img src="/_blob/${BLOB}"><script>
+      dash.calc('constant', {fn: () => 42});
+      const chart = {inputs: ['display-only']};
+      dash.calc('derived', {fn: (constant, missing) => { ${body} return constant; }, inputs: ['constant', 'missing']});
+    </script>`;
+    const found = errors(checkDataProject(project({ ...GOOD, 'files/index.html': { text: page } }), CONTEXT));
+    assert.deepEqual(found, [['db/files/index.html.json', 'dash.calc("derived") reads input "missing", which is no dataset or calc.']]);
+  });
+
+  it('reads a semicolon CSV as rows', () => {
+    const findings = checkDataProject(project(GOOD), { ...CONTEXT, readBlob: (id) => (id === BLOB ? 'region;amount\nEU;1,5\n' : null) });
+    assert.deepEqual(errors(findings), []);
+  });
+
   it('accepts the page\'s own edit stamp and only notes one the agent wrote', () => {
     const stamped = (edit: unknown): string[] =>
       checkDataProject(project({ ...GOOD, 'datasets/costs': { ...GOOD['datasets/costs'], edit } }), CONTEXT)

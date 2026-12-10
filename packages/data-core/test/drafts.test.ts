@@ -53,9 +53,9 @@ describe('draft heads', () => {
     assert.equal(isDraftForArtifact(head('a', 'u', 1, { artifact: 'x' }), null), false);
   });
 
-  it('make ids of twelve base-36 characters', () => {
-    assert.equal(newDraftId(new Uint8Array([0, 35, 36, 71])), '0z0z');
-    assert.match(newDraftId(), /^[a-z0-9]{12}$/);
+  it('make ids of twelve hexadecimal digits', () => {
+    assert.equal(newDraftId(new Uint8Array([0, 35, 36, 71])), '0347');
+    assert.match(newDraftId(), /^[0-9a-f]{12}$/);
   });
 });
 

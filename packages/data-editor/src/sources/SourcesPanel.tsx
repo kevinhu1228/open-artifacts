@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, Info, X } from 'lucide-react';
 import { IconButton } from '@openartifactsai/ui';
 import type { ConnectionFix, Dataset, DatasetRun, FileSource } from '@openartifactsai/data-core';
 import { maybeDataEngine } from '../data/engine.ts';
@@ -21,12 +21,13 @@ import {
 } from './grouping.ts';
 import { SourceHeaderActions } from './parts.tsx';
 import { QueryEditorDialog } from './QueryEditorDialog.tsx';
-import { RefreshDataRow } from './RefreshDataMenu.tsx';
+import { AboutSourcesDialog, RefreshDataRow } from './RefreshDataMenu.tsx';
 import { ConnectorShareNotes, RunAsMenu } from './RunAsMenu.tsx';
 import { SourceDetail } from './SourceDetail.tsx';
 import { useSourceStepFocus } from './focus.ts';
 import { SourceRow } from './SourceRow.tsx';
 import {
+  ABOUT_SOURCES_TITLE,
   CLOSE_LABEL,
   FILES_GROUP_NAME,
   STORAGE_GROUP_NAME,
@@ -137,6 +138,7 @@ export function SourcesPanel({ onAskWhy, usage, onClose }: SourcesPanelProps): R
   const pick = useSourcesUi((state) => state.pick);
   const { trail, open, back } = useSourceTrail();
   const [editing, setEditing] = useState<string | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const engine = maybeDataEngine();
   const canEdit = canWrite && maybeSession()?.canEdit === true;
   const canAskAgent = engine?.canAskAgent() ?? false;
@@ -169,9 +171,13 @@ export function SourcesPanel({ onAskWhy, usage, onClose }: SourcesPanelProps): R
   };
   const closeEditor = useCallback(() => setEditing(null), []);
 
+  const queries = datasets.some((dataset) => dataset.source.kind === 'query');
   const header =
     selected === undefined ? (
-      <h2 className="m-0 flex-1 text-[13px] font-semibold text-fg">{SOURCES_LABEL}</h2>
+      <>
+        <h2 className="m-0 flex-1 text-[13px] font-semibold text-fg">{SOURCES_LABEL}</h2>
+        <IconButton size="sm" label={ABOUT_SOURCES_TITLE} icon={<Info className="size-4" />} onClick={() => setAboutOpen(true)} />
+      </>
     ) : (
       <>
         <IconButton ref={steps.back} size="sm" label={getSourceBackLabel(trail, nameOf)} icon={<ArrowLeft className="size-4" />} onClick={back} />
@@ -256,7 +262,8 @@ export function SourcesPanel({ onAskWhy, usage, onClose }: SourcesPanelProps): R
           </ul>
         </div>
       )}
-      {selected === undefined && datasets.length > 0 ? <RefreshDataRow canChange={canEdit} /> : null}
+      {selected === undefined && queries ? <RefreshDataRow canChange={canEdit} /> : null}
+      <AboutSourcesDialog open={aboutOpen} onOpenChange={setAboutOpen} queries={queries} />
       {edited === undefined ? null : isFileDataset(edited) ? (
         <FileEditorDialog key={edited.id} ds={edited} onClose={closeEditor} />
       ) : edited.source.kind === 'query' ? (

@@ -225,7 +225,7 @@ export function getDatasetNotice(dataset: Dataset, run: DatasetRun): DatasetNoti
   if (source.kind === 'file') return { text: describeLoadFailure(run), retry: 'refresh' };
   if (run.status !== 'failed') return { text: describeLoadFailure(run) };
   if (source.kind === 'store') return { text: describeLoadFailure(run), retry: 'refresh' };
-  if (source.kind === 'calc' && run.quoted !== true) return { text: describeLoadFailure(run), ask: true };
+  if (source.kind === 'calc' && run.quoted !== true && run.wording?.code !== 'calcTakesSpec') return { text: describeLoadFailure(run), ask: true };
   const retry: Pick<DatasetNotice, 'retry'> = isLiveQueryFailure(dataset, run) ? { retry: 'refresh' } : {};
   const ask: Pick<DatasetNotice, 'ask'> = source.kind === 'calc' ? { ask: true } : {};
   const summary = run.quoted === true ? summarizeQuotedError(run.message) : '';
@@ -314,7 +314,8 @@ function getCalculationStatus(source: CalculationSource): DatasetStatus {
 /** When a source's data is from: a query's or calculation's last successful run, else when it was added. */
 export function getDatasetUpdatedAt(dataset: Dataset, run: DatasetRun): number | null {
   if (dataset.source.kind !== 'query' && dataset.source.kind !== 'calc') return dataset.updated?.at ?? null;
-  return getLastSuccessfulRun(run)?.at ?? null;
+  const last = getLastSuccessfulRun(run);
+  return last === null || last.undated === true ? null : last.at;
 }
 
 /** "first 12 rows only" for a cut table; empty when it isn't cut. */

@@ -206,6 +206,8 @@ export interface OkRun {
   reused?: true;
   /** How many text items the answer had, when it had several and a bare payload. */
   items?: number;
+  /** A calculation that reads no dated source (only constants): its data has no age to show. */
+  undated?: true;
 }
 
 export interface RunningRun {

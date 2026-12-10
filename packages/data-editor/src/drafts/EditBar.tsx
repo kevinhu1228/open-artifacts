@@ -27,6 +27,7 @@ import {
   NOTHING_TO_UNDO_YET_LABEL,
   REDO_LABEL,
   REMIX_REQUEST_WORDS,
+  PUBLISHED_LABEL,
   SAVED_LABEL,
   SAVE_LABEL,
   SAVING_LABEL,
@@ -178,11 +179,11 @@ export function EditHistoryButtons({
   );
 }
 
-/** A status line in place of the bar; "Saved" gets a check. */
+/** A status line in place of the bar; "Saved" and "Published" get a check. */
 export function EditStatus({ words }: { words: string }): ReactNode {
   return (
     <span role="status" className="flex items-center gap-1.5 text-[13px] text-chrome-muted">
-      {words === SAVED_LABEL ? <Check className="size-3.5" aria-hidden="true" /> : null}
+      {words === SAVED_LABEL || words === PUBLISHED_LABEL ? <Check className="size-3.5" aria-hidden="true" /> : null}
       {words}
     </span>
   );

@@ -31,7 +31,7 @@ import {
   type ShownDatasetResult,
 } from './result.ts';
 import {
-  DOWNLOADED_MESSAGE,
+  DOWNLOADS_UNAVAILABLE_MESSAGE,
   DOWNLOAD_FAILED_MESSAGE,
   DOWNLOAD_LABEL,
   EXPAND_LABEL,
@@ -44,6 +44,7 @@ import {
   expandNamedLabel,
   expandResultLabel,
   resultOfLabel,
+  savedFileMessage,
   testResultNoteLabel,
 } from './words.ts';
 
@@ -51,11 +52,17 @@ const ROWS_PER_PAGE = 200;
 const WIDE_DIALOG_CLASS = 'w-[min(56rem,calc(100vw-2rem))]! max-h-[calc(100dvh-2rem)] flex flex-col';
 
 /** Saves a source's rows as CSV through the host's downloads. */
+const saveErrorCode = (error: unknown): unknown => (typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined);
+
+/** Saves a result's CSV and says so: "Saved <name>", nothing when the person declined, or why it didn't save. */
 export async function downloadCsv(filename: string, text: string): Promise<void> {
   try {
     await saveFile(maybeSession()?.downloads, filename, new Blob([text], { type: 'text/csv;charset=utf-8' }));
-    toast.add({ title: DOWNLOADED_MESSAGE });
-  } catch {
+    toast.add({ title: savedFileMessage(filename) });
+  } catch (error) {
+    const code = saveErrorCode(error);
+    if (code === 'declined' || (error instanceof DOMException && error.name === 'AbortError')) return;
+    if (code === 'not_writer') return void toast.add({ title: DOWNLOADS_UNAVAILABLE_MESSAGE });
     toast.add({ title: DOWNLOAD_FAILED_MESSAGE, type: 'error' });
   }
 }

@@ -5,12 +5,13 @@
  * tweaks. A note that the look cleared some tweaks goes under it.
  */
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode, type Ref } from 'react';
 import { getDesignSystemName, parseDashboardLook } from '@openartifactsai/data-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { Button, NumberInput, SelectInput } from '@openartifactsai/ui';
 import { numberLimitMessage } from '@openartifactsai/ui/number-entry';
 import { CHART_PALETTES, countStyleTweaks, shownStyleTweaks, withoutStyleTweaks, type StyleTweakChange } from '../page/look.ts';
+import { useLabelScrub, type LabelScrubProps } from './label-scrub.ts';
 import { changeStyle, resetStyle, useStyleEditor } from './style.ts';
 
 export const STYLE_PANEL_TITLE = 'Style';
@@ -40,14 +41,23 @@ const TEXT_SIZE_OPTIONS: readonly Choice[] = [
 ];
 const FROM_LOOK = 'look';
 
+interface RowProps {
+  label: string;
+  held: boolean;
+  children: ReactNode;
+  /** Makes the label a handle that drags the row's number. */
+  scrub?: LabelScrubProps | undefined;
+  fieldRef?: Ref<HTMLFieldSetElement>;
+}
+
 /** A label and its control; the control carries the label as its name, and a held row can't be changed. */
-function Row({ label, held, children }: { label: string; held: boolean; children: ReactNode }): ReactNode {
+function Row({ label, held, children, scrub, fieldRef }: RowProps): ReactNode {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,9.5rem)] items-center gap-2">
-      <span aria-hidden="true" className="truncate text-[13px] text-chrome-muted">
+      <span aria-hidden="true" className={`truncate text-[13px] text-chrome-muted ${scrub?.className ?? ''}`} onPointerDown={scrub?.onPointerDown} onClick={scrub?.onClick}>
         {label}
       </span>
-      <fieldset disabled={held} className="m-0 min-w-0 border-0 p-0">
+      <fieldset ref={fieldRef} disabled={held} className="m-0 min-w-0 border-0 p-0">
         {children}
       </fieldset>
     </div>
@@ -70,6 +80,12 @@ export function StylePanel({ stored, draftOwn }: StylePanelProps): ReactNode {
   // Saving holds nothing: a change made while it saves stays to be saved next.
   const held = draftOwn;
   const corners = Number.parseFloat(look?.corners ?? '8');
+  const cornersField = useRef<HTMLFieldSetElement>(null);
+  const cornersScrub = useLabelScrub(
+    { from: tweaks.corners ?? corners, step: 1, min: 0, max: 32, onValue: (value) => changeStyle({ corners: value }) },
+    () => cornersField.current?.querySelector('input') ?? null,
+    held,
+  );
   const selectRow = (key: SelectKey, label: string, options: readonly Choice[]): ReactNode => (
     <Row label={label} held={held}>
       <SelectInput
@@ -88,7 +104,7 @@ export function StylePanel({ stored, draftOwn }: StylePanelProps): ReactNode {
       {selectRow('palette', 'Chart colors', look === null ? PALETTE_OPTIONS : [...PALETTE_OPTIONS, STANDARD_PALETTE_OPTION])}
       {selectRow('page', 'Page color', PAGE_COLOR_OPTIONS)}
       {selectRow('font', 'Font', FONT_OPTIONS)}
-      <Row label="Corners" held={held}>
+      <Row label="Corners" held={held} scrub={cornersScrub} fieldRef={cornersField}>
         <NumberInput
               aria-label="Corners"
               value={tweaks.corners ?? null}

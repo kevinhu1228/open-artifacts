@@ -70,7 +70,8 @@ export interface PageDraft {
   subscribe(listener: () => void): () => void;
 }
 
-const DRAFT_INLINE_COPY_SELECTOR = 'b, i, a';
+// Stored elements the page made no copy of that the draft copies in itself: inline formatting, links and line breaks.
+const DRAFT_INLINE_COPY_SELECTOR = 'b, i, a, br';
 const DRAFT_CARRIED_SELECTOR = 'script, template, meta';
 
 export const draftStepTarget = (step: DraftStep): Node => ('words' in step ? step.words : step.place);

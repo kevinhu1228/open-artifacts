@@ -13,6 +13,20 @@ import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { shortcutLetter } from '@openartifactsai/ui/keys';
 import type { DraftEnded, DraftVisit, PageDraft } from './draft.ts';
 import {
+  charSpan,
+  FENCE_SELECTOR,
+  FENCED_FORMAT_ATTRIBUTE,
+  fenceFormattingBeside,
+  fencesIn,
+  isolateStretch,
+  lacksFormat,
+  linkGaps,
+  linksAroundFences,
+  openStretches,
+  rangeOverChars,
+  stretchRange,
+} from './fences.ts';
+import {
   CHAPTER_NEEDS_WORDS,
   CLICK_IN_TEXT_FIRST,
   LINK_CANT_HOLD_WRITTEN,
@@ -141,7 +155,7 @@ export function describeUneditable(element: Element): string | null {
   return describeUneditableKind({ written: isPageWritten(element), fromData: element.hasAttribute(SOURCE_ATTRIBUTE), control: element.matches(FORM_CONTROL_SELECTOR) });
 }
 
-function splitOutOfWrapper(atom: Element, wrapper: Element): void {
+function splitOutOfWrapper(atom: Node, wrapper: Element): void {
   const before = wrapper.ownerDocument.createRange();
   const after = wrapper.ownerDocument.createRange();
   before.selectNodeContents(wrapper);
@@ -152,11 +166,16 @@ function splitOutOfWrapper(atom: Element, wrapper: Element): void {
   const tail = wrapper.cloneNode(false);
   tail.appendChild(after.extractContents());
   head.appendChild(before.extractContents());
-  wrapper.replaceWith(...[head, ...wrapper.childNodes, tail].filter((node) => (node !== head && node !== tail) || (node.textContent ?? '') !== ''));
+  // A half with no text goes, but one still holding an uneditable atom or a line break keeps those, unwrapped.
+  const kept = (half: Node): Node[] => {
+    if ((half.textContent ?? '') !== '') return [half];
+    return half instanceof Element && half.querySelector(`${FENCE_SELECTOR}, br`) !== null ? [...half.childNodes] : [];
+  };
+  wrapper.replaceWith(...kept(head), ...wrapper.childNodes, ...kept(tail));
 }
 
 interface WordsFormatterInput {
-  el: Element;
+  el: HTMLElement;
   selected(): Range | null;
   select(range: Range): void;
   struck(range: Range): Element[];
@@ -179,11 +198,42 @@ function createWordsFormatter({ el, selected, select, struck, wordsIn, exec, mar
     bold: Number(getComputedStyle(el).fontWeight) < 500,
     italic: getComputedStyle(el).fontStyle !== 'italic',
   };
-  const inside = <T extends Element>(node: T | null): T | null => (node !== null && node !== el && el.contains(node) ? node : null);
-  const wrapperOf = (atom: Element, kind: WordsFormat): Element | null => inside(atom.parentElement?.closest(FORMAT_WRAPPER_SELECTORS[kind]) ?? null);
+  const inside = <T extends Element>(node: T | null): T | null => (node !== null && !node.isSameNode(el) && el.contains(node) ? node : null);
+  const wrapperOf = (atom: Node, kind: WordsFormat): Element | null => inside(atom.parentElement?.closest(FORMAT_WRAPPER_SELECTORS[kind]) ?? null);
   const atomsOnly = (range: Range): boolean => struck(range).length > 0 && !wordsIn(range);
+  // Words that run over uneditable atoms are formatted and linked stretch by stretch (see fences.ts).
+  const overFences = (range: Range): boolean => !range.collapsed && wordsIn(range) && fencesIn(el, range).length > 0;
+  // Over fences, only atoms that show text take the format themselves.
+  const formattedAtoms = (range: Range): Element[] => {
+    const atoms = struck(range);
+    return overFences(range) ? atoms.filter((atom) => (atom.textContent ?? '').trim() !== '' && !hasHiddenInline(atom)) : atoms;
+  };
+  const textIsOn = (kind: WordsFormat, range: Range): boolean => {
+    if (!overFences(range)) return doc.queryCommandState(kind);
+    const [start, end] = charSpan(el, range);
+    return openStretches(el, start, end).every((stretch) => !lacksFormat(kind, stretch));
+  };
   const isOn = (kind: WordsFormat, range: Range): boolean =>
-    struck(range).every((atom) => wrapperOf(atom, kind) !== null) && (atomsOnly(range) || doc.queryCommandState(kind));
+    formattedAtoms(range).every((atom) => wrapperOf(atom, kind) !== null) && (atomsOnly(range) || textIsOn(kind, range));
+  const formatStretches = (kind: WordsFormat, turnOn: boolean, start: number, end: number): void => {
+    el.focus({ preventScroll: true });
+    // Each change can cut text nodes, so the next stretch is looked up afresh from where the last one ended.
+    for (let at = start, stretch = openStretches(el, at, end)[0]; stretch !== undefined; stretch = openStretches(el, at, end)[0]) {
+      at = stretch.base + stretch.to;
+      if (turnOn) {
+        if (!lacksFormat(kind, stretch)) continue;
+        select(stretchRange(stretch));
+        exec(kind);
+      } else if (wrapperOf(stretch.node, kind) !== null) {
+        const text = isolateStretch(stretch);
+        for (let wrapper = wrapperOf(text, kind); wrapper !== null; wrapper = wrapperOf(text, kind)) splitOutOfWrapper(text, wrapper);
+      }
+    }
+  };
+  const reselect = (start: number, end: number): void => {
+    const range = rangeOverChars(el, start, end);
+    if (range !== null) select(range);
+  };
   const linkAt = (range: Range): HTMLAnchorElement | null => {
     const linkOf = (node: Node): HTMLAnchorElement | null => inside((node instanceof Element ? node : node.parentElement)?.closest('a') ?? null);
     return linkOf(range.startContainer) === linkOf(range.endContainer) ? linkOf(range.startContainer) : null;
@@ -206,13 +256,15 @@ function createWordsFormatter({ el, selected, select, struck, wordsIn, exec, mar
     const range = selected();
     if (range === null || !offers[kind]) return;
     if (atomsOnly(range) && struck(range).every(hasHiddenInline)) return;
-    const atoms = struck(range).filter((atom) => !hasHiddenInline(atom));
+    const atoms = formattedAtoms(range).filter((atom) => !hasHiddenInline(atom));
     const first = atoms[0];
     const last = atoms.at(-1);
     const turnOn = !isOn(kind, range);
     const onlyAtoms = atomsOnly(range);
+    const span = overFences(range) ? charSpan(el, range) : null;
     if (!range.collapsed) mark(null);
-    if (atoms.length === 0 || (!onlyAtoms && doc.queryCommandState(kind) !== turnOn)) exec(kind);
+    if (span !== null) formatStretches(kind, turnOn, ...span);
+    else if (atoms.length === 0 || (!onlyAtoms && doc.queryCommandState(kind) !== turnOn)) exec(kind);
     for (const atom of atoms) {
       if (turnOn && wrapperOf(atom, kind) === null) {
         const wrapper = doc.createElement(kind === 'bold' ? 'b' : 'i');
@@ -221,6 +273,7 @@ function createWordsFormatter({ el, selected, select, struck, wordsIn, exec, mar
       }
       if (!turnOn) for (let wrapper = wrapperOf(atom, kind); wrapper !== null; wrapper = wrapperOf(atom, kind)) splitOutOfWrapper(atom, wrapper);
     }
+    if (span !== null) reselect(...span);
     if (!onlyAtoms || first === undefined || last === undefined) return;
     const next = doc.createRange();
     next.setStartBefore(first);
@@ -233,8 +286,34 @@ function createWordsFormatter({ el, selected, select, struck, wordsIn, exec, mar
     if (range === null || !linkable || (href !== null && normalized === null)) return;
     const current = linkAt(range);
     mark(null);
-    if (current !== null && normalized !== null) current.setAttribute('href', normalized);
-    else exec(normalized === null ? 'unlink' : 'createLink', normalized ?? undefined);
+    if (normalized === null) exec('unlink');
+    else if (current !== null) current.setAttribute('href', normalized);
+    else linkOverFences(range, normalized);
+  };
+  // A link over uneditable atoms is made on the text in each gap between them; a link already wrapping an atom inside
+  // the selection takes the new address.
+  const linkOverFences = (range: Range, href: string): void => {
+    const fences = fencesIn(el, range);
+    if (fences.length === 0 || !wordsIn(range)) {
+      exec('createLink', href);
+      return;
+    }
+    const [start, end] = charSpan(el, range);
+    for (const anchor of linksAroundFences(el, start, end, fences)) anchor.setAttribute('href', href);
+    el.focus({ preventScroll: true });
+    for (const [from, to] of linkGaps(el, start, end, fences)) {
+      const stretches = openStretches(el, from, to);
+      const head = stretches[0];
+      const tail = stretches.at(-1);
+      if (head === undefined || tail === undefined) continue;
+      const gap = el.ownerDocument.createRange();
+      gap.setStart(head.node, head.from);
+      gap.setEnd(tail.node, tail.to);
+      if (gap.toString().trim() === '') continue;
+      select(gap);
+      exec('createLink', href);
+    }
+    reselect(start, end);
   };
   return { cells, format, link, linkAt };
 }
@@ -331,8 +410,14 @@ function openWordsSession(words: HTMLElement, selection: Selection, start: Words
     host.changed();
     draft.touch();
   };
+  // Formatting beside a kept atom is marked so the browser neither merges it across the atom nor drops it; the mark
+  // comes off with the session's other attributes.
+  const fenceFormatting = (): void => {
+    for (const element of fenceFormattingBeside(kept)) editableAttributes.push([element, FENCED_FORMAT_ATTRIBUTE, '']);
+  };
   const exec = (command: string, value?: string): void => {
     words.focus({ preventScroll: true });
+    fenceFormatting();
     executing = true;
     try {
       doc.execCommand('styleWithCSS', false, 'false');
@@ -701,6 +786,7 @@ function openWordsSession(words: HTMLElement, selection: Selection, start: Words
   draft.open(visit);
   listen('beforeinput', (event) => {
     if (executing) return;
+    fenceFormatting();
     const { inputType } = event;
     if (isHandledInputType(inputType) && handleInput(inputType, event.data, event.getTargetRanges())) return;
     event.preventDefault();
@@ -742,15 +828,24 @@ function openWordsSession(words: HTMLElement, selection: Selection, start: Words
     event.preventDefault();
     selectByClicks(event.target, event.detail);
   });
+  const transferredText = (data: DataTransfer | null): string => (data?.getData('text/plain') ?? '').replace(/\s*[\r\n]+\s*/g, ' ');
   listen('paste', (event) => {
     event.preventDefault();
-    const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\s*[\r\n]+\s*/g, ' ');
+    const text = transferredText(event.clipboardData);
     const href = /^https?:\/\/\S+$/i.test(text.trim()) && !selection.isCollapsed && formatter.cells().link?.why === null ? normalizeLinkHref(text) : null;
     if (href !== null) applyLink(href);
     else if (text !== '' && handleInput('insertText', text, [])) exec('insertText', text);
   });
   listen('cut');
-  listen('drop', (event) => event.preventDefault());
+  // Text dropped in from outside goes in where it lands.
+  listen('drop', (event) => {
+    event.preventDefault();
+    const text = transferredText(event.dataTransfer);
+    if (text === '') return;
+    parked = null;
+    caretAtPoint(event.clientX, event.clientY);
+    if (handleInput('insertText', text, [])) exec('insertText', text);
+  });
   listen('dragstart', (event) => event.preventDefault());
   const staysInside = (target: EventTarget | null): boolean => target instanceof Element && (words.contains(target) || target.closest(CHROME_SELECTOR) !== null);
   listen('blur', (event) => {

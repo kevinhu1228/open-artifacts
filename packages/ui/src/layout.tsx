@@ -6,12 +6,13 @@ import { Collapsible } from '@base-ui/react/collapsible';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { Toast } from '@base-ui/react/toast';
 import { ChevronDown, CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { cn } from './cn.ts';
 import { scrollStanding } from './focusables.ts';
 import { guardHeldActivation } from './keys.ts';
 import { TOAST_TOP_GAP_PX, toastBodyLimit, type ToastExtent } from './toast-fit.ts';
 import { failureTone, troubleToast, type ToastWords } from './toast-tone.ts';
+import { sayToastWhenFocusSettles, watchFocusForToasts } from './toast-voice.ts';
 
 /* ---------------------------------- Tabs ---------------------------------- */
 
@@ -170,7 +171,7 @@ export function warningToast(words: ToastWords, durationMs?: number): string {
 }
 
 /**
- * Enter or Space on a toast's close button closes it and focus moves on:
+ * Enter or Space on a toast's close or action button closes it and focus moves on:
  * until the key is released, Enter and Space must not press whatever gets
  * focus next.
  */
@@ -267,12 +268,33 @@ function ToastIcon({ type }: { type: string | undefined }) {
   return <Info aria-hidden="true" className="mt-px size-4 shrink-0 text-fg-muted" />;
 }
 
-function ToastList({ viewport }: { viewport: HTMLElement | null }) {
-  const { toasts } = Toast.useToastManager();
-  useToastFit(viewport, toasts);
-  return toasts.map((item) => (
+/**
+ * A toast's action button closes its toast once it ran. When it was pressed from the keyboard with the focus in the
+ * toasts, the focus goes back to where it was before it moved there (`returnTo`), as the toast is gone.
+ */
+function closeAfterAction(id: string, event: MouseEvent<HTMLButtonElement>, returnTo: () => HTMLElement | null) {
+  const button = event.currentTarget;
+  const region = button.closest('[data-toast-viewport]');
+  const fromKeys = event.detail === 0;
+  toast.close(id);
+  if (!fromKeys || region === null || !region.contains(button.ownerDocument.activeElement)) return;
+  const back = returnTo();
+  if (back !== null && back.isConnected) back.focus({ preventScroll: true });
+}
+
+type ToastItem = ReturnType<typeof Toast.useToastManager>['toasts'][number];
+
+/** One toast; said late when it shows up while the focus is moving (see {@link sayToastWhenFocusSettles}). */
+function ToastCard({ item, returnTo }: { item: ToastItem; returnTo: () => HTMLElement | null }) {
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = card.current;
+    const body = element?.querySelector<HTMLElement>('[data-toast-body]');
+    return element && body ? sayToastWhenFocusSettles(element, body) : undefined;
+  }, []);
+  return (
     <Toast.Root
-      key={item.id}
+      ref={card}
       toast={item}
       data-toast=""
       className="pointer-events-auto flex w-80 items-start gap-3 rounded-lg bg-surface p-3 text-fg shadow-popup transition-[opacity,transform] data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
@@ -282,25 +304,46 @@ function ToastList({ viewport }: { viewport: HTMLElement | null }) {
         <Toast.Title className="text-[13px] font-semibold" />
         <Toast.Description className="text-xs text-fg-muted" />
         {item.actionProps ? (
-          <Toast.Action className="mt-1 self-start rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-hover" />
+          <Toast.Action
+            className="mt-1 self-start rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-hover"
+            onKeyDown={guardToastClose}
+            onClick={(event: MouseEvent<HTMLButtonElement>) => closeAfterAction(item.id, event, returnTo)}
+          />
         ) : null}
       </ToastBody>
       <Toast.Close aria-label="Dismiss" onKeyDown={guardToastClose} className="rounded p-0.5 text-fg-muted hover:bg-hover">
         <X className="size-3.5" />
       </Toast.Close>
     </Toast.Root>
-  ));
+  );
+}
+
+function ToastList({ viewport, returnTo }: { viewport: HTMLElement | null; returnTo: () => HTMLElement | null }) {
+  const { toasts } = Toast.useToastManager();
+  useToastFit(viewport, toasts);
+  return toasts.map((item) => <ToastCard key={item.id} item={item} returnTo={returnTo} />);
 }
 
 /** Mount once near the app root to show toasts. */
 export function Toaster({ children }: { children?: ReactNode }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const before = useRef<HTMLElement | null>(null);
+  const returnTo = (): HTMLElement | null => before.current;
+  useEffect(() => watchFocusForToasts(document), []);
   return (
     <Toast.Provider toastManager={toast} timeout={4000}>
       {children}
       <Toast.Portal>
-        <Toast.Viewport ref={setViewport} aria-label="Notifications" className="pointer-events-none fixed bottom-[var(--toast-foot,1rem)] right-4 z-[1100] flex flex-col gap-2">
-          <ToastList viewport={viewport} />
+        <Toast.Viewport
+          ref={setViewport}
+          data-toast-viewport=""
+          onFocusCapture={(event) => {
+            const from = event.relatedTarget;
+            if (from instanceof HTMLElement && !event.currentTarget.contains(from)) before.current = from;
+          }}
+          aria-label="Notifications"
+          className="pointer-events-none fixed bottom-[var(--toast-foot,1rem)] right-4 z-[1100] flex flex-col gap-2">
+          <ToastList viewport={viewport} returnTo={returnTo} />
         </Toast.Viewport>
       </Toast.Portal>
     </Toast.Provider>

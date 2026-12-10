@@ -1,6 +1,6 @@
 import { LEGACY_RUNTIME_GLOBAL } from '@openartifactsai/runtime';
 import { create } from 'zustand';
-import type { CalculationReport, DashboardFile, Dataset, DatasetRun, SourceAddress, Table } from '@openartifactsai/data-core';
+import { readMentionedNames, readTopLevelNames, type CalculationReport, type DashboardFile, type Dataset, type DatasetRun, type SourceAddress, type Table } from '@openartifactsai/data-core';
 import {
   DASHBOARD_ENTRY_FILENAME,
   MAX_LOOK_CHARTS,
@@ -225,21 +225,130 @@ const throwRemovedHelper = (): never => {
 /** Calling it, or reading any property of it (`dash.scale.linear`), throws. */
 const REMOVED_HELPER: unknown = new Proxy(throwRemovedHelper, { get: throwRemovedHelper });
 
-/** Runs one page script with its globals in scope; `failed` hears what it throws. Exported for its test. */
+/** The names every page script already has: a script's own declaration of one isn't handed on. */
+const RUNTIME_NAMES = new Set(['dash', 'openartifacts', LEGACY_RUNTIME_GLOBAL]);
+
+/** What a script shares with the scripts after it: how to read each of its top-level names that they mention. */
+export type HandedNames = ReadonlyMap<string, () => unknown>;
+
+/** The names a script reads from the scripts before it, and the ones it hands to the scripts after it. */
+export interface SharedNames {
+  borrow: readonly string[];
+  keep: readonly string[];
+}
+
+const NOTHING_SHARED: SharedNames = { borrow: [], keep: [] };
+
+/**
+ * Which top-level names (`const`, `let`, `var`, `function`, `class`) each script shares: a name one script declares and
+ * a later one mentions without declaring it itself. Exported for its test.
+ */
+export function planSharedNames(scripts: readonly PageScript[]): SharedNames[] {
+  const declared = scripts.map((script) => readTopLevelNames(script.text).filter((name) => !RUNTIME_NAMES.has(name)));
+  const mentioned = scripts.map((script) => readMentionedNames(script.text));
+  return scripts.map((_, index) => {
+    const own = new Set(declared[index]);
+    const before = new Set(declared.slice(0, index).flat());
+    return {
+      borrow: [...(mentioned[index] ?? [])].filter((name) => before.has(name) && !own.has(name)),
+      keep: (declared[index] ?? []).filter((name) => mentioned.slice(index + 1).some((later) => later.has(name))),
+    };
+  });
+}
+
+/**
+ * The scope a script reads borrowed names through: each reads the newest earlier script's value, or what a script
+ * assigned to it since (`assigned`, shared by the whole run). A name that is a global (now) is left to the global.
+ */
+function borrowedScope(names: readonly string[], earlier: readonly HandedNames[], assigned: Map<() => unknown, unknown>): object {
+  const scope: Record<PropertyKey, unknown> = Object.create(null);
+  const unscopables: Record<string, boolean> = Object.create(null);
+  for (const name of names) {
+    const read = earlier.findLast((handed) => handed.has(name))?.get(name);
+    if (read === undefined) continue;
+    Object.defineProperty(scope, name, {
+      get: () => (assigned.has(read) ? assigned.get(read) : read()),
+      set: (value: unknown) => void assigned.set(read, value),
+    });
+    Object.defineProperty(unscopables, name, { get: () => name in globalThis });
+  }
+  scope[Symbol.unscopables] = unscopables;
+  return Object.preventExtensions(scope);
+}
+
+/** A parameter name the script doesn't mention. */
+function freeName(mentioned: ReadonlySet<string>, base: string): string {
+  let name = base;
+  while (mentioned.has(name)) name += '$';
+  return name;
+}
+
+type ScriptRun = (dash: DashApi, capabilities: PageCapabilities, legacy: PageCapabilities, scope: object) => unknown;
+
+/** Compiles a script that shares names: it reads borrowed names through a `with` scope and returns readers for kept ones. */
+function compileSharing(text: string, sourceUrl: string, names: SharedNames): ScriptRun {
+  const scope = freeName(readMentionedNames(text), 'sharedNames');
+  const handOut = names.keep.length === 0 ? '' : `\n;return {${names.keep.map((name) => `${JSON.stringify(name)}: () => ${name}`).join(', ')}};`;
+  const run = `return (function () {${text}${handOut}\n}).call(this);`;
+  const body = names.borrow.length === 0 ? run : `with (${scope}) {\n${run}\n}`;
+  return Function('dash', 'openartifacts', LEGACY_RUNTIME_GLOBAL, scope, `${body}\n${sourceUrl}`) as ScriptRun;
+}
+
+const handedFrom = (value: unknown): HandedNames =>
+  typeof value === 'object' && value !== null ? new Map(Object.entries(value).filter((entry): entry is [string, () => unknown] => typeof entry[1] === 'function')) : new Map();
+
+/**
+ * Runs one page script with its globals in scope; `failed` hears what it throws. With `names`, it also reads names
+ * from the scripts before it (`earlier`) and returns readers for the names the scripts after it use. A script that
+ * doesn't compile the sharing way runs the plain way. Exported for its test.
+ */
 export function runPageScript(
   script: PageScript,
   dash: DashApi,
   capabilities: PageCapabilities,
   failed: (file: string, error: unknown) => void,
-): void {
-  const text = `${script.text}\n//# sourceURL=${getDashboardSourceUrl(script.file)}`;
+  names: SharedNames = NOTHING_SHARED,
+  earlier: readonly HandedNames[] = [],
+  assigned: Map<() => unknown, unknown> = new Map(),
+): HandedNames {
+  const sourceUrl = `//# sourceURL=${getDashboardSourceUrl(script.file)}`;
+  let sharing: ScriptRun | null = null;
+  if (names.borrow.length > 0 || names.keep.length > 0) {
+    try {
+      sharing = compileSharing(script.text, sourceUrl, names);
+    } catch {
+      sharing = null;
+    }
+  }
   try {
+    if (sharing !== null) return handedFrom(sharing(dash, capabilities, capabilities, borrowedScope(names.borrow, earlier, assigned)));
     // Page scripts are the author's own code, run as plain scripts with `dash` and `openartifacts` in scope; also as
     // `openartifact`, its name before the rename, which scripts written then use.
-    Function('dash', 'openartifacts', LEGACY_RUNTIME_GLOBAL, `(function () {${text}\n}).call(this);`)(dash, capabilities, capabilities);
+    Function('dash', 'openartifacts', LEGACY_RUNTIME_GLOBAL, `(function () {${script.text}\n${sourceUrl}\n}).call(this);`)(dash, capabilities, capabilities);
   } catch (error) {
     failed(script.file, error);
   }
+  return new Map();
+}
+
+/** Runs the page's scripts in order, each in its own function, sharing the top-level names later scripts use. */
+export function runPageScripts(
+  scripts: readonly PageScript[],
+  dash: DashApi,
+  capabilities: PageCapabilities,
+  failed: (file: string, error: unknown) => void,
+  during: (run: () => void) => void = (run) => run(),
+): void {
+  const plan = planSharedNames(scripts);
+  const handed: HandedNames[] = [];
+  const assigned = new Map<() => unknown, unknown>();
+  scripts.forEach((script, index) => {
+    let gave: HandedNames = new Map();
+    during(() => {
+      gave = runPageScript(script, dash, capabilities, failed, plan[index], handed, assigned);
+    });
+    handed.push(gave);
+  });
 }
 
 const writeOptionalAttribute = (element: Element, name: string, value: string | undefined): void => {
@@ -836,8 +945,7 @@ export function mountDashboardPage(root: HTMLElement, options: PageMountOptions)
       publish({ oneWriter });
       if (redrawFrame !== null) cancelAnimationFrame(redrawFrame);
       redrawFrame = null;
-      for (const script of scripts)
-        mounted.guard.during(() => runPageScript(script, dash, capabilities, (file, error) => recordFailure(mounted, file, error)));
+      runPageScripts(scripts, dash, capabilities, (file, error) => recordFailure(mounted, file, error), (run) => mounted.guard.during(run));
       drawings.pass();
       scriptsRan = true;
       applyEditing();

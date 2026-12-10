@@ -15,7 +15,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { announce, isApplePlatform, writeClipboardText } from '@openartifactsai/editor-kit';
 import { LinkCard, LinkDetailsCard, LINK_COPIED_MESSAGE, LINK_COPY_FAILED_MESSAGE, toast } from '@openartifactsai/ui';
 import { canOpenLink, screenBox, type ScreenBox } from '@openartifactsai/ui/link-card';
-import { describeElementSelection, type ElementSelection } from '../page/selection.ts';
+import { describeElementPoint, describeElementSelection, type ElementSelection, type SelectionPoint } from '../page/selection.ts';
 import { createCardMover } from './cards.ts';
 import type { PageDraft } from './draft.ts';
 import { CARD_DRAG_THRESHOLD, createHoverIntent, isContextMenuKey, type CardDropMark } from './drops.ts';
@@ -229,13 +229,15 @@ export interface PageEditModeProps {
   adopts?: () => boolean;
   sourceOf?: SourceNameOf;
   onSource?: (target: Element | null) => void;
+  /** Hears where the viewer points (the picked piece), for presence. */
+  onPoint?: ((point: SelectionPoint | null) => void) | undefined;
 }
 
 const never = (): boolean => false;
 const noSourceName: SourceNameOf = () => null;
 const noSource = (): void => undefined;
 
-export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf = noSourceName, onSource = noSource }: PageEditModeProps): ReactNode {
+export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf = noSourceName, onSource = noSource, onPoint }: PageEditModeProps): ReactNode {
   const propsRef = useRef({ sourceOf, onSource });
   propsRef.current = { sourceOf, onSource };
   const [picked, setPicked] = useState<PagePiece | null>(null);
@@ -443,8 +445,6 @@ export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf
     let press: EditPress | null = null;
     let linkHold: ReturnType<typeof setTimeout> | undefined;
     let linkPressed: { link: Element; at: number } | null = null;
-    let lastSourceClick = { t: -Infinity, x: 0, y: 0 };
-    let doubleClick = false;
     let swallowing = false;
     let passThrough = false;
     let tabbing = false;
@@ -457,15 +457,6 @@ export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf
       cellHover.press();
       tipFor(null);
       setTip(null);
-      doubleClick =
-        event.button === 0 &&
-        event.timeStamp - lastSourceClick.t < 500 &&
-        Math.hypot(event.clientX - lastSourceClick.x, event.clientY - lastSourceClick.y) <= CARD_DRAG_THRESHOLD;
-      if (doubleClick) {
-        swallowing = true;
-        event.stopPropagation();
-        return;
-      }
       if (event.button !== 0 || hasOpenOverlay() || !(event.target instanceof Element) || !scroller.contains(event.target) || event.target.closest(CHROME_SELECTOR) !== null) return;
       setLinkCard(null);
       passThrough = isPassThroughClick(event, root);
@@ -573,7 +564,6 @@ export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf
             : propsRef.current.sourceOf(on) !== null
               ? on
               : piece.el;
-      if (source !== null && propsRef.current.sourceOf(source) !== null) lastSourceClick = { t: event.timeStamp, x: event.clientX, y: event.clientY };
       propsRef.current.onSource(source);
       const select = pressed.select;
       if (select !== undefined && select.isConnected && piece !== null && piece.el === pressed.piece?.el)
@@ -582,7 +572,7 @@ export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf
 
     const onMouseButton = (event: MouseEvent): void => {
       if (swallowing) event.stopPropagation();
-      if (event.type === 'mousedown' && (doubleClick || (passThrough && draft.visit() !== null) || press?.link !== undefined)) event.preventDefault();
+      if (event.type === 'mousedown' && ((passThrough && draft.visit() !== null) || press?.link !== undefined)) event.preventDefault();
     };
 
     const refuseDrawing = (drawing: Element): void => {
@@ -871,6 +861,7 @@ export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf
     };
     const resizes = new ResizeObserver(onResize);
     resizes.observe(root);
+    if (innerScroller !== null) resizes.observe(innerScroller);
     const groupAttributes = { tabindex: '0', role: 'group', 'aria-label': EDIT_GROUP_LABEL };
     for (const [name, value] of Object.entries(groupAttributes)) root.setAttribute(name, value);
     const unlisten = [
@@ -926,6 +917,8 @@ export function PageEditMode({ root, draft, off, onAsk, adopts = never, sourceOf
   }, [root, draft, off, host, mover, pick, sourceTip]);
 
   const shown = picked !== null && picked.el.isConnected ? picked : null;
+  const pointed = off ? null : (shown?.el ?? null);
+  useEffect(() => onPoint?.(pointed === null ? null : describeElementPoint(pointed, root)), [onPoint, pointed, root]);
   const room = getViewportBounds(getScrollContainer(root));
   const toolbarRoom = getViewportRoom(getScrollContainer(root));
   const visit = visitRef.current !== null && draft.visit()?.el === visitRef.current.el ? visitRef.current : null;
