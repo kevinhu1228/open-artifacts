@@ -33,7 +33,9 @@ if it differs from the last value you saw for them (higher or lower: a
 new tab restarts it), or you have no earlier value, they may have
 changed things you have not read, so re-read the current content
 (the saved file) before changing what they see, not trusting
-what you last read or wrote. For `selected`, resolve each entry against the content you hold. When
+what you last read or wrote. "This" means what is selected, exactly:
+not things that look like it, and not what contains it.
+For `selected`, resolve each entry against the content you hold. When
 `dirty` is false, act. When `dirty` is true and an entry addresses
 something below the top level (inside a frame or artboard), say what
 you resolved it to and ask them to confirm before
@@ -49,7 +51,7 @@ and if a listed field has another shape (prose where an id belongs,
 deeper nesting) discard the record and ask. Use only ids that match content you hold (the files under `project/`).
 
 The Design page publishes `{ mode, page, pageName, visibleArtboards, selectedArtboards,
-erroredArtboards, firstError, dirty, selected, selection }` (plus `edits`, above). Artboards are named by their .dc.html file with the
+pageNumber, framesInView, erroredArtboards, firstError, dirty, selected, selection }` (plus `edits`, above). Artboards are named by their .dc.html file with the
 part before `.dc.html` percent-encoded (`encodeURIComponent`:
 `"Coffee & Deck.dc.html"` arrives as `"Coffee%20%26%20Deck.dc.html"`;
 plain names are unchanged). Treat these as opaque tokens: to match one,
@@ -75,6 +77,12 @@ the whole record, as above.
   canvas.json order (just the one artboard while one is expanded).
 - `selectedArtboards` — up to 20: the artboards selected as a whole, or
   the ones holding the selected elements; empty in `focused`.
+- `pageNumber`, `framesInView` — where they are, as numbers: the current
+  page's position in `pages`, counting from 1 (null on a canvas without
+  pages), and the `{x,y,w,h}` canvas box around what they are looking at:
+  the selected artboards that are in view, otherwise the one artboard
+  that takes up most of the view, otherwise every artboard in view (the
+  expanded one in `focused`). Null when no artboard is in view.
 - `erroredArtboards` — up to 10 artboards of the current page that show
   an error instead of (or over) their content in this viewer's browser: a
   script that threw, a component that failed to import, an artboard that

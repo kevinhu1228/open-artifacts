@@ -11,6 +11,21 @@ A person may have edited an artboard by hand in the editor since you last saw it
 files. So read right before you edit, then edit the files. Change only what's asked. Artboard positions and sizes
 change in the editor too, so take every coordinate from the index as it is now, even for a one-line change.
 
+Your copy of an artboard may be old. Before you compare artboards, judge one or delete one (tidying a canvas, say),
+read it again, then do what was asked rather than describing what you would do. Told that your change is missing?
+Read the artboard; if the change is gone, make it again.
+
+Before restyling or rewriting a whole artboard, read it and set it beside your own last version of it: every
+difference (a word, bold, a colour, a size, something removed) is an edit the person made by hand. Keep or adapt
+each one and overrule it only where the request needs that; never bring back your old words or what they removed.
+End your reply by naming each hand edit you changed.
+
+What people share lives in the files under `project/`. Anything an artboard's script keeps in `localStorage` stays
+in that one browser. To change shared words, someone who can edit double-clicks the text in the artboard and types;
+if a control sits on top of it, they switch to Prototype view to click through to it, and open Properties from
+there. The notes in `notes` are shared as well, and anyone who can edit may change them on the canvas. Leaving a
+comment takes nothing more than a commenter link (`open-artifacts share`).
+
 On a multi-page canvas (`pages` set), a request naming no page is about the page the person has open: the `page` of
 the request's `view` record (asked in the conversation: the record `open-artifacts context <root>` prints, unless its
 `at` shows it is stale). A comment is about the page in its thread's `location.page`. A follow-up to your last change
@@ -48,7 +63,8 @@ nobody to ask: the page the canvas opens on.
    drops it from `boards` and `order`, and from `launch` when that names it. Before deleting, look for other
    artboards that import or link to it: if any does, or the artboard changed since you read it, ask first. If the
    file can't be deleted, leave its index entries and tell the person.
-4. Then `open-artifacts check` until it reports no errors, the link, and Creating's NEVER VERIFY rule.
+4. Then run `open-artifacts check` until it reports no errors, and reply with the link and one line saying what
+   changed; look at how it renders only when the person asks.
 
 "This", "these", "the one on the left", or a request on a canvas with several pages that names no page: read
 `reference/view-state.md` before acting on the viewer's selection, screen or page.

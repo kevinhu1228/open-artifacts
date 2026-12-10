@@ -7,7 +7,7 @@
  * Only what the viewer typed goes in as their own words.
  */
 
-import { buildViewContext, type DesignViewContext, type SelectedElement } from '@openartifactsai/design-core';
+import { boardsOnPage, buildViewContext, framesInView, type DesignViewContext, type SelectedElement } from '@openartifactsai/design-core';
 import { elementKind, elementLabel, parseDcDocument, parseTemplate, resolveElement, type TemplateModel } from '@openartifactsai/dc';
 import { fenceUntrusted, type AgentSendResult, type AgentStatus } from '@openartifactsai/runtime';
 import { ASK_TOO_LONG, agentResultMessage, askTooLong, sendFailure, watchAgentStatus } from '@openartifactsai/editor-kit';
@@ -16,7 +16,7 @@ import { create } from 'zustand';
 import { isDirty, useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { session } from './session.ts';
-import { visibleBoards } from './viewport.ts';
+import { visibleBoards, visibleRect } from './viewport.ts';
 import { errorsKey, fixRequest, type BoardProblem } from '../lib/board-errors.ts';
 import { designSelectionSnapshot } from '../lib/selection-snapshot.ts';
 import { elementGroupsOf, selectedBoardsOf } from '../lib/selection.ts';
@@ -71,11 +71,18 @@ export function currentViewContext(): DesignViewContext {
   const errored = Object.entries(view.frames)
     .filter(([, frame]) => frame.errors.length > 0)
     .map(([board, frame]) => ({ board, message: frame.errors[0]!.message }));
+  const focused = view.mode === 'focused' && view.focused ? view.focused : null;
+  const selectedBoards = selectedBoardsOf(view.selection);
+  const placed = boardsOnPage(doc.canvas, view.page).map((path) => ({ path, ...doc.canvas.boards[path]! }));
+  const focusedBoard = placed.find((board) => board.path === focused);
+  const looking = focused ? [focused] : [...selectedBoards, ...elementGroupsOf(view.selection).map((group) => group.board)];
   return buildViewContext({
     mode: view.mode,
     page: page ? { id: page.id, name: page.name } : null,
-    visible: view.mode === 'focused' && view.focused ? [view.focused] : visibleBoards(),
-    selectedBoards: selectedBoardsOf(view.selection),
+    visible: focused ? [focused] : visibleBoards(),
+    selectedBoards,
+    pageNumber: page ? doc.canvas.pages.indexOf(page) + 1 : null,
+    framesInView: framesInView(placed, focusedBoard ?? visibleRect(view.camera), looking),
     selectedElements: selectedElements(),
     errored,
     dirty: isDirty(doc),

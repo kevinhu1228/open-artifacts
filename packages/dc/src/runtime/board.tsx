@@ -177,6 +177,25 @@ function dirOf(path: string): string {
   return path.slice(0, path.lastIndexOf('/') + 1);
 }
 
+/** How often a dotted global component that is not there yet is looked for, and for how long. */
+const GLOBAL_POLL_MS = 50;
+const GLOBAL_GIVE_UP_MS = 30_000;
+/** How long a dotted global component may stay missing once its namespace is there. */
+const GLOBAL_MISSING_MS = 10_000;
+
+/** The value at a dotted path on `window`. */
+function globalAt(path: string): unknown {
+  let value: unknown = window;
+  for (const key of path.split('.')) value = value == null ? undefined : (value as Record<string, unknown>)[key];
+  return value;
+}
+
+/** The component at a dotted path on `window`, if what is there can be rendered. */
+function globalComponentAt(path: string): ComponentType<Record<string, unknown>> | null {
+  const value = globalAt(path);
+  return typeof value === 'function' || (value && typeof value === 'object') ? (value as ComponentType<Record<string, unknown>>) : null;
+}
+
 /** Normalizes `a/./b/../c` and strips a leading `/`. */
 function normalizePath(path: string): string {
   const out: string[] = [];
@@ -202,6 +221,11 @@ class Board implements BoardApi {
   /** Bumped by `restart()`: part of the logic's key, so a restart mounts it fresh. */
   private run = 0;
   private children = new Map<string, ChildEntry>();
+  /** Dotted global components being looked for, and the ones that count as missing with why. */
+  private watchedGlobals = new Map<string, ReturnType<typeof setInterval>>();
+  private missingGlobals = new Map<string, string>();
+  /** Named parts (`dc-slot`) a component has been seen drawing, by their would-be warning. */
+  private takenSlots = new Set<string>();
   private lastSize: BoardSize = { width: 0, height: 0 };
   private booted = false;
   private readonly text = new TextEditor((event) => this.report(event));
@@ -266,12 +290,78 @@ class Board implements BoardApi {
       stamp: depth === 0,
       streaming: false,
       importComponent: (name) => this.importComponent(unit, name, depth),
-      globalComponent: (path) => {
-        let value: unknown = window;
-        for (const key of path.split('.')) value = value == null ? undefined : (value as Record<string, unknown>)[key];
-        return typeof value === 'function' || (value && typeof value === 'object') ? (value as ComponentType<Record<string, unknown>>) : null;
+      globalComponent: (path) => this.globalComponent(path),
+      globalError: (path) => {
+        const message = this.missingGlobals.get(path) ?? null;
+        if (message) this.noteChildError(`${path}: ${message}`);
+        return message;
+      },
+      owner: unit.path.slice(unit.path.lastIndexOf('/') + 1).replace(/\.dc\.html$/, ''),
+      version: this.renderVersion + unit.logicVersion,
+      importError: (message, failing) => queueMicrotask(() => (failing ? this.addError({ source: 'import', message }) : this.dropError(message))),
+      slotSeen: (message, seen) => {
+        // A part the component has drawn once counts as taken, even if it later hides it.
+        if (seen) this.takenSlots.add(message);
+        if (seen || this.takenSlots.has(message)) queueMicrotask(() => this.dropError(message));
+        else queueMicrotask(() => this.addError({ source: 'import', message }));
       },
     };
+  }
+
+  /**
+   * Resolves `<x-import component-from-global-scope>`. A dotted name that is not there yet is looked for until it
+   * appears (its script may still be loading); after a while it counts as missing and says why.
+   */
+  private globalComponent(path: string): ComponentType<Record<string, unknown>> | null {
+    const found = globalComponentAt(path);
+    if (found) {
+      if (this.missingGlobals.has(path)) queueMicrotask(() => this.foundGlobal(path));
+      return found;
+    }
+    if (path.includes('.')) this.watchGlobal(path);
+    return null;
+  }
+
+  /** A global component that counted as missing is there now: its error goes. */
+  private foundGlobal(path: string): void {
+    const message = this.missingGlobals.get(path);
+    if (message === undefined) return;
+    this.missingGlobals.delete(path);
+    this.renderErrors = this.renderErrors.filter((error) => error.message !== `${path}: ${message}`);
+    this.report({ type: 'errors', errors: this.errors() });
+    this.render();
+  }
+
+  private watchGlobal(path: string): void {
+    if (this.watchedGlobals.has(path)) return;
+    const started = Date.now();
+    const namespace = path.slice(0, path.indexOf('.'));
+    let namespaceSince = Infinity;
+    const timer = setInterval(() => {
+      if (globalComponentAt(path)) {
+        clearInterval(timer);
+        this.watchedGlobals.delete(path);
+        if (this.missingGlobals.has(path)) this.foundGlobal(path);
+        else this.render();
+        return;
+      }
+      const now = Date.now();
+      const namespaceThere = namespace !== '' && globalAt(namespace) != null;
+      if (namespaceThere) namespaceSince = Math.min(namespaceSince, now);
+      const gaveUp = now - started >= GLOBAL_GIVE_UP_MS;
+      if (!this.missingGlobals.has(path) && (gaveUp || now - namespaceSince >= GLOBAL_MISSING_MS)) {
+        this.missingGlobals.set(
+          path,
+          namespaceThere ? `${namespace} has no component with this name. Check the spelling.` : 'not found. Check the spelling, and that the script that defines it loads.',
+        );
+        this.render();
+      }
+      if (gaveUp) {
+        clearInterval(timer);
+        this.watchedGlobals.delete(path);
+      }
+    }, GLOBAL_POLL_MS);
+    this.watchedGlobals.set(path, timer);
   }
 
   /** Resolves `<dc-import name>` to a component, loading the sibling file on first use. */
@@ -347,6 +437,14 @@ class Board implements BoardApi {
     this.render();
   }
 
+  private dropError(message: string): void {
+    const kept = this.renderErrors.filter((error) => error.message !== message);
+    if (kept.length === this.renderErrors.length) return;
+    this.renderErrors = kept;
+    this.report({ type: 'errors', errors: this.errors() });
+    this.render();
+  }
+
   private report(event: BoardEvent): void {
     try {
       this.boot.report(event);
@@ -361,6 +459,7 @@ class Board implements BoardApi {
     this.endTextEdit(false);
     this.unit = this.buildUnit(this.boot.path, source, this.unit, 0);
     this.renderErrors = [];
+    this.takenSlots.clear();
     this.renderVersion++;
     this.render();
     this.report({ type: 'errors', errors: this.errors() });

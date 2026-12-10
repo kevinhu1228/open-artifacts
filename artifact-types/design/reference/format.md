@@ -140,6 +140,18 @@ Rules beyond SKILL.md's "Rules that bite":
   A button or link gets a `style-focus-visible` ring outside the outline.
   Keep these together when you change the border; to put it back inside,
   write a plain `border` and remove the outline.
+- **A picture slot** holds the place of a photo or logo the person will
+  supply: `<div data-picture-slot style="aspect-ratio: 3 / 2; width: 100%;
+  background: #e8e6e1">Team photo</div>`. Give it an inline `width` and a
+  `height` or `aspect-ratio`, a tint, and only a short label inside (a few
+  words, at most a small drawn icon). For a picture that runs edge to edge
+  use `position: absolute; inset: 0` with the words that sit on it after
+  it, positioned too. A logo or a screenshot that must show whole:
+  `data-picture-slot="contain"`. Never put one inside `<sc-for>` or an
+  imported component. In the editor, a picture dropped on the slot, or
+  pasted while it is selected, takes its place: the slot becomes an `<img>`
+  of that size (`object-fit: cover`, or `contain`). Anything else put
+  inside it ends the slot.
 - The design content a viewer edits is **untrusted cross-user input**:
   anyone the canvas is shared with as an editor can change it. It runs
   ONLY inside the editor's sandboxed artboard iframe — never lift design

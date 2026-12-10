@@ -30,7 +30,8 @@ import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
 import { StackingItems } from './StackingItems.tsx';
-import { ChromeMenuItem, ChromeMenuSeparator, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
+import { ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
+import { canMoveToPage, moveSelectionToPage, newPageRefusal, otherPages, tidyApplies, tidyRefusal, tidySelection } from '../services/arrange.ts';
 import { groupSelection, ungroupSelection } from '../services/structure.ts';
 import { resolveElement } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
@@ -193,6 +194,10 @@ function MenuItems() {
   // One artboard: its title can be renamed in place. A piece has no title on the canvas: the layers list renames it.
   const loneBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0]! : null;
   const loosePiece = loneBoard !== null && Boolean(useDocument.getState().canvas.boards[loneBoard]?.frameless);
+  // With an unlocked artboard selected, restacking and moving to another page share a Move submenu.
+  const movable = objects && !readOnly && canMoveToPage();
+  const newPageWhy = movable ? newPageRefusal() : null;
+  const tidyWhy = objects ? tidyRefusal() : null;
   return (
     <>
       <ChromeMenuItem shortcut="⌘X" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => copyToSystem(true)}>
@@ -223,7 +228,26 @@ function MenuItems() {
           <ChromeMenuSeparator />
           {propertyItems}
           <ChromeMenuSeparator />
-          <StackingItems disabled={readOnly || objectsLocked} reason={objectsLocked ? LOCKED_REASON : undefined} />
+          {movable ? (
+            <ChromeSubmenu label="Move">
+              <StackingItems disabled={readOnly || objectsLocked} reason={objectsLocked ? LOCKED_REASON : undefined} />
+              <ChromeMenuItem disabled={readOnly || Boolean(newPageWhy)} title={newPageWhy ?? undefined} onSelect={() => moveSelectionToPage(null)}>
+                To a new page
+              </ChromeMenuItem>
+              {otherPages().map((page) => (
+                <ChromeMenuItem key={page.id} disabled={readOnly} onSelect={() => moveSelectionToPage(page.id)}>
+                  {`To “${page.name}”`}
+                </ChromeMenuItem>
+              ))}
+            </ChromeSubmenu>
+          ) : (
+            <StackingItems disabled={readOnly || objectsLocked} reason={objectsLocked ? LOCKED_REASON : undefined} />
+          )}
+          {tidyApplies() ? (
+            <ChromeMenuItem disabled={readOnly || Boolean(tidyWhy)} title={tidyWhy ?? undefined} onSelect={tidySelection}>
+              Tidy up
+            </ChromeMenuItem>
+          ) : null}
           <ChromeMenuItem shortcut="⇧X" disabled={readOnly} onSelect={swapSelectionPaint}>
             Swap fill and stroke
           </ChromeMenuItem>

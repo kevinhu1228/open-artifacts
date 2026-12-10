@@ -17,6 +17,7 @@ import { startShowing } from './services/show.ts';
 import { startShellBridge } from './services/shell.ts';
 import { installKeyboard } from './keyboard.ts';
 import { placeImages } from './services/images.ts';
+import { fillSlot, selectedSlot } from './services/picture-slots.ts';
 import { placeVideos } from './services/videos.ts';
 import { Canvas } from './components/Canvas.tsx';
 import { FocusedView } from './components/FocusedView.tsx';
@@ -37,6 +38,7 @@ import { viewportCenter } from './services/commands.ts';
 import { installClipboard } from './services/clipboard.ts';
 import { startDesignSystems } from './services/design-systems.ts';
 import { announce, startAnnouncer } from './services/announce.ts';
+import { startArtboardSteps } from './services/artboard-steps.ts';
 import { openPlaceInAddress, pageInAddress, startPageHistory } from './services/page-link.ts';
 import { startRecovery } from './services/recovery.ts';
 import { guardFileDrops } from '@openartifactsai/editor-kit';
@@ -76,6 +78,7 @@ async function boot(): Promise<void> {
   startPageHistory();
   startDesignSystems();
   startAnnouncer();
+  startArtboardSteps();
   startRecovery();
   startPresence();
   startFollow();
@@ -165,12 +168,20 @@ export function App() {
     if (title) document.title = title;
   }, [title]);
 
-  // Copy, cut and paste; pasted images become image notes at the viewport center.
+  // Copy, cut and paste; pasted images become image notes at the viewport center, or fill a selected picture slot.
   useEffect(
     () =>
       installClipboard((files) => {
         const images = files.filter((file) => file.type.startsWith('image/'));
         const videos = files.filter((file) => !file.type.startsWith('image/'));
+        // One picture with a picture slot selected goes into the slot.
+        const slot = files.length === 1 && images.length === 1 ? selectedSlot() : null;
+        if (slot) {
+          void fillSlot(slot, images[0]!).then((filled) => {
+            if (!filled) void placeImages(images, viewportCenter());
+          });
+          return;
+        }
         if (images.length) void placeImages(images, viewportCenter());
         if (videos.length) void placeVideos(videos, viewportCenter(), 'pasted');
       }),

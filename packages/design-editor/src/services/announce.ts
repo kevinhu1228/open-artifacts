@@ -15,7 +15,8 @@ import { resolveElement } from '@openartifactsai/dc';
 
 export { announce, announcementText, ANNOUNCE_LIMIT, useAnnouncer } from '@openartifactsai/editor-kit';
 
-const boardTitle = (path: string): string => useDocument.getState().canvas.boards[path]?.title || path.replace(/^.*\//, '').replace(/\.dc\.html$/, '');
+/** An artboard's name as people see it: its title, else its file name. */
+export const boardTitle = (path: string): string => useDocument.getState().canvas.boards[path]?.title || path.replace(/^.*\//, '').replace(/\.dc\.html$/, '');
 
 /** A sentence describing a selection. */
 export function describeSelection(selection: Selection): string {

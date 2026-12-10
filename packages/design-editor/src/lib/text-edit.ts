@@ -70,7 +70,7 @@ export function importTargets(source: string, element: HtmlElement, overrides?: 
 }
 
 /** Attributes of an instance that are never words it shows. */
-const NOT_SHOWN = /^(component(-from-global-scope)?|from|class|style|style-.*|id|slot|key|ref|href|src|srcset|srcdoc|hint-size|data-.*|on.*)$/i;
+const NOT_SHOWN = /^(component(-from-global-scope)?|from|class|style|style-.*|id|slot|dc-slot|key|ref|href|src|srcset|srcdoc|hint-size|data-.*|on.*)$/i;
 /** A hole holding a quoted string, a number or a boolean. */
 const LITERAL = /^\s*\{\{\s*(?:(-?\d+(?:\.\d+)?|true|false)|(['"])([^{}]*)\2)\s*\}\}\s*$/;
 

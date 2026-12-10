@@ -57,6 +57,7 @@ import { focusHome, regionAt, rememberRegionFocus, stepRegion } from './services
 import { boardsReached, elementGroupsOf } from './lib/selection.ts';
 import { groupSelection, ungroupSelection } from './services/structure.ts';
 import { noteCropKey } from './services/note-crop.ts';
+import { stepArtboard } from './services/artboard-steps.ts';
 
 /** A key press, from the window or from a frame. */
 export interface KeyPress {
@@ -72,7 +73,7 @@ export interface KeyPress {
   ctrl?: boolean;
 }
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', a: 'board', b: 'board', n: 'sticky', t: 'title', r: 'rect', o: 'oval', l: 'line', p: 'pen' };
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', a: 'board', b: 'board', s: 'sticky', t: 'title', r: 'rect', o: 'oval', l: 'line', p: 'pen' };
 
 /**
  * Runs the shortcut for a key; returns whether it was handled. Copy, cut
@@ -310,6 +311,12 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
   }
   if (!alt && shift && letter === 'i' && !doc.readOnly) {
     view.setTool('image');
+    return true;
+  }
+  // N / ⇧N: the next or previous artboard of the page; an open menu or dialog keeps the key.
+  if (!alt && !meta && !ctrl && letter === 'n') {
+    if (document.querySelector(BLOCKING_POPUP)) return false;
+    stepArtboard(shift ? -1 : 1);
     return true;
   }
   if (!alt && !shift && TOOL_KEYS[lower] && (!doc.readOnly || TOOL_KEYS[lower] === 'select' || TOOL_KEYS[lower] === 'hand')) {

@@ -9,16 +9,21 @@
 
 import {
   Fragment,
+  createContext,
   createElement,
+  isValidElement,
+  useContext,
   type ComponentType,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { VOID_ELEMENTS, attributeValue, type HtmlAttribute, type HtmlElement, type HtmlNode } from './html.ts';
 import { evaluateHole, interpolate, wholeHole, type Scope } from './holes.ts';
-import { toReactStyle } from './style.ts';
+import { camelCase, kebabCase, parseStyle, toReactStyle } from './style.ts';
 import { STATE_STYLE_ATTRIBUTE, stateOfAttribute, stateStyleSheet, type StateStyle } from './pseudo-style.ts';
 import type { TemplateModel } from './template.ts';
+import { ImportGuard } from './import-guard.ts';
+import { SLOT_ATTRIBUTE, slotElements, slotLabel, splitSlots } from './slots.ts';
 
 /** Attribute naming the template node a DOM element came from. */
 export const TID_ATTRIBUTE = 'data-dc-tpl';
@@ -34,12 +39,22 @@ export interface RenderHost {
   importComponent(name: string): ComponentType<Record<string, unknown>> | null | undefined;
   /** Resolves `<x-import component-from-global-scope="Ns.Comp">`. */
   globalComponent(path: string): ComponentType<Record<string, unknown>> | null;
+  /** Why a global component is still missing, once it counts as missing; `null` while it may yet arrive. */
+  globalError?(path: string): string | null;
   /** Where `<helmet>` content goes; `null` drops it. */
   head: Element | null;
   /** Stamp {@link TID_ATTRIBUTE} on elements (off inside imported children). */
   stamp: boolean;
   /** Values are still arriving: unresolved loops and branches use their `hint-*` placeholders. */
   streaming: boolean;
+  /** The component whose template this is, named in an import's error (`Lib.Card in Main`). */
+  owner?: string;
+  /** Changes when the owner's template or logic changes: a crashed import gets a fresh start. */
+  version?: number;
+  /** An imported component started failing (`true`), or its error went away (`false`). */
+  importError?(message: string, failing: boolean): void;
+  /** After a draw: whether a named part handed to a component (`dc-slot`) shows up in what it drew. */
+  slotSeen?(message: string, seen: boolean): void;
 }
 
 /** HTML attribute names React spells differently. */
@@ -86,7 +101,7 @@ const SVG_CAMEL_TAGS = new Map(
 const NO_TEXT_PARENTS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup', 'select', 'helmet', 'svg', 'g', 'defs']);
 
 /** Template-only attributes that never reach the DOM. */
-const CONTROL_ATTRIBUTES = new Set(['hint-placeholder-count', 'hint-placeholder-val', 'hint-size']);
+const CONTROL_ATTRIBUTES = new Set(['hint-placeholder-count', 'hint-placeholder-val', 'hint-size', SLOT_ATTRIBUTE]);
 
 /** React prop name of an attribute. */
 export function reactAttributeName(name: string): string {
@@ -105,12 +120,69 @@ function attributeProp(attr: HtmlAttribute, scopes: readonly Scope[]): unknown {
   return interpolate(attr.value, scopes);
 }
 
+/** The name an image gets when nothing names it. */
+export const UNNAMED_IMAGE_LABEL = 'Image';
+/** Marks an `aria-label` the renderer added to an unnamed image, so readers of the page can tell it from a written one. */
+export const NO_ALT_ATTRIBUTE = 'data-dc-no-alt';
+
+/** Elements that take their accessible name from what is inside them. */
+const NAMING_TAGS = new Set(['a', 'button', 'label', 'legend', 'summary', 'figcaption', 'option', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'th', 'caption']);
+const NAMING_ROLES = new Set([
+  'button', 'link', 'heading', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem',
+  'checkbox', 'radio', 'switch', 'tooltip', 'gridcell', 'columnheader', 'rowheader',
+]);
+const INLINE_TAGS = new Set('a abbr b bdi bdo br cite code del dfn em i ins kbd mark q s samp small span strike strong sub sup u var wbr'.split(' '));
+
+function roleTokens(role: unknown): string[] {
+  return typeof role === 'string' ? role.toLowerCase().split(/\s+/).filter(Boolean) : [];
+}
+
+/**
+ * Whether something around an element in the template already names it: a link, a button, a heading or a
+ * like role, or a component it is the content of (with only inline wrappers, loops and branches between).
+ */
+export function namedByAncestor(element: HtmlElement): boolean {
+  let direct = true;
+  for (let ancestor = element.parent; ancestor; ancestor = ancestor.parent) {
+    const role = attributeValue(ancestor, 'role') ?? '';
+    if (NAMING_TAGS.has(ancestor.tag) || role.includes('{{') || roleTokens(role).some((token) => NAMING_ROLES.has(token))) return true;
+    if (ancestor.tag.includes('-') && !ancestor.tag.startsWith('sc-')) {
+      if (direct) return true;
+    } else if (ancestor.tag !== 'sc-if' && ancestor.tag !== 'sc-for' && ancestor.tag !== 'picture' && !INLINE_TAGS.has(ancestor.tag)) {
+      direct = false;
+    }
+  }
+  return false;
+}
+
+/** Whether an image's props leave it with no name: no alt, label or title, and not hidden from assistive tech. */
+export function imageNeedsName(props: Record<string, unknown>): boolean {
+  const blank = (value: unknown): boolean => value == null || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '');
+  if ((props.alt != null && props.alt !== false) || !blank(props['aria-label']) || !blank(props['aria-labelledby']) || !blank(props.title)) return false;
+  const roles = roleTokens(props.role);
+  return !roles.includes('presentation') && !roles.includes('none') && String(props['aria-hidden']).toLowerCase() !== 'true';
+}
+
+/** True inside a component that something around it names, so the images in it are left alone. */
+const NamedContent = createContext(false);
+
+function UnnamedImage({ imageProps }: { imageProps: Record<string, unknown> }): ReactNode {
+  const named = useContext(NamedContent);
+  return createElement('img', named ? imageProps : { ...imageProps, 'aria-label': UNNAMED_IMAGE_LABEL, [NO_ALT_ATTRIBUTE]: '' });
+}
+
+/** Puts an imported component in its named context when something around the import names it. */
+function inNamedContext(element: HtmlElement, node: ReactNode): ReactNode {
+  return namedByAncestor(element) ? createElement(NamedContent.Provider, { value: true }, node) : node;
+}
+
 /** Builds the React props of a plain element; `states` collects its state styles (`style-hover`…). */
 function elementProps(element: HtmlElement, tid: number, scopes: readonly Scope[], host: RenderHost, states: Partial<Record<StateStyle, string>> = {}): Record<string, unknown> {
   const props: Record<string, unknown> = {};
   const hasChange = element.attrs.some((attr) => /^on(change|input)$/i.test(attr.name));
   for (const attr of element.attrs) {
-    if (CONTROL_ATTRIBUTES.has(attr.name.toLowerCase())) continue;
+    const lower = attr.name.toLowerCase();
+    if (CONTROL_ATTRIBUTES.has(lower) || lower === NO_ALT_ATTRIBUTE) continue;
     // A state style becomes a rule of its own, never a DOM attribute.
     const state = stateOfAttribute(attr.name);
     if (state) {
@@ -145,6 +217,21 @@ function elementProps(element: HtmlElement, tid: number, scopes: readonly Scope[
   return props;
 }
 
+/** Says, for each named part handed to the component in `box`, whether it drew it (not while it is failing). */
+function reportSlots(box: HTMLElement, checks: readonly { message: string; tids: number[] }[], seen: (message: string, seen: boolean) => void): void {
+  if (box.querySelector(':scope > [data-dc-placeholder]')) return;
+  for (const check of checks) seen(check.message, check.tids.some((tid) => box.querySelector(`[${TID_ATTRIBUTE}="${tid}"]`) !== null));
+}
+
+/** The box an import shows while its component is missing or failing, with why once there is a reason. */
+function importPlaceholder(name: string, hint: string | undefined, error: string | null): ReactNode {
+  return createElement(
+    'div',
+    { style: { ...hintSizeStyle(hint), background: 'rgba(127,127,127,0.08)', borderRadius: 4 }, 'data-dc-placeholder': name, title: name },
+    error ? createElement('div', { 'data-dc-placeholder-error': '', style: { padding: 8, font: '12px/1.4 system-ui, sans-serif', color: '#b42318' } }, error) : null,
+  );
+}
+
 /** Converts a `hint-size="W,H"` to a placeholder style. */
 function hintSizeStyle(hint: string | undefined): Record<string, string> {
   const [width, height] = (hint ?? '').split(',').map((part) => part.trim());
@@ -161,6 +248,53 @@ function importProps(element: HtmlElement, scopes: readonly Scope[], skip: reado
     props[key] = attributeProp(attr, scopes);
   }
   return props;
+}
+
+/** The style properties an import's own `style` keeps: they place and size the box around the component. */
+const IMPORT_BOX_PROPERTIES = new Set(['position', 'inset', 'top', 'right', 'bottom', 'left', 'width', 'height', 'z-index', 'transform']);
+
+/**
+ * The box an import draws its component in. Its `style` never reaches the component: the placing and sizing
+ * properties go on the box, and the rest (flex, margins, grid placement, min/max sizes) are dropped. Without
+ * any of them the box takes no room of its own.
+ */
+export function importBoxStyle(element: HtmlElement, scopes: readonly Scope[]): Record<string, string | number> {
+  const attr = element.attrs.find((a) => a.name.toLowerCase() === 'style');
+  const style = attr ? attributeProp(attr, scopes) : undefined;
+  const kept = new Map<string, string | number>();
+  const keep = (property: string, value: string | number): void => {
+    if (!IMPORT_BOX_PROPERTIES.has(property)) return;
+    // A repeated property moves to where it was last written, so `inset` and a side keep their written order.
+    kept.delete(property);
+    kept.set(property, value);
+  };
+  if (typeof style === 'string') {
+    for (const declaration of parseStyle(style)) keep(declaration.property, declaration.important ? `${declaration.value} !important` : declaration.value);
+  } else if (style && typeof style === 'object') {
+    // A style object from a hole: React keys (`zIndex`) or CSS names.
+    for (const [key, value] of Object.entries(style)) {
+      if (typeof value === 'string' || typeof value === 'number') keep(key.startsWith('--') ? key : kebabCase(key), value);
+    }
+  }
+  if (kept.size === 0) return { display: 'contents' };
+  if (typeof style === 'string') tieInsetToSides(kept);
+  return Object.fromEntries([...kept].map(([property, value]) => [camelCase(property), value]));
+}
+
+const POSITION_SIDES = ['inset', 'top', 'right', 'bottom', 'left'];
+
+/**
+ * `inset` written with a side (`inset: 0; top: 8px`) only works in written order, and React updates just the values
+ * that changed: a new `inset` alone would cover the side. Every one of them gets the same invisible tail (spaces and
+ * tabs) that changes with the `inset` value and the order, so they are all set again, in order.
+ */
+function tieInsetToSides(kept: Map<string, string | number>): void {
+  const sides = [...kept.keys()].filter((property) => POSITION_SIDES.includes(property));
+  if (sides.length < 2 || !kept.has('inset')) return;
+  let hash = 0;
+  for (const char of `${sides.join(',')}|${kept.get('inset')}`) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
+  const tail = ` ${hash.toString(2).replace(/0/g, ' ').replace(/1/g, '\t')}`;
+  for (const side of sides) kept.set(side, `${kept.get(side)}${tail}`);
 }
 
 /** Renders a template against render values. */
@@ -189,6 +323,12 @@ function renderNodes(
         return;
       }
       if (!/\S/.test(node.value)) {
+        const inPre = insidePre(parent);
+        if (inPre && (node.value.includes(' ') || keepsLineBreak(parent!, nodes, index))) {
+          out.push(node.value);
+          return;
+        }
+        if (inPre) return;
         // Formatting whitespace: one space between inline siblings, nothing at the edges.
         const atEdge = index === 0 || index === nodes.length - 1;
         if (!atEdge && !(parent && NO_TEXT_PARENTS.has(parent.tag)) && node.value.length > 0) out.push(' ');
@@ -200,6 +340,44 @@ function renderNodes(
     out.push(renderElement(model, node, scopes, host, helmet, index));
   });
   return out;
+}
+
+const insidePre = (element: HtmlElement | null): boolean => {
+  for (let at = element; at; at = at.parent) if (at.tag === 'pre') return true;
+  return false;
+};
+
+const inlineElement = (node: HtmlNode | undefined): boolean => node?.type === 'element' && node.tag !== 'br' && INLINE_TAGS.has(node.tag);
+
+/** Per parent in a `<pre>`: whether its line breaks between inline elements are content (code) rather than layout. */
+const codeLikeParents = new WeakMap<HtmlElement, boolean>();
+
+function codeLike(parent: HtmlElement): boolean {
+  let known = codeLikeParents.get(parent);
+  if (known === undefined) {
+    // Lines that hold an element: in code most of them hold something besides that one element.
+    const flat = parent.children.map((child) => (child.type === 'element' ? '\u0000' : child.type === 'text' ? child.value : '')).join('');
+    const lines = flat.replace(/[^\S\n]/g, '').split('\n').filter((line) => line.includes('\u0000'));
+    known = lines.filter((line) => line.length > 1).length * 2 >= lines.length;
+    codeLikeParents.set(parent, known);
+  }
+  return known;
+}
+
+/**
+ * A line break alone between two inline elements in a `<pre>` (`<b>a</b>⏎<i>b</i>`) is part of the text
+ * when the block reads as code, unless the element before already ends its line.
+ */
+function keepsLineBreak(parent: HtmlElement, siblings: readonly HtmlNode[], index: number): boolean {
+  const text = siblings[index];
+  if (text?.type !== 'text' || !text.value.includes('\n')) return false;
+  const before = siblings[index - 1];
+  if (!inlineElement(before) || !inlineElement(siblings[index + 1])) return false;
+  let last: HtmlNode = before!;
+  while (last.type === 'element' && last.children.length) last = last.children[last.children.length - 1]!;
+  if (last.type === 'element' && last.tag === 'br') return false;
+  if (last.type === 'text' && last.value.slice(last.value.trimEnd().length).includes('\n')) return false;
+  return codeLike(parent);
 }
 
 /** Renders one element (or structure tag). */
@@ -253,7 +431,7 @@ function renderElement(
     case 'dc-import': {
       const name = attributeValue(element, 'name') ?? '';
       const Component = host.importComponent(name);
-      const boundary = { key, style: { display: 'contents' }, [BOUNDARY_ATTRIBUTE]: 'dc-import', ...(host.stamp ? { [TID_ATTRIBUTE]: String(tid) } : {}) };
+      const boundary = { key, style: importBoxStyle(element, scopes), [BOUNDARY_ATTRIBUTE]: 'dc-import', ...(host.stamp ? { [TID_ATTRIBUTE]: String(tid) } : {}) };
       if (!Component) {
         const placeholder = createElement('div', {
           style: { ...hintSizeStyle(attributeValue(element, 'hint-size')), background: 'rgba(127,127,127,0.08)', borderRadius: 4 },
@@ -261,16 +439,46 @@ function renderElement(
         });
         return createElement('div', boundary, placeholder);
       }
-      return createElement('div', boundary, createElement(Component, importProps(element, scopes, ['name'])));
+      return createElement('div', boundary, inNamedContext(element, createElement(Component, importProps(element, scopes, ['name', 'style']))));
     }
     case 'x-import': {
       const path = attributeValue(element, 'component-from-global-scope') ?? '';
       const Component = host.globalComponent(path);
-      const boundary = { key, style: { display: 'contents' }, [BOUNDARY_ATTRIBUTE]: 'x-import', ...(host.stamp ? { [TID_ATTRIBUTE]: String(tid) } : {}) };
-      if (!Component) return createElement('div', boundary);
-      // Content between the tags is the component's children (`<x-import …>Save</x-import>`).
-      const children = renderNodes(model, element.children, element, scopes, host, helmet);
-      return createElement('div', boundary, createElement(Component, importProps(element, scopes, ['component-from-global-scope']), ...children));
+      const boundary = { key, style: importBoxStyle(element, scopes), [BOUNDARY_ATTRIBUTE]: 'x-import', ...(host.stamp ? { [TID_ATTRIBUTE]: String(tid) } : {}) };
+      const hint = attributeValue(element, 'hint-size');
+      if (!Component) {
+        const error = host.globalError?.(path) ?? null;
+        return createElement('div', boundary, importPlaceholder(path, hint, error === null ? null : `${path}: ${error}`));
+      }
+      // Content between the tags is the component's children (`<x-import …>Save</x-import>`); children
+      // marked `dc-slot="name"` become the `name` prop instead.
+      const props = importProps(element, scopes, ['component-from-global-scope', 'style']);
+      const checks: { message: string; tids: number[] }[] = [];
+      let children: ReactNode[] = [];
+      for (const [name, nodes] of splitSlots(element)) {
+        if (!name) {
+          if (nodes.some((node) => node.type === 'element' || (node.type === 'text' && /\S/.test(node.value)))) children = renderNodes(model, nodes, element, scopes, host, helmet);
+          continue;
+        }
+        const part = renderNodes(model, nodes, element, scopes, host, helmet);
+        const shown = part.filter((node) => node != null && typeof node !== 'boolean' && !(typeof node === 'string' && !/\S/.test(node)));
+        if (!shown.length) continue;
+        props[name] = shown.length === 1 && isValidElement(shown[0]) ? shown[0] : createElement(Fragment, { key: name }, ...part);
+        const tids = slotElements(nodes).map((slot) => model.tidOf.get(slot) ?? -1).filter((slotTid) => slotTid >= 0);
+        const owner = host.owner ? `${host.owner}: ` : '';
+        if (tids.length) checks.push({ message: `${owner}a part is missing. ${path} may have no spot called "${slotLabel(name)}" (dc-slot).`, tids });
+      }
+      const label = `${path}${element.children.length ? ' or its content' : ''}${host.owner ? ` in ${host.owner}` : ''}`;
+      const drawn = createElement(ImportGuard, {
+        label,
+        version: host.version ?? 0,
+        fallback: (error: string) => importPlaceholder(label, hint, `${label}: ${error}`),
+        onError: host.importError,
+        children: createElement(Component, props, ...children),
+      });
+      const seen = host.slotSeen;
+      const watched = host.stamp && seen && checks.length ? { ...boundary, ref: (box: HTMLElement | null) => box && reportSlots(box, checks, seen) } : boundary;
+      return createElement('div', watched, inNamedContext(element, drawn));
     }
     default:
       break;
@@ -293,6 +501,10 @@ function renderElement(
 /** Renders an element that is not a template tag, with its props. */
 function renderPlain(element: HtmlElement, props: Record<string, unknown>, model: TemplateModel, scopes: readonly Scope[], host: RenderHost, helmet: ReactNode[]): ReactNode {
   const type = SVG_CAMEL_TAGS.get(element.tag) ?? (element.rawTag.includes('-') ? element.rawTag : element.tag);
+  if (element.tag === 'img' && imageNeedsName(props) && !namedByAncestor(element)) {
+    const { key, ...imageProps } = props;
+    return createElement(UnnamedImage, { key: key as string | number | undefined, imageProps });
+  }
   if (VOID_ELEMENTS.has(element.tag)) return createElement(type, props);
   if (element.tag === 'textarea') {
     const text = element.children.map((child) => (child.type === 'text' ? interpolate(child.value, scopes) : '')).join('');

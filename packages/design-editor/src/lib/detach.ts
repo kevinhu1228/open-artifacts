@@ -15,7 +15,7 @@ import {
 } from '@openartifactsai/dc';
 
 /** Attributes of an instance that are not props. */
-const NOT_PROPS = new Set(['name', 'style', 'class', 'key', 'data-label', 'hint-size', 'hint-placeholder-count', 'hint-placeholder-val']);
+const NOT_PROPS = new Set(['name', 'style', 'class', 'key', 'data-label', 'hint-size', 'hint-placeholder-count', 'hint-placeholder-val', 'dc-slot']);
 
 /** Instance styles the wrapper keeps (where it sits, how big it is). */
 const KEPT_STYLE = ['position', 'left', 'right', 'top', 'bottom', 'inset', 'width', 'height', 'z-index', 'transform'];

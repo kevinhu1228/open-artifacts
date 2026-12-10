@@ -52,6 +52,7 @@ import { isElementLocked, lockedTids } from '../lib/locks.ts';
 import { boardPassesThrough, refuseLocked, selectionHasLock } from '../services/locks.ts';
 import type { Address } from '../lib/ops.ts';
 import { placeImages } from '../services/images.ts';
+import { fillSlot, slotAt } from '../services/picture-slots.ts';
 import { boardDrawTargets, drawInBoard, drawPenInBoard, drawsInside, editingInside } from '../services/board-draw.ts';
 import type { PlaceTool } from '../lib/board-draw.ts';
 import { session } from '../services/session.ts';
@@ -1614,6 +1615,15 @@ export function Canvas() {
       const b = canvas.boards[path]!;
       return world.x >= b.x && world.y >= b.y && world.x < b.x + b.w && world.y < b.y + b.h;
     });
+    // One picture dropped on a picture slot goes into the slot.
+    const entry = hit ? canvas.boards[hit] : undefined;
+    const slot = hit && entry && dropped.length === 1 && files.length === 1 ? slotAt(hit, world.x - entry.x, world.y - entry.y) : null;
+    if (slot) {
+      void fillSlot(slot, files[0]!).then((filled) => {
+        if (!filled) void placeImages(files, world, hit);
+      });
+      return;
+    }
     if (files.length) void placeImages(files, world, hit);
     if (videos.length) void placeVideos(videos, world, 'dropped', hit);
   };

@@ -316,4 +316,98 @@ describe('render', () => {
     );
     assert.match(html, /<button data-variant="primary" data-icon="card">Pay \$5<\/button>/);
   });
+
+  const render = async (source: string, components: Record<string, unknown> = {}) => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { renderTemplate } = await import('../src/render.ts');
+    return renderToStaticMarkup(
+      renderTemplate(parseTemplate(source), { label: 'Logo' }, {
+        importComponent: () => null,
+        globalComponent: (path) => (components[path] as never) ?? null,
+        head: null,
+        stamp: false,
+        streaming: false,
+      }) as never,
+    );
+  };
+
+  it("keeps only an import's placing and sizing styles, on the box around it", async () => {
+    const { createElement } = await import('react');
+    const Card = (props: Record<string, unknown>) => createElement('div', { 'data-style': typeof props.style }, 'x');
+    const html = await render('<x-import component-from-global-scope="Ui.Card" style="position: absolute; top: 4px; width: 200px; flex: 1; margin: 8px; z-index: 2"></x-import>', { 'Ui.Card': Card });
+    assert.match(html, /style="position:absolute;top:4px;width:200px;z-index:2"/);
+    assert.match(html, /data-style="undefined"/);
+    assert.doesNotMatch(html, /margin|flex/);
+    const plain = await render('<x-import component-from-global-scope="Ui.Card" style="margin: 8px"></x-import>', { 'Ui.Card': Card });
+    assert.match(plain, /style="display:contents"/);
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { renderTemplate } = await import('../src/render.ts');
+    const fromHole = renderToStaticMarkup(
+      renderTemplate(parseTemplate('<x-import component-from-global-scope="Ui.Card" style="{{ box }}"></x-import>'), { box: { width: 120, zIndex: 3, marginTop: 4 } }, {
+        importComponent: () => null,
+        globalComponent: () => Card as never,
+        head: null,
+        stamp: false,
+        streaming: false,
+      }) as never,
+    );
+    assert.match(fromHole, /style="width:120px;z-index:3"/);
+  });
+
+  it('draws a placeholder for a global component that is not there, with why once it counts as missing', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { renderTemplate } = await import('../src/render.ts');
+    const draw = (error: string | null) =>
+      renderToStaticMarkup(
+        renderTemplate(parseTemplate('<x-import component-from-global-scope="Lib.Badge" hint-size="120px,24px"></x-import>'), {}, {
+          importComponent: () => null,
+          globalComponent: () => null,
+          globalError: () => error,
+          head: null,
+          stamp: false,
+          streaming: false,
+        }) as never,
+      );
+    const waiting = draw(null);
+    assert.match(waiting, /data-dc-placeholder="Lib.Badge"/);
+    assert.match(waiting, /width:120px;height:24px/);
+    assert.doesNotMatch(waiting, /data-dc-placeholder-error/);
+    assert.match(draw('Lib has no component with this name. Check the spelling.'), />Lib.Badge: Lib has no component with this name. Check the spelling.</);
+  });
+
+  it('names an image that nothing names, and marks the name as added', async () => {
+    const html = await render('<div><img src="a.png"></div>');
+    assert.match(html, /<img src="a.png" aria-label="Image" data-dc-no-alt=""\/>/);
+    for (const named of [
+      '<img src="a.png" alt="">',
+      '<img src="a.png" alt="{{ label }}">',
+      '<img src="a.png" title="Logo">',
+      '<img src="a.png" aria-hidden="true">',
+      '<img src="a.png" role="presentation">',
+      '<a href="/"><span><img src="a.png"></span></a>',
+      '<h2><img src="a.png"> Plans</h2>',
+      '<div role="button"><img src="a.png"></div>',
+    ]) {
+      assert.doesNotMatch(await render(named), /data-dc-no-alt/, named);
+    }
+    // A mark written in the file is not kept: the renderer decides.
+    assert.doesNotMatch(await render('<img src="a.png" alt="Cat" data-dc-no-alt="">'), /data-dc-no-alt/);
+  });
+
+  it('leaves images alone inside a component that something names', async () => {
+    const { renderTemplate } = await import('../src/render.ts');
+    const inner = parseTemplate('<img src="i.png">');
+    const host = {
+      importComponent: () => null,
+      globalComponent: () => null,
+      head: null,
+      stamp: false,
+      streaming: false,
+    };
+    const Icon = () => renderTemplate(inner, {}, host);
+    const named = await render('<button><x-import component-from-global-scope="Ui.Icon"></x-import></button>', { 'Ui.Icon': Icon });
+    assert.doesNotMatch(named, /data-dc-no-alt/);
+    const bare = await render('<div><p>Hi</p><x-import component-from-global-scope="Ui.Icon"></x-import></div>', { 'Ui.Icon': Icon });
+    assert.match(bare, /aria-label="Image" data-dc-no-alt=""/);
+  });
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseDcDocument, parseTemplate } from '@openartifactsai/dc';
 import { applyOp, type BoardOp } from '../src/lib/ops.ts';
-import { acceptsChildren, isHiddenLayer, renameOp, reorderOp, visibilityOps } from '../src/lib/outline.ts';
+import { acceptsChildren, detailOf, isHiddenLayer, renameOp, reorderOp, visibilityOps } from '../src/lib/outline.ts';
 
 const board = (template: string) => `<!doctype html>
 <html lang="en">
@@ -157,5 +157,18 @@ describe('layers: rows follow their element through a move', async () => {
     const map = carryTids(before, after);
     assert.equal(map.get(svg(before)), svg(after));
     assert.equal(map.get(p(before)), p(after));
+  });
+});
+
+describe('layers: pictures without alt text', () => {
+  const detail = (img: string) => detailOf(parseTemplate(img).elements[0]!);
+  it('say whether the description is missing or the picture is decorative', () => {
+    assert.equal(detail('<img src="a.png">'), 'no alt text');
+    assert.equal(detail('<img src="a.png" alt="">'), 'decorative');
+    assert.equal(detail('<img src="a.png" aria-hidden="true">'), 'decorative');
+    assert.equal(detail('<img src="a.png" role="presentation">'), 'decorative');
+    assert.equal(detail('<img src="a.png" title="Map of the venue">'), '');
+    assert.equal(detail('<img src="a.png" alt="" aria-labelledby="cap">'), '');
+    assert.equal(detail('<img src="a.png" alt="Team at the offsite">'), 'Team at the offsite');
   });
 });

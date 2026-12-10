@@ -1537,6 +1537,52 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
+    it('a picture pasted with a picture slot selected, or dropped on one, takes the slot\'s place', T, async () => {
+      const slot = (label) => `<div data-picture-slot style="width: 100%; aspect-ratio: 4 / 1; background: #e8e6e1">${label}</div>`;
+      const { root, url } = await ctx.openNew('picture-slot', (_ctx, root) => {
+        copyFixture('design', root);
+        const board = path.join(root, BOARD);
+        fs.writeFileSync(board, fs.readFileSync(board, 'utf8').replace('</p>', `</p>${slot('Team photo')}${slot('Office photo')}`));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const boardText = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const pointAt = (label) => page.evaluate(`(() => {
+        const frame = document.querySelector('iframe[data-board="Main.dc.html"]');
+        const rect = frame.getBoundingClientRect();
+        const box = [...frame.contentDocument.querySelectorAll('[data-picture-slot]')].find((el) => el.textContent === ${JSON.stringify(label)}).getBoundingClientRect();
+        const zoom = rect.width / frame.offsetWidth;
+        return [rect.left + (box.left + box.width / 2) * zoom, rect.top + (box.top + box.height / 2) * zoom];
+      })()`);
+      const picture = (rgb, name) => `new File([new Uint8Array(${JSON.stringify([...png(rgb)])})], ${JSON.stringify(name)}, { type: 'image/png' })`;
+      try {
+        // Pasted while the slot is selected: the slot becomes the picture, the same size, and no note is made.
+        await page.click(...await pointAt('Team photo'));
+        await page.evaluate(`(() => {
+          const dt = new DataTransfer();
+          dt.items.add(${picture([1, 2, 3], 'team.png')});
+          document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        })()`);
+        assert.ok(
+          await until(() => /<img style="width: 100%; aspect-ratio: 4 \/ 1; display: block; min-width: 0; object-fit: cover" src="\/_blob\/[0-9a-f]{32}">/.test(boardText()), 15000),
+          boardText(),
+        );
+        assert.doesNotMatch(boardText(), /Team photo/);
+        // Dropped on the other slot: it takes that one.
+        const [x, y] = await pointAt('Office photo');
+        await page.evaluate(`(() => {
+          const dt = new DataTransfer();
+          dt.items.add(${picture([4, 5, 6], 'office.png')});
+          document.querySelector('[data-canvas-surface]').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true }));
+        })()`);
+        assert.ok(await until(() => !/data-picture-slot/.test(boardText()), 15000), boardText());
+        assert.equal((boardText().match(/<img style="width: 100%; aspect-ratio: 4 \/ 1;/g) ?? []).length, 2);
+        assert.equal(Object.keys(canvasOf(root).notes).length, 0);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    });
+
     it('property fields: font search, Enter keeps focus, ⌘Z undoes; a linked element shows its link; menus fit a short window', T, async () => {
       const { root, url } = await ctx.openNew('fields', (_ctx, root) => {
         copyFixture('design', root);
@@ -1580,6 +1626,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`document.activeElement === ${size}`), 'Enter keeps the field focused');
         await page.press('z', mod);
         assert.ok(await until(() => !/font-size: 40px/.test(boardText()), 10000), '⌘Z in the committed field undoes the edit');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Undid on Main'))`, 5000), 'it says which artboard the undo changed');
         assert.ok(await until(() => /font-family:[^;>]*Helvetica Neue/.test(boardText()), 2000), 'only the last edit is undone');
 
         await page.press('Escape');
@@ -4548,6 +4595,126 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`!!document.querySelector('textarea[aria-label="Inline CSS and attributes"]')?.value.includes('@label:')`, 5000), 'the button opens the instance’s attributes in Code');
         await page.clickTimes(...await page.evaluate(words('Built in')), 2);
         assert.ok(await page.waitFor(`${toasts('This text sits directly in the Badge component and can’t be edited on the canvas — ask the agent in chat to change it.')} === 1`, 5000), 'the component’s own words say so');
+      } finally { await page.close(); }
+    });
+
+    // A global component that throws: only its own box shows the error, and the rest of the artboard draws.
+    // A named part (dc-slot) the component never draws is reported once.
+    it('a component that fails to draw shows its error in its own box, the rest of the artboard still draws, and a named part it drops is reported', T, async () => {
+      const { root, url } = await ctx.openNew('import-crash', (_ctx, dir) => {
+        copyFixture('design', dir);
+        const file = path.join(dir, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div id="page" style="width: 880px; height: 560px; padding: 40px; box-sizing: border-box">
+<x-import component-from-global-scope="Kit.Broken" hint-size="200px,60px"></x-import>
+<p id="after">Still here</p>
+<x-import component-from-global-scope="Kit.Tag"><b dc-slot="badge">New</b>Sale</x-import>
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#after')`, settle: 800 });
+      const doc = `document.querySelector('iframe[data-board="Main.dc.html"]').contentDocument`;
+      try {
+        await page.evaluate(`(() => { const win = document.querySelector('iframe[data-board="Main.dc.html"]').contentWindow; win.Kit = { Broken: () => { throw new win.Error('no data yet'); }, Tag: (props) => win.React.createElement('span', { id: 'tag' }, props.children) }; })()`);
+        const file = path.join(root, BOARD);
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('padding: 40px', 'padding: 41px'));
+        assert.ok(await page.waitFor(`${doc}.querySelector('[data-dc-placeholder-error]')?.textContent === 'Kit.Broken in Main: no data yet'`, 10000), 'the box says which component failed and why');
+        assert.equal(await page.evaluate(`${doc}.querySelector('#after')?.textContent`), 'Still here', 'the rest of the artboard draws');
+        assert.equal(await page.evaluate(`${doc}.querySelector('[data-dc-placeholder]').getAttribute('title')`), 'Kit.Broken in Main');
+        const listed = `[...${doc}.querySelectorAll('[data-dc-errors] div')].some((line) => line.textContent.includes('Kit.Broken in Main: no data yet'))`;
+        assert.ok(await page.waitFor(listed, 5000), 'the error is in the artboard’s error list');
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('padding: 41px', 'padding: 42px'));
+        assert.ok(await page.waitFor(`${doc}.querySelector('#page').style.padding === '42px'`, 10000), 'the template change is drawn');
+        assert.ok(await page.waitFor(listed, 5000), 'the error stays listed after a template change');
+        assert.equal(await page.evaluate(`${doc}.querySelector('#tag')?.textContent`), 'Sale', 'the named part is not in the content');
+        const dropped = 'a part is missing. Kit.Tag may have no spot called "badge" (dc-slot).';
+        assert.ok(await page.waitFor(`[...${doc}.querySelectorAll('[data-dc-errors] div')].filter((line) => line.textContent.includes(${JSON.stringify(dropped)})).length === 1`, 5000), 'the dropped part is reported once');
+      } finally { await page.close(); }
+    });
+
+    it('N and ⇧N step through the artboards of the page, the zoom menu offers them, and S picks the Note tool', T, async () => {
+      const { url } = await ctx.openNew('artboard-steps', (_ctx, dir) => {
+        copyFixture('design', dir);
+        withBoard(dir, 'Second.dc.html', `<x-dc><helmet><style>body{margin:0}</style></helmet><div style="width: 880px; height: 560px"><p id="words" style="margin: 0">Second</p></div></x-dc>`, 1300);
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Second.dc.html"]')?.contentDocument?.querySelector('#words')`, settle: 800 });
+      const selected = board => `Boolean(document.querySelector('[data-board-title="${board}"]')?.classList.contains('text-accent'))`;
+      const said = text => `[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`;
+      try {
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('n');
+        assert.ok(await page.waitFor(`${selected('Main.dc.html')} && !${selected('Second.dc.html')}`, 5000), 'N from nothing selected goes to the first artboard');
+        await page.press('n');
+        assert.ok(await page.waitFor(`${selected('Second.dc.html')} && !${selected('Main.dc.html')}`, 5000), 'N goes to the next one');
+        await page.press('n');
+        assert.ok(await page.waitFor(said('This is the last artboard'), 5000), 'at the end it says so');
+        await page.press('n', { shift: true });
+        assert.ok(await page.waitFor(selected('Main.dc.html'), 5000), '⇧N goes back');
+
+        await page.click(...await page.evaluate(`(() => { const r = [...document.querySelectorAll('button')].find(b => /%$/.test(b.textContent.trim())).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`));
+        const item = text => `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.includes(${JSON.stringify(text)}))`;
+        assert.ok(await page.waitFor(`Boolean(${item('Next artboard')}) && Boolean(${item('Previous artboard')})`, 5000), 'the zoom menu has Next and Previous artboard');
+        await page.press('n');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.ok(await page.evaluate(`${selected('Main.dc.html')} && document.querySelectorAll('[role=menu]').length > 0`), 'N does not step behind an open menu');
+        await clickOn(page, item('Next artboard'), 'Next artboard');
+        assert.ok(await page.waitFor(selected('Second.dc.html'), 5000), 'Next artboard in the menu steps too');
+
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('s');
+        assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Note"]')?.getAttribute('aria-pressed') === 'true'`, 5000), 'S picks the Note tool');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('Tidy up lines two artboards up with the note beside one, one ⌘Z puts them back, and Move ▸ To a new page takes an artboard to a new page that ⌘Z takes away and ⌘⇧Z brings back, each showing where it is', T, async () => {
+      const { root, url } = await ctx.openNew('tidy-up', (_ctx, dir) => {
+        copyFixture('design', dir);
+        withBoard(dir, 'Second.dc.html', `<x-dc><helmet><style>body{margin:0}</style></helmet><div style="width: 880px; height: 560px"><p id="words" style="margin: 0">Second</p></div></x-dc>`, 1300);
+        const canvas = canvasOf(dir);
+        canvas.boards['Second.dc.html'].y = 300;
+        canvas.notes = { by: { x: 1350, y: 900, w: 240, text: 'By the second' } };
+        fs.writeFileSync(path.join(dir, 'project/canvas.json'), JSON.stringify(canvas));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Second.dc.html"]')?.contentDocument?.querySelector('#words')`, settle: 800 });
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      const titleAt = board => page.evaluate(`(() => { const r = document.querySelector('[data-board-title="${board}"]').getBoundingClientRect(); return [r.left + 6, r.top + r.height / 2]; })()`);
+      const item = text => `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === ${JSON.stringify(text)} && item.getAttribute('aria-disabled') !== 'true')`;
+      const placed = () => { const canvas = canvasOf(root); const second = canvas.boards['Second.dc.html']; return [second.x, second.y, canvas.notes.by.x, canvas.notes.by.y].join(','); };
+      try {
+        await page.click(...await titleAt('Main.dc.html'));
+        await page.click(...await titleAt('Second.dc.html'), { shift: true });
+        await page.rightClick(...await titleAt('Second.dc.html'));
+        await clickOn(page, item('Tidy up'), 'Tidy up');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Artboards tidied up'))`, 5000), 'it says the artboards were tidied up');
+        assert.ok(await until(() => placed() === '960,0,1010,600'), `tidied to ${placed()}`);
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('z', mod);
+        assert.ok(await until(() => placed() === '1300,300,1350,900'), `one undo left ${placed()}`);
+
+        await page.press('Escape');
+        await page.click(...await titleAt('Second.dc.html'));
+        await page.rightClick(...await titleAt('Second.dc.html'));
+        await clickOn(page, item('Move'), 'Move');
+        await clickOn(page, item('To a new page'), 'To a new page');
+        const moved = () => {
+          const canvas = canvasOf(root);
+          const added = canvas.pages.find(p => p.name === 'Page 2');
+          return Boolean(added) && canvas.boards['Second.dc.html'].page === added.id && canvas.boards['Main.dc.html'].page === undefined;
+        };
+        assert.ok(await until(moved), `moved to a new page: ${JSON.stringify(canvasOf(root).pages)}`);
+        assert.ok(await page.waitFor(`!document.querySelector('[data-board-title="Main.dc.html"]') && Boolean(document.querySelector('[data-board-title="Second.dc.html"]'))`, 5000), 'the new page shows, with the artboard on it');
+        assert.ok(await page.waitFor(textIn('Moved 1 item to “Page 2”.'), 5000), 'it says where the artboard went');
+        assert.ok(await page.waitFor(`document.querySelectorAll('[role=menu]').length === 0`, 5000), 'the menu closes');
+        // Undone, the page it went to is gone: the page the artboard is back on shows.
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('z', mod);
+        assert.ok(await until(() => !canvasOf(root).boards['Second.dc.html'].page), 'one undo takes it back');
+        assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-board-title="Main.dc.html"]')) && Boolean(document.querySelector('[data-board-title="Second.dc.html"]'))`, 5000), 'the first page shows again');
+        // Redone, the page it went to shows again.
+        await page.press('z', { ...mod, shift: true });
+        assert.ok(await until(moved), 'redo moves it again');
+        assert.ok(await page.waitFor(`!document.querySelector('[data-board-title="Main.dc.html"]') && Boolean(document.querySelector('[data-board-title="Second.dc.html"]'))`, 5000), 'the page it went to shows again');
       } finally { await page.close(); }
     });
 

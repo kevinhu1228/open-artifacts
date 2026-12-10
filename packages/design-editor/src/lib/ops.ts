@@ -51,6 +51,7 @@ import {
 import { knownWords } from './text-edit.ts';
 import { lockSplices, withoutLocks } from './locks.ts';
 import { pageFillSplices, type PageFillEdit } from './page-fill.ts';
+import { PICTURE_SLOT_ATTRIBUTE, slotTakenBy } from './picture-slot.ts';
 
 /** Where an element sits in a template: both must agree for it to resolve. */
 export interface Address {
@@ -174,6 +175,18 @@ function resolveAll(model: TemplateModel, targets: readonly Address[]): HtmlElem
 function inHelmet(element: HtmlElement | undefined): boolean {
   for (let node: HtmlElement | null | undefined = element; node; node = node.parent) if (node.tag === 'helmet') return true;
   return false;
+}
+
+/** The element that holds what is put `position` of `target`. */
+function holderOf(target: HtmlElement | null, position: InsertPosition): HtmlElement | null {
+  if (!target) return null;
+  return position === 'first-child' || position === 'last-child' ? target : target.parent;
+}
+
+/** A picture slot that now holds other content stops being a slot, so a picture dropped there later cannot wipe it. */
+function unslotSplices(model: TemplateModel, holder: HtmlElement | null, moved: readonly HtmlElement[] = []): Splice[] {
+  const slot = slotTakenBy(holder, moved);
+  return slot ? setAttribute(model, slot, PICTURE_SLOT_ATTRIBUTE, null) : [];
 }
 
 /** Appends markup to the template's `<helmet>`, creating one at the top when there is none. */
@@ -312,6 +325,7 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
         if (op.target && !target) return null;
         splices = insertHtml(model, target, op.position, op.keepLocks ? op.html : withoutLocks(op.html));
         if (op.helmet) splices.push(helmetSplice(model, op.helmet));
+        splices.push(...unslotSplices(model, holderOf(target, op.position)));
         break;
       }
       case 'move': {
@@ -319,6 +333,7 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
         const target = resolveElement(model, op.target.tid, op.target.path);
         if (!elements || !target) return null;
         splices = moveElements(model, elements, target, op.position);
+        splices.push(...unslotSplices(model, holderOf(target, op.position), elements));
         break;
       }
       case 'wrap': {

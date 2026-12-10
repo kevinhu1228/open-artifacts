@@ -60,14 +60,15 @@ import { layerOf } from '../lib/lone-shape.ts';
 import { pinnedAxes } from '../lib/drag-axis.ts';
 import { stackMessage, stacksUp, type StackOrder } from '../lib/stacking.ts';
 import { ALREADY_ALIGNED, alignInfo, alignOffsets, isAligned, notPositionedMessage, parentAlign, TRANSFORMED_MESSAGE, type AlignAction, type AlignBox, type AlignSubject, type ParentAlign } from '../lib/align.ts';
-import { useDocument } from '../state/document.ts';
+import { useDocument, type HistoryEntry } from '../state/document.ts';
+import { pagesOfMove } from '../lib/board-arrange.ts';
 import { NO_SELECTION, useView, type ElementSelection } from '../state/view.ts';
 import { selectionFrom, selectionParts, type BoardElements, type MixedSelection } from '../lib/selection.ts';
 import { templateOf } from './agent.ts';
 import { boardApi } from './frames.ts';
 import { artifactPath, session } from './session.ts';
-import { boardTitleRect, revealRect, visibleRect, zoomToBoards } from './viewport.ts';
-import { announce } from './announce.ts';
+import { boardTitleRect, revealRect, visibleBoards, visibleRect, zoomToBoards, zoomToFit } from './viewport.ts';
+import { announce, boardTitle } from './announce.ts';
 import { refuseLocked } from './locks.ts';
 import { refuseWhileCropping } from './note-crop.ts';
 import { CROP_MESSAGES } from '../lib/note-crop.ts';
@@ -1378,22 +1379,63 @@ export function dropVanishedSelection(): void {
   if (dropped) view.select(selectionFrom({ boards, notes, elements, primary: parts.primary }));
 }
 
+/**
+ * After undo or redo: a step that took things to another page shows the page
+ * they are on now. Otherwise, when the page in view is gone (one a step added),
+ * the page the selection is on comes into view, else the first page.
+ */
+function showPageAfter(entry: HistoryEntry, dir: 'undo' | 'redo'): void {
+  const { canvas } = useDocument.getState();
+  const view = useView.getState();
+  const step = entry.scope === 'canvas' ? entry : entry.scope === 'files' ? entry.canvas : null;
+  const moved = step ? pagesOfMove(step.before, step.after) : null;
+  const target = moved && canvas.pages.some((page) => page.id === moved[dir]) ? moved[dir] : null;
+  if (target === null && (view.page === null || canvas.pages.some((page) => page.id === view.page))) return;
+  let next = target;
+  if (next === null) {
+    const selection = view.selection;
+    const held = selection.kind === 'objects' ? [...selection.boards.map((path) => canvas.boards[path]), ...selection.notes.map((id) => canvas.notes[id])].find((item) => item !== undefined) : undefined;
+    next = held ? pageOf(canvas, held) : (canvas.pages[0]?.id ?? null);
+  }
+  if (next === view.page) return;
+  view.setPage(next);
+  zoomToFit();
+}
+
+/**
+ * What undo and redo say. A step in one artboard names it: aloud when the
+ * artboard is in view, in a notice when it is not, so the change is not missed.
+ */
+function sayHistoryStep(entry: HistoryEntry | null, dir: 'undo' | 'redo'): void {
+  if (!entry) return announce(dir === 'undo' ? 'Nothing to undo' : 'Nothing to redo');
+  if (entry.scope === 'canvas' && entry.label) return announce(`${entry.label} ${dir === 'undo' ? 'undone' : 'redone'}.`);
+  if (entry.scope === 'board') {
+    const text = `${dir === 'undo' ? 'Undid' : 'Redid'} on ${boardTitle(entry.path)}`;
+    if (visibleBoards().includes(entry.path)) announce(text);
+    else toast.add({ title: text });
+    return;
+  }
+  announce(dir === 'undo' ? 'Undo' : 'Redo');
+}
+
 export function undo(): void {
   const entry = useDocument.getState().undoLast();
   if (entry) {
     useView.getState().tick();
+    showPageAfter(entry, 'undo');
     dropVanishedSelection();
   }
-  announce(entry ? (entry.scope === 'canvas' && entry.label ? `${entry.label} undone.` : 'Undo') : 'Nothing to undo');
+  sayHistoryStep(entry, 'undo');
 }
 
 export function redo(): void {
   const entry = useDocument.getState().redoLast();
   if (entry) {
     useView.getState().tick();
+    showPageAfter(entry, 'redo');
     dropVanishedSelection();
   }
-  announce(entry ? (entry.scope === 'canvas' && entry.label ? `${entry.label} redone.` : 'Redo') : 'Nothing to redo');
+  sayHistoryStep(entry, 'redo');
 }
 
 /* --------------------------------- flip --------------------------------- */

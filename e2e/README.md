@@ -174,6 +174,9 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
   - an artboard whose root element covers the page with `background: rgb(30, 60, 90)`: its Background row reads that, a box's fill pasted on it with ⌥⌘V goes into the root's style and shows (⌘Z takes it back), and its properties pasted on another artboard give that page the same background. Before, the row read white and the paste went into a `body` rule under the root;
   - a rectangle drawn over a row of an `sc-for` list while editing the artboard goes outside the repeat and shows once; Shift-drawn rectangles on the canvas at a fractional zoom are square. Before, the drawing went into the row's template and showed in every row, and a square could come out a pixel off;
   - "8 16" typed in the Padding field says "Nothing changed. Padding takes a number in px.", and "1,5" in Line height says "Nothing changed. Line height takes a number only."; the file stays as it was. Before, the space and the comma were dropped, so they were written as 816 px and 15.
+  - a picture pasted while an element with `data-picture-slot` is selected, and another dropped on a slot, each become an `<img>` that fills the slot's box, the slot mark is gone from the page, and no image note is added;
+  - with nothing selected, N selects the first artboard of the page in reading order and N again the next; at the last one it says "This is the last artboard", and ⇧N goes back. The zoom menu offers Next artboard and Previous artboard, which step the same way, and S picks the Note tool;
+  - Tidy up on two artboards lines them up with the note beside one, and one ⌘Z puts all three back. Move ▸ To a new page takes the selected artboard to a new page, which shows with it and says "Moved 1 item to “Page 2”."; ⌘Z brings it back to the first page with both artboards in view, and ⇧⌘Z moves it again and shows the new page;
 
 **Design system only** (`design-system.test.mjs`)
 

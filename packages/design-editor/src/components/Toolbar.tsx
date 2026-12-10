@@ -28,7 +28,7 @@ import {
   TriangleAlert,
   Undo2,
 } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { boardsOnPage } from '@openartifactsai/design-core';
 import { Button, CommitInput, ConfirmDialog, Dialog, cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument, type SaveState } from '../state/document.ts';
@@ -42,6 +42,8 @@ import { announce } from '../services/announce.ts';
 import { useCoarsePointer } from '../services/pointer.ts';
 import { dragScrollStep, dropLine, PAGE_DRAG_THRESHOLD, pageAfterDrop, pageDropIndex } from '../lib/page-order.ts';
 import { ZOOM_PRESETS, zoomStep, zoomTo, zoomToBoards, zoomToFit } from '../services/viewport.ts';
+import { stepArtboard } from '../services/artboard-steps.ts';
+import { steppableArtboards } from '../lib/artboard-steps.ts';
 import { MAX_ZOOM, MIN_ZOOM } from '../state/view.ts';
 import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, Tip, useShellDraw, useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { ErrorsList } from './BoardErrors.tsx';
@@ -520,6 +522,9 @@ function ZoomMenu() {
   const wheelZooms = useWheelZooms();
   const percent = Math.max(1, Math.round(zoom * 100));
   const preset = ZOOM_PRESETS.some((value) => Math.abs(value - zoom) < 1e-4);
+  const canvas = useDocument((s) => s.canvas);
+  const page = useView((s) => s.page);
+  const steppable = useMemo(() => steppableArtboards(canvas, page).length > 1, [canvas, page]);
   return (
     <ChromeMenu
       align="end"
@@ -556,6 +561,16 @@ function ZoomMenu() {
       >
         Zoom to selection
       </ChromeMenuItem>
+      {steppable ? (
+        <>
+          <ChromeMenuItem shortcut="N" onSelect={() => stepArtboard(1)}>
+            Next artboard
+          </ChromeMenuItem>
+          <ChromeMenuItem shortcut="⇧N" onSelect={() => stepArtboard(-1)}>
+            Previous artboard
+          </ChromeMenuItem>
+        </>
+      ) : null}
       <ChromeMenuSeparator />
       {preset ? null : <ChromeMenuLabel>Now {percent}%</ChromeMenuLabel>}
       {ZOOM_PRESETS.map((value) => (
@@ -630,7 +645,7 @@ const HAND: ToolSpec = { tool: 'hand', label: 'Hand, or hold Space', tip: 'Hand,
 const CREATE: ToolSpec[] = [
   { tool: 'title', label: 'Text', key: 'T', icon: <TextIcon /> },
   { tool: 'board', label: 'Artboard', key: 'A', icon: <FrameIcon /> },
-  { tool: 'sticky', label: 'Note', key: 'N', icon: <NoteIcon /> },
+  { tool: 'sticky', label: 'Note', key: 'S', icon: <NoteIcon /> },
   { tool: 'pen', label: 'Pencil', key: 'P', icon: <PencilIcon /> },
 ];
 const SHAPES: ToolSpec[] = [

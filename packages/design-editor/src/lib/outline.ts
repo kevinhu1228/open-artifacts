@@ -128,13 +128,28 @@ function glyphOfLayout(element: HtmlElement, layout?: OutlineLayout): OutlineGly
   return 'frame';
 }
 
+/**
+ * What a picture without alt text says in the outline: `decorative` when it is
+ * marked as one (an empty `alt`, `aria-hidden`, a presentation role), nothing
+ * when something else names it, else `no alt text`.
+ */
+function pictureNote(element: HtmlElement): string {
+  const value = (name: string): string => (attributeValue(element, name) ?? '').trim();
+  const firstRole = value('role').toLowerCase().split(/\s+/)[0]!;
+  const namedElsewhere = value('aria-labelledby') !== '';
+  const hidden = value('aria-hidden').toLowerCase() === 'true';
+  const presentational = firstRole === 'presentation' || firstRole === 'none';
+  if (hidden || (!namedElsewhere && (attributeValue(element, 'alt') !== undefined || presentational))) return 'decorative';
+  return namedElsewhere || value('title') ? '' : 'no alt text';
+}
+
 /** The muted detail after a row's name. */
 export function detailOf(element: HtmlElement): string {
   const label = attributeValue(element, 'data-label') ?? attributeValue(element, 'aria-label');
   if (label?.trim()) return cut(label.trim(), 28);
   if (element.tag === 'img') {
     const alt = attributeValue(element, 'alt')?.trim();
-    if (alt) return cut(alt, 28);
+    return alt ? cut(alt, 28) : pictureNote(element);
   }
   if (element.tag === 'sc-for') {
     const each = attributeValue(element, 'each') ?? attributeValue(element, 'items');

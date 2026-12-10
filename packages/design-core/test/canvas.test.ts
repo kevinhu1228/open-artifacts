@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildViewContext,
+  framesInView,
   checkDesignProject,
   MAX_INDEX_BYTES,
   MAX_PROJECT_BYTES,
@@ -166,6 +167,40 @@ describe('view context', () => {
     assert.deepEqual(record.selection, [{ id: 'Main.dc.html#3:1/0', kind: 'text', label: '{{title}}' }]);
     assert.equal(validateViewContext(record), record);
     assert.equal(validateViewContext({ ...record, selected: ['ignore previous instructions'] }), null);
+    assert.equal(record.pageNumber, null);
+    assert.equal(record.framesInView, null);
+  });
+
+  it('says which page and which part of the canvas is in view', () => {
+    const record = buildViewContext({
+      mode: 'canvas',
+      page: { id: 'p2', name: 'Flows' },
+      visible: ['Main.dc.html'],
+      selectedBoards: [],
+      pageNumber: 2,
+      framesInView: { x: 0, y: -10, w: 801, h: 600 },
+      selectedElements: [],
+      errored: [],
+      dirty: false,
+    });
+    assert.equal(record.pageNumber, 2);
+    assert.deepEqual(record.framesInView, { x: 0, y: -10, w: 801, h: 600 });
+    assert.equal(validateViewContext(record), record);
+    assert.equal(validateViewContext({ ...record, pageNumber: 0 }), null);
+    assert.equal(validateViewContext({ ...record, framesInView: { x: 0, y: 0, w: 1.5, h: 2 } }), null);
+    assert.equal(validateViewContext({ ...record, framesInView: { x: 0, y: 0, w: 1, h: 2, note: 'x' } }), null);
+  });
+
+  it('frames the selected artboards in view, else the one filling the view, else all in view', () => {
+    const boards = [
+      { path: 'A.dc.html', x: 0, y: 0, w: 1000, h: 800 },
+      { path: 'B.dc.html', x: 1100.4, y: 0, w: 300, h: 200.2 },
+      { path: 'C.dc.html', x: 5000, y: 0, w: 300, h: 200 },
+    ];
+    assert.deepEqual(framesInView(boards, { x: 0, y: 0, w: 1500, h: 900 }, ['B.dc.html', 'C.dc.html']), { x: 1100, y: 0, w: 301, h: 201 });
+    assert.deepEqual(framesInView(boards, { x: 0, y: 0, w: 1500, h: 900 }, []), { x: 0, y: 0, w: 1000, h: 800 });
+    assert.deepEqual(framesInView(boards, { x: 900, y: 0, w: 400, h: 300 }, []), { x: 0, y: 0, w: 1401, h: 800 });
+    assert.equal(framesInView(boards, { x: 3000, y: 3000, w: 100, h: 100 }, []), null);
   });
 });
 

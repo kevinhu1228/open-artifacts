@@ -10,7 +10,7 @@
  */
 
 import { ADDRESS_PATTERN, BOARD_NAME_PATTERN, clip, encodeBoardName, formatAddress, type ElementKind } from '@openartifactsai/dc';
-import { ID_PATTERN } from './canvas.ts';
+import { ID_PATTERN, unionRect, type Rect } from './canvas.ts';
 
 /** Limits of the record. */
 export const VIEW_LIMITS = {
@@ -37,6 +37,10 @@ export interface DesignViewContext {
   pageName?: string;
   visibleArtboards: string[];
   selectedArtboards: string[];
+  /** The page's place among the pages, from 1; null without pages. */
+  pageNumber: number | null;
+  /** The box around the artboards the viewer is looking at; null with none in view. */
+  framesInView: Rect | null;
   erroredArtboards?: string[];
   firstError?: string;
   dirty: boolean;
@@ -66,6 +70,10 @@ export interface ViewContextInput {
   visible: readonly string[];
   /** Artboards selected as a whole. */
   selectedBoards: readonly string[];
+  /** The page's place among the pages, from 1; null without pages. */
+  pageNumber?: number | null;
+  /** The box around the artboards in view, from {@link framesInView}. */
+  framesInView?: Rect | null;
   /** Selected elements, most recent last. */
   selectedElements: readonly SelectedElement[];
   /** Artboards showing an error, with their first message. */
@@ -86,6 +94,43 @@ function encodeList(paths: readonly string[], max: number): string[] {
   return out;
 }
 
+/** An artboard of the current page with its place on the canvas. */
+export interface PlacedArtboard extends Rect {
+  path: string;
+}
+
+/** An artboard that takes up this share of what is in view is the one being looked at. */
+const MAIN_SHARE = 0.6;
+
+/** How much of `rect` lies inside `view`, in square canvas units. */
+function areaInside(rect: Rect, view: Rect): number {
+  const width = Math.min(rect.x + rect.w, view.x + view.w) - Math.max(rect.x, view.x);
+  const height = Math.min(rect.y + rect.h, view.y + view.h) - Math.max(rect.y, view.y);
+  return width > 0 && height > 0 ? width * height : 0;
+}
+
+/**
+ * The box (whole canvas units) around what the viewer is looking at: the
+ * artboards in `preferred` that are in view, else the one that fills most of
+ * the view, else every artboard in view. `null` when none is in view.
+ */
+export function framesInView(boards: readonly PlacedArtboard[], view: Rect, preferred: readonly string[]): Rect | null {
+  const inView = new Map<PlacedArtboard, number>();
+  for (const board of boards) {
+    const area = areaInside(board, view);
+    if (area > 0) inView.set(board, area);
+  }
+  const shown = [...inView.keys()];
+  const total = [...inView.values()].reduce((sum, area) => sum + area, 0);
+  const wanted = shown.filter((board) => preferred.includes(board.path));
+  const main = shown.find((board) => inView.get(board)! >= total * MAIN_SHARE);
+  const box = unionRect(wanted.length ? wanted : main ? [main] : shown);
+  if (!box) return null;
+  const left = Math.floor(box.x);
+  const top = Math.floor(box.y);
+  return { x: left, y: top, w: Math.ceil(box.x + box.w) - left, h: Math.ceil(box.y + box.h) - top };
+}
+
 /** Builds the record from editor state. */
 export function buildViewContext(input: ViewContextInput): DesignViewContext {
   const focused = input.mode === 'focused';
@@ -101,6 +146,8 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
     page: input.page?.id ?? null,
     visibleArtboards: encodeList(focused ? input.visible.slice(0, 1) : input.visible, VIEW_LIMITS.visibleArtboards),
     selectedArtboards: focused ? [] : encodeList([...input.selectedBoards, ...holding], VIEW_LIMITS.selectedArtboards),
+    pageNumber: input.pageNumber ?? null,
+    framesInView: input.framesInView ?? null,
     dirty: input.dirty,
     selected: addressed.map((entry) => entry.id),
   };
@@ -121,6 +168,12 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
 }
 
 const KINDS = new Set<ElementKind>(['text', 'image', 'shape', 'line', 'other']);
+const isBox = (value: unknown): value is Rect =>
+  !!value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === 4 &&
+  (['x', 'y', 'w', 'h'] as const).every((key) => Number.isSafeInteger((value as Record<string, unknown>)[key]));
 const isStringList = (value: unknown, max: number, pattern: RegExp): value is string[] =>
   Array.isArray(value) && value.length <= max && value.every((item) => typeof item === 'string' && pattern.test(item));
 
@@ -136,6 +189,8 @@ export function validateViewContext(value: unknown): DesignViewContext | null {
   if (record.pageName !== undefined && (typeof record.pageName !== 'string' || record.pageName.length > 80)) return null;
   if (!isStringList(record.visibleArtboards, VIEW_LIMITS.visibleArtboards, BOARD_NAME_PATTERN)) return null;
   if (!isStringList(record.selectedArtboards, VIEW_LIMITS.selectedArtboards, BOARD_NAME_PATTERN)) return null;
+  if (record.pageNumber !== undefined && record.pageNumber !== null && !(Number.isSafeInteger(record.pageNumber) && (record.pageNumber as number) >= 1)) return null;
+  if (record.framesInView !== undefined && record.framesInView !== null && !isBox(record.framesInView)) return null;
   if (record.erroredArtboards !== undefined && !isStringList(record.erroredArtboards, VIEW_LIMITS.erroredArtboards, BOARD_NAME_PATTERN)) return null;
   if (record.firstError !== undefined && (typeof record.firstError !== 'string' || record.firstError.length > 80)) return null;
   if (typeof record.dirty !== 'boolean') return null;
