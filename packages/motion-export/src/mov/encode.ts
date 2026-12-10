@@ -2,7 +2,7 @@ import { encodePcmWave } from '@openartifactsai/motion-audio';
 import { createMovWriter } from '@openartifactsai/wasm-motion';
 import type { MovSound } from '@openartifactsai/wasm-motion';
 import { MovMemoryError } from '../errors.ts';
-import { afterFrames, renderExportFrames } from '../frames.ts';
+import { afterFrames, renderExportFrames, type Headway } from '../frames.ts';
 import type { SurfaceMaker } from '../gif/surface.ts';
 import type { ExportFrame, ExportProgress, HeldFrames } from '../types.ts';
 import { MOV_SETTINGS } from './plan.ts';
@@ -16,6 +16,8 @@ export interface MovEncodeOptions {
   frame: ExportFrame;
   /** The film's sound, rendered while the frames are drawn; null for a silent movie. */
   audio: Promise<AudioBuffer> | null;
+  /** How far the sound's render has come, said while the movie waits for it after the frames. */
+  audioHeadway?: Headway;
   supersample: boolean;
   settings?: MovSettings;
   surface?: SurfaceMaker;
@@ -69,7 +71,7 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
   const startedAt = performance.now();
   // Made as soon as the sound is rendered: a sound too long to hold stops the frames there.
   const sound = options.audio === null ? null : options.audio.then((audio) => holding(() => movSound(audio)));
-  const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, options.onProgress, signal);
+  const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, options.onProgress, signal, options.audioHeadway);
   const target = (options.surface ?? createAlphaSurface)(plan);
   const writer = (options.writer ?? createMovWriter)({ width: plan.width, height: plan.height, fps: plan.fps, keyEvery: settings.keyEvery, repeats: settings.repeats });
   try {

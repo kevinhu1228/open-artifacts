@@ -1,7 +1,7 @@
 import { AudioBufferSource, CanvasSource } from 'mediabunny';
 import type { EncodedPacket } from 'mediabunny';
 import { EncoderFailure, EncoderSilentError, ExportCheckError, SkippedVideoFramesError, asError, exportAbortError, isAborted } from '../errors.ts';
-import { afterFrames, renderExportFrames } from '../frames.ts';
+import { afterFrames, renderExportFrames, type Headway } from '../frames.ts';
 import { EXPORT_AUDIO_BITRATE } from '../plan.ts';
 import type { ExportFrame, ExportProgress, HeldFrames } from '../types.ts';
 import { withVisibleTimeout } from '../visibility.ts';
@@ -22,6 +22,8 @@ export interface VideoEncodeOptions {
   frame: ExportFrame;
   /** The film's sound, rendered while the frames are drawn (every try waits for the same one); null for a silent file. */
   audio: Promise<AudioBuffer> | null;
+  /** How far the sound's render has come, said while the file waits for it after the frames. */
+  audioHeadway?: Headway;
   supersample?: boolean;
   /** How long the encoder may stay silent, while the page is visible, before the try is given up. */
   firstPacketMs?: number;
@@ -110,7 +112,7 @@ export async function encodeVideoAttempt(options: VideoEncodeOptions, context: A
     options.audio !== null && plan.format.audioCodec !== null ? new AudioBufferSource({ codec: plan.format.audioCodec, bitrate: EXPORT_AUDIO_BITRATE }) : null;
   if (audioSource !== null) output.addAudioTrack(audioSource);
   const sound = audioSource !== null && options.audio !== null ? options.audio : null;
-  const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, onProgress, signal);
+  const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, onProgress, signal, options.audioHeadway);
 
   let rejectEncoder: (reason: unknown) => void = () => undefined;
   const encoderAborted = new Promise<never>((_resolve, reject) => {

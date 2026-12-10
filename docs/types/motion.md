@@ -37,7 +37,7 @@
 - **Tweak directly**: Click on-screen copy to retype it, swap colors or fonts, trim/extend scene durations, change a transition, add a title or a shape, or restyle single elements by hand.
 - **More versions & aspect ratios**: Use the strip above the player to ask for more versions, duplicate or rename one, or add another aspect ratio.
 - **Pin feedback in time & space**: Pause on any frame, pin a comment to that moment or a spot on screen (e.g. *"slow down the reveal here and make the headline punchier"*), and click **Send to agent**.
-- **Export**: Open **Share → Export** to render MP4, GIF, MOV, standalone HTML player, or source ZIP.
+- **Export**: Open **Share → Export** to render MP4, GIF, MOV, standalone HTML player, or source ZIP. An MP4 or MOV renders its sound while the frames are drawn; if the frames are done first, the dialog shows how far the sound has come. **Cancel** stops both.
 
 ### Import a film's source ZIP
 

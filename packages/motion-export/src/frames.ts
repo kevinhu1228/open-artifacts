@@ -59,11 +59,42 @@ export interface RenderFramesOptions {
   alongside?: Promise<unknown>;
 }
 
+/** How far work done alongside the frames has come, from 0 to 1, and each new fraction as it comes. */
+export interface Headway {
+  now(): number;
+  /** Calls `listener` with each new fraction; the function it returns stops that. */
+  watch(listener: (fraction: number) => void): () => void;
+}
+
+/** A {@link Headway} told by its work as it goes. */
+export function createHeadway(): Headway & { tell(fraction: number): void } {
+  let fraction = 0;
+  const listeners = new Set<(fraction: number) => void>();
+  return {
+    now: () => fraction,
+    watch(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    tell(next) {
+      fraction = Math.min(1, Math.max(0, next));
+      for (const listener of listeners) listener(fraction);
+    },
+  };
+}
+
 /**
  * What was made alongside the frames (`alongside`), once they are drawn: while it is still on its way, progress says
- * the sound is being rendered, and cancelling stops the wait.
+ * the sound is being rendered (how far it has come when `headway` tells it, else all of it), and cancelling stops the
+ * wait.
  */
-export function afterFrames<T>(made: Promise<T>, total: number, onProgress?: (progress: ExportProgress) => void, signal?: AbortSignal): () => Promise<T> {
+export function afterFrames<T>(
+  made: Promise<T>,
+  total: number,
+  onProgress?: (progress: ExportProgress) => void,
+  signal?: AbortSignal,
+  headway?: Headway,
+): () => Promise<T> {
   let ready = false;
   made.then(
     () => {
@@ -72,12 +103,39 @@ export function afterFrames<T>(made: Promise<T>, total: number, onProgress?: (pr
     () => undefined,
   );
   return () => {
-    if (!ready) onProgress?.({ done: total, total, phase: 'audio' });
+    let unwatch: (() => void) | undefined;
+    if (!ready && onProgress !== undefined) {
+      let said = -1;
+      const say = (fraction: number): void => {
+        const done = headway === undefined ? total : Math.min(total, Math.round(fraction * total));
+        if (done === said) return;
+        said = done;
+        onProgress({ done, total, phase: 'audio' });
+      };
+      say(headway?.now() ?? 1);
+      unwatch = headway?.watch(say);
+    }
     return new Promise<T>((resolve, reject) => {
-      const stop = (): void => reject(exportAbortError());
+      const settled = (): void => {
+        unwatch?.();
+        signal?.removeEventListener('abort', stop);
+      };
+      const stop = (): void => {
+        settled();
+        reject(exportAbortError());
+      };
       if (isAborted(signal)) return stop();
       signal?.addEventListener('abort', stop, { once: true });
-      void made.then(resolve, reject).finally(() => signal?.removeEventListener('abort', stop));
+      made.then(
+        (value) => {
+          settled();
+          resolve(value);
+        },
+        (error: unknown) => {
+          settled();
+          reject(error);
+        },
+      );
     });
   };
 }

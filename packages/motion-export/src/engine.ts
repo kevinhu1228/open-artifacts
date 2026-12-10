@@ -5,6 +5,7 @@ import type { FilmSound } from '@openartifactsai/motion-audio';
 import { ExportCheckError, VideoUnsupportedError, exportAbortError, isAborted } from './errors.ts';
 import { VIDEO_PROBE_FRACTIONS, gifSeconds, probeFrames, probeGif, videoSeconds } from './estimate.ts';
 import { exportFilename } from './filename.ts';
+import { createHeadway, type Headway } from './frames.ts';
 import type { FilmFacts, FrameSource } from './frame-source.ts';
 import { encodeGif } from './gif/encode.ts';
 import { createGifEstimator } from './gif/estimator.ts';
@@ -69,17 +70,24 @@ export interface ExportEngine {
 const audible = (sound: FilmSound | null): sound is FilmSound =>
   sound !== null && (sound.score.sounds.length > 0 || (sound.speech?.clips.length ?? 0) > 0 || (sound.footage?.pieces.length ?? 0) > 0);
 
-/**
- * The film's sound, rendered while the frames are drawn: the encoder waits for it after the last frame. A failure
- * after the export stopped for another reason is let go.
- */
-const soundOf = (sound: FilmSound): Promise<AudioBuffer> => {
-  const buffer = renderFilmAudio(sound).then((render) => render.buffer);
-  buffer.catch(() => undefined);
-  return buffer;
-};
-
 const withSignal = (signal: AbortSignal | undefined): { signal?: AbortSignal } => (signal !== undefined ? { signal } : {});
+
+/** The film's sound being rendered, and how far it has come. */
+interface SoundRender {
+  audio: Promise<AudioBuffer>;
+  audioHeadway: Headway;
+}
+
+/**
+ * The film's sound, rendered while the frames are drawn: the encoder waits for it after the last frame, saying how far
+ * it has come. Cancelling the export stops it. A failure after the export stopped for another reason is let go.
+ */
+const soundOf = (sound: FilmSound, signal: AbortSignal | undefined): SoundRender => {
+  const audioHeadway = createHeadway();
+  const audio = renderFilmAudio(sound, { ...withSignal(signal), onProgress: audioHeadway.tell }).then((render) => render.buffer);
+  audio.catch(() => undefined);
+  return { audio, audioHeadway };
+};
 
 /** Makes videos, GIFs and MOVs of the film a FrameSource draws. */
 export function createExportEngine(options: ExportEngineOptions): ExportEngine {
@@ -205,12 +213,12 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       if (plan === null) throw new VideoUnsupportedError();
       const sound = source.sound();
       if (isAborted(run.signal)) throw exportAbortError();
-      const audio = plan.format.audioCodec !== null && audible(sound) ? soundOf(sound) : null;
+      const rendering = plan.format.audioCodec !== null && audible(sound) ? soundOf(sound, run.signal) : null;
       const made = await withStage((frame) =>
         encodeVideo({
           plan,
           frame,
-          audio,
+          ...(rendering ?? { audio: null }),
           supersample: settings.supersample === true,
           firstPacketMs: EXPORT_SETTINGS.firstPacketS * 1000,
           nextOnBreak: EXPORT_SETTINGS.onBreak === 'next',
@@ -267,12 +275,12 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const plan = planMovFrames(film, choices);
       const sound = source.sound();
       if (isAborted(run.signal)) throw exportAbortError();
-      const audio = audible(sound) ? soundOf(sound) : null;
+      const rendering = audible(sound) ? soundOf(sound, run.signal) : null;
       const made = await withStage((frame) =>
         encodeMov({
           plan,
           frame,
-          audio,
+          ...(rendering ?? { audio: null }),
           supersample: choices.supersample === true,
           page,
           ...(options.alphaSurface !== undefined ? { surface: options.alphaSurface } : {}),

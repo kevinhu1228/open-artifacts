@@ -1202,6 +1202,54 @@ describe(`${TYPE} current format`, { skip: skip() || (browserSkip && 'no Chrome'
     const iris = frameAt(10.5);
     assert.ok(near(iris([0.5, 0.45]), '#4a3b6b') && near(iris([0.02, 0.05]), '#0d1520'), `iris ${iris([0.5, 0.45])} ${iris([0.02, 0.05])}`);
   });
+
+  it('says how far the sound has come when the frames are done before it', { ...T, timeout: 120_000 }, async (t) => {
+    // The sound made slow: each stretch of its render waits 1.5 s, so the frames are drawn long before it is done.
+    await page.evaluate(`(() => {
+      const suspend = window.__suspend ??= OfflineAudioContext.prototype.suspend;
+      OfflineAudioContext.prototype.suspend = function (at) {
+        return suspend.call(this, at).then(() => new Promise((next) => setTimeout(next, 1500)));
+      };
+      return true;
+    })()`);
+    try {
+      // The export dialog, not the toast (a dialog too) that says where an export went.
+      const EXPORT = `[...document.querySelectorAll('[role="dialog"]')].find((dialog) => document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent === 'Export')`;
+      // The export before this one may still be saving its file.
+      assert.ok(await page.waitFor(`!${EXPORT}`, 20_000), 'no export running before this one');
+      const before = fs.existsSync(downloads) ? fs.readdirSync(downloads).filter((file) => file.endsWith('.mp4')).length : 0;
+      await page.evaluate(`document.querySelector('button[aria-label="Export"]').click()`);
+      assert.ok(await page.waitFor(`(() => { const dialog = ${EXPORT}; return dialog && !dialog.textContent.includes('Checking this browser'); })()`, 10_000));
+      const MP4 = `document.querySelector('[role="dialog"] button[aria-label="An MP4 video with its sound"]')`;
+      if (!(await page.evaluate(`!!${MP4}`))) {
+        await page.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        t.skip('this browser cannot make an MP4');
+        return;
+      }
+      await page.evaluate(`${MP4}.click()`);
+      await page.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === '15 fps')?.click()`);
+      await page.evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === 'Export').click()`);
+      const sound = [];
+      const seen = [];
+      const began = Date.now();
+      for (;;) {
+        const text = String(await page.evaluate(`${EXPORT}?.textContent ?? ''`));
+        if (seen.at(-1) !== text.slice(0, 80)) seen.push(text.slice(0, 80));
+        const said = /Rendering sound…\s*(\d+)%/.exec(text);
+        if (said && sound.at(-1) !== Number(said[1])) sound.push(Number(said[1]));
+        if (!text.includes('Rendering') && !text.includes('Starting') && !text.includes('Writing') && !text.includes('Saving') && Date.now() - began > 2000) break;
+        assert.ok(Date.now() - began < 90_000, `the export did not end: ${text.slice(0, 200)}`);
+        await new Promise((next) => setTimeout(next, 100));
+      }
+      const under = sound.filter((share) => share < 100);
+      assert.ok(under.length >= 2, `the sound's progress moves while the file waits for it: ${sound}\n${seen.join('\n')}`);
+      assert.ok(sound.every((share, i) => i === 0 || share > sound[i - 1]), `and only forward: ${sound}`);
+      assert.ok(await page.waitFor(`!${EXPORT}`, 20_000), 'the dialog closes on the saved file');
+      assert.ok(await until(() => fs.readdirSync(downloads).filter((file) => file.endsWith('.mp4')).length > before, 20_000, 500), 'an MP4 file is saved');
+    } finally {
+      await page.evaluate(`(() => { if (window.__suspend) OfflineAudioContext.prototype.suspend = window.__suspend; return true; })()`);
+    }
+  });
 });
 
 // Painted scenes: the FX backdrops of test-artifacts/motion/painted (a valley at sunrise, and a sea of cloud drawn by a
@@ -1451,6 +1499,91 @@ describe(`${TYPE} band`, { skip: skip() || (browserSkip && 'no Chrome') }, () =>
     assert.ok(difference.peak > 0.05, JSON.stringify(difference));
     // Within a step of 16-bit sound: the browser's own compressor is all that may differ.
     assert.ok(difference.most <= 1 / 32768, JSON.stringify(difference));
+  });
+
+  // A film's sound as an export renders it: a 30 s score with a line said over it, under a loudness target. Each call
+  // makes a score of its own (`key` changes a note), so no gain kept from another render is used.
+  const FILM_SOUND = `(key) => {
+    const { playScore, identityTimeline } = window.audio;
+    const seconds = 30;
+    const events = [];
+    for (let t = 0; t < seconds; t += 0.5) events.push({ t, dur: 0.4, kind: 'note', patch: 'piano', track: 'keys', midi: 60 + ((t * 2 + key) % 12), vel: 90 });
+    const score = playScore({ events, master: { gain: -6, fadeOut: 0, loudness: -16 }, tempo: { bpm: 120, t0: 0 } }, identityTimeline(seconds));
+    const line = new AudioBuffer({ numberOfChannels: 1, length: 48000, sampleRate: 48000 });
+    const samples = line.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin(i / 20);
+    return { score, speech: { clips: [{ at: 2, buffer: line }], gain: 1, duck: [] }, footage: null };
+  }`;
+  // Counts the offline renders begun from here on, in window.__renders.
+  const COUNT_RENDERS = `(() => {
+    const Base = window.__OfflineBase ??= OfflineAudioContext;
+    window.__renders = 0;
+    window.OfflineAudioContext = class extends Base {
+      constructor(...args) {
+        super(...args);
+        window.__renders++;
+      }
+    };
+    return true;
+  })()`;
+
+  it('renders a film’s sound saying how far it has come, the score measured first', { ...T, timeout: 60_000 }, async () => {
+    const result = await lab.evaluate(`(async () => {
+      ${COUNT_RENDERS};
+      const told = [];
+      const render = await window.audio.renderFilmAudio((${FILM_SOUND})(1), { onProgress: (fraction) => told.push(fraction) });
+      return { told, renders: window.__renders, seconds: render.buffer.duration };
+    })()`);
+    const { told } = result;
+    assert.equal(result.renders, 2, 'the score alone, then the film');
+    assert.ok(Math.abs(result.seconds - 30) < 0.01, JSON.stringify(result.seconds));
+    assert.ok(told.length >= 20, `told at every stretch's stop: ${told.length}`);
+    assert.ok(told.every((fraction, i) => i === 0 || fraction >= told[i - 1]), `never back: ${told}`);
+    assert.equal(told[0], 0);
+    assert.equal(told.at(-1), 1);
+    assert.ok(told.some((fraction) => fraction > 0.1 && fraction < 0.45), `the measure's half: ${told}`);
+    assert.ok(told.some((fraction) => fraction > 0.55 && fraction < 0.9), `the film's half: ${told}`);
+  });
+
+  it('stops rendering a film’s sound at once when it is cancelled', { ...T, timeout: 60_000 }, async () => {
+    const result = await lab.evaluate(`(async () => {
+      const sound = (${FILM_SOUND})(2);
+      // Measured first: the render is then the film's one pass, the one a cancel stops.
+      await window.audio.measureScoreGain(sound.score);
+      ${COUNT_RENDERS};
+      const controller = new AbortController();
+      let cancelledAt = 0;
+      const rendering = window.audio.renderFilmAudio(sound, {
+        signal: controller.signal,
+        onProgress: (fraction) => {
+          if (fraction > 0.2 && cancelledAt === 0) {
+            cancelledAt = performance.now();
+            controller.abort();
+          }
+        },
+      });
+      const outcome = await rendering.then(() => 'made', (error) => error.name);
+      return { outcome, stoppedAfter: performance.now() - cancelledAt, renders: window.__renders };
+    })()`);
+    assert.equal(result.outcome, 'AbortError');
+    assert.equal(result.renders, 1, 'the film’s one pass, no measure');
+    // Without the cancel the pass runs on for the rest of the film's 30 s of sound, seconds more.
+    assert.ok(result.stoppedAfter < 1000, `stopped ${Math.round(result.stoppedAfter)} ms after the cancel`);
+  });
+
+  it('measures a score once when the export asks while the player is measuring it', { ...T, timeout: 60_000 }, async () => {
+    const result = await lab.evaluate(`(async () => {
+      const sound = (${FILM_SOUND})(3);
+      ${COUNT_RENDERS};
+      const told = [];
+      // The player measures the score of a film as it loads it; the export asks for the film's sound meanwhile.
+      const measuring = window.audio.measureScoreGain(sound.score);
+      const render = await window.audio.renderFilmAudio(sound, { onProgress: (fraction) => told.push(fraction) });
+      return { renders: window.__renders, measured: await measuring, gain: render.gain, half: told.filter((fraction) => fraction > 0 && fraction < 0.5).length };
+    })()`);
+    assert.equal(result.renders, 2, 'one measure, shared, then the film');
+    assert.equal(result.gain, result.measured, 'the film takes the gain the player measured');
+    assert.ok(result.half > 0, 'the shared measure is told as the first half');
   });
 
   it('prints the band\'s levels for each scene in stills, as lines and in --json', { ...T, timeout: 180_000 }, async () => {

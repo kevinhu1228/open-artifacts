@@ -266,6 +266,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - At 1200px two bars float on top. Playback holds Play, Back to the start and Loop, a divider, then the time (and Mute, for a film with sound); Actions ends with Export, Full screen, More and Properties. Neither has a shape menu or a Comments button (comments sit in the Shell's header).
 - At 340px the two join into one bar at the bottom, with Properties in it.
 
+**Motion: an export's sound, how far it has come and its cancel** (`motion.test.mjs`, three cases in "band" that render from the audio package itself, and the "says how far the sound has come" case in "current format", Chrome only)
+
+- A 30 s score under a loudness target with a line said over it renders in two passes (the score alone, measured, then the film), telling how far it has come from 0 to 1 at each stretch's stop, the measure as the first half and the film as the second. Before the fix it said nothing until the sound was made.
+- A cancel while the film's pass renders stops it in under a second (the pass goes silent and runs out); before the fix it rendered on to the end.
+- The export asking for the sound while the player is still measuring the score (as it does when a film opens) waits for that measure, told as the first half, and takes its gain: two renders, not three.
+- In the editor, each stretch of the sound's render is held 1.5 s, so a 15 fps MP4 has its frames drawn long before its sound: the dialog says **Rendering sound…** with a share that moves forward, then saves the file. Before the fix it said 100% (0% in 0.26.1, where the sound came before the frames) until the sound was made.
+
 **Motion: stills without a login keychain, and `kit.fx` drawn part of the time** (`motion-stills.test.mjs`, two cases, Chrome only; skipped on Windows)
 
 - Under a `HOME` with no login keychain, `stills` draws a PNG, and on macOS its Chrome is started with `--use-mock-keychain`, so it never stops at "Keychain Not Found". The browser runs through a stand-in that writes down its switches and, on macOS, will not start Chrome without that one: before the fix the case fails there instead of putting the dialog on the screen.
