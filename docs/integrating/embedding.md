@@ -126,7 +126,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | --- | --- |
 | `daemon` | the daemon itself, `http://127.0.0.1:<port>` (the Shell) |
 | `frame` | the per-artifact origins of static types, a pattern: `http://*.frame.localhost:<port>`; and one per local type server, on its port (frame-host serves each artifact from an origin of its own) |
-| `server` | a local type server |
+| `server` | a local type server; one that answers by name also as `http://<type>.type.localhost:<port>` on the daemon's port, which is the address the daemon gives its pages ([one port](../settings.md#from-another-computer-through-one-port)) |
 | `url` | a URL-entry type's address, which may be anywhere (`remote: true` when it is not loopback) |
 
 Never allow "all of loopback": another program on the computer serves loopback too. Leave `remote: true` entries out

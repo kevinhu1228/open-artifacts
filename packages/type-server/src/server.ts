@@ -35,6 +35,7 @@
  */
 
 import { ARTIFACT_ID, DATA_REFRESH_ACTION, SHELL_PARAMS, shellComputer, shellPath, type ShellBoot } from '@openartifactsai/protocol';
+import { loopbackHostPort } from '@openartifactsai/protocol/local-names';
 import { refreshDataSnapshot } from './data.ts';
 import { groupUploadRecord, prepareSystemUpload, systemUploadLimit } from './design-system-upload.ts';
 import type { StoredBlob } from './store.ts';
@@ -2082,8 +2083,9 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   /** `trusted`: an embedder's in-process call (`internal`), which needs neither loopback nor the secret. */
   const handleOpenArtifacts = async (route: string, req: IncomingMessage, res: ServerResponse, trusted = false): Promise<void> => {
     if (!trusted) {
-      // The daemon's and the CLI's routes: never over a LAN listener.
-      if (!sharing.isLocal(req)) throw new HttpError(403, 'not_granted', 'Only this computer can do this.');
+      // The daemon's and the CLI's routes: never over a LAN listener, nor by a page's name for this server (the daemon
+      // passes a page's requests on by name, never these routes, and calls them at this server's own address).
+      if (!sharing.isLocal(req) || loopbackHostPort(req.headers.host) === null) throw new HttpError(403, 'not_granted', 'Only this computer can do this.');
       if (req.headers.authorization !== `Bearer ${options.secret}`) throw new HttpError(401, 'not_granted', 'Missing or wrong bearer token.');
     }
     internalInFlight++;

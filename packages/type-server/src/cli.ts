@@ -657,8 +657,9 @@ async function cmdServe(args: Args): Promise<void> {
     const value: ServerRecord = { pid: process.pid, url, secret, version: 1 };
     await writeFile(join(stateDir(), 'server.json'), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   }
-  // The readiness line a daemon waits for (Open Artifacts protocol).
-  const ready: ReadyLine = { openArtifacts: 'ready', url };
+  // The readiness line a daemon waits for (Open Artifacts protocol). This server takes any `*.localhost` Host and
+  // builds the addresses its pages use from the request, so the daemon may hand its pages out by name.
+  const ready: ReadyLine = { openArtifacts: 'ready', url, localNames: true };
   process.stdout.write(`${JSON.stringify(ready)}\n`);
   process.once('SIGTERM', () => void shutdown(0));
   process.once('SIGINT', () => void shutdown(0));

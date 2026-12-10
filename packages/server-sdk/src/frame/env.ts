@@ -205,6 +205,13 @@ export interface FrameEnv {
    */
   pageOrigin(viewer: FrameViewer): string;
   /**
+   * The origins of a request that came by another name than {@link origins}' (local: through the daemon's port,
+   * `<label>.type.localhost:<port>` and `<id>.frame.localhost:<port>`), or `null` for the fixed ones. Such a request
+   * is answered with this pair alone: its inner shell is the only shell the page trusts, its page origin the one
+   * framed, and the CSP and the page's preamble name them. Absent: every request has the fixed origins.
+   */
+  originsFor?(req: FrameRequest): FrameOrigins | null;
+  /**
    * The people who can reach this artifact (its owner, collaborators, …): all that `user.profiles` and `user.search`
    * answer about. Local: the owner alone.
    */

@@ -95,7 +95,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | --- | --- |
 | `daemon` | daemon 本身，`http://127.0.0.1:<port>`（Shell） |
 | `frame` | 静态类型每个作品各自的源，一个通配模式：`http://*.frame.localhost:<port>`；每个本地类型服务器还有一个，用它自己的端口（frame-host 让每个作品各用一个源） |
-| `server` | 本地类型服务器 |
+| `server` | 本地类型服务器；认名字的服务器还有一条 `http://<类型>.type.localhost:<port>`，用 daemon 的端口，daemon 给它的页面的就是这个地址（[一个端口](../settings.zh-CN.md#从另一台电脑打开只要一个端口)） |
 | `url` | URL 入口类型的地址，可能在任何地方（不是回环地址时 `remote: true`） |
 
 绝不要放行“整个回环地址”：电脑上的其他程序也在回环地址上提供服务。在人同意之前，不要放行 `remote: true` 的条目。[`examples/harness-node/allowlist.mjs`](../../examples/harness-node/allowlist.mjs) 做了这一切（`OriginAllowlist`：`follow(oa)`、`allows(url)`、`trust(origin)`）。
