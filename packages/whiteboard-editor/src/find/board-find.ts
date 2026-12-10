@@ -1,6 +1,6 @@
 /**
  * Find in page over the words on the board: the text of notes, shapes,
- * free text, section titles and table cells, item by item in reading
+ * free text, section titles, table cells and image alt text, item by item in reading
  * order. Labels and chrome are left out (screen-reader text, the agent
  * chip, a note's "last edited by", an empty title's hint), and so is an
  * item whose text is being edited.
@@ -23,9 +23,9 @@ import type { FindAdapter, FindMatch } from './find-controller.ts';
 import { clearFindHighlights, findTextRanges, nextFrame, paintFindHighlights, rangeRect, rectsOverlap } from './find-dom.ts';
 
 /** The parts of an item that hold its words. */
-export const FIND_WORDS_SELECTOR = '.wb-note-paper, .wb-shape-text, .wb-el.wb-text, .wb-container-title-text, .wb-table td, .wb-table th';
+export const FIND_WORDS_SELECTOR = '.wb-note-paper, .wb-shape-text, .wb-el.wb-text, .wb-container-title-text, .wb-table td, .wb-table th, .wb-alt';
 /** Parts inside them that are not its words. */
-export const FIND_SKIP_SELECTOR = '.wb-sr, .sr-only, [aria-hidden="true"], [contenteditable]:not([contenteditable="false"]), .wb-note-author, .wb-container-hint, [data-wb-chrome]';
+export const FIND_SKIP_SELECTOR = '.wb-sr, .sr-only, [aria-hidden="true"]:not(.wb-alt), [contenteditable]:not([contenteditable="false"]), .wb-note-author, .wb-container-hint, [data-wb-chrome]';
 /** The attribute that marks the find bar. */
 export const FIND_BAR_ATTR = 'data-wb-find';
 /** Room kept between the find bar and a match revealed under it, px. */

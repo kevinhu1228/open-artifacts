@@ -78,7 +78,7 @@ describe('smaller shrink plan', () => {
 describe('shrink words', () => {
   it('names the limit in MB', () => {
     assert.match(shrinkFailureMessage('too-long'), /fit in 20 MB/);
-    assert.equal(shrinkFailureMessage('too-large'), 'Videos over 20 MB can’t be added. Trim or compress it first.');
+    assert.equal(shrinkFailureMessage('too-large'), 'Videos over 20 MB can’t be added. Trim or compress this one first.');
     assert.equal(shrinkFailureMessage('failed'), 'Couldn’t shrink this video. Trim or compress it first.');
     assert.match(shrinkFailureMessage('too-long'), /about two and a half minutes or less/);
   });
@@ -88,7 +88,7 @@ describe('shrink words', () => {
     try {
       setVideoLimit(local);
       assert.equal(videoLimit(), local);
-      assert.equal(shrinkFailureMessage('too-large'), 'Videos over 200 MB can’t be added. Trim or compress it first.');
+      assert.equal(shrinkFailureMessage('too-large'), 'Videos over 200 MB can’t be added. Trim or compress this one first.');
       assert.equal(shrinkFailureMessage('too-long'), 'This video is too long to fit in 200 MB. Trim it to about 25 minutes or less.');
       for (const nonsense of [0, -1, 1.5, Number.NaN]) {
         setVideoLimit(nonsense);

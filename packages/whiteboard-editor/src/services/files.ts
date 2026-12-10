@@ -19,7 +19,7 @@
  * opens for them (`collab/attached-files.ts`); a mixed drop does both.
  */
 
-import { canShrinkVideos, EncoderMissing, queueShrink, ShrinkCancelled, shrinkCancelled, ShrinkFailed, shrinkFailureMessage } from '@openartifactsai/editor-kit/video-shrink';
+import { canShrinkVideos, EncoderMissing, queueShrink, ShrinkCancelled, shrinkCancelled, ShrinkFailed, shrinkFailureMessage, videoLimit } from '@openartifactsai/editor-kit/video-shrink';
 import { toast } from '@openartifactsai/ui';
 import { MAX_ELEMENT_SIZE, createElementId, wouldExceedElementLimit, type ElementId, type ImageElement } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
@@ -30,7 +30,6 @@ import {
   isImageFile,
   isVideoFile,
   imagePixelSize,
-  MAX_VIDEO_UPLOAD_BYTES,
   mediaRefusalMessage,
   prepareImageUpload,
   probeVideo,
@@ -47,6 +46,7 @@ import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { revealElements, viewCenter } from './navigation.ts';
 import { maybeSession } from './session.ts';
+import { BOARD_FULL_MESSAGE } from './announce.ts';
 
 /** Longest edge of a new picture, in screen pixels at the current zoom. */
 const NEW_MEDIA_SCREEN_EDGE = 400;
@@ -88,7 +88,7 @@ async function upload(blob: Blob, name: string): Promise<string | undefined> {
 async function sizeMedia(file: File): Promise<{ size: PixelSize; probe?: VideoProbe } | MediaRefusal> {
   if (isVideoFile(file) && !isImageFile(file)) {
     if (!maybeSession()?.assets) return 'unavailable';
-    if (file.size > MAX_VIDEO_UPLOAD_BYTES && !canShrinkVideos()) return 'too_large';
+    if (file.size > videoLimit() && !canShrinkVideos()) return 'too_large';
     const probe = await probeVideo(file);
     return typeof probe === 'string' ? probe : { size: probe.size, probe };
   }
@@ -159,9 +159,9 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
   const media = files.filter(isBoardMediaFile);
   if (media.length < files.length) offerFilesToAsk(files.filter((file) => !isBoardMediaFile(file)));
   if (media.length === 0) return;
-  const room = !wouldExceedElementLimit(useBoard.getState().board.content, media.length);
+  const room = !wouldExceedElementLimit(useBoard.getState().whole.content, media.length);
   if (!room) {
-    toast.add({ title: 'The board is full.', description: 'Remove something to make room.' });
+    toast.add({ title: BOARD_FULL_MESSAGE });
     return;
   }
   const center = at ?? viewCenter();
@@ -213,7 +213,7 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
 }
 
 /** A video over the stored limit (sizing let it through only where the browser can shrink it). */
-const needsShrinking = (item: PlacedMedia): item is PlacedMedia & { probe: VideoProbe } => item.probe !== undefined && item.file.size > MAX_VIDEO_UPLOAD_BYTES;
+const needsShrinking = (item: PlacedMedia): item is PlacedMedia & { probe: VideoProbe } => item.probe !== undefined && item.file.size > videoLimit();
 
 /** What to say when a queued video could not be added (nothing when it was cancelled). */
 function shrinkMessage(error: unknown): string | undefined {
@@ -242,7 +242,7 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
       return;
     }
     if (wouldExceedElementLimit(useBoard.getState().board.content, 1)) {
-      message = { title: 'The board is full.', description: 'Remove something to make room.' };
+      message = { title: BOARD_FULL_MESSAGE };
       return;
     }
     const element: ImageElement = { ...item.element, type: 'image', src: uploaded.src, ...(uploaded.video !== undefined ? { video: uploaded.video } : {}) };

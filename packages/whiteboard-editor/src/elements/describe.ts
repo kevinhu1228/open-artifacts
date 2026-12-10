@@ -19,6 +19,7 @@ import {
   elementPlainText,
   elementsWithinBox,
   htmlDocumentTitle,
+  imageAltText,
   isTimerRunning,
   linkKindLabel,
   linkCardFace,
@@ -111,8 +112,13 @@ export function describeArrowEnd(end: ArrowEnd, byId: ElementsById): string {
   if (typeof end !== 'string') return 'a spot on the board';
   const target = byId.get(end);
   if (!target || target.type === 'arrow') return 'unknown';
-  const text = 'text' in target && typeof target.text === 'string' ? quoteSpokenText(target.text, target) : undefined;
+  const text = 'text' in target && typeof target.text === 'string' ? quoteSpokenText(target.text, target) : quoteImageAlt(target);
   return text ?? describeElementKind(target);
+}
+
+/** An image's alt text quoted for speech; `undefined` for other elements and images without one. */
+export function quoteImageAlt(element: BoardElement): string | undefined {
+  return element.type === 'image' ? quoteSpokenText(imageAltText(element)) : undefined;
 }
 
 /** What an arrow is called from its end styles ("two-way arrow", "line with a circle at its end"…). */
@@ -169,8 +175,11 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
       const text = quoteSpokenText(elementPlainText(element));
       return `Table, ${rows} ${rows === 1 ? 'row' : 'rows'} by ${cols} ${cols === 1 ? 'column' : 'columns'}${text ? `, ${text}` : ''}`;
     }
+    case 'image': {
+      const alt = quoteImageAlt(element);
+      return alt ? `${kind}, ${alt}` : kind;
+    }
     case 'sticker':
-    case 'image':
     case 'stroke':
       return kind;
   }

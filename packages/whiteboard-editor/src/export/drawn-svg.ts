@@ -337,6 +337,23 @@ export function drawnImageSrcForLook(src: string, look: DrawingStyle, pen: Drawn
   return result;
 }
 
+/** True when a drawing fails vetting and shows as a grey box whatever its look. */
+export function isUnreadableDrawing(src: string): boolean {
+  const svg = decodeSvgDataUrl(src);
+  if (svg === undefined) return isSvgBase64DataUrl(src);
+  return unknownSvgParts(svg).length > 0;
+}
+
+/**
+ * Whether a drawing can be shown in a style: a look that rewrites the SVG
+ * and cannot rewrite this one would only draw it plain.
+ */
+export function drawingTakesStyle(src: string, style: DrawingStyle): boolean {
+  if (isUnreadableDrawing(src)) return false;
+  if (style === 'plain' || drawingLookRenderer(style) === 'raster') return true;
+  return drawnImageSrcForLook(src, style, 'ink') !== drawnImageSrcForPen(src, 'ink');
+}
+
 /**
  * The source an image element draws with a pen: a drawing in its look
  * (plain and the painted looks with the pen), anything else unchanged.

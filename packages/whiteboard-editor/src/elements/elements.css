@@ -523,6 +523,35 @@
   box-shadow: none;
 }
 
+/* An image's alt text: hidden, shown under the image while the find bar has focus and its current match is in it. */
+.wb-alt {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: 50%;
+  transform-origin: 0 0;
+  transform: rotate(calc(var(--wb-turn, 0deg) * -1)) translateY(var(--wb-alt-down, 0px)) scale(max(1, 1 / var(--wb-zoom, 1))) translate(-50%, 8px);
+  width: max-content;
+  max-width: 340px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: 15px/1.35 var(--wb-face);
+  color: #ffffff;
+  background: #262626;
+  pointer-events: none;
+  user-select: none;
+}
+
+.wb-image:not(body:has([data-wb-find]:focus-within) [data-wb-found]) > .wb-alt {
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] {
+  z-index: 3;
+}
+
 .wb-image-clip {
   position: relative;
   width: 100%;

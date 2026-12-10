@@ -23,6 +23,7 @@ import {
   type BoardElement,
   type ElementMeasures,
   type ImageElement,
+  type PageId,
 } from '@openartifactsai/whiteboard-core';
 import { BOARD_FILE_IMAGE_MAX_CHARS, BOARD_FILE_JPEG_QUALITY, BOARD_FILE_PREVIEW_MAX_CHARS, BOARD_FILE_PREVIEW_SIZES, embedLongEdges, embedPixelSize, fitBoardFileToBudget } from './file-budget.ts';
 import { optimizePng } from '@openartifactsai/wasm-export';
@@ -32,7 +33,10 @@ import { canvasToPngBlob, drawBoardCanvas } from './paint.ts';
 
 /** What a board file is made from. */
 export interface BoardFileInput {
+  /** The open page of the board. */
   board: Board;
+  /** Which page it is. */
+  page?: PageId;
   measures?: ElementMeasures;
   /** How long pictures may take to load, ms. */
   timeoutMs?: number;
@@ -166,6 +170,7 @@ export async function exportBoardFile(input: BoardFileInput): Promise<BoardFileD
           },
           {
             ...(withPreview && preview !== undefined ? { preview } : {}),
+            ...(input.page !== undefined ? { page: input.page } : {}),
             readingOrder: (items) => orderElementsForReading(items, measures),
           },
         ),

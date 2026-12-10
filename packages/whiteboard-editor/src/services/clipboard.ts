@@ -392,7 +392,7 @@ export function pasteText(text: string): boolean {
     if (href !== undefined) return setImageLink(picture.id, href);
   }
   const content = useBoard.getState().board.content;
-  if (wouldExceedElementLimit(content)) return refuse(BOARD_FULL_MESSAGE);
+  if (wouldExceedElementLimit(useBoard.getState().whole.content)) return refuse(BOARD_FULL_MESSAGE);
   const center = viewCenter();
   const step = pasteStep(useCamera.getState().camera.zoom);
   const measures = currentMeasures();

@@ -7,6 +7,7 @@
  * Everything here needs a DOM (canvas, `createImageBitmap`, `<video>`).
  */
 
+import { videoLimit } from '@openartifactsai/editor-kit/video-shrink';
 import { blobToDataUrl, drawScaled, edgeScale, encodePreferringWebp } from '@openartifactsai/export-kit';
 
 /** Picture types the board takes. */
@@ -25,8 +26,8 @@ export const MAX_STORED_IMAGE_BYTES = 1.5 * 1024 * 1024;
 export const MAX_STORED_IMAGE_EDGE = 2560;
 /** Largest inline picture, in bytes, when uploads are unavailable. */
 export const MAX_INLINE_IMAGE_BYTES = 70 * 1024;
-/** Largest video stored as is (20 MB); larger ones are shrunk first where the browser can. */
-export const MAX_VIDEO_UPLOAD_BYTES = 20 * 1024 * 1024;
+/** Largest video stored as is where the host names no limit of its own (32 MB); larger ones are shrunk first where the browser can. */
+export const MAX_VIDEO_UPLOAD_BYTES = 32 * 1024 * 1024;
 
 /** First longest edge tried for an inline picture. */
 const INLINE_START_EDGE = 1280;
@@ -82,7 +83,7 @@ export function mediaRefusalMessage(reason: MediaRefusal, video: boolean): strin
     case 'unsupported_type':
       return video ? 'The board plays MP4 and WebM videos.' : 'The board takes PNG, JPEG, GIF, WebP, SVG, AVIF and BMP pictures.';
     case 'too_large':
-      return video ? `Videos over ${MAX_VIDEO_UPLOAD_BYTES / 1024 / 1024} MB can’t be added. Trim or compress it first.` : 'That picture is too large.';
+      return video ? `Videos over ${Math.round(videoLimit() / 1024 / 1024)} MB can’t be added. Trim or compress this one first.` : 'That picture is too large.';
     case 'old_quicktime':
       return 'That QuickTime video uses an old format. Export it as MP4 and try again.';
     case 'unplayable':

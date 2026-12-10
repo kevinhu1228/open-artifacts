@@ -1240,6 +1240,137 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
+  it('gives a picture alt text, keeps it on Escape and finds it; restyles and pins a drawing\'s style', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-alt-style');
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 120' stroke='currentColor' fill='none' stroke-width='2.5'><desc>A hill</desc><g id='sky'><rect width='200' height='60' fill='%23bfdbfe'/></g><g id='hill'><path d='M0 120 Q100 30 200 120Z' fill='%2316a34a'/></g></svg>";
+    const elements = {
+      pic: { type: 'image', x: 0, y: 0, w: 160, h: 120, src: '_blob/' + pictureId },
+      drawing: { type: 'image', x: 260, y: 0, w: 200, h: 120, by: 'agent', style: 'draft', alt: 'A green hill', src: 'data:image/svg+xml,' + svg },
+    };
+    for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Pictures', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+    fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+    fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'square.png', contentType: 'image/png', bytes: bytes.length }));
+    const saved = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const meta = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/meta.json')));
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const hint = 'textarea[placeholder="Describe it for people who can’t see it"]';
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor(at('.wb-elements [data-wb-id="pic"] img')));
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="pic"]')));
+      assert.ok(await p.waitFor(at('button[aria-label="Alt text"]'), 3000), 'a picture offers Alt text');
+      await p.click(...await p.evaluate(center('button[aria-label="Alt text"]')));
+      assert.ok(await p.waitFor(`document.activeElement?.matches('${hint}')`, 3000), 'the field takes focus');
+      await p.type('A blue square');
+      await p.press('Enter');
+      assert.ok(await until(() => saved('pic').alt === 'A blue square'), 'the alt text is saved');
+      assert.ok(await p.waitFor(`${at('.wb-elements [data-wb-id="pic"] .wb-alt')}?.textContent === 'A blue square'`, 3000));
+
+      await p.click(...await p.evaluate(center('button[aria-label="Alt text"]')));
+      assert.ok(await p.waitFor(`document.activeElement?.matches('${hint}') && document.activeElement.selectionEnd - document.activeElement.selectionStart === 13`, 3000), 'the alt text opens selected');
+      await p.type('Something else');
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!${at(hint)}`, 3000));
+      assert.equal(saved('pic').alt, 'A blue square', 'Escape keeps the alt text as it was');
+
+      await p.press('Escape');
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="drawing"]')));
+      assert.ok(await p.waitFor(at('button[aria-label="Style: Draft"]'), 3000), 'a drawing of the agent\'s offers Style');
+      await p.click(...await p.evaluate(center('button[aria-label="Style: Draft"]')));
+      assert.ok(await p.waitFor(`document.querySelectorAll('[data-wb-style]').length === 7`, 3000), 'seven styles');
+      assert.equal(await p.evaluate(`${at('[data-wb-style="draft"]')}.getAttribute('aria-pressed')`), 'true');
+      await p.evaluate(`${at('[data-wb-pin="marker"]')}.click(); 1`);
+      assert.ok(await until(() => meta().pinnedStyle === 'marker'), 'the pin lands in the board\'s meta');
+      assert.ok(await p.waitFor(`${at('[data-wb-pin="marker"]')}.getAttribute('aria-pressed') === 'true'`, 3000));
+      const comic = await p.evaluate(center('[data-wb-style="comic"]'));
+      await p.hover(comic[0] - 4, comic[1]);
+      await p.hover(...comic);
+      await p.click(...comic);
+      assert.ok(await until(() => saved('drawing').style === 'comic'), 'a mouse pick restyles the drawing');
+      assert.ok(await p.waitFor(`!document.querySelector('[data-wb-style]')`, 3000), 'and closes the menu');
+      assert.equal(saved('drawing').alt, 'A green hill', 'a restyle keeps the alt text');
+      assert.equal(meta().pinnedStyle, 'marker', 'and the pin');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
+  it('switches pages, undoes a change on another page there first, and adds a named page', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-pages');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Pages', order: ['a', 'b'] }));
+    fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } }));
+    fs.writeFileSync(path.join(board, 'db/elements/a.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'first' }));
+    fs.writeFileSync(path.join(board, 'db/elements/b.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'blue', text: 'second', page: 'p2' }));
+    const stored = id => (fs.existsSync(path.join(board, 'db/elements', id + '.json')) ? JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'))) : undefined);
+    const pages = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/pages.json'))).pages;
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const label = `${at('[data-wb-pages-button]')}?.getAttribute('aria-label')`;
+    const shown = id => `!!${at(`.wb-elements [data-wb-id="${id}"]`)}`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    const openPage = async id => {
+      if (!await p.evaluate(`!!${at('[data-wb-pages-list]')}`)) await p.click(...await p.evaluate(center('[data-wb-pages-button]')));
+      assert.ok(await p.waitFor(at(`[data-wb-page-row="${id}"] [data-wb-page-name]`), 3000));
+      await p.click(...await p.evaluate(center(`[data-wb-page-row="${id}"] [data-wb-page-name]`)));
+    };
+    try {
+      assert.ok(await p.waitFor(shown('a')));
+      assert.equal(await p.evaluate(shown('b')), false, 'the other page\'s element is not drawn');
+      assert.equal(await p.evaluate(label), 'One, 2 pages');
+
+      // From the keyboard the list opens on the open page's row; Escape takes focus back.
+      await p.evaluate(`${at('[data-wb-pages-button]')}.focus()`);
+      await p.press('Enter');
+      assert.ok(await p.waitFor(`document.activeElement === ${at('[data-wb-page-row="p1"] [data-wb-page-name]')}`, 3000));
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!${at('[data-wb-pages-list]')} && document.activeElement === ${at('[data-wb-pages-button]')}`, 3000));
+
+      await openPage('p2');
+      assert.ok(await p.waitFor(`${shown('b')} && !${shown('a')}`, 3000), 'the second page shows only its own');
+      assert.equal(await p.evaluate(label), 'Two, 2 pages');
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="b"]')));
+      await p.press('Backspace');
+      assert.ok(await until(() => stored('b') === undefined), 'the delete is saved');
+
+      await openPage('p1');
+      assert.ok(await p.waitFor(shown('a'), 3000));
+      await p.press('z', mod);
+      assert.ok(await p.waitFor(`${label} === 'Two, 2 pages'`, 3000), 'undoing a change made on another page opens that page');
+      assert.ok(await p.waitFor(`document.body.textContent.includes('The change to undo is on “Two”. Undo again to take it back.')`, 3000));
+      assert.equal(stored('b'), undefined, 'and leaves the change for the next undo');
+      await p.press('z', mod);
+      assert.ok(await until(() => stored('b')?.page === 'p2'), 'the second undo brings it back on its page');
+      assert.ok(await p.waitFor(shown('b'), 3000));
+
+      await p.click(...await p.evaluate(center('[data-wb-pages-button]')));
+      assert.ok(await p.waitFor(at('[data-wb-page-add]'), 3000));
+      await p.click(...await p.evaluate(center('[data-wb-page-add]')));
+      assert.ok(await p.waitFor(`document.activeElement?.matches('[data-wb-page-rename]') && document.activeElement.value === 'Page 3'`, 3000), 'a new page opens to be named');
+      await p.type('Three');
+      await p.press('Enter');
+      assert.ok(await until(() => Object.values(pages()).some(page => page.name === 'Three' && page.at === 3)), 'the named page is saved after the others');
+      assert.ok(await p.waitFor(`${label} === 'Three, 3 pages'`, 3000));
+
+      // The agent adds a page by updating the list with its entry alone, then fills it.
+      await run.json(['write-db', board, JSON.stringify([
+        { op: 'update', path: 'board/pages', data: { pages: { p9: { name: 'Risks', at: 9 } } } },
+        { op: 'set', path: 'elements/r', data: { page: 'p9', type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'pink', text: 'risk', by: 'agent' } },
+      ])]);
+      assert.ok(await p.waitFor(`${label} === 'Three, 4 pages'`, 5000), 'the new page joins the list');
+      assert.equal(Object.keys(pages()).length, 4, 'and the update keeps the other pages');
+      assert.equal(await p.evaluate(shown('r')), false, 'its element stays on its page');
+      await openPage('p9');
+      assert.ok(await p.waitFor(`${shown('r')} && ${label} === 'Risks, 4 pages'`, 3000));
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
   it('shows a text\'s placeholder, edits it on one click and saves what is typed', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-hint');
     const file = path.join(board, 'db/elements/hint.json');
@@ -1466,6 +1597,43 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await guest.waitFor(`${badge}?.textContent === 'Read-only'`, 15000), 'the viewer sees the badge');
       assert.ok(await guest.waitFor(`${badge}?.querySelector('svg') && ${badge}.getAttribute('aria-label').includes('not change it')`), 'with a lock and the reason');
       assert.ok(await guest.waitFor(`${badge}?.closest('.wb-corner-zoom, .wb-pill')?.querySelector('button[aria-label^=Zoom]')`), 'beside the zoom');
+      assert.equal(await guest.evaluate("!!document.querySelector('[data-wb-pages-button]')"), false, 'a viewer of a one-page board sees no page list');
+      assert.deepEqual(guest.problems, []);
+    } finally { await guest?.close(); await server.stop(); }
+  });
+
+  it('shows a viewer the pages of a board split into pages, without the controls that change them', { skip: noBrowser }, async () => {
+    const { createTypeServer } = await import('../packages/type-server/src/index.ts');
+    const server = createTypeServer({
+      secret: 'whiteboard-pages-viewer', idleMs: 0, assetsDir: path.join(typePath('whiteboard'), 'scripts'),
+      lanAddresses: () => [], isLocal: req => !req.headers['x-test-guest'],
+    });
+    const board = tmpDir('whiteboard-pages-viewer');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Shared pages', order: ['one', 'two'] }));
+    fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } }));
+    fs.writeFileSync(path.join(board, 'db/elements/one.json'), JSON.stringify({ type: 'note', x: 0, y: 0, text: 'First' }));
+    fs.writeFileSync(path.join(board, 'db/elements/two.json'), JSON.stringify({ type: 'note', x: 0, y: 0, text: 'Second', page: 'p2' }));
+    let guest;
+    try {
+      await server.listen();
+      const { id, url: ownerUrl } = await server.open({ root: board, type: 'whiteboard', title: 'Shared pages' });
+      const share = new URL('/__open-artifacts/share', ownerUrl);
+      const headers = { 'content-type': 'application/json', authorization: 'Bearer whiteboard-pages-viewer' };
+      const view = await (await fetch(share, { method: 'POST', headers, body: JSON.stringify({ id, lan: true }) })).json();
+      const link = new URL(new URL(view.links.viewer.url).pathname, ownerUrl);
+      guest = await browser.load('about:blank');
+      await guest.cdp('Network.setExtraHTTPHeaders', { headers: { 'x-test-guest': '1' } });
+      await guest.cdp('Page.navigate', { url: link.href });
+      assert.ok(await guest.waitFor("document.querySelector('input[name=name]')"));
+      await guest.evaluate("document.querySelector('[name=name]').value = 'Guest'; document.querySelector('form').requestSubmit()");
+      const button = "document.querySelector('[data-wb-pages-button]')";
+      assert.ok(await guest.waitFor(`${button}?.getAttribute('aria-label') === 'One, 2 pages'`, 15000), 'the viewer gets the page list');
+      await guest.evaluate(`${button}.click()`);
+      assert.ok(await guest.waitFor("document.querySelectorAll('[data-wb-page-row]').length === 2"));
+      assert.equal(await guest.evaluate("!!document.querySelector('[data-wb-page-menu]') || [...document.querySelectorAll('[data-wb-pages-list] button')].some(b => b.textContent.trim() === 'New page')"), false, 'no row menus and no New page');
+      await guest.evaluate("document.querySelector('[data-wb-page-row=\"p2\"] [data-wb-page-name]').click()");
+      assert.ok(await guest.waitFor(`${button}?.getAttribute('aria-label') === 'Two, 2 pages' && !!document.querySelector('.wb-elements [data-wb-id="two"]')`, 5000), 'and can switch pages');
       assert.deepEqual(guest.problems, []);
     } finally { await guest?.close(); await server.stop(); }
   });

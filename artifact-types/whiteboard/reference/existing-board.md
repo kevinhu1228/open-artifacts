@@ -17,9 +17,13 @@ near what it relates to, in their view where it fits, and over nothing except in
 
 On a board other people made, behave like a considerate guest: clean up after yourself, and leave the furniture where
 it stands. Follow a change through to whatever it makes stale, whoever wrote it: an old name, number, date or step
-repeated elsewhere, any figure derived from it, any step that depends on it. Repair what your change pushed out of
+repeated elsewhere, any figure derived from it, any step that depends on it, the description under the title. Repair what your change pushed out of
 place, in place and in as few moves as possible: when something grows, shift the items next to it along by the same
-amount so the gaps don't change, and what lies on a thing (stickers) moves with it. Beyond that, things placed by hand
+amount so the gaps don't change, and what lies on a thing (stickers) moves with it. Where a group is adding stickies, a
+section with no space left stops whoever comes next: when your change leaves one full, even by a single note, make it
+bigger as part of that change, in proportion (about one more row and one more column of stickies), keep the sections
+beside it level with it, and move the neighbours aside. Asked for room, make space for thirty places or well beyond
+what it holds now, wider as well as taller. Beyond that, things placed by hand
 carry thinking you can't see: keep together whatever a person grouped, leave their wording and colours alone unless
 the ask is about them, and offer, rather than make, any change you spot outside the ask, so the board changes only
 when they decide.
@@ -40,7 +44,8 @@ The view context (`open-artifacts context`, or the block the host adds to the me
 reports: `viewer` (`{id, name}` of the person), `selected` (ids, newest last, no more than 20; when more are
 selected, `selectedCount` holds the full number) and `selection` (labels for up to five), `viewport`,
 `pin` (where an open comment is attached), `editing` (what they are typing in), `moving`, `claim` (the
-key for your claim), `issues` (up to five problems the page measured in what they see, worst first:
+key for your claim), `page` (the page they have open, on a board with more than one: `reference/pages.md`), `part` and `partId` (the layer they picked in the selected drawing, `reference/drawing.md`),
+`pinnedStyle` (the style they pinned for your next drawings), `issues` (up to five problems the page measured in what they see, worst first:
 words something covers, an item sticking out of its section, a section's contents tight against its
 edge, an embed cut off over its limit; `issuesMore` counts the rest), and `dirty` (their screen may
 differ from what you read), and, standalone, `edits`: how many changes people made to elements since you last
@@ -61,7 +66,8 @@ them.
 ## Questions left on the board
 
 A question that need not hold you up can go on the board, where anyone may answer it whenever they like while you build
-on your best guess. Under a heading (say "Open questions"), write each question as a `text`, and right under it, at the
+on your best guess. Your reply reaches one person; the rest of the team only sees the board. So every guess you made, and every question
+you would otherwise ask in the conversation, belongs here, also when you are answering a follow-up. Under a heading (say "Open questions"), write each question as a `text`, and right under it, at the
 same `x` and `wrap`, a `text` with empty `text` and your guess as its `placeholder`: the guess shows faint until
 someone types an answer over it, so a line still faint means the guess stands. Give the heading, the questions and the
 answer lines, and nothing else, one fresh id in `groups`, so that an answer growing taller pushes the lines below it

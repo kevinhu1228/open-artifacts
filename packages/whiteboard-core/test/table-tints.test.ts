@@ -57,9 +57,14 @@ describe('table fills', () => {
   it('keeps block colors and #rrggbb, and drops the rest', () => {
     const element = normalizeTableElement({
       ...grid,
-      fills: { r1: { c1: 'blue', c2: '#A1B2C3' }, r2: { c1: '', c2: 'teal' }, r9: { c1: 'pink' }, r1x: 'pink' },
+      fills: { r1: { c1: 'blue', c2: '#A1B2C3' }, r2: { c1: '', c2: 'mauve' }, r9: { c1: 'pink' }, r1x: 'pink' },
     });
     assert.deepEqual(element.fills, { r1: { c1: 'blue', c2: '#a1b2c3' } });
+  });
+
+  it('reads the other fill names', () => {
+    const element = normalizeTableElement({ ...grid, fills: { r1: { c1: 'orange', c2: 'teal' }, r2: { c1: 'gray' } } });
+    assert.deepEqual(element.fills, { r1: { c1: 'peach', c2: '#77ddc7' }, r2: { c1: 'white' } });
   });
 
   it('drops fills of columns the table does not have, and leaves out an empty map', () => {
@@ -88,10 +93,10 @@ describe('table fills', () => {
     const findings = checkBoardDocuments(
       new Map<string, Record<string, unknown>>([
         ['board/meta', { v: 1, title: 'Board', order: ['t1'] }],
-        ['elements/t1', { type: 'table', x: 0, y: 0, ...grid, fills: { r1: { c1: 'teal', c2: '' }, r9: { c1: 'blue' } } }],
+        ['elements/t1', { type: 'table', x: 0, y: 0, ...grid, fills: { r1: { c1: 'mauve', c2: '' }, r9: { c1: 'blue' } } }],
       ]),
     ).map((finding) => finding.message);
-    assert.ok(findings.some((message) => message.includes('"teal"') && message.includes('#rrggbb')));
+    assert.ok(findings.some((message) => message.includes('"mauve"') && message.includes('#rrggbb')));
     assert.ok(findings.some((message) => message.includes('r9') && message.includes('does not have')));
     assert.ok(!findings.some((message) => message.includes('c2')), 'a "" fill is a clear, not a mistake');
   });

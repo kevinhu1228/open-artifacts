@@ -97,7 +97,7 @@ export function offerNextItem(arrow: ArrowElement): void {
   if (!canEditBoard() || useTool.getState().commentMode) return;
   const { board, byId } = useBoard.getState();
   const source = board.content.elements.find((element) => element.id === arrow.from || element.id === arrow.to);
-  if (!source || wouldExceedElementLimit(board.content)) return;
+  if (!source || wouldExceedElementLimit(useBoard.getState().whole.content)) return;
   const offer = arrowEndNextOffer(arrow, nextItemFor(source), board.content.elements, currentMeasures(), byId);
   if (!offer || !onScreen(offer.next)) return;
   useNextOffer.setState({ offer });

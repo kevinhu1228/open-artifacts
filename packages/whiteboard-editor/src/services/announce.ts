@@ -11,7 +11,7 @@
  * reports through it) also runs where there is no DOM, such as tests.
  */
 
-import { TEXT_SIZE_STYLES, type BoardElement, type BoardTextSize, type ElementType, type TextAlign } from '@openartifactsai/whiteboard-core';
+import { MAX_BOARD_ELEMENTS, TEXT_SIZE_STYLES, type BoardElement, type BoardTextSize, type ElementType, type TextAlign } from '@openartifactsai/whiteboard-core';
 
 /** Receives every announcement (tests and debugging). */
 export type AnnouncementListener = (message: string) => void;
@@ -143,7 +143,7 @@ export const LOCKED_MESSAGE = 'Locked: unlock first';
 /** Refusal shown to viewers who may only look. */
 export const READ_ONLY_MESSAGE = 'You can view this board but not change it';
 /** Refusal shown when the board holds as many items as it can. */
-export const BOARD_FULL_MESSAGE = 'The board is full.';
+export const BOARD_FULL_MESSAGE = `Too many items. A board holds up to ${MAX_BOARD_ELEMENTS.toLocaleString('en-US')} across all its pages. You can start a new board, or duplicate this one and make room in the copy.`;
 /** Said when a command needs a selection. */
 export const NOTHING_SELECTED_MESSAGE = 'Nothing selected';
 /** Said when an empty board has nothing to fit or select. */
@@ -177,6 +177,17 @@ export const LINK_EDIT_MESSAGES = {
   changed: 'Link changed',
   removed: 'Link removed',
   kept: 'Link not changed',
+} as const;
+
+/** The name of a picture's alt text field, its trigger tips and what is said after an edit. */
+export const ALT_TEXT_MESSAGES = {
+  name: 'Alt text',
+  add: 'Add alt text',
+  edit: 'Edit alt text',
+  hint: 'Describe it for people who can’t see it',
+  updated: 'Alt text updated',
+  removed: 'Alt text removed',
+  kept: 'Alt text not changed',
 } as const;
 
 /** Names of the alignment commands and what is said after each. */

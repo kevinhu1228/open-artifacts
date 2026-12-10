@@ -8,17 +8,23 @@
  * board/claim-<key>     an agent claim: {x, y, w, h} and/or {ids}
  * board/timer           the shared timer (always replaced whole)
  * board/inks            custom ink colors {colors: {"rrggbb": at}}
+ * board/pages           the pages {pages: {<id>: {name, at, parent, gone}}}
  * ```
+ *
+ * An element on a page other than the first carries that page's id in its
+ * document's `page` field.
  *
  * One document per element lets people edit different elements at once
  * without conflicts; the order list lives in one small document.
  */
 
 import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
-import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
+import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type DrawingStyle, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
 import { persistedElementOf } from './derived.ts';
+import { isDrawingStyle } from './drawn-svg/looks.ts';
 import { EMPTY_SVG_DATA_URL, normalizeImageSource, svgBase64ToTextDataUrl } from './image-source.ts';
 import { canonicalValuesEqual, escapedJsonByteLength, jsonValueDepth } from './json.ts';
+import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId, pagesFromRecord, pagesToRecord, type PageId } from './pages.ts';
 
 /** The meta document: title and drawing order. */
 export const BOARD_META_PATH = 'board/meta';
@@ -36,8 +42,8 @@ export const BOARD_COLLECTIONS = [ELEMENTS_COLLECTION, 'board'] as const;
 export const MAX_SYNC_RECORD_BYTES = 204_800;
 /** Deepest document the page writes. */
 export const MAX_SYNC_RECORD_DEPTH = 8;
-/** Largest whole board the page keeps syncing. */
-export const MAX_SYNC_BOARD_BYTES = 2_097_152;
+/** Largest whole board the page keeps syncing (3.5 MiB). */
+export const MAX_SYNC_BOARD_BYTES = 3_670_016;
 
 export type { DocumentMap, DocumentValue };
 
@@ -46,6 +52,8 @@ export interface BoardMetaRecord {
   v: number;
   title: string;
   order: ElementId[];
+  /** The style people pinned for the agent's next drawings. */
+  pinnedStyle?: DrawingStyle;
 }
 
 /** The inks document. */
@@ -150,14 +158,24 @@ function reuseUnchanged(previous: DocumentMap | undefined, path: string, data: D
 export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry): Map<string, DocumentValue> {
   const documents = new Map<string, DocumentValue>();
   const order: ElementId[] = [];
+  const { paged } = board.content;
   for (const element of board.content.elements) {
     const path = elementPath(element.id);
     if (documents.has(path)) continue;
     order.push(element.id);
-    documents.set(path, reuseUnchanged(previous, path, toStoredElement(element) as DocumentValue));
+    // A board that says nothing of pages (built elsewhere) keeps each stored page.
+    const page: unknown = paged === undefined ? previous?.get(path)?.page : Object.hasOwn(paged, element.id) ? paged[element.id] : undefined;
+    const stored = toStoredElement(element) as DocumentValue;
+    documents.set(path, reuseUnchanged(previous, path, isPageId(page) && page !== FIRST_PAGE_ID ? { ...stored, page } : stored));
   }
-  const version = previous?.get(BOARD_META_PATH)?.v;
-  const meta = createBoardMetaRecord(board.title, applyOrderCarry(order, carry), typeof version === 'number' && version > 1 ? version : 1);
+  const previousMeta = previous?.get(BOARD_META_PATH);
+  const version = previousMeta?.v;
+  // A board that does not say (built elsewhere, not from this store) keeps the stored pin; `false` takes it off.
+  const pinnedStyle = board.content.pinnedStyle ?? (isDrawingStyle(previousMeta?.pinnedStyle) ? previousMeta.pinnedStyle : undefined);
+  const meta: BoardMetaRecord = {
+    ...createBoardMetaRecord(board.title, applyOrderCarry(order, carry), typeof version === 'number' && version > 1 ? version : 1),
+    ...(pinnedStyle !== undefined && pinnedStyle !== false ? { pinnedStyle } : {}),
+  };
   documents.set(BOARD_META_PATH, reuseUnchanged(previous, BOARD_META_PATH, meta as unknown as DocumentValue));
   const timer =
     board.content.timer !== undefined ? reuseUnchanged(previous, BOARD_TIMER_PATH, { ...board.content.timer }) : previous?.get(BOARD_TIMER_PATH);
@@ -168,6 +186,8 @@ export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: Ord
       ? reuseUnchanged(previous, BOARD_INKS_PATH, inksToRecord(board.content.inks) as unknown as DocumentValue)
       : (previous?.get(BOARD_INKS_PATH) ?? (EMPTY_INKS_RECORD as unknown as DocumentValue)),
   );
+  const pages = board.content.pages !== undefined ? (pagesToRecord(board.content.pages) as unknown as DocumentValue) : previous?.get(BOARD_PAGES_PATH);
+  if (pages !== undefined) documents.set(BOARD_PAGES_PATH, reuseUnchanged(previous, BOARD_PAGES_PATH, pages));
   if (board.content.claimed !== undefined) {
     for (const { key, ...area } of board.content.claimed) documents.set(claimPath(key), reuseUnchanged(previous, claimPath(key), area));
   } else {
@@ -188,9 +208,12 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
     ? meta.order.filter((id: unknown): id is string => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)).slice(0, MAX_BOARD_ELEMENTS)
     : [];
   const elements = new Map<ElementId, BoardElement>();
-  for (const [path, value] of documents) {
+  const paged: Record<ElementId, PageId> = {};
+  for (const [path, stored] of documents) {
     const id = elementIdOfPath(path);
     if (id === undefined) continue;
+    const { page, ...value } = stored;
+    if (page !== undefined) paged[id] = page as PageId;
     const element = (value.type === 'image' ? { ...value, id, src: normalizeImageSource(value.src) ?? EMPTY_SVG_DATA_URL } : { ...value, id }) as BoardElement;
     elements.set(id, element);
   }
@@ -220,6 +243,8 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
     typeof colors === 'object' && colors !== null
       ? Object.entries(colors).flatMap(([hex, at]): BoardInk[] => (INK_HEX_KEY_PATTERN.test(hex) ? [{ color: `#${hex}` as HexColor, at: at as number }] : []))
       : undefined;
+  // Read as stored; parseBoardContent puts the pages in order and fills in what is missing.
+  const pages = pagesFromRecord(documents.get(BOARD_PAGES_PATH)) as BoardContent['pages'];
   const claimed = [...documents].flatMap(([path, value]): ClaimedArea[] =>
     path.startsWith(BOARD_CLAIM_PREFIX) ? [{ ...value, key: path.slice(BOARD_CLAIM_PREFIX.length) } as ClaimedArea] : [],
   );
@@ -228,6 +253,9 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
     ...(timer !== undefined ? { timer } : {}),
     ...(inks !== undefined ? { inks } : {}),
     claimed,
+    ...(isDrawingStyle(meta?.pinnedStyle) ? { pinnedStyle: meta.pinnedStyle } : {}),
+    ...(pages !== undefined ? { pages } : {}),
+    paged,
   };
   return { title: typeof meta?.title === 'string' ? meta.title : '', content, carry: { after }, dangling };
 }
@@ -236,6 +264,9 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
 export function isReplaceOnlyPath(path: string): boolean {
   return path === BOARD_TIMER_PATH;
 }
+
+/** Why a board stops saving once its documents outgrow {@link MAX_SYNC_BOARD_BYTES}. */
+export const BOARD_OUT_OF_STORAGE = 'This board is out of storage. To keep saving, delete some items, like long pen strokes, drawings, or web embeds.';
 
 /**
  * Why a document may not be written, or `undefined` when it may: too many
@@ -250,7 +281,7 @@ export function refuseDocument(path: string, value: unknown, boardBytes: number)
       : `A change is too large to sync (${kb} KB).`;
   }
   if (jsonValueDepth(value) > MAX_SYNC_RECORD_DEPTH) return 'An element is nested too deeply to sync — it may be corrupt.';
-  if (boardBytes > MAX_SYNC_BOARD_BYTES) return 'This board is over the 2 MB live-sync budget — remove some inline images or web embeds, or split the board.';
+  if (boardBytes > MAX_SYNC_BOARD_BYTES) return BOARD_OUT_OF_STORAGE;
   return undefined;
 }
 

@@ -199,7 +199,7 @@ async function produce(format: ExportFormat): Promise<{ name: string; data: Blob
     const data = await renderBoardMp4();
     return data ? { name: boardPngFilename(board.title, 'mp4'), data } : undefined;
   }
-  const { name, data } = await exportBoardFile({ board, measures: currentMeasures() });
+  const { name, data } = await exportBoardFile({ board, page: useBoard.getState().page, measures: currentMeasures() });
   return { name, data };
 }
 

@@ -50,9 +50,9 @@ export interface BoardStepCommitterOptions {
 
 /** What the committer says when the board limit blocks a step. */
 export const BOARD_STEP_MESSAGES = {
-  full: 'The board is full.',
-  cantUndo: 'Can’t undo — the board is full.',
-  cantRedo: 'Can’t redo — the board is full.',
+  full: 'Couldn’t make this change. It would go over the board’s limit. Remove something first.',
+  cantUndo: 'Couldn’t undo. That would go over the board’s limit.',
+  cantRedo: 'Couldn’t redo. That would go over the board’s limit.',
 } as const;
 
 /**

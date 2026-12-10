@@ -15,10 +15,10 @@
  */
 
 import { toast } from '@openartifactsai/ui';
-import { boardFromHistoryFiles, boardHistoryPaths, restoreElementsFrom, type Board, type ElementId } from '@openartifactsai/whiteboard-core';
+import { boardFromHistoryFiles, boardHistoryPaths, pageContent, restoreElementsFrom, type Board, type ElementId } from '@openartifactsai/whiteboard-core';
 import type { HistoryCapability } from '@openartifactsai/runtime';
 import { create } from 'zustand';
-import { changeBoard } from '../state/board.ts';
+import { changeBoard, useBoard } from '../state/board.ts';
 import { maybeSession } from './session.ts';
 import { readVersionFiles, wireVersionHistory } from '@openartifactsai/editor-kit';
 import { onShellCommand, setShellReport } from './shell.ts';
@@ -95,8 +95,10 @@ export async function previewVersion(n: number | null): Promise<void> {
   }
   useVersionHistory.setState({ previewing: n, loading: true, error: null, picked: [] });
   try {
-    const board = await readVersionBoard(history, n);
+    const whole = await readVersionBoard(history, n);
     if (id !== request) return;
+    // The preview shows the version of the page open here.
+    const board: Board = { ...whole, content: pageContent(whole.content, useBoard.getState().page) };
     useVersionHistory.setState({ preview: { n, board }, loading: false });
   } catch (error) {
     if (id !== request) return;

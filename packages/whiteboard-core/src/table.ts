@@ -12,7 +12,7 @@
  * Node (the agent's checks).
  */
 
-import { HEX_COLOR_PATTERN, NOTE_COLORS, type FillColor, type HexColor, type NoteColor, type TableColumn, type TableElement, type TableHeat, TEXT_SIZE_STYLES, type TableRow, type BoardTextSize, textStyleForSize } from './schema.ts';
+import { FILL_COLOR_ALIASES, HEX_COLOR_PATTERN, NOTE_COLORS, type FillColor, type HexColor, type NoteColor, type TableColumn, type TableElement, type TableHeat, TEXT_SIZE_STYLES, type TableRow, type BoardTextSize, textStyleForSize } from './schema.ts';
 
 /** Most cells one table holds, and most bytes of its JSON. */
 export const TABLE_LIMITS = { cells: 3000, bytes: 194_560 } as const;
@@ -124,7 +124,9 @@ export function tableCellGrid(table: TableData): string[][] {
 export function tableTintColor(value: unknown): FillColor | undefined {
   if (typeof value !== 'string') return undefined;
   if ((NOTE_COLORS as readonly string[]).includes(value)) return value as NoteColor;
-  return HEX_COLOR_PATTERN.test(value) ? (value.toLowerCase() as HexColor) : undefined;
+  if (HEX_COLOR_PATTERN.test(value)) return value.toLowerCase() as HexColor;
+  const name = value === 'grey' ? 'gray' : value;
+  return Object.hasOwn(FILL_COLOR_ALIASES, name) ? FILL_COLOR_ALIASES[name] : undefined;
 }
 
 /** True when a grid of this size would exceed {@link TABLE_LIMITS}. */

@@ -867,7 +867,7 @@ export function SelectionOverlay(): ReactNode {
   const offer = useMemo((): DotOffer | undefined => {
     if (!offering || !dotOwner || !dotHover) return undefined;
     const next = sideDotItem(dotOwner, dotHover.side, dotHover.tilt, elements, measures);
-    return next && !wouldExceedElementLimit(content) ? { next } : undefined;
+    return next && !wouldExceedElementLimit(useBoard.getState().whole.content) ? { next } : undefined;
   }, [offering, dotOwner, dotHover, elements, measures, content]);
 
   const sectionHoverId = useSectionHover((state) => state.id);

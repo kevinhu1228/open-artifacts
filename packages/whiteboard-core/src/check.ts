@@ -26,11 +26,12 @@ import { savedIdeaPath, VERSION_OPTION_LIMITS } from './ideas.ts';
 import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS, UPLOADED_BLOB_PATH_PATTERN, normalizeImageSource } from './image-source.ts';
 import { escapedJsonByteLength } from './json.ts';
 import { normalizeClaimedAreas, normalizeElement } from './normalize.ts';
+import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId } from './pages.ts';
 import {
   DRAWING_STYLES,
   ELEMENT_ID_PATTERN,
   MAX_BOARD_ELEMENTS,
-  NOTE_COLORS,
+  FILL_COLOR_NAMES,
   TEXT_SIZE_PIXEL_RANGE,
   TEXT_SIZES,
   arrowEndIds,
@@ -261,7 +262,7 @@ export function tableTintFindings(fills: unknown, heat: unknown, table: TableDat
   const look = (where: string, value: unknown, known: boolean): void => {
     if (!known) findings.push(['warning', `${where} names a row or column the table does not have: the board ignores it.`]);
     else if (value !== '' && tableTintColor(value) === undefined) {
-      findings.push(['warning', `${where} is ${JSON.stringify(value)}, not a table color (${NOTE_COLORS.join(', ')} or #rrggbb): the board ignores it.`]);
+      findings.push(['warning', `${where} is ${JSON.stringify(value)}, not a table color (${FILL_COLOR_NAMES} or #rrggbb): the board ignores it.`]);
     }
   };
   for (const [rowId, cells] of isPlainObject(fills) ? Object.entries(fills) : []) {
@@ -306,12 +307,44 @@ export function arrowFlowFindings(arrow: Record<string, unknown>): Array<[BoardC
   return [];
 }
 
+const PAGE_SHAPE = '{"pages": {<id>: {"name", "at", "parent"}}}';
+
+/** Findings about `board/pages`: its shape, its ids, and each page's fields. */
+export function pagesFindings(record: Record<string, unknown>): Array<[BoardCheckLevel, string]> {
+  const findings: Array<[BoardCheckLevel, string]> = [];
+  const extra = Object.keys(record).filter((key) => key !== 'pages');
+  if (extra.length > 0) findings.push(['warning', `It is ${PAGE_SHAPE}; the board ignores ${extra.map((key) => JSON.stringify(key)).join(', ')}.`]);
+  if (!isPlainObject(record.pages)) {
+    findings.push(['error', `"pages" is {<id>: {"name", "at", "parent"}}: the board lists no pages.`]);
+    return findings;
+  }
+  const ids = new Set(Object.keys(record.pages));
+  for (const [id, page] of Object.entries(record.pages)) {
+    if (!isPageId(id)) {
+      findings.push(['error', `${JSON.stringify(id)} is not a page id: a lowercase letter, then up to 23 lowercase letters or digits (p and a number). The board drops it.`]);
+      continue;
+    }
+    if (!isPlainObject(page)) {
+      findings.push(['error', `pages.${id} is {"name", "at", "parent"}: the board drops it.`]);
+      continue;
+    }
+    if (page.name !== undefined && typeof page.name !== 'string') findings.push(['warning', `pages.${id}.name is the page's name, a string: the board shows it unnamed.`]);
+    if (page.at !== undefined && (typeof page.at !== 'number' || !Number.isFinite(page.at))) findings.push(['warning', `pages.${id}.at is a number that sorts the list: the board puts it after the page before it.`]);
+    if (page.parent !== undefined && page.parent !== null && !(isPageId(page.parent) && ids.has(page.parent) && page.parent !== id)) {
+      findings.push(['warning', `pages.${id}.parent is the id of another page here, or null: the board lists it at the top level.`]);
+    }
+    if (page.gone !== undefined && typeof page.gone !== 'boolean') findings.push(['warning', `pages.${id}.gone is true for a deleted page: the board ignores it.`]);
+  }
+  return findings;
+}
+
 /** True for paths the board reads. */
 function isKnownPath(path: string): boolean {
   return (
     path === BOARD_META_PATH ||
     path === BOARD_TIMER_PATH ||
     path === BOARD_INKS_PATH ||
+    path === BOARD_PAGES_PATH ||
     path.startsWith(BOARD_CLAIM_PREFIX) ||
     path.startsWith(`${ELEMENTS_COLLECTION}/`) ||
     IDEA_DOCUMENT_PATTERN.test(path)
@@ -362,7 +395,7 @@ export function checkBoardDocuments(
     add(
       `${ELEMENTS_COLLECTION}/`,
       'warning',
-      `The board is ${Math.ceil(boardBytes / 1024)} KB, over the ${MAX_SYNC_BOARD_BYTES / 1024 / 1024} MB live-sync budget: pages stop saving. Remove inline images or embeds, or split the board.`,
+      `The board is ${Math.ceil(boardBytes / 1024)} KB, over the 3.5 MB a board holds: pages stop saving. Remove inline images or embeds (an image is an upload, not a data: URI), or split the board.`,
     );
   }
 
@@ -398,6 +431,9 @@ export function checkBoardDocuments(
     if (stored?.type === 'arrow') {
       for (const [level, message] of arrowFlowFindings(stored)) add(path, level, message);
     }
+    if (stored?.page !== undefined && !isPageId(stored.page)) {
+      add(path, 'error', '"page" is the id of the page it is on (from board/pages, or the page in the view context), or left out for the first page, p1. The board puts it on p1.');
+    }
     const element = normalizeElement(raw, taken);
     if (element === undefined) {
       add(path, 'error', `Not a valid ${typeof raw.type === 'string' ? `"${raw.type}" ` : ''}element: the board drops it.`);
@@ -422,7 +458,7 @@ export function checkBoardDocuments(
     }
   }
   if (kept.length > MAX_BOARD_ELEMENTS) {
-    add(`${ELEMENTS_COLLECTION}/`, 'warning', `${kept.length} elements; a board shows at most ${MAX_BOARD_ELEMENTS}.`);
+    add(`${ELEMENTS_COLLECTION}/`, 'warning', `${kept.length} elements; a board shows at most ${MAX_BOARD_ELEMENTS.toLocaleString('en-US')}, across all its pages, and drops the rest.`);
   }
 
   // Arrow ends attach to boxes that exist.
@@ -435,6 +471,26 @@ export function checkBoardDocuments(
       }
     }
   }
+
+  // An arrow shows only when both its ends are on one page.
+  const storedPage = (id: ElementId): string => {
+    const page = documents.get(`${ELEMENTS_COLLECTION}/${id}`)?.page;
+    return isPageId(page) ? page : FIRST_PAGE_ID;
+  };
+  for (const element of kept) {
+    if (element.type !== 'arrow') continue;
+    const [from, to] = arrowEndIds(element);
+    if (from === undefined || to === undefined || storedPage(from) === storedPage(to)) continue;
+    add(
+      `${ELEMENTS_COLLECTION}/${element.id}`,
+      'warning',
+      `It joins ${from} (page ${storedPage(from)}) and ${to} (page ${storedPage(to)}): an arrow joins two things on one page, so it shows on neither. Move one end's element to the other's page, or remove the arrow.`,
+    );
+  }
+
+  // Pages.
+  const pagesDocument = documents.get(BOARD_PAGES_PATH);
+  if (pagesDocument !== undefined) for (const [level, message] of pagesFindings(pagesDocument)) add(BOARD_PAGES_PATH, level, message);
 
   // Custom inks.
   const colors = documents.get(BOARD_INKS_PATH)?.colors;

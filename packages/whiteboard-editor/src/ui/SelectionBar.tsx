@@ -31,7 +31,7 @@
  * bar, the keyboard and the context menu refuse and announce alike.
  */
 
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, ArrowUpRight, Check, CircleDot, Crop, Ellipsis, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Check, CircleDot, Crop, Ellipsis, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
 import { forwardRef, isValidElement, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
@@ -52,7 +52,9 @@ import {
   textStyleForSize,
   capitalizeFirstLetter,
   elementBoundsWithTitle,
+  imageAltText,
   isElementLocked,
+  MAX_ALT_CHARS,
   selectionChromeFor,
   showsTextPlaceholder,
   tableCellFill,
@@ -67,6 +69,7 @@ import {
   type BoardInk,
   type BoardTextSize,
   type Box,
+  type DrawingStyle,
   type ElementId,
   type ElementMeasures,
   type ElementsById,
@@ -101,6 +104,7 @@ import {
   setArrowHead,
   setBlockKind,
   setFillColor,
+  setImageAlt,
   setImageLink,
   setShapeBorder,
   setShapeFill,
@@ -109,9 +113,10 @@ import {
   setTextSize,
   toggleLockSelection,
 } from '../services/actions.ts';
-import { ALIGN_ACTION_LABELS, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
+import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
 import { pickTableHeatColor, setTableCellFill, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
+import { useAltTextField } from '../state/alt-text.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
@@ -121,6 +126,9 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type ChromeButtonProps, type ChromeSide, type Swatch } from './chrome.tsx';
 import { layeredDrawing, usePickedLayer } from '../services/drawing-layers.ts';
 import { LayerToolbar, LayersMenuButton } from './LayerBar.tsx';
+import { StyleMenuButton } from './StyleMenu.tsx';
+import { isUnreadableDrawing } from '../export/drawn-svg.ts';
+import { sharedDrawingStyle, styleMenuDrawings } from '../lib/style-menu.ts';
 import { FormatBar } from './FormatBar.tsx';
 import { useCoarsePointer } from './hooks.ts';
 import { ShapeKindIcon } from './icons.tsx';
@@ -298,6 +306,8 @@ interface BarModel {
   arrowEnds: { start: ArrowHeadKind | undefined; end: ArrowHeadKind | undefined } | undefined;
   /** The one selected picture or video (to crop and link). */
   image: ImageElement | undefined;
+  /** The agent's drawings the Style menu restyles, with their shared style. */
+  drawings: { list: ImageElement[]; style: DrawingStyle | undefined } | undefined;
   /** The one selected video (for anyone, locked or not). */
   video: ElementId | undefined;
   /** The web links the selection offers (one opens from the bar). */
@@ -324,6 +334,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
   const tables = selected.filter((element) => element.type === 'table');
   const texts = selected.filter((element) => element.type === 'text');
   const kindable = selected.filter(isKindChangeable);
+  const drawings = styleMenuDrawings(selected, elements, isUnreadableDrawing);
   const richTargets = selected.filter((element) => isRichTextItem(element) || element.type === 'table');
   const only = selected.length === 1 ? selected[0] : undefined;
 
@@ -389,6 +400,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
           }
         : undefined,
     image: editable && only?.type === 'image' ? only : undefined,
+    drawings: editable && !allLocked && styleableBy(drawings, true) ? { list: drawings, style: sharedDrawingStyle(drawings) } : undefined,
     video: all.length === 1 && all[0]?.type === 'image' && all[0].video !== undefined ? all[0].id : undefined,
     links: selectionLinks(selected),
     alignable: all.length > 1 && alignmentUnits(elements, new Set(all.map((element) => element.id)), measures).length > 1,
@@ -1053,6 +1065,67 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
 }
 
 /**
+ * A picture's alt text. What is typed is kept when the field closes (Enter,
+ * a press outside); Escape leaves the alt text as it was.
+ */
+function AltTextButton({ image, side }: SideProps & { image: ImageElement }) {
+  const open = useAltTextField((state) => state.id === image.id);
+  // What was typed since the field opened; `null` shows the alt text as it is.
+  const [draft, setDraft] = useState<string | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const current = imageAltText(image);
+  const id = image.id;
+  useLayoutEffect(() => useAltTextField.getState().show(id), [id]);
+  const close = (keep: boolean) => {
+    useAltTextField.getState().close();
+    if (keep && draft !== null) setImageAlt(id, draft);
+    else if (!keep) announce(ALT_TEXT_MESSAGES.kept);
+    setDraft(null);
+  };
+  return (
+    <ChromePopover
+      open={open}
+      onOpenChange={(next, details) => {
+        if (next) useAltTextField.getState().open(image.id);
+        else close(details.reason !== 'escape-key');
+      }}
+      side={side}
+      label={ALT_TEXT_MESSAGES.name}
+      className="p-2"
+      holdWhileTyped={false}
+      initialFocus={() => {
+        field.current?.select();
+        return field.current;
+      }}
+      trigger={
+        <ToolButton label={ALT_TEXT_MESSAGES.name} data-fold-keep="" tip={current !== '' ? ALT_TEXT_MESSAGES.edit : ALT_TEXT_MESSAGES.add} tipSide={side} icon={<Accessibility aria-hidden="true" />} />
+      }
+    >
+      <label className="flex w-72 max-w-full flex-col gap-1.5 text-[13px] text-chrome-fg">
+        {ALT_TEXT_MESSAGES.name}
+        <textarea
+          ref={field}
+          rows={2}
+          maxLength={MAX_ALT_CHARS}
+          dir="auto"
+          value={draft ?? current}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (isComposingKey(event.nativeEvent)) return;
+            if (event.key === 'Enter' && !event.repeat) {
+              event.preventDefault();
+              close(true);
+            }
+          }}
+          placeholder={ALT_TEXT_MESSAGES.hint}
+          className="max-h-32 min-h-14 resize-none rounded-[8px] bg-chrome-field px-2 py-1.5 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line [field-sizing:content] placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent"
+        />
+      </label>
+    </ChromePopover>
+  );
+}
+
+/**
  * Align items (two or more): the six edges, in two rows. A refused trigger
  * stays focusable (`aria-disabled`), so closing the popover still hands
  * focus back to it and its tooltip can say why.
@@ -1143,6 +1216,8 @@ export function SelectionBar(): ReactNode {
   const menuOpen = useContextMenu((state) => state.open && state.fromBar);
   const coarse = useCoarsePointer();
   const pickedLayer = usePickedLayer();
+  const pinned = useBoard((state) => state.board.content.pinnedStyle);
+  const pinnedStyle = pinned === false ? undefined : pinned;
 
   const selected = useMemo(() => ids.flatMap((id) => byId.get(id) ?? []), [ids, byId]);
   const idle = selected.length > 0 && cropping === null && marquee === null && transform === null;
@@ -1296,6 +1371,7 @@ export function SelectionBar(): ReactNode {
     );
   } else {
     const layered = model.image ? layeredDrawing(model.image) : undefined;
+    const styleControl = model.drawings ? <StyleMenuButton key="style" drawings={model.drawings.list} value={model.drawings.style} pinned={pinnedStyle} side={side} /> : null;
     const imageControls = model.image
       ? [
           layered !== undefined ? <LayersMenuButton key="layers" drawing={layered} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
@@ -1311,6 +1387,7 @@ export function SelectionBar(): ReactNode {
             />
           ) : null,
           <PictureLinkButton key="picture-link" image={model.image} side={side} />,
+          model.allLocked ? null : <AltTextButton key="alt-text" image={model.image} side={side} />,
         ]
       : [];
     content = withDividers([
@@ -1322,6 +1399,7 @@ export function SelectionBar(): ReactNode {
         model.arrowEnds ? <ArrowEndPicker key="start" end="start" current={model.arrowEnds.start} side={side} /> : null,
         strokeControl,
         model.arrowEnds ? <ArrowEndPicker key="end" end="end" current={model.arrowEnds.end} side={side} /> : null,
+        styleControl,
         ...imageControls,
         model.alignable ? <AlignItemsPopover key="align-items" side={side} refused={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
         lockControl,

@@ -28,6 +28,7 @@ import type { ChromeCommand } from '@openartifactsai/runtime';
 import {
   AGENT_STEP_LABEL,
   applyBoardDiff,
+  boardPages,
   createBoardStepCommitter,
   createCommandHistory,
   createFontFitContent,
@@ -35,6 +36,8 @@ import {
   createStepSaysUndo,
   createTableEditor,
   diffBoardContents,
+  pageContent,
+  withPageContent,
   planSectionGrowth,
   sectionStillNeedsGrowth,
   type Board,
@@ -43,6 +46,7 @@ import {
   type ElementId,
   type HistoryStep,
   type LiveBoardDocument,
+  type PageId,
   type LiveSnapshot,
   type LiveCache,
   localStorageCache,
@@ -53,6 +57,7 @@ import {
 import { onBoardFontsLoaded } from '../lib/fonts.ts';
 import { shellSaved } from './save-state.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';
+import { PAGE_MESSAGES, setPageHistory, switchPage } from './pages.ts';
 import { useHistory } from '../state/history.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
@@ -140,10 +145,35 @@ interface OpenStep {
 
 /** The agent's answer being gathered into one step. */
 interface AgentAnswer {
-  /** The content before the agent's first write. */
+  /** The page the answer is recorded on. */
+  page: PageId;
+  /** That page's content before the agent's first write. */
   before: BoardContent;
   ids: Set<ElementId>;
   timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+const views = new WeakMap<BoardContent, Map<PageId, BoardContent>>();
+
+/** One page of the board's content, the same object while the content is. */
+function viewOf(content: BoardContent, page: PageId): BoardContent {
+  let byPage = views.get(content);
+  if (byPage === undefined) views.set(content, (byPage = new Map()));
+  let view = byPage.get(page);
+  if (view === undefined) byPage.set(page, (view = pageContent(content, page)));
+  return view;
+}
+
+/** True when two contents differ in their pinned style alone (the pin is not an undo step). */
+function onlyPinChanged(previous: BoardContent, next: BoardContent): boolean {
+  return (
+    next.elements === previous.elements &&
+    next.timer === previous.timer &&
+    next.inks === previous.inks &&
+    next.claimed === previous.claimed &&
+    next.pages === previous.pages &&
+    next.paged === previous.paged
+  );
 }
 
 /**
@@ -183,8 +213,11 @@ export function startSync(options: SyncOptions = {}): () => void {
     if (!current || !commit) return;
     answer = null;
     if (current.timer !== undefined) clearTimeout(current.timer);
-    const now = shown().content;
-    if (current.ids.size > 0 && now !== current.before) commit(AGENT_STEP_LABEL, current.before, now, current.ids);
+    const record = commit;
+    onStepPage(current.page, () => {
+      const now = stepDoc.content();
+      if (current.ids.size > 0 && now !== current.before) record(AGENT_STEP_LABEL, current.before, now, current.ids);
+    });
   };
 
   const armAnswerEnd = (): void => {
@@ -201,7 +234,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     if (!canEdit || !askedRecently(AGENT_ANSWER_WINDOW_MS)) return;
     const ids = Object.keys(event.changes).flatMap((path) => elementIdOfPath(path) ?? []);
     if (ids.length === 0) return;
-    answer ??= { before: shown().content, ids: new Set(), timer: undefined };
+    answer ??= { page: useBoard.getState().page, before: viewOf(shown().content, useBoard.getState().page), ids: new Set(), timer: undefined };
     for (const id of ids) answer.ids.add(id);
     armAnswerEnd();
   };
@@ -231,7 +264,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     cache: savedCopyCache(),
     readOnly: !canEdit,
     measures: currentMeasures,
-    initial: useBoard.getState().board,
+    initial: useBoard.getState().whole,
     formatTime: (epochMs) => new Date(epochMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
   });
   live = doc;
@@ -239,17 +272,64 @@ export function startSync(options: SyncOptions = {}): () => void {
   // ---- history ----------------------------------------------------------------------------------------------------
 
   const raw = createCommandHistory();
-  const { undo: history } = createStepSaysUndo(raw, announce);
+  const { undo: history, stepSays } = createStepSaysUndo(raw, announce);
   let lastSeeded: HistoryStep | undefined;
   let refused = false;
-  // Steps read and write the board as shown, so an edit's `before` is what the person saw.
-  const stepDoc: StepDocument = { content: () => shown().content, setContent: (content) => doc.setContent(content) };
+  // Steps read and write the board as shown, so an edit's `before` is what the person saw. A step works on the page it was
+  // made on: `stepPage` while it runs, the open page otherwise.
+  let stepPage: PageId | undefined;
+  const currentStepPage = (): PageId => stepPage ?? useBoard.getState().page;
+  const stepDoc: StepDocument = {
+    content: () => viewOf(shown().content, currentStepPage()),
+    setContent(view) {
+      const page = currentStepPage();
+      const whole = shown().content;
+      return doc.setContent(withPageContent(whole, page, viewOf(whole, page), view));
+    },
+  };
+  /** Runs `action` with the steps' document on `page`. */
+  function onStepPage<T>(page: PageId, action: () => T): T {
+    const outer = stepPage;
+    stepPage = page;
+    try {
+      return action();
+    } finally {
+      stepPage = outer;
+    }
+  }
+  /** Opens the page of a step made on another page instead of applying it; true when it did. */
+  const showStepPage = (page: PageId, direction: 'undo' | 'redo'): boolean => {
+    const { whole, page: open } = useBoard.getState();
+    if (page === open) return false;
+    const listed = boardPages(whole.content).find((each) => each.id === page);
+    if (listed === undefined) return false;
+    switchPage(page);
+    const message = PAGE_MESSAGES.stepIsOn(direction, listed.name);
+    toast.add({ title: message });
+    announce(message);
+    return true;
+  };
+  /** `step`, tied to the page open now. */
+  const onPage = (step: HistoryStep): HistoryStep => {
+    const page = useBoard.getState().page;
+    return {
+      ...(step.label !== undefined ? { label: step.label } : {}),
+      do: () => onStepPage(page, () => step.do()),
+      undo: () => onStepPage(page, () => step.undo()),
+      canDo: () => !showStepPage(page, 'redo') && onStepPage(page, () => step.canDo?.() ?? true),
+      canUndo: () => !showStepPage(page, 'undo') && onStepPage(page, () => step.canUndo?.() ?? true),
+    };
+  };
+  const pagedHistory = { seed: (step: HistoryStep) => history.seed(onPage(step)) };
+  setPageHistory({ seed: (step) => history.seed(step), stepSays });
+  stops.push(() => setPageHistory(null));
   commit = createBoardStepCommitter(
     stepDoc,
     {
       seed(step) {
-        lastSeeded = step;
-        history.seed(step);
+        const tied = onPage(step);
+        lastSeeded = tied;
+        history.seed(tied);
       },
     },
     {
@@ -269,7 +349,7 @@ export function startSync(options: SyncOptions = {}): () => void {
   let open: OpenStep | null = null;
 
   // Table content records steps of its own (board steps leave cells, rows and columns as the document has them).
-  const tables = createTableEditor(stepDoc, history, {
+  const tables = createTableEditor(stepDoc, pagedHistory, {
     onRefused(message) {
       toast.add({ title: message });
       announce(message);
@@ -298,7 +378,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     setTableEditor(null);
   });
   // Layer edits record steps of their own too (undoing one takes back only that layer).
-  setLayerHistory({ begin: beforeTableEdit, seed: (step) => history.seed(step) });
+  setLayerHistory({ begin: beforeTableEdit, seed: (step) => pagedHistory.seed(step) });
   stops.push(() => setLayerHistory(null));
 
   /**
@@ -415,12 +495,14 @@ export function startSync(options: SyncOptions = {}): () => void {
 
   setBoardSink((next, previous, change) => {
     if (next.title !== previous.title) doc.setTitle(next.title);
-    if (next.content !== previous.content) {
+    if (next.content.pinnedStyle !== previous.content.pinnedStyle) doc.setPinnedStyle(next.content.pinnedStyle ?? false);
+    if (next.content !== previous.content && !onlyPinChanged(previous.content, next.content)) {
+      const { page } = useBoard.getState();
       if (change.history === false) doc.setContent(next.content);
-      else commitLocal(previous.content, next.content, change);
+      else commitLocal(viewOf(previous.content, page), viewOf(next.content, page), change);
     }
     // The document may have refused (loading, read-only, full) or normalized the edit.
-    if (useBoard.getState().board !== shown()) publish();
+    if (useBoard.getState().whole !== shown()) publish();
   });
   stops.push(() => setBoardSink(null));
   publish();

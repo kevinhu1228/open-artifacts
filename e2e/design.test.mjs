@@ -4775,7 +4775,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         // A one-second webm made in the page; then one file over the 200 MB a design on this computer takes, and five at once.
         await page.evaluate(VIDEO_KIT);
         await page.evaluate(`window.__drop([new File([new Uint8Array(201 * 1024 * 1024)], 'big.mp4', { type: 'video/mp4' })])`);
-        assert.ok(await page.waitFor(textIn('Videos over 200 MB can’t be added. Trim or compress it first.'), 15000), 'a file over 200 MB is refused');
+        assert.ok(await page.waitFor(textIn('Videos over 200 MB can’t be added. Trim or compress this one first.'), 15000), 'a file over 200 MB is refused');
         await page.evaluate(`window.__drop([window.__clip])`);
         assert.ok(await until(() => notes().length === 1, 30000), `a video note: ${JSON.stringify(canvasOf(root).notes)}`);
         const [id, note] = notes()[0];

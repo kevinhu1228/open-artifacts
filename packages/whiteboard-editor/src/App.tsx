@@ -33,6 +33,7 @@ import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
 import { BoardPill } from './ui/BoardPill.tsx';
+import { PagesBar } from './ui/PagesBar.tsx';
 import { FollowAgentBanner } from './ui/FollowAgentBanner.tsx';
 import { GestureNotice } from './ui/GestureNotice.tsx';
 import { BoardContextMenu } from './ui/ContextMenu.tsx';
@@ -139,6 +140,7 @@ export function App() {
               <button type="button" onClick={() => void showBoardMedia()}>Show pictures and embeds</button>
             </div>}
             <TimerEndGlow />
+            <PagesBar />
             <BoardPill />
             <BoardFoot />
             <SelectionBar />

@@ -92,9 +92,9 @@ add({ type: 'html', x: 540, y: 572, w: 300, h: 200, html: embedHtml, state: '{"v
 add({ type: 'link', x: 880, y: 572, href: 'https://example.com', title: 'A web page link card', kind: 'web' });
 add({ type: 'link', x: 880, y: 652, href: 'https://example.com/board', title: 'A whiteboard link card', kind: 'whiteboard' });
 add({ type: 'timer', x: 880, y: 740, durationMs: 300000, endsAt: null, remainingMs: 300000 });
-add({ type: 'image', x: 1240, y: 572, w: 320, h: 200, src: pngDataUri(160, 100), href: 'https://example.com' });
+add({ type: 'image', x: 1240, y: 572, w: 320, h: 200, src: pngDataUri(160, 100), href: 'https://example.com', alt: 'A test pattern in soft colours' });
 add({ type: 'image', x: 1600, y: 572, w: 280, h: 200, src: pngDataUri(160, 100), crop: { zoom: 2, x: 0.2, y: 0.3 } });
-add({ type: 'text', x: 1240, y: 790, text: 'PNG picture with a link', size: 'small', by: BY });
+add({ type: 'text', x: 1240, y: 790, text: 'PNG picture with a link and alt text', size: 'small', by: BY });
 add({ type: 'text', x: 1600, y: 790, text: 'Same picture, cropped 2×', size: 'small', by: BY });
 
 // ---------- drawings ----------
@@ -106,7 +106,7 @@ styles.forEach((style, i) => {
   add({ type: 'text', x: x + 316, y: y + 100, text: style, size: 'large', by: BY });
 });
 // A drawing in layers (named groups right under the root): double-click one to pick it.
-add({ type: 'image', x: 1442, y: 1342, w: 300, h: 240, by: BY, style: 'watercolor', src: 'data:image/svg+xml,' + landscape() });
+add({ type: 'image', x: 1442, y: 1342, w: 300, h: 240, by: BY, style: 'watercolor', alt: 'Green hills under a yellow sun, with a tree', src: 'data:image/svg+xml,' + landscape() });
 add({ type: 'text', x: 1442, y: 1590, text: 'watercolor, in layers', size: 'small', by: BY });
 // A text size given in pixels, in the text and notes frame (added last so earlier ids stay put).
 add({ type: 'text', x: 1720, y: 10, text: 'pixel 40', size: 40, color: 'purple', by: BY });

@@ -28,8 +28,8 @@ export type DrawingLook = DrawingStyle;
 export type DrawingLookRenderer = 'svg' | 'raster';
 
 /** True for a known drawing style. */
-export function isDrawingStyle(value: string): value is DrawingStyle {
-  return (DRAWING_STYLES as readonly string[]).includes(value);
+export function isDrawingStyle(value: unknown): value is DrawingStyle {
+  return typeof value === 'string' && (DRAWING_STYLES as readonly string[]).includes(value);
 }
 
 /** The look for a drawing's `style`: no style or an unknown word draws plain. */

@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Rebuilds whiteboard/pages: a board split into pages (one nested under another, one deleted),
+// then runs the whiteboard check on it.
+//   node test-artifacts/whiteboard/pages.gen.mjs
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..', '..');
+const BY = 'agent';
+const els = [];
+let n = 0;
+const add = (data) => { const id = `e${++n}`; els.push([id, data]); return id; };
+
+// ---------- Overview (p1: elements without a page are on it) ----------
+add({ type: 'text', x: 0, y: -120, text: 'Pages test', size: 'title', by: BY });
+add({ type: 'text', x: 0, y: -50, text: 'Open the list at the top left to reach the other pages', size: 'large', color: 'terracotta', by: BY });
+add({ type: 'container', x: 0, y: 20, w: 760, h: 260, color: 'blue', text: 'Plan' });
+const goal = add({ type: 'shape', kind: 'rounded', x: 40, y: 90, w: 180, h: 100, color: 'yellow', text: 'Goal', by: BY });
+const steps = add({ type: 'shape', kind: 'rounded', x: 300, y: 90, w: 180, h: 100, color: 'green', text: 'Steps (on Details)', by: BY });
+const done = add({ type: 'shape', kind: 'rounded', x: 540, y: 90, w: 180, h: 100, color: 'pink', text: 'Done', by: BY });
+add({ type: 'arrow', from: goal, to: steps, fromSide: 'right', toSide: 'left', by: BY });
+add({ type: 'arrow', from: steps, to: done, fromSide: 'right', toSide: 'left', by: BY });
+
+// ---------- Details (p2) ----------
+add({ page: 'p2', type: 'text', x: 0, y: -80, text: 'Details', size: 'title', by: BY });
+const one = add({ page: 'p2', type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 90, color: 'peach', text: 'Step one', by: BY });
+const two = add({ page: 'p2', type: 'shape', kind: 'rect', x: 240, y: 0, w: 160, h: 90, color: 'peach', text: 'Step two', by: BY });
+const three = add({ page: 'p2', type: 'shape', kind: 'diamond', x: 480, y: -10, w: 160, h: 110, color: 'purple', text: 'Check', by: BY });
+add({ page: 'p2', type: 'arrow', from: one, to: two, fromSide: 'right', toSide: 'left', by: BY });
+add({ page: 'p2', type: 'arrow', from: two, to: three, fromSide: 'right', toSide: 'left', dash: true, by: BY });
+
+// ---------- Ideas (p3) and Later, under it (p4) ----------
+add({ page: 'p3', type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'yellow', tilt: -2, text: 'Try a shorter first step', author: 'Tester' });
+add({ page: 'p3', type: 'note', x: 220, y: 0, w: 180, h: 180, color: 'green', tilt: 1.5, text: 'Ask the team on Friday', author: 'Tester' });
+add({ page: 'p4', type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'blue', text: 'For next quarter', author: 'Tester' });
+
+// ---------- write ----------
+const pages = {
+  p1: { name: 'Overview', at: 1 },
+  p2: { name: 'Details', at: 2 },
+  p3: { name: 'Ideas', at: 3 },
+  p4: { name: 'Later', at: 1, parent: 'p3' },
+  // A deleted page stays in the list as a tombstone and is not shown.
+  p5: { name: 'Old draft', at: 4, gone: true },
+};
+const docs = {
+  'board/meta': { v: 1, title: 'Pages test', order: els.map(([id]) => id) },
+  'board/pages': { pages },
+};
+for (const [id, data] of els) docs[`elements/${id}`] = data;
+
+// Written directly, not through write-db: the notes are people's, and an agent's write-db refuses them.
+const cli = path.join(REPO, 'artifact-types', 'whiteboard', 'scripts', 'cli.mjs');
+if (!existsSync(cli)) {
+  console.error('No whiteboard CLI yet: run npm run build first.');
+  process.exit(1);
+}
+const root = path.join(HERE, 'pages');
+rmSync(path.join(root, 'db'), { recursive: true, force: true });
+for (const [doc, data] of Object.entries(docs)) {
+  const file = path.join(root, 'db', `${doc}.json`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data));
+}
+const check = spawnSync(process.execPath, [cli, 'check', root], { encoding: 'utf8' });
+if (check.status) {
+  process.stdout.write(check.stdout + check.stderr);
+  process.exit(check.status);
+}
+console.log(`${els.length} elements on ${Object.values(pages).filter((page) => !page.gone).length} pages in ${path.relative(process.cwd(), root) || '.'}; check passed`);

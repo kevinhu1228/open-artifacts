@@ -20,6 +20,7 @@ import {
   arrowNeedsEndsMessage,
   expandSelectionToGroups,
   hitSlop,
+  imageAltText,
   isElementLocked,
   planGroupSelection,
   planUngroupSelection,
@@ -56,11 +57,12 @@ import {
 import { useAgent } from '../services/agent.ts';
 import { layerActionRefusals, layeredDrawing, layersAt, rightClickWhilePicked, runLayerAction, usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { LAYERS_UNDER_POINTER, LAYER_MESSAGES } from '../lib/layer-picking.ts';
-import { EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSAGE } from '../services/announce.ts';
+import { ALT_TEXT_MESSAGES, EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSAGE } from '../services/announce.ts';
 import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, copySelectionCommand, pasteFromMenu } from '../services/clipboard.ts';
 import { selectEverything, isTypingTarget } from '../services/keyboard.ts';
 import { setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
 import { contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
+import { useAltTextField } from '../state/alt-text.ts';
 import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -201,6 +203,7 @@ function listenForMenu(root: HTMLElement): () => void {
 type ItemCommand =
   | 'open-link'
   | 'copy-element-link'
+  | 'alt'
   | 'rename'
   | 'lock'
   | TableCellCommand
@@ -255,7 +258,7 @@ function itemRefusals(
   const ask = askRefusal(facts.editable, facts.agentAvailable);
   if (ask) refusals.ask = ask;
   if (!facts.editable) {
-    for (const command of ['rename', 'lock', 'cut', 'paste', 'duplicate', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] = READ_ONLY_MESSAGE;
+    for (const command of ['alt', 'rename', 'lock', 'cut', 'paste', 'duplicate', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] = READ_ONLY_MESSAGE;
     for (const command of ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', ...TABLE_HEAT_COMMANDS] as const) refusals[command] = READ_ONLY_MESSAGE;
     return refusals;
   }
@@ -265,7 +268,7 @@ function itemRefusals(
   }
   if (!facts.canPaste) refusals.paste = INTERNAL_PASTE_ONLY_MESSAGE;
   if (allLocked) {
-    for (const command of ['rename', 'cut', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] ??= LOCKED_MESSAGE;
+    for (const command of ['alt', 'rename', 'cut', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] ??= LOCKED_MESSAGE;
   } else {
     if (arrangedContent(content, ids, 'front') === content) refusals.front = 'Already at the front';
     if (arrangedContent(content, ids, 'back') === content) refusals.back = 'Already at the back';
@@ -321,6 +324,11 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
     case 'copy-element-link': {
       const ids = useSelection.getState().ids;
       if (ids.length === 1) void copyElementLink(ids[0]!);
+      return;
+    }
+    case 'alt': {
+      const [id] = useSelection.getState().ids;
+      if (id !== undefined) requestAnimationFrame(() => useAltTextField.getState().open(id));
       return;
     }
     case 'rename': {
@@ -509,6 +517,7 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
       />,
     );
   }
+  if (selected.length === 1 && only?.type === 'image') first.push(item('alt', imageAltText(only) !== '' ? ALT_TEXT_MESSAGES.edit : ALT_TEXT_MESSAGES.add));
   if (section) first.push(item('rename', section.text.trim() === '' ? 'Add a title' : 'Rename'));
   if (selected.length === 1) first.push(item('copy-element-link', 'Copy link to item'));
   const groups: ReactNode[][] = cell

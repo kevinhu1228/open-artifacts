@@ -11,6 +11,7 @@ import {
   elementsBounds,
   fitsInViewport,
   orderElementsForReading,
+  pageOf,
   panCameraToReveal,
   rotatableSelection,
   unionBounds,
@@ -20,10 +21,11 @@ import {
   type ElementId,
   type ElementMeasures,
 } from '@openartifactsai/whiteboard-core';
-import { sameCamera, screenToBoard, type Camera, type Point } from '../lib/camera.ts';
+import { sameCamera, screenToBoard, type Point } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
+import { switchPage } from './pages.ts';
 import { useCamera } from '../state/camera.ts';
-import { MAX_JUMP_BACK, useJump } from '../state/jump.ts';
+import { MAX_JUMP_BACK, useJump, type JumpView } from '../state/jump.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { fitTo, glideCamera, setCamera } from './viewport.ts';
@@ -41,6 +43,11 @@ export function contentBounds(elements: readonly BoardElement[], measures: Eleme
 /** Fits the whole board in the view (an empty board centers on the origin at 100%). Back has nowhere left to go. */
 export function fitBoard(): void {
   clearJumpBack();
+  fitOpenPage();
+}
+
+/** Fits the view to what is on the open page, keeping the views Back returns to. */
+export function fitOpenPage(): void {
   fitTo(contentBounds(useBoard.getState().board.content.elements) ?? null);
 }
 
@@ -69,12 +76,12 @@ function flashElement(id: ElementId): void {
   flashTimer = setTimeout(() => useJump.setState({ flash: null }), JUMP_FLASH_MS);
 }
 
-/** Remembers `camera` for Back (the same view twice in a row once). */
-function pushJumpBack(camera: Camera): void {
+/** Remembers `view` for Back (the same view twice in a row once). */
+function pushJumpBack(view: JumpView): void {
   const back = useJump.getState().back;
   const last = back.at(-1);
-  if (last !== undefined && sameCamera(last, camera)) return;
-  useJump.setState({ back: [...back, camera].slice(-MAX_JUMP_BACK) });
+  if (last !== undefined && last.page === view.page && sameCamera(last.camera, view.camera)) return;
+  useJump.setState({ back: [...back, view].slice(-MAX_JUMP_BACK) });
 }
 
 /**
@@ -85,10 +92,14 @@ function pushJumpBack(camera: Camera): void {
  * the board.
  */
 export function goToElement(id: ElementId, options: { glide?: boolean; back?: boolean } = {}): boolean {
+  const { byId, whole, page } = useBoard.getState();
+  const from: JumpView = { page, camera: useCamera.getState().camera };
+  // An element on another page: that page opens first.
+  if (!byId.has(id) && whole.content.elements.some((element) => element.id === id)) switchPage(pageOf(whole.content, id));
   const element = useBoard.getState().byId.get(id);
   const bounds = element ? contentBounds([element]) : undefined;
   if (!bounds) return false;
-  if (options.back !== false) pushJumpBack(useCamera.getState().camera);
+  if (options.back !== false) pushJumpBack(from);
   fitTo(bounds, { glide: options.glide !== false });
   flashElement(id);
   return true;
@@ -102,10 +113,11 @@ export function goToSection(id: ElementId): void {
 /** Glides back to the view the viewer last went to an element from. Returns whether there was one. */
 export function jumpBack(): boolean {
   const back = useJump.getState().back;
-  const camera = back.at(-1);
-  if (camera === undefined) return false;
+  const view = back.at(-1);
+  if (view === undefined) return false;
   useJump.setState({ back: back.slice(0, -1) });
-  glideCamera(camera);
+  if (view.page === useBoard.getState().page) glideCamera(view.camera);
+  else if (switchPage(view.page)) setCamera(view.camera);
   return true;
 }
 

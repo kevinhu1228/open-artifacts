@@ -20,6 +20,10 @@ or sky running out to the edges.
   paints `currentColor` in the style's own ink, dark on a light board and light on a dark one.
 - Its first child is a `<desc>` of plain text: the viewpoint, then a list of at least twenty actual parts and props
   you are going to draw. Writing it first settles what the picture holds. The whole SVG is one line.
+- After the `<desc>`, the `<svg>` contains only layers, between four and nine of them, the farthest first. A layer is
+  a `<g>` whose `id` names the thing as the person would, in their language, lower case with hyphens; inside it is the
+  complete thing, including whatever is attached to it or flows from it. People find, reorder and hide a layer by
+  that name.
 - Each part is a single closed shape that carries its fill and its edge together. Nearer parts come later in the SVG,
   so they cover the ones behind.
 - Solid things are turned so a corner faces us, with three tones of one colour for the front, the side and the top,
@@ -49,9 +53,13 @@ the problem.
 ## Style
 
 Every drawing of yours carries a `style`, and the page paints the SVG in it. Any subject can be drawn in any style. Use
-the one the person names, or the closest to what they describe; otherwise choose as an illustrator would, the one that
-does most for this particular drawing, and don't fall back on one out of habit. A board mostly keeps to one style. Each
-style asks for something different in the SVG, so a new style means a new drawing.
+the one the person names, or the closest to what they describe; failing that the `pinnedStyle`; failing that choose as an
+illustrator would, the one that does most for this particular drawing, and don't fall back on one out of habit. A board
+mostly keeps to one style. Each style asks for something different in the SVG, so a new style means a new drawing.
+
+People can pin a style from a drawing's Style menu. The pinned one, `pinnedStyle` in the view context or in
+`board/meta`, is what your new drawings use when the request doesn't say otherwise. Only people set it: never change
+or clear it yourself.
 
 - `watercolor`: a few loose, wet washes around the subject, set apart from each other, each a different size, none of
   them a ring around it, breaking off into drips and stray spots. Put `stroke='none'` on the `<svg>`: everything is
@@ -63,7 +71,7 @@ style asks for something different in the SVG, so a new style means a new drawin
   `currentColor` lines are 4 wide for what is near and 2 wide for what is far, with speed lines and impact marks.
 - `draft`: a designer thinking on paper with a pen. First, at the very back, a couple of faint guide lines; over them,
   big loose forms left almost all white, their edges overshooting the corners; then two or three bold colours in broad
-  patches, laid on a little off the lines, only where it matters.
+  patches, laid on a little off the lines, only where it matters, each in the layer of its thing.
 - `paper`: a collage of cut paper. Put `stroke='none'` on the `<svg>`; every part is a flat, saturated fill. Each
   thing is a few bold sheets of its own, with folds in two tones. Land or water takes six sheets or more, none
   following the edge of the next: each swells and dips in its own way, crowded on one side and spread out on the
@@ -88,8 +96,9 @@ when asked: nothing in a drawing looks as wrong. Draw what they would hold, use 
 
 A drawing is an `image` element with `"by": "agent"`, a `style` (`watercolor`, `comic`, `draft`, `paper`,
 `blueprint`, `marker` or `plain`) and a `src` of `data:image/svg+xml,` followed by the SVG, with a `w` and `h` in its
-viewBox's ratio. The page paints the SVG in that style; `open-artifacts check` reports any other `style` word as an
-error, and the page draws such a drawing plain.
+viewBox's ratio, and its `alt`. The page paints the SVG in that style; `open-artifacts check` reports any other
+`style` word as an error, and the page draws such a drawing plain. Give every `image` you add, uploads included, an `alt`:
+a brief, plain sentence a screen reader can say, written in the person's language.
 
 The SVG sits in a JSON string, so write it on one line, with single quotes round every attribute's value, colours as
 `%23` plus six hex digits (a `#` must never appear), each `%` that isn't an escape as `%25`, every tag closed, and `&`
@@ -131,5 +140,12 @@ Decide nothing else up front. Don't sketch SVG or work out label positions ahead
 every number a single time, while writing, and never revisit it; people will drag whatever is a little off.
 
 **Changing one.** Replace its `src` with a complete new one, updating `w` and `h` when the viewBox size changes. To give
-a drawing another style, change its `style` and draw the SVG again for that style. If a drawing's `src` comes back as
-`;base64,`, someone copied it on the board: you can move or resize it, or replace it with a fresh drawing.
+a drawing another style, change its `style` and draw the SVG again for that style. Restyling a drawing or editing a
+layer doesn't touch its `alt`; rewrite the `alt` only if the picture now shows something else, or if you're asked to.
+
+People can put the named `<g>` layers of a drawing in another order or hide them. Whatever they did that way (where a
+layer sits among the others, `opacity='0'`, a `transform` on it) is their choice: keep it unless they ask otherwise. To redo one layer, swap only that `<g>` inside `src`, with the same `id`, and leave the rest
+untouched. A `partId` in the view context means they selected a single layer of the selected drawing (`part` gives its
+position, 0 farthest back): "this" means that layer only, and the other layers are not to be touched.
+
+If a drawing's `src` comes back as `;base64,`, someone copied it on the board: you can move or resize it, or replace it with a fresh drawing.

@@ -584,14 +584,14 @@ export function formatAnchorRect(rect: Point | Box): string {
   return String(rounded.x) + ',' + String(rounded.y) + ('w' in rounded ? ', ' + String(rounded.w) + '\u00D7' + String(rounded.h) : '');
 }
 
-/** `elements/<id> <type> "text"`, with the text cut to `budget` characters (no text when `null`). */
+/** `elements/<id> <type> "text"` (a picture's own alt text), with the text cut to `budget` characters (no text when `null`). */
 export function elementAnchorLabel(element: BoardElement, budget: number | null): string {
   return (
     'elements/' +
     element.id +
     ' ' +
     element.type +
-    (budget === null ? '' : quoteCommentLabelText(normalizeCommentLabelText(flattenSpokenText(elementPlainText(element), element), budget)))
+    (budget === null ? '' : quoteCommentLabelText(normalizeCommentLabelText(element.type === 'image' ? (element.alt ?? '') : flattenSpokenText(elementPlainText(element), element), budget)))
   );
 }
 

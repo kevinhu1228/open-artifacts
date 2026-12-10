@@ -7,8 +7,10 @@ board) from what is on a board.
 back to the board in it, and on the board you add `{"type": "link", "x", "y", "href", "title", "kind"}`,
 a card 320×56, next to that thing (for the whole board, under its title) and covering nothing. `href` is
 the new artifact's address (`open-artifacts://artifact/<id>` under a host) or an `http(s)` URL; `kind` is whiteboard,
-design, design-system, slides, doc, dashboard, motion or web. Each artifact gets one card, by its own
-item: never a second one for an artifact that has a card. A link card is wider than a block: move things to make
+design, design-system, slides, doc, dashboard, motion or web. Give it a `title`: the board can't look one up for
+you. Each artifact gets one card, by its own item: never a second one for an artifact that has a card. Making
+several, put each card by the item it belongs to, never stacked together or listed somewhere else, so people find
+each one where they would look for it. A link card is wider than a block: move things to make
 room for its 320×56, never resize them. What you make with no such address (a file, another folder) gets no card:
 give its path in your reply instead. If you can't write to the board, say so and give the link in your reply.
 

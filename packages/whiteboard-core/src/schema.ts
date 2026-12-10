@@ -12,12 +12,14 @@
  * theme colors, so a board reads the same in light and dark themes.
  */
 
+import type { BoardPage, PageId } from './pages.ts';
+
 /* -------------------------------------------------------------------------- */
 /* Limits                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Most elements one board holds. */
-export const MAX_BOARD_ELEMENTS = 800;
+/** Most elements one board holds, across all its pages. */
+export const MAX_BOARD_ELEMENTS = 3000;
 /** Most characters of an element's text. */
 export const MAX_TEXT_CHARS = 4000;
 /** Most characters of an arrow label. */
@@ -100,6 +102,30 @@ export type HexColor = `#${string}`;
 export type FillColor = NoteColor | HexColor;
 /** A pen color: a named ink or any hex color. */
 export type InkColor = InkColorName | HexColor;
+
+/**
+ * Other names a fill is read by: `gray` is the plain fill (stored `white`),
+ * `orange` is `peach`, and two more are fixed tints.
+ */
+export const FILL_COLOR_ALIASES: Readonly<Record<string, NoteColor | HexColor>> = {
+  gray: 'white',
+  orange: 'peach',
+  red: '#f49090',
+  teal: '#77ddc7',
+};
+
+/** Other names an ink is read by, each a fixed colour. */
+export const INK_COLOR_ALIASES: Readonly<Record<string, HexColor>> = {
+  gray: '#797979',
+  red: '#dc3c3d',
+  orange: '#d25f25',
+  yellow: '#f2a600',
+  teal: '#019c7f',
+  pink: '#ce447d',
+};
+
+/** The fill names as the agent writes them: `orange` and `gray` stand for `peach` and `white`. */
+export const FILL_COLOR_NAMES = 'yellow, orange, pink, green, blue, purple, gray';
 
 /** Text sizes, smallest first. */
 export const TEXT_SIZES = ['small', 'body', 'large', 'title', 'huge'] as const;
@@ -408,6 +434,8 @@ export interface ImageElement extends ElementBase, BoxGeometry {
   href?: string;
   /** How an SVG drawing is drawn; only SVG drawings carry it. */
   style?: string;
+  /** What screen readers say for it (one line, at most 500 characters). */
+  alt?: string;
   by?: ElementAuthor;
 }
 
@@ -571,6 +599,8 @@ export interface ClaimedArea {
   w?: number;
   h?: number;
   ids?: ElementId[];
+  /** The page its area is on (left out: the first page). */
+  page?: PageId;
 }
 
 /** The board's content, in drawing order (back to front). */
@@ -579,6 +609,16 @@ export interface BoardContent {
   timer?: TimerFields;
   inks?: BoardInk[];
   claimed?: ClaimedArea[];
+  /**
+   * The style people pinned for the agent's next drawings (`board/meta`);
+   * `false` once unpinned on this page. Not part of undo: content put back
+   * from history keeps the pin as it is now.
+   */
+  pinnedStyle?: DrawingStyle | false;
+  /** The board's pages (`board/pages`); left out on a board that never had more than one. */
+  pages?: BoardPage[];
+  /** The page of each element not on the first page. */
+  paged?: Record<ElementId, PageId>;
 }
 
 /** A whole board as the editor holds it. */

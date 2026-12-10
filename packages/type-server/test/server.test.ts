@@ -282,6 +282,23 @@ describe('type server', () => {
     assert.equal(uploadLimitOf('design', false), 200 * 1024 * 1024);
     assert.equal(uploadLimitOf('design', true), 25 * 1024 * 1024, 'a cloud host keeps its own limit');
     assert.equal(uploadLimitOf('slides', false), 25 * 1024 * 1024);
+    assert.equal(uploadLimitOf('whiteboard', false), 32 * 1024 * 1024);
+    assert.equal(uploadLimitOf('whiteboard', true), 25 * 1024 * 1024);
+  });
+
+  // A board's page sends videos up to 32 MB as they are, so the store must keep them.
+  it('stores a video between 25 and 32 MB for a whiteboard on this computer', async () => {
+    const board = (await server.open({ root: join(dir, 'Board'), type: 'whiteboard', title: 'Board' })).url;
+    const session = (await (await fetch(new URL('_api/session', board))).json()) as { uploadMaxBytes?: number };
+    assert.equal(session.uploadMaxBytes, 32 * 1024 * 1024);
+    const bytes = new Uint8Array(30 * 1024 * 1024).fill(7);
+    const res = await fetch(new URL('_api/assets?name=clip.mp4', board), { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: bytes });
+    assert.equal(res.status, 200);
+    const record = (await res.json()) as { url: string; sizeBytes: number };
+    assert.equal(record.sizeBytes, bytes.length);
+    const back = await fetch(new URL(record.url, board));
+    assert.equal(back.status, 200);
+    assert.equal((await back.arrayBuffer()).byteLength, bytes.length);
   });
 
   it('stores uploads content-addressed', async () => {

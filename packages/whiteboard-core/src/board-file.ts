@@ -20,6 +20,7 @@
  */
 
 import { parseBoardContent } from './normalize.ts';
+import { FIRST_PAGE_ID, type PageId } from './pages.ts';
 import { omitAuthorshipFields, type Board, type BoardElement } from './schema.ts';
 import { stripInlineMarkers, stripMarkdownLinks, tableCellGrid } from './table.ts';
 
@@ -44,6 +45,8 @@ export interface BoardFile {
   version: typeof BOARD_FILE_VERSION;
   title: string;
   url?: string;
+  /** The page it holds, when that is not the board's first page. */
+  page?: PageId;
   /** A PNG data URL of the board, when the editor rendered one. */
   preview?: string;
   /** The board's text in reading order, one line per text (tables one line per row). */
@@ -55,6 +58,8 @@ export interface BoardFile {
 export interface BoardFileOptions {
   /** Where the board lives (a share link). */
   url?: string;
+  /** The page the file holds. */
+  page?: PageId;
   /** A rendered picture of the board (PNG data URL). */
   preview?: string;
   /**
@@ -168,6 +173,7 @@ export function buildBoardFile(board: Board, options: BoardFileOptions = {}): Bo
     version: BOARD_FILE_VERSION,
     title,
     ...(options.url !== undefined ? { url: options.url } : {}),
+    ...(options.page !== undefined && options.page !== FIRST_PAGE_ID ? { page: options.page } : {}),
     ...(options.preview !== undefined ? { preview: options.preview } : {}),
     outline: boardFileOutline(ordered, options.plainText),
     items,

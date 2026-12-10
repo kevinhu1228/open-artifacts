@@ -8,7 +8,7 @@ import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
 import { canonicalValuesEqual } from '../json.ts';
 import { parseBoardContent } from '../normalize.ts';
-import type { Board, BoardContent, BoardElement } from '../schema.ts';
+import type { Board, BoardContent, BoardElement, DrawingStyle } from '../schema.ts';
 import { followStickerHosts, rebindStickersToHosts, unmarkFollowedStickers } from '../sticker-hosts.ts';
 import { createLiveStore, type LiveCache, type LiveCodec, type LiveStore } from './engine.ts';
 import { SYSTEM_TIMERS, type SyncTimers, type SyncTransport } from './transport.ts';
@@ -22,7 +22,7 @@ export const STICKER_FOLLOW_WRITE_DELAY_MS = 1000;
 
 /**
  * `next` with every part that equals `previous` replaced by the previous
- * object (elements, timer, inks, claims), so renders and memoized geometry
+ * object (elements, timer, inks, claims, pages), so renders and memoized geometry
  * keep their identity. Returns `previous` itself when nothing changed.
  */
 export function shareUnchangedContent(previous: BoardContent, next: BoardContent): BoardContent {
@@ -45,12 +45,27 @@ export function shareUnchangedContent(previous: BoardContent, next: BoardContent
   const timer = share(previous.timer, next.timer);
   const inks = share(previous.inks, next.inks);
   const claimed = share(previous.claimed, next.claimed);
-  if (sameElements && timer === previous.timer && inks === previous.inks && claimed === previous.claimed) return previous;
+  const pages = share(previous.pages, next.pages);
+  const paged = share(previous.paged, next.paged);
+  if (
+    sameElements &&
+    timer === previous.timer &&
+    inks === previous.inks &&
+    claimed === previous.claimed &&
+    pages === previous.pages &&
+    paged === previous.paged &&
+    next.pinnedStyle === previous.pinnedStyle
+  ) {
+    return previous;
+  }
   return {
     elements: sameElements ? previous.elements : elements,
     ...(timer !== undefined ? { timer } : {}),
     ...(inks !== undefined ? { inks } : {}),
     ...(claimed !== undefined ? { claimed } : {}),
+    ...(next.pinnedStyle !== undefined ? { pinnedStyle: next.pinnedStyle } : {}),
+    ...(pages !== undefined ? { pages } : {}),
+    ...(paged !== undefined ? { paged } : {}),
   };
 }
 
@@ -106,10 +121,19 @@ export interface LiveBoardDocument extends LiveStore<Board> {
   /** Changes the content with a function of the current one. */
   updateContent(updater: (content: BoardContent) => BoardContent): boolean;
   setTitle(title: string): boolean;
+  /** Pins a style for the agent's next drawings, or takes the pin off (`false`). Not an undo step. */
+  setPinnedStyle(style: DrawingStyle | false): boolean;
 }
 
 /** An empty board. */
 export const EMPTY_BOARD: Board = { title: '', content: { elements: [] } };
+
+/** `content` pinning `style` (none when `undefined`), or `content` itself when it already does. */
+function withPin(content: BoardContent, style: DrawingStyle | false | undefined): BoardContent {
+  if (content.pinnedStyle === style) return content;
+  const { pinnedStyle: _pinned, ...rest } = content;
+  return style === undefined ? rest : { ...rest, pinnedStyle: style };
+}
 
 /** `content` with `elements`, or `content` itself when they are the same array. */
 function withElements(content: BoardContent, elements: readonly BoardElement[]): BoardContent {
@@ -143,7 +167,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
   const setContent = (content: BoardContent): boolean => {
     const board = store.value();
     if (content === board.content) return store.canEdit();
-    return store.commit({ title: board.title, content: withElements(content, rebindStickersToHosts(board.content.elements, content.elements, measures())) });
+    return store.commit({ title: board.title, content: withPin(withElements(content, rebindStickersToHosts(board.content.elements, content.elements, measures())), board.content.pinnedStyle) });
   };
 
   // Store the positions of stickers that followed a host someone else moved.
@@ -179,6 +203,10 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     setTitle(title) {
       const board = store.value();
       return title === board.title ? store.canEdit() : store.commit({ title, content: board.content });
+    },
+    setPinnedStyle(style) {
+      const board = store.value();
+      return style === board.content.pinnedStyle ? store.canEdit() : store.commit({ title: board.title, content: withPin(board.content, style) });
     },
     dispose() {
       unsubscribe();

@@ -21,6 +21,8 @@ import type {
   Viewer,
 } from '@openartifactsai/runtime';
 import { connectHost, sessionSlot, type RoleAbilities } from '@openartifactsai/editor-kit';
+import { setVideoLimit } from '@openartifactsai/editor-kit/video-shrink';
+import { MAX_VIDEO_UPLOAD_BYTES } from '../lib/media.ts';
 
 /** Everything the board talks to. Missing capabilities are `null`. */
 export interface Session extends RoleAbilities {
@@ -57,6 +59,8 @@ export async function startSession(shell?: ShellConnection | null): Promise<Sess
   const { caps, viewer, abilities } = connected;
   const { db, comments, assets, agent, room, downloads, history } = caps;
   if (!db) throw new Error('This page could not reach its board. Open it again from your agent.');
+  // Videos up to what the host stores go in as they are; larger ones are shrunk to fit first.
+  setVideoLimit(assets?.maxBytes ?? MAX_VIDEO_UPLOAD_BYTES);
   const peerId = (await room?.self().catch(() => null)) ?? viewer.id;
   return slot.set({ db, comments, assets, agent, room, downloads: abilities.canSaveToHost ? downloads : null, history, viewer, peerId, ...abilities, shell: connected.shell });
 }

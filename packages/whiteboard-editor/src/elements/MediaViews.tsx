@@ -12,7 +12,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUpRight, Play } from 'lucide-react';
-import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
+import { FACE_STICKER_ART, IMAGE_FRAME_PADDING, elementTurn, imageAltText, imageCropCss, imageDrawingLook, isSvgBase64DataUrl, rotatedBoundingBox, stickerLabel, type ColorScheme, type ElementId, type ImageElement, type StickerElement } from '@openartifactsai/whiteboard-core';
 import { drawnImagePen, drawnImageSrc } from '../export/drawn-svg.ts';
 import { isRasterLook } from '../lib/drawing-looks.ts';
 import { lookRequestKey, requestDrawingLook, retainDrawingLook, type LookRequest } from '../services/drawing-looks.ts';
@@ -22,6 +22,7 @@ import { useCamera } from '../state/camera.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
 import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
+import { usePreviewedStyle } from '../state/style-preview.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useCoarsePointer } from '../ui/hooks.ts';
@@ -113,8 +114,10 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
   const plain = isDrawing(element.src);
   const view = useRef<HTMLDivElement>(null);
   const scale = useDrawingLooks((state) => state.scale);
-  const { url: painted, dropKept } = usePaintedLook(plain ? textureRequest(element, scheme, scale) : undefined, view);
-  const src = painted ?? (plain ? drawnImageSrc(element, drawnImagePen(scheme)) : resolveAssetUrl(element.src));
+  const previewed = usePreviewedStyle(element.id);
+  const look = previewed === undefined ? element : { ...element, style: previewed };
+  const { url: painted, dropKept } = usePaintedLook(plain ? textureRequest(look, scheme, scale) : undefined, view);
+  const src = painted ?? (plain ? drawnImageSrc(look, drawnImagePen(scheme)) : resolveAssetUrl(element.src));
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element), ...(plain ? {} : { padding: IMAGE_FRAME_PADDING }) };
   const crop = element.crop ? (imageCropCss(element.crop) as ViewStyle) : undefined;
   const media =
@@ -124,6 +127,7 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
       <img src={src} alt="" draggable={false} style={crop} {...(painted !== undefined ? { onError: () => dropKept(painted) } : {})} />
     );
   const target = element.href !== undefined ? boardLinkTarget(element.href) : undefined;
+  const alt = imageAltText(element);
   return (
     <div
       {...item}
@@ -145,6 +149,11 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
             <ArrowUpRight size={14} />
           </span>
         </PassiveLink>
+      ) : null}
+      {alt !== '' ? (
+        <span className="wb-alt" aria-hidden="true" style={{ '--wb-alt-down': `${rotatedBoundingBox(element, elementTurn(element)).h / 2}px` } as ViewStyle}>
+          {alt}
+        </span>
       ) : null}
     </div>
   );

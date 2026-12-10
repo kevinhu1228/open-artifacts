@@ -20,7 +20,7 @@ import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { Check, ChevronRight } from 'lucide-react';
-import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
+import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import type { ChromeDraw, ShellConnection } from '@openartifactsai/runtime';
 import {
   ariaPressed,
@@ -262,6 +262,8 @@ export interface ChromeMenuItemProps {
   children: ReactNode;
   /** A second, muted line under the label. */
   description?: ReactNode;
+  /** Why the row is disabled: announced with the row, not shown. */
+  reason?: string;
   /** Keep the menu open after a click (default: close). */
   closeOnClick?: boolean;
   onSelect?: () => void;
@@ -278,11 +280,12 @@ export interface ChromeMenuItemProps {
 }
 
 /** One menu row. A row that closes the menu keeps the rest of a double click from reaching what the menu uncovers. */
-export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, disabled, danger, icon, title, description, closeOnClick }: ChromeMenuItemProps): ReactNode {
+export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, disabled, danger, icon, title, description, reason, closeOnClick }: ChromeMenuItemProps): ReactNode {
   const chord = menuChordParts(keys);
+  const reasonId = useId();
   const wraps = checked !== undefined && description === undefined;
   const cell = wraps ? 'flex h-5 w-4 shrink-0 items-center justify-center' : 'flex size-4 shrink-0 items-center justify-center';
-  return (
+  const row = (
     <BaseMenu.Item
       className={cn(
         ITEM,
@@ -297,6 +300,7 @@ export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, di
       }}
       closeOnClick={closeOnClick}
       title={title}
+      aria-describedby={reason === undefined ? undefined : reasonId}
       {...chord?.rowProps}
     >
       {checked !== undefined ? <span className={cell}>{checked ? <Check className="size-4 text-chrome-accent" strokeWidth={2.25} /> : null}</span> : null}
@@ -322,6 +326,15 @@ export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, di
         <span className="ml-6 max-w-40 shrink-0 truncate text-[13px] text-chrome-muted">{shortcut}</span>
       ) : null}
     </BaseMenu.Item>
+  );
+  if (reason === undefined) return row;
+  return (
+    <>
+      {row}
+      <span id={reasonId} hidden>
+        {reason}
+      </span>
+    </>
   );
 }
 

@@ -12,10 +12,12 @@ export * from './json.ts';
 export * from './normalize.ts';
 export * from './derived.ts';
 export * from './codec.ts';
+export * from './pages.ts';
 
 // Element content: pictures, links, stickers, tables, the shared timer, inks.
 export * from './image-source.ts';
 export * from './image-crop.ts';
+export * from './alt-text.ts';
 export * from './links.ts';
 export * from './anchors.ts';
 export * from './stickers.ts';

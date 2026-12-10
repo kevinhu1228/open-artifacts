@@ -160,7 +160,7 @@ export function shrinkFailureMessage(failure: ShrinkFailure): string {
   const cap = limitMb();
   switch (failure) {
     case 'too-large':
-      return `Videos over ${cap} MB can’t be added. Trim or compress it first.`;
+      return `Videos over ${cap} MB can’t be added. Trim or compress this one first.`;
     case 'too-long':
       return `This video is too long to fit in ${cap} MB. Trim it to about ${longestFittingLength(limitBytes)} or less.`;
     case 'too-big':

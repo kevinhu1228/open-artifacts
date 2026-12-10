@@ -10,6 +10,8 @@
  * context older than the request.
  */
 
+import { FIRST_PAGE_ID, boardPages } from '@openartifactsai/whiteboard-core';
+import { pickedDrawingLayer } from '../services/drawing-layers.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -30,10 +32,11 @@ let running = false;
 export function currentViewContext(): BoardViewContext | undefined {
   const session = maybeSession();
   if (!session) return undefined;
-  const { board, byId, pending, status } = useBoard.getState();
+  const { board, whole, page, byId, pending, status } = useBoard.getState();
   const { camera, width, height, insets } = useCamera.getState();
   const selection = useSelection.getState();
   const pin = activeCommentPin();
+  const picked = pickedDrawingLayer();
   return buildViewContext({
     viewer: { id: session.viewer.id, name: session.viewer.name },
     elements: board.content.elements,
@@ -48,6 +51,9 @@ export function currentViewContext(): BoardViewContext | undefined {
     ...(pin ? { pin } : {}),
     moving: useMoving.getState().ids,
     claim: currentClaimKey(),
+    ...(boardPages(whole.content).length > 1 || page !== FIRST_PAGE_ID ? { page } : {}),
+    ...(picked !== undefined ? { picked: { n: picked.layer.n, id: picked.layer.id } } : {}),
+    pinnedStyle: board.content.pinnedStyle ?? false,
     dirty: pending > 0 || status === 'offline' || status === 'cached',
   });
 }
@@ -89,13 +95,13 @@ export function startViewContext(): () => void {
   lastSent = null;
   const stops = [
     useSelection.subscribe((state, previous) => {
-      if (state.ids !== previous.ids || state.editing !== previous.editing) schedule();
+      if (state.ids !== previous.ids || state.editing !== previous.editing || state.layer !== previous.layer) schedule();
     }),
     useCamera.subscribe((state, previous) => {
       if (state.camera !== previous.camera || state.width !== previous.width || state.height !== previous.height || state.insets !== previous.insets) schedule();
     }),
     useBoard.subscribe((state, previous) => {
-      if (state.board !== previous.board || state.pending !== previous.pending || state.status !== previous.status) schedule();
+      if (state.board !== previous.board || state.page !== previous.page || state.whole.content.pages !== previous.whole.content.pages || state.pending !== previous.pending || state.status !== previous.status) schedule();
     }),
     useMeasures.subscribe(schedule),
     useTool.subscribe(schedule),

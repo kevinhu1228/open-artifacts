@@ -371,6 +371,31 @@ body {
   gap: 2px;
 }
 
+/* The pages bar at the top left, and the list it opens under it. */
+.wb-pages {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  left: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  padding: 4px;
+  max-width: calc(100% - 200px);
+  container-type: inline-size;
+}
+
+.wb-pages > * {
+  min-width: 0;
+}
+
+.wb-pages-panel {
+  position: absolute;
+  z-index: 31;
+  left: 12px;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  width: min(260px, calc(100% - 24px));
+}
+
 @media (pointer: coarse) {
   .wb-fbar,
   .wb-pill,
@@ -709,7 +734,7 @@ body {
   }
 }
 
-html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-grid, .wb-timer-glow) {
+html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb-grid, .wb-timer-glow) {
   display: none;
 }
 

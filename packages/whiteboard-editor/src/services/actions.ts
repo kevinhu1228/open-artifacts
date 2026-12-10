@@ -18,6 +18,9 @@ import {
   MAX_BOARD_ELEMENTS,
   TABLE_LIMITS,
   alignSelection,
+  imageAltText,
+  isSvgBase64DataUrl,
+  sanitizeAltText,
   applyGroupChanges,
   arrowHeadFields,
   arrowHeads,
@@ -56,10 +59,12 @@ import {
   type ArrowLineStyle,
   type BoardContent,
   type BoardElement,
+  type DrawingStyle,
   type EditAuthor,
   type ElementId,
   type FillColor,
   type GroupingRefusal,
+  type ImageElement,
   type InkColor,
   type TableElement,
   type TextAlign,
@@ -74,6 +79,7 @@ import { useSelection } from '../state/selection.ts';
 import {
   ALIGN_ACTION_LABELS,
   ALREADY_ALIGNED_MESSAGE,
+  ALT_TEXT_MESSAGES,
   ARRANGE_MESSAGES,
   BOARD_FULL_MESSAGE,
   EMPTY_BOARD_MESSAGE,
@@ -98,6 +104,7 @@ import {
   type ColorTarget,
 } from './announce.ts';
 import { maybeSession } from './session.ts';
+import { STYLE_MESSAGES } from '../lib/style-menu.ts';
 import { flushTableCell, tableEditor } from './table-edits.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -188,8 +195,7 @@ export function patchElements(ids: Iterable<ElementId>, patch: (element: BoardEl
  */
 export function addElements(elements: readonly BoardElement[], label: string, options: { select?: boolean } = {}): boolean {
   if (!ensureEditable() || elements.length === 0) return false;
-  const content = useBoard.getState().board.content;
-  if (content.elements.length + elements.length > MAX_BOARD_ELEMENTS) return refuse(BOARD_FULL_MESSAGE);
+  if (useBoard.getState().whole.content.elements.length + elements.length > MAX_BOARD_ELEMENTS) return refuse(BOARD_FULL_MESSAGE);
   const added = editContent((current) => ({ ...current, elements: [...current.elements, ...elements] }), { label });
   if (added && options.select !== false) useSelection.getState().select(elements.map((element) => element.id));
   return added;
@@ -664,6 +670,57 @@ export function setImageLink(id: ElementId, href: string | null): boolean {
   );
   if (changed) announce(next === undefined ? LINK_EDIT_MESSAGES.removed : image.href === undefined ? LINK_EDIT_MESSAGES.added : LINK_EDIT_MESSAGES.changed);
   return changed;
+}
+
+/**
+ * Sets a picture's alt text. Cleared, a drawing keeps an empty alt (it is
+ * then decorative, not described from its layers); another picture drops it.
+ */
+export function setImageAlt(id: ElementId, text: string): boolean {
+  if (!ensureEditable()) return false;
+  const image = useBoard.getState().byId.get(id);
+  if (image?.type !== 'image') return false;
+  if (isElementLocked(image)) return refuse(LOCKED_MESSAGE);
+  const next = sanitizeAltText(text);
+  if (next === imageAltText(image)) return false;
+  const keepEmpty = next === '' && isSvgBase64DataUrl(image.src);
+  const changed = patchElements(
+    [id],
+    (element) => {
+      if (element.type !== 'image') return element;
+      const { alt: _alt, ...rest } = element;
+      return next !== '' || keepEmpty ? { ...rest, alt: next } : rest;
+    },
+    { label: ALT_TEXT_MESSAGES.name },
+  );
+  if (changed) announce(next !== '' ? ALT_TEXT_MESSAGES.updated : ALT_TEXT_MESSAGES.removed);
+  return changed;
+}
+
+/**
+ * Gives drawings a style, each that can be shown in it (`takes`); says the
+ * style when any changed.
+ */
+export function restyleDrawings(ids: readonly ElementId[], style: DrawingStyle, takes: (image: ImageElement) => boolean): boolean {
+  if (!ensureEditable()) return false;
+  const { byId } = useBoard.getState();
+  const targets = ids.filter((id) => {
+    const element = byId.get(id);
+    return element?.type === 'image' && !isElementLocked(element) && element.style !== style && takes(element);
+  });
+  if (targets.length === 0) return false;
+  const changed = patchElements(targets, (element) => (element.type === 'image' ? { ...element, style } : element), { label: 'Restyle' });
+  if (changed) announce(STYLE_MESSAGES.restyled(style));
+  return changed;
+}
+
+/** Pins a style for the agent's next drawings, or takes the pin off (`undefined`). Not an undo step. */
+export function pinDrawingStyle(style: DrawingStyle | undefined): boolean {
+  if (!ensureEditable()) return false;
+  const next = style ?? false;
+  changeBoard((board) => (board.content.pinnedStyle === next ? board : { ...board, content: { ...board.content, pinnedStyle: next } }), { history: false });
+  announce(STYLE_MESSAGES.pinned(style));
+  return true;
 }
 
 /** Turns a table's header row off, or on in a color. */

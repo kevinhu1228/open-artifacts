@@ -139,7 +139,7 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
       <ChromeMenuItem
         shortcut={keysOn ? '⇧2' : undefined}
         disabled={!hasSelection}
-        description={hasSelection ? undefined : 'Select something to zoom to it.'}
+        reason={hasSelection ? undefined : 'Select something to zoom to it.'}
         onSelect={fitSelection}
       >
         Zoom to selection

@@ -20,6 +20,7 @@ import {
   ELEMENT_ID_PATTERN,
   FACE_STICKER_ART,
   HEX_COLOR_PATTERN,
+  INK_COLOR_ALIASES,
   INK_COLOR_NAMES,
   isBoxElement,
   isRotatableElement,
@@ -42,6 +43,7 @@ import {
   MAX_TIMER_MS,
   MIN_ELEMENT_SIZE,
   normalizeTurnDegrees,
+  FILL_COLOR_ALIASES,
   NOTE_COLORS,
   sameArrowEnd,
   SHAPE_KINDS,
@@ -68,8 +70,11 @@ import {
   type TextStyle,
   type TimerFields,
 } from './schema.ts';
+import { isDrawingStyle } from './drawn-svg/looks.ts';
+import { isPageId, normalizePages, normalizePaged } from './pages.ts';
 import { clampElementText, isSvgImageSource, isUploadedBlobSource, normalizeImageSource } from './image-source.ts';
 import { normalizeImageCrop } from './image-crop.ts';
+import { sanitizeAltText } from './alt-text.ts';
 import { normalizeStrokeWidths } from './stroke-widths.ts';
 import { normalizeImageHref, normalizeLinkFields, sanitizeShortLabel } from './links.ts';
 import { isStickerArt, normalizeStickerGlyph, stickerGlyphForArt } from './stickers.ts';
@@ -94,11 +99,17 @@ export function parseEnumValue<T extends string>(input: unknown, options: readon
   return typeof input === 'string' && (options as readonly string[]).includes(input) ? (input as T) : fallback;
 }
 
-/** A palette name, any `#rrggbb` (lower-cased), or `fallback`. */
+/**
+ * A palette name, any `#rrggbb` (lower-cased), another name the palette is
+ * read by (`grey` as `gray`), or `fallback`.
+ */
 export function normalizePaletteColor<T extends string>(color: unknown, palette: readonly T[], fallback: T): T | HexColor {
-  if (typeof color === 'string' && (palette as readonly string[]).includes(color)) return color as T;
-  if (typeof color === 'string' && HEX_COLOR_PATTERN.test(color)) return color.toLowerCase() as HexColor;
-  return fallback;
+  if (typeof color !== 'string') return fallback;
+  if ((palette as readonly string[]).includes(color)) return color as T;
+  if (HEX_COLOR_PATTERN.test(color)) return color.toLowerCase() as HexColor;
+  const aliases: Readonly<Record<string, string>> = (palette as readonly string[]) === NOTE_COLORS ? FILL_COLOR_ALIASES : INK_COLOR_ALIASES;
+  const name = color === 'grey' ? 'gray' : color;
+  return Object.hasOwn(aliases, name) ? (aliases[name] as T | HexColor) : fallback;
 }
 
 /** A side name, or `undefined`. */
@@ -219,7 +230,14 @@ export function normalizeClaimedAreas(claimed: unknown): ClaimedArea[] {
       .slice(0, MAX_CLAIM_IDS);
     byKey.set(
       key,
-      ELEMENT_ID_PATTERN.test(key) ? { key, ...(hasArea ? (Object.fromEntries(geometry) as Partial<ClaimedArea>) : {}), ...(ids.length > 0 ? { ids } : {}) } : { key },
+      ELEMENT_ID_PATTERN.test(key)
+        ? {
+            key,
+            ...(hasArea ? (Object.fromEntries(geometry) as Partial<ClaimedArea>) : {}),
+            ...(ids.length > 0 ? { ids } : {}),
+            ...((hasArea || ids.length > 0) && isPageId(fields.page) ? { page: fields.page } : {}),
+          }
+        : { key },
     );
   }
   let [withArea, bare] = [0, 0];
@@ -402,6 +420,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         ...(video !== undefined ? { video } : {}),
         ...(href !== undefined ? { href } : {}),
         ...(style !== undefined ? { style } : {}),
+        ...(typeof input.alt === 'string' ? { alt: sanitizeAltText(input.alt) } : {}),
         ...pickBy(input),
       };
     }
@@ -503,10 +522,15 @@ export function parseBoardContent(raw: unknown): BoardContent {
     }
   }
   const boxIds = new Set(elements.filter(isBoxElement).map((element) => element.id));
+  const kept = elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id)));
+  const pages = Array.isArray(content.pages) ? normalizePages(content.pages) : undefined;
   return {
-    elements: elements.filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id))),
+    elements: kept,
     ...(typeof content.timer === 'object' && content.timer !== null ? { timer: normalizeTimerFields(content.timer as Loose) } : {}),
     ...(Array.isArray(content.inks) ? { inks: normalizeBoardInks(content.inks) } : {}),
     ...(Array.isArray(content.claimed) ? { claimed: normalizeClaimedAreas(content.claimed) } : {}),
+    ...(isDrawingStyle(content.pinnedStyle) || content.pinnedStyle === false ? { pinnedStyle: content.pinnedStyle } : {}),
+    ...(pages !== undefined ? { pages } : {}),
+    ...(content.paged !== undefined ? { paged: normalizePaged(content.paged, kept, pages ?? []) } : {}),
   };
 }

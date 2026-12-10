@@ -70,7 +70,7 @@ export function currentZoom(): number {
  */
 export function ensureRoom(adding = 1): boolean {
   if (!ensureEditable()) return false;
-  if (wouldExceedElementLimit(useBoard.getState().board.content, adding)) return refuse(BOARD_FULL_MESSAGE);
+  if (wouldExceedElementLimit(useBoard.getState().whole.content, adding)) return refuse(BOARD_FULL_MESSAGE);
   return true;
 }
 
