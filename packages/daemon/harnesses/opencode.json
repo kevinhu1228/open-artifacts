@@ -16,6 +16,7 @@
   "open": "browser",
   "caps": {
     "tools": "native",
+    "open": true,
     "commands": {
       "names": [
         "open-artifacts"

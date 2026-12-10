@@ -37,7 +37,9 @@ runtime the plugin starts), put the folder's absolute path in `plugins` in OpenC
 { "plugins": ["/path/to/open-artifact/plugins/opencode"] }
 ```
 
-OpenCode runs the plugin's TypeScript as it is, under the Bun built into its own executable.
+OpenCode runs the plugin's TypeScript as it is, under the Bun built into its own executable. OpenCode Desktop runs the
+plugin's part for its windows (`dist/gui-experimental.cjs`, which `npm run build` builds) only for a plugin listed in
+this global `opencode.json`, where `opencode plugin add` and `agents install` put it, not in a project's.
 
 ## What it gives OpenCode
 
@@ -49,17 +51,30 @@ OpenCode runs the plugin's TypeScript as it is, under the Bun built into its own
 | Skill `open-artifacts` | Rendered for OpenCode (native tools, pages in the computer's browser) into `~/.agents/open-artifacts/skills/opencode/` and offered as the `open-artifacts` skill, in place of a skill of the same id another app installed in `~/.agents/skills` or `~/.claude/skills` for its command line. Rendered again with the installed types once the daemon is connected. |
 | Command `/open-artifacts <type> <what to make>` | Sends your request with the skill attached, so the model has its instructions. |
 | Session state | `running` while the session works and `idle` when it has settled, so pages say whether the agent is busy; a renamed session's new title shows there too, and an archived or deleted session is detached. Files OpenCode's own `write`, `edit` and `patch` tools change are reported (`agent.wrote`), so an open page follows at once. |
+| Pages that ask a model (`sample`) | When you let a page use OpenCode, its calls are answered through OpenCode's `generate.text`, outside any session: on OpenCode's default model, or on the model of the session that made the artifact when the page asks for "the model you use"; an effort the page asks for becomes that model's variant when it has one. OpenCode takes one message there, so the page's instructions and turns go as one, each under its role; its tools are described in that text. Text only: no images, and the answer arrives in one piece. OpenCode takes no output cap there and returns no token counts. Stopping the call stops the request. |
+| Pages in OpenCode Desktop | `Artifact {action: "open"}`, and the page that opens by itself after the agent's first write, show in the side browser of the session's tab, which comes forward. Links to Open Artifacts pages in the session's messages open there too, and **Open Artifacts library** (in the command palette and the side panel's **+** menu) opens the library page there, starting Open Artifacts when it is not running; on Home, with no session, the library opens in the computer's browser. This is the package's part for Desktop's windows (`./gui-experimental`). |
 | New session from a page | "New session in OpenCode" on an artifact's page starts one in the project that holds the artifact, on the model you pick: OpenCode's chat models that call tools, with their variants as efforts and OpenCode's default model picked to start with. |
 
-OpenCode has no page view the plugin can open: `Artifact {action: "open"}` opens the page in the computer's browser,
-and the agent gives you its `view_url` too. Pages that ask a model (`sample`) are not answered by OpenCode.
+Where a page opens: in OpenCode Desktop, in the session's side browser. Otherwise it opens in the computer's browser,
+and the agent gives you its `view_url` too: from OpenCode's command line and terminal UI, which have no page view; when
+no Desktop window shows the session's tab (after waiting up to 8 seconds for one), or its window's browser is turned
+off; and for sessions of a server Desktop connects to other than its own, whose side browser would look for the page
+on that server's computer.
 
 ## Where artifacts go
 
 New artifacts go under your own Open Artifacts folder, one folder per project: `~/OpenArtifacts/<project>/<slug>`, and
-the repository stays clean. If OpenCode asks before its agent writes outside the project, allow that folder. To keep
-them in the project instead (`<session's folder>/artifacts/<slug>`), run `open-artifacts config set artifactsLocation
-workspace` in your terminal, with `--local` for one project only. See [Settings](../../docs/settings.md).
+the repository stays clean. OpenCode 2 lets its agent write outside the project without asking (its default policy
+allows `external_directory`). If your own `permissions` in `opencode.jsonc` ask for `external_directory`, add this rule
+after yours, since the last rule that matches wins:
+
+```jsonc
+{ "action": "external_directory", "resource": "~/OpenArtifacts/*", "effect": "allow" }
+```
+
+To keep them in the project instead (`<session's folder>/artifacts/<slug>`), run `open-artifacts config set
+artifactsLocation workspace` in your terminal, with `--local` for one project only. See
+[Settings](../../docs/settings.md).
 
 ## How it starts the daemon
 
@@ -85,9 +100,15 @@ Set `OPENCODE_OPEN_ARTIFACTS_DEBUG=1` to have the plugin write what it does to O
 
 ## Build and test
 
-There is nothing to build: OpenCode loads `src/index.ts` as it is. The part of OpenCode's plugin API the plugin uses is
-declared in `src/opencode.ts`, so the package depends on no copy of OpenCode.
+OpenCode loads `src/index.ts` as it is. The part for OpenCode Desktop's windows, `src/gui.ts`, is bundled into one
+CommonJS file, `dist/gui-experimental.cjs` (the `./gui-experimental` export), by `scripts/build-gui.mjs`, with the
+modules Desktop gives a plugin left out; `dist/` is not committed, and the npm package carries it. The two parts talk
+through the plugin's RPC (`src/gui-rpc.ts`). The parts of OpenCode's plugin API the plugin uses are declared in
+`src/opencode.ts` (the server) and `src/opencode-gui.d.ts` (the windows), so the package depends on no copy of
+OpenCode. Without the bundle OpenCode still loads the plugin, and pages open in the computer's browser.
 
 ```bash
-node --test plugins/opencode/test/*.test.ts   # against a fake OpenCode and the kit's fake daemon (part of npm test)
+npm run build -- --only opencode              # dist/gui-experimental.cjs (part of npm run build)
+node --test plugins/opencode/test/*.test.ts   # against a fake OpenCode, a fake Desktop window and the kit's fake daemon (part of npm test)
+npm run e2e -- --only opencode --no-browser   # in the real OpenCode 2, when one is installed (not OpenCode Desktop itself)
 ```

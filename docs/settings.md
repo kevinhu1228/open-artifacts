@@ -22,7 +22,7 @@ Which one applies, when nothing is set:
 | Claude Code, Codex, Cursor, GitHub Copilot, Antigravity, Grok Build, ZCode, Devin, WorkBuddy, Doubao Work, Kimi Work, MiniMax Code, DeepSeek Harness | `workspace` | In their usual modes the ones that were measured ask before, or refuse, a write outside the working folder ([below](#let-your-app-write-to-the-open-artifacts-folder)); the others are kept the same until they are measured. |
 | ChatGPT on the web (`open-artifacts chatgpt`) | `workspace` | The connector tells its artifacts apart by their path. |
 | Pi, OMP, Hermes Agent, the `open-artifacts` command line, any app without a profile | `home` | Nothing stops the write. |
-| OpenCode | `home` | Its profile sets no default. If OpenCode asks before its agent writes outside the project, allow that folder. |
+| OpenCode | `home` | Its profile sets no default, and OpenCode 2's default policy lets its agent write outside the project without asking. If your own `permissions` ask for `external_directory`, add `{ "action": "external_directory", "resource": "~/OpenArtifacts/*", "effect": "allow" }` after them ([OpenCode](../plugins/opencode/README.md#where-artifacts-go)). |
 | An app that starts the daemon with `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` | `workspace`, always | A confined daemon keeps every folder in the workspace; no setting or call changes that. |
 
 When an app's default puts artifacts in a Git checkout and Open Artifacts has to make the `artifacts/` folder, it also

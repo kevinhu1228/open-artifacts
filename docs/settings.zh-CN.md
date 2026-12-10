@@ -21,7 +21,7 @@ agent 的调用没有指定文件夹时，Open Artifacts 自己选一个，并�
 | Claude Code、Codex、Cursor、GitHub Copilot、Antigravity、Grok Build、ZCode、Devin、WorkBuddy、豆包工作、Kimi Work、MiniMax Code、DeepSeek Harness | `workspace` | 实测过的几个在常用模式下，往工作文件夹之外写文件要先确认，或者直接被拒（见[下文](#让你的应用能写-open-artifacts-文件夹)）；其余几个在实测之前保持一致。 |
 | 网页版 ChatGPT（`open-artifacts chatgpt`） | `workspace` | 这个连接器按路径区分自己的作品。 |
 | Pi、OMP、Hermes Agent、`open-artifacts` 命令行、没有 profile 的应用 | `home` | 没有东西拦着写。 |
-| OpenCode | `home` | 它的 profile 没有设默认值。如果 OpenCode 在 agent 往项目外写文件前询问你，允许这个文件夹即可。 |
+| OpenCode | `home` | 它的 profile 没有设默认值；OpenCode 2 的默认策略让 agent 往项目外写文件时不询问。如果你自己的 `permissions` 让 `external_directory` 询问，在它们之后加上 `{ "action": "external_directory", "resource": "~/OpenArtifacts/*", "effect": "allow" }`（[OpenCode](../plugins/opencode/README.zh-CN.md#作品放在哪里)）。 |
 | 用 `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` 启动 daemon 的应用 | 始终 `workspace` | 受限的 daemon 把所有文件夹都留在工作区里，任何设置和调用都改不了。 |
 
 如果是应用的默认值让作品落进了 Git 检出目录，而且 `artifacts/` 这个文件夹是 Open Artifacts 这次新建的，它会同时

@@ -12,10 +12,12 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./gui-experimental": "./dist/gui-experimental.cjs",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
+    "dist",
     "README.md",
     "README.zh-CN.md"
   ],

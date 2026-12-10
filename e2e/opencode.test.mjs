@@ -19,6 +19,16 @@
 //  (e) OpenCode's own `write` tool writes a file of an artifact the session made: the plugin reports it (`agent.wrote`),
 //      and the daemon shows the session at work on that artifact (`owner.working`, which only a tool call naming the
 //      artifact, a wake or a write sets), the turn's only Open Artifacts event.
+//  (f) A page asks a model (`sample`), allowed to use OpenCode: the daemon lists OpenCode as a model source by its
+//      adapter (the default tier, text only, answered whole), and the page's call, made through the Type API by a
+//      local type's server as a page's would be, reaches the scripted model through OpenCode's `generate.text` as one
+//      user message holding the daemon's system text and every turn under its role's tag, with no tools, on the
+//      session's model and in no new session; the model's answer comes back to the page.
+//  (g) Pages in OpenCode Desktop, as a window of it would see them: OpenCode lists the plugin with a GUI part
+//      (`features.gui`) and serves its bundle (`dist/gui-experimental.cjs`, so `npm run build` first); the plugin's RPC
+//      `state` gives the daemon's address; the model's Artifact {action: "open"} reaches the event stream as the RPC
+//      event `open` (the session, the page, from the session's folder), and the window's answer through the RPC
+//      (`opened`) makes the call say it opened; with no answer it says not opened once the plugin's wait is over.
 //
 // Which OpenCode: OA_E2E_OPENCODE_BIN, else an `opencode` on PATH whose major version is 2 or more, else on macOS the
 // newest command line of OpenCode Desktop. With none, the suite is skipped and says why. OA_E2E_OPENCODE_PLUGIN points
@@ -48,6 +58,36 @@ const NOTE_FOLDER = 'e2e-note';
 const WRITTEN = '<!doctype html><meta charset="utf-8"><title>note</title><h1>E2E-WRITTEN by OpenCode</h1>\n';
 const PASSWORD = 'e2e-opencode-password';
 const MODEL = 'scripted/scripted-model';
+/** Where (g) makes the artifact it opens, and how long the plugin waits there for an OpenCode Desktop window's answer. */
+const OPEN_FOLDER = 'e2e-open';
+const OPEN_WAIT_MS = 2000;
+/** Where (f) makes its artifact, what its page asks with, and what the scripted model answers it. */
+const SAMPLER_FOLDER = 'e2e-sampler';
+const SAMPLE_MARK = 'E2E-SAMPLE';
+const SAMPLE_ANSWER = 'The scripted model answered the page through OpenCode.';
+/** The local type (f) makes its artifact of: its server makes the page's `sample` call through the Type API. */
+const SAMPLER_SERVER = `import { createServer } from 'node:http';
+const json = (res, body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+const server = createServer(async (req, res) => {
+  const { pathname } = new URL(req.url, 'http://local');
+  if (pathname === '/__open-artifacts/health') return json(res, { openArtifacts: 1, type: process.env.OPEN_ARTIFACTS_TYPE });
+  if (pathname === '/__open-artifacts/open') return req.resume(), json(res, { url: '/page' });
+  if (pathname === '/e2e/sample' && req.method === 'POST') {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const answer = await fetch(process.env.OPEN_ARTIFACTS_DAEMON_URL + '/api/open-artifacts.type.sample', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.OPEN_ARTIFACTS_TYPE_TOKEN },
+      body,
+    });
+    res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? 'application/x-ndjson' });
+    for await (const chunk of answer.body) res.write(chunk);
+    return res.end();
+  }
+  res.writeHead(404).end();
+});
+server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ openArtifacts: 'ready', url: 'http://127.0.0.1:' + server.address().port + '/' })));
+`;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -176,6 +216,8 @@ const toolResults = body => body.messages.filter(m => m.role === 'tool');
 const systemOf = body => body.messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => textOf(m.content)).join('\n');
 /** OpenCode asks the model for a session's title with no tools; every other request is the agent's. */
 const isTitle = body => !body.tools?.length;
+/** (f)'s page asking through OpenCode's `generate.text`: no tools either, and its mark in the text. */
+const isSample = body => !body.tools?.length && userTexts(body).some(t => t.includes(SAMPLE_MARK));
 
 /**
  * The scripted model: an OpenAI chat completions endpoint at `/v1/chat/completions`, streamed as OpenCode asks.
@@ -197,7 +239,7 @@ async function scriptedModel(reply) {
     requests.push(entry);
     let answer;
     try {
-      answer = isTitle(body) ? { text: 'E2E session' } : await reply(body);
+      answer = isSample(body) ? { text: SAMPLE_ANSWER } : isTitle(body) ? { text: 'E2E session' } : await reply(body);
     } catch (error) {
       answer = { text: `script error: ${error.message}` };
     }
@@ -301,6 +343,11 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     fs.mkdirSync(note);
     fs.writeFileSync(path.join(note, 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
     fs.writeFileSync(path.join(note, 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    // A local type with a server of its own, (f)'s: it asks the daemon's Type API with its token, as a page's call does.
+    const sampler = path.join(types, 'sampler');
+    fs.mkdirSync(sampler);
+    fs.writeFileSync(path.join(sampler, 'artifact-type.json'), JSON.stringify({ name: 'Sampler', description: 'A page that asks a model.', entry: { start: { command: process.execPath, args: ['server.mjs'] }, open: true } }));
+    fs.writeFileSync(path.join(sampler, 'server.mjs'), SAMPLER_SERVER);
 
     // Another app's command-line skill of the same id, and a second skill beside it that shows OpenCode reads the folder.
     const agentsSkills = path.join(ctx.userHome, '.agents', 'skills');
@@ -338,6 +385,8 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
       if (asked.includes('E2E-BAD')) return { tool: 'Artifact', args: { action: 'read', url: 'open-artifacts://artifact/no-such-artifact' } };
       if (asked.includes('E2E-MAKE')) return { tool: 'Artifact', args: { action: 'publish', type_url: 'open-artifacts://type/note', title: 'E2E note', folder: NOTE_FOLDER, open: 'never' } };
       if (asked.includes('E2E-WRITE')) return { tool: 'write', args: { path: `${NOTE_FOLDER}/index.html`, content: WRITTEN } };
+      if (asked.includes('E2E-OPEN')) return { tool: 'Artifact', args: { action: 'open', url: ctx.openUrl } };
+      if (asked.includes('E2E-PAGE')) return { tool: 'Artifact', args: { action: 'publish', type_url: 'open-artifacts://type/sampler', title: 'E2E sampler', folder: SAMPLER_FOLDER, open: 'never' } };
       return { text: 'Done.' };
     });
 
@@ -381,6 +430,8 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
       OPENCODE_DISABLE_MODELS_FETCH: '1',
       OPENCODE_DISABLE_FREE_MODELS: '1',
       OPENCODE_OPEN_ARTIFACTS_DEBUG: '1',
+      // (g): how long the plugin waits for an OpenCode Desktop window to show a page (8 s otherwise).
+      OPENCODE_OPEN_ARTIFACTS_OPEN_WAIT_MS: String(OPEN_WAIT_MS),
       SCRIPTED_API_KEY: 'test-key',
       OPEN_ARTIFACTS_HOME: ctx.home,
       OPEN_ARTIFACTS_HOME_WORKSPACE: path.join(root, 'oa-workspace'),
@@ -543,5 +594,154 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     const read = await api(ctx.state, 'tools.call', { name: 'Artifact', arguments: { action: 'read', url: made.url, path: 'index.html' }, caller: { harness: 'e2e', session: 'reader', workspace: ctx.workspace } });
     assert.equal(read.error, undefined, JSON.stringify(read.error));
     assert.ok(JSON.stringify(read).includes('E2E-WRITTEN by OpenCode'), JSON.stringify(read).slice(0, 1000));
+  });
+
+  it('(f) a page that asks a model is answered by OpenCode, its round folded into one user message', T, async () => {
+    const sessionID = await newSession();
+    // The plugin declared `sample`: the daemon lists OpenCode as a model source by its adapter, text only, answered whole.
+    let source;
+    const listed = await until(async () => {
+      source = (await api(ctx.state, 'models.list')).harnesses.find(h => h.provider === 'harness:opencode');
+      return source?.way === 'adapter' && source.available === true;
+    }, 30000, 200);
+    assert.ok(listed, `OpenCode is not a model source by its adapter: ${JSON.stringify(source)}${logs()}`);
+    assert.deepEqual({ tiers: source.tiers, stream: source.stream, tools: source.tools, images: source.images }, { tiers: ['default'], stream: false, tools: false, images: false });
+
+    // The session makes the page, and the person lets it use OpenCode's model.
+    await toolTurn(sessionID, 'E2E-PAGE (f): make a page that asks a model');
+    const root = path.join(ctx.workspace, SAMPLER_FOLDER);
+    const made = (await api(ctx.state, 'artifacts')).artifacts.find(a => a.root === root);
+    assert.ok(made, `no artifact at ${root}${logs()}`);
+    assert.equal(made.owner?.session, sessionID);
+    const allowed = await api(ctx.state, 'grants.revoke', { scope: 'artifact', artifactId: made.id, provider: 'harness:opencode' });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed));
+
+    // The page's call, through its type's server and the Type API, on the model of the session that made it.
+    const page = await api(ctx.state, 'artifacts.preview', { id: made.id });
+    assert.ok(page.page_url, JSON.stringify(page));
+    const sessionsBefore = (await oc('GET', '/api/session')).data;
+    assert.ok(Array.isArray(sessionsBefore) && sessionsBefore.some(s => s.id === sessionID), `OpenCode's sessions: ${JSON.stringify(sessionsBefore)?.slice(0, 500)}`);
+    const asked = ctx.model.requests.length;
+    const input = [
+      { role: 'user', content: `${SAMPLE_MARK} (f): the first question` },
+      { role: 'assistant', content: 'An earlier answer the page kept.' },
+      { role: 'user', content: `${SAMPLE_MARK} (f): the question now` },
+    ];
+    const response = await fetch(new URL('/e2e/sample', page.page_url), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: made.id, view: 'e2e-view', runtime: 'page', images: false, input, modelTier: 'inherit', options: { cache: false } }),
+      signal: AbortSignal.timeout(120000),
+    });
+    const events = (await response.text()).split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const done = events.at(-1);
+    assert.equal(done?.t, 'done', `the call did not end with an answer: ${JSON.stringify(events)}${logs()}`);
+    assert.equal(done.text, SAMPLE_ANSWER);
+
+    // What reached the model: one request, one user message, no tools, the system text first and then every turn.
+    const sent = ctx.model.requests.slice(asked).filter(r => isSample(r.body)).map(r => r.body);
+    assert.equal(sent.length, 1, `the model was asked ${sent.length} times: ${JSON.stringify(sent)}`);
+    const [body] = sent;
+    assert.equal(body.model, 'scripted-model');
+    assert.deepEqual(body.messages.map(m => m.role), ['user'], JSON.stringify(body.messages));
+    assert.ok(!body.tools?.length, `tools were sent: ${JSON.stringify(body.tools)}`);
+    const prompt = textOf(body.messages[0].content);
+    const order = [
+      '<system>\nYou are answering a request that a web page (an artifact) sends on behalf of the person using it.',
+      `<user>\n${input[0].content}\n</user>`,
+      `<assistant>\n${input[1].content}\n</assistant>`,
+      `<user>\n${input[2].content}\n</user>`,
+    ].map(part => prompt.indexOf(part));
+    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), `the turns are not folded in order (${order}):\n${prompt}`);
+    // Not a session's turn: OpenCode made no session for it.
+    assert.deepEqual((await oc('GET', '/api/session')).data.map(s => s.id), sessionsBefore.map(s => s.id));
+  });
+
+  // Last: its window's hello counts for minutes, and every later `host.open` would wait for that window.
+  it('(g) Artifact open reaches OpenCode Desktop\'s windows through the plugin\'s RPC, and a window\'s answer counts', T, async () => {
+    const where = new URLSearchParams({ 'location[directory]': ctx.workspace });
+    // OpenCode lists the plugin with a GUI part, and serves the bundle Desktop runs in its windows.
+    const listed = await oc('GET', `/api/plugin?${where}`);
+    const plugins = Array.isArray(listed) ? listed : (listed?.data ?? []);
+    const plugin = plugins.find(p => p.id === 'open-artifacts');
+    assert.ok(plugin, `OpenCode does not list the plugin: ${JSON.stringify(listed).slice(0, 1500)}`);
+    assert.equal(plugin.features?.gui, true, JSON.stringify(plugin));
+    const served = await oc('GET', `/api/plugin/gui?${new URLSearchParams({ id: 'open-artifacts', ...Object.fromEntries(where) })}`);
+    const gui = served?.data ?? served;
+    const bundle = path.join(PLUGIN, 'dist', 'gui-experimental.cjs');
+    assert.ok(fs.existsSync(bundle), `no ${bundle}: run npm run build -- --only opencode`);
+    assert.equal(gui?.code, fs.readFileSync(bundle, 'utf8'), 'OpenCode serves another bundle');
+
+    // A window's hello: the daemon's address.
+    const { output: state } = await oc('POST', `/api/rpc/open-artifacts/state?${where}`, { input: {} });
+    const origin = new URL(ctx.state.url).origin;
+    assert.deepEqual(state, { origin, libraryUrl: `${origin}/` });
+
+    // The `open` events, as a window's subscription gets them; `ctx.answerOpen` answers them as the window would.
+    const events = [];
+    const stream = new AbortController();
+    const response = await fetch(`${ctx.ocUrl}/api/event?${new URLSearchParams({ types: 'rpc.open-artifacts.open' })}`, { headers: { authorization: ctx.auth, accept: 'text/event-stream' }, signal: stream.signal });
+    assert.ok(response.ok, `OpenCode's events: ${response.status}`);
+    let connected = false;
+    const reading = (async () => {
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        for await (const chunk of response.body) {
+          buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, '\n');
+          let at;
+          while ((at = buffer.indexOf('\n\n')) >= 0) {
+            const block = buffer.slice(0, at);
+            buffer = buffer.slice(at + 2);
+            const data = block.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+            if (!data) continue;
+            const event = JSON.parse(data);
+            if (event.type === 'server.connected') connected = true;
+            if (event.type !== 'rpc.open-artifacts.open') continue;
+            events.push(event);
+            await ctx.answerOpen?.(event);
+          }
+        }
+      } catch {}
+    })();
+    try {
+      assert.ok(await until(() => connected, 15000, 50), 'OpenCode\'s event stream did not start');
+
+      // An artifact the session made, not opened.
+      const sessionID = await newSession();
+      const made = await api(ctx.state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/note', title: 'E2E open', folder: OPEN_FOLDER, open: 'never' }, caller: { harness: 'opencode', session: sessionID, workspace: ctx.workspace } });
+      const artifact = JSON.parse(toolCallContent(made).content[0].text);
+      assert.ok(artifact.url && artifact.view_url, JSON.stringify(made).slice(0, 1000));
+      ctx.openUrl = artifact.url;
+
+      // The window holds the session: it answers that it showed the page.
+      ctx.answerOpen = event => oc('POST', `/api/rpc/open-artifacts/opened?${new URLSearchParams({ 'location[directory]': event.location.directory })}`, { input: { id: event.data.id, opened: true } });
+      const shown = await toolTurn(sessionID, 'E2E-OPEN (g): show the note');
+      assert.equal(events.length, 1, JSON.stringify(events));
+      const [event] = events;
+      assert.equal(event.location?.directory, ctx.workspace);
+      assert.equal(event.data.session, sessionID);
+      assert.equal(event.data.url, artifact.view_url);
+      assert.equal(event.data.title, 'E2E open');
+      assert.match(event.data.id, /^[0-9a-f-]{36}$/);
+      const result = JSON.parse(textOf(toolResults(shown)[0].content));
+      assert.equal(result.opened, true, `${JSON.stringify(result)}${logs()}`);
+      assert.equal(result.opened_in, undefined, JSON.stringify(result));
+
+      // No window answers: once the wait is over, not opened (no browser here, OPEN_ARTIFACTS_BROWSER=none).
+      ctx.answerOpen = null;
+      const started = Date.now();
+      const missed = await toolTurn(sessionID, 'E2E-OPEN (g): show the note again');
+      assert.equal(events.length, 2, JSON.stringify(events));
+      // The session's history has the first call's result too: this turn's is the last.
+      const again = JSON.parse(textOf(toolResults(missed).at(-1).content));
+      assert.equal(again.opened, false, `${JSON.stringify(again)}${logs()}`);
+      assert.equal(again.view_url, artifact.view_url);
+      assert.ok(Date.now() - started >= OPEN_WAIT_MS, `answered before the wait was over (${Date.now() - started} ms)`);
+    } finally {
+      ctx.answerOpen = null;
+      stream.abort();
+      await reading;
+    }
   });
 });

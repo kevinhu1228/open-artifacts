@@ -415,6 +415,8 @@ function stageOpencode() {
   const source = join(ROOT, 'plugins', 'opencode');
   const pkg = readJson(join(source, 'package.json'));
   const out = join(OUT, 'opencode-open-artifacts');
+  // The part for OpenCode Desktop (`./gui-experimental`), built by `npm run build` (`--only opencode`), not committed.
+  if (!existsSync(join(source, 'dist', 'gui-experimental.cjs'))) fail('plugins/opencode/dist/gui-experimental.cjs is missing: run npm run build -- --only opencode');
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   for (const entry of pkg.files) {

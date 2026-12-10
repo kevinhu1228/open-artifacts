@@ -15,14 +15,19 @@
  * - The sessions' state (`running` / `idle`), titles and ends, from OpenCode's events, and the files OpenCode's own
  *   `write`, `edit` and `patch` wrote (`agent.wrote`), so open pages follow at once.
  * - "New session in OpenCode" on an artifact's page, with OpenCode's models and their variants as efforts.
+ * - Pages' model calls (`sample.create`), answered through OpenCode's `generate.text`, outside any session
+ *   (`sample.ts`).
+ * - Pages the agent opens, shown in the session's side browser in OpenCode Desktop: an RPC with the package's GUI part
+ *   (`open.ts`, `gui.ts`); the computer's browser when no Desktop window shows them.
  *
- * Each location's instance registers its own tools, hooks, command and skill; they share one daemon connection
+ * Each location's instance registers its own tools, hooks, command, skill and RPC; they share one daemon connection
  * (`hub.ts`). The daemon is only started by a tool call: OpenCode that never makes an artifact starts nothing. When a
  * daemon already runs, the plugin connects when it loads, so comments reach the sessions.
  */
 import { adoptLegacyEnv } from '@openartifactsai/harness-kit';
 import type { ToolDefinition } from '@openartifactsai/protocol';
 import { COMMAND, Hub, type HubLocation, type OpenArtifactsOpenCodeOptions } from './hub.ts';
+import { registerOpenRpc } from './open.ts';
 import type { OpenCodeCleanup, OpenCodeContext, OpenCodePlugin, OpenCodeRegistration, OpenCodeTool } from './opencode.ts';
 
 export { absolutePath, AGENT_NAME, COMMAND, EVENT_TYPES, HARNESS, Hub, HUB_KEY, modelChoices, modelId, patchPaths, PROFILE, SKILL, SYNTHETIC_LABEL, VERSION, writtenPaths, type HubOptions, type OpenArtifactsOpenCodeOptions } from './hub.ts';
@@ -159,6 +164,9 @@ export async function setup(ctx: OpenCodeContext, options: OpenArtifactsOpenCode
 
   registrations.push(await ctx.tool.hook('execute.after', (event) => hub.toolEnded(location, event)));
 
+  // The RPC the GUI part calls in OpenCode Desktop's windows (open.ts): pages shown in the session's side browser.
+  location.rpc = await registerOpenRpc(ctx, { state: ({ start }) => hub.pageState(start), opened: ({ id, opened }) => ({ ok: hub.opens.answer(id, opened !== false) }) }, hub.log);
+
   // The skill is registered once setup has returned: OpenCode's own skill loading (from `~/.agents/skills`,
   // `~/.claude/skills`, …) comes after the plugins' setup, so a skill registered during setup would lose to a file
   // there with the same id (an `open-artifacts` skill another app installed for its command line). `keepSkill` then
@@ -180,9 +188,10 @@ export async function setup(ctx: OpenCodeContext, options: OpenArtifactsOpenCode
     hub.remove(location);
     await toolsChain;
     await skillChain;
-    const owned = [...registrations, tools, skill].filter((r): r is OpenCodeRegistration => !!r);
+    const owned = [...registrations, tools, skill, location.rpc].filter((r): r is OpenCodeRegistration => !!r);
     tools = null;
     skill = null;
+    location.rpc = null;
     await Promise.allSettled(owned.map((registration) => registration.dispose()));
   };
 }

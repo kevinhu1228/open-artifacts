@@ -338,11 +338,13 @@ describe('opencode-open-artifacts', () => {
     assert.deepEqual(hello.caps?.wake, { resume: true });
     assert.deepEqual(hello.caps?.commands, { names: ['open-artifacts'] });
     assert.deepEqual(hello.caps?.sessions, { start: true, models: true });
+    // Pages through OpenCode Desktop's side browser (open.ts): `host.open`, with no embed.
+    assert.equal(hello.caps?.open, true);
     // The daemon's own profile, sent too, so an older daemon without harnesses/opencode.json knows OpenCode the same way.
     const shipped = JSON.parse(readFileSync(new URL('../../../packages/daemon/harnesses/opencode.json', import.meta.url), 'utf8'));
     for (const [key, value] of Object.entries(PROFILE)) assert.deepEqual(shipped[key], value, key);
     assert.equal(shipped.agentName, 'OpenCode');
-    assert.deepEqual(shipped.caps, { tools: 'native', commands: { names: ['open-artifacts'] }, wake: { resume: true } });
+    assert.deepEqual(shipped.caps, { tools: 'native', open: true, commands: { names: ['open-artifacts'] }, wake: { resume: true } });
     assert.deepEqual(hello.profile && { ...hello.profile, caps: undefined, agentName: undefined, commands: undefined }, { ...PROFILE, caps: undefined, agentName: undefined, commands: undefined });
     // Nothing is attached until a session calls a tool or is woken.
     assert.equal(daemon.sessions.size, 0);
@@ -690,5 +692,10 @@ describe('written paths', () => {
     assert.deepEqual(writtenPaths('read', { path: 'a.md' }), []);
     assert.deepEqual(writtenPaths('write', {}), []);
     assert.deepEqual(patchPaths('*** Begin Patch\n*** Delete File: gone.md\n*** Add File: a.md\n+x\n*** Update File: b.md\n*** Move to: c.md\n*** End Patch'), ['a.md', 'b.md', 'c.md']);
+    // `patch`, the tool OpenCode 2 gives GPT models, and `apply_patch`, its name from OpenCode 1.
+    const patch = { patchText: '*** Begin Patch\n*** Add File: d.md\n+x\n*** End Patch' };
+    assert.deepEqual(writtenPaths('patch', patch), ['d.md']);
+    assert.deepEqual(writtenPaths('apply_patch', patch), ['d.md']);
+    assert.deepEqual(writtenPaths('apply_patch', { path: 'e.md' }), []);
   });
 });

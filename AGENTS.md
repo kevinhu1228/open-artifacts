@@ -24,9 +24,9 @@ plain folders on disk.
 ## Essential commands
 
 ```bash
-npm run build                  # Build CLI, support.js, all 8 editors, Shell, frame-host, DSH plugin
+npm run build                  # Build CLI, support.js, all 8 editors, Shell, frame-host, DSH plugin, OpenCode GUI part
 npm run desktop                # Fresh local Desktop + Vite React/CSS hot updates; rebuild/restart main and runtime on edits (--shared-home: your real library)
-npm run build -- --only cli    # Partial build: cli|support|editors|types|shell|frame|dsh (sea: single executable, only when asked)
+npm run build -- --only cli    # Partial build: cli|support|editors|types|shell|frame|dsh|opencode (sea: single executable, only when asked)
 node scripts/build-plugins.mjs # Build unified skill + dist/plugins/<name>/ (the skill also carries vendor/agent-plugins/)
 npm run typecheck              # TypeScript check across the workspace
 npm test                       # Unit tests (node --test)

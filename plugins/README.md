@@ -23,7 +23,7 @@ every type, with each type's own editor and comments inside. `/open-artifacts sl
 | [`dsh/`](dsh/README.md) | DeepSeek Harness | native tools, the Open Artifacts sidebar page, comment cards, `/open-artifacts`, a new session started from an artifact's page with the model and reasoning effort you pick | right away: a new turn when the session idles, added to the running turn otherwise (a full adapter, L3) |
 | [`pi/`](pi/README.md) | Pi (`pi` CLI) | native tools, skill, system prompt section, `/open-artifacts` | right away: the owner's words as a user message (a new turn when Pi is idle, steered into the running turn otherwise), anyone else's as a custom message the model reads (a full adapter, L3) |
 | [`omp/`](omp/README.md) | OMP (`omp` CLI) | native tools, skill, system prompt, `/open-artifacts` | right away: the owner's words as a user message (a new turn when OMP is idle, steered into the running turn otherwise), anyone else's as a custom message the model reads (a full adapter, L3) |
-| [`opencode/`](opencode/README.md) | OpenCode 2 (the `opencode` command line, OpenCode Desktop's included) | native tools, skill, system prompt section, `/open-artifacts`, a new session started from an artifact's page with the model you pick | right away: the owner's words as a user message (a new turn when the session is idle, steered into the running turn otherwise), anyone else's and system messages as a synthetic message labelled "Open Artifacts" that the model reads, which wakes an idle session too (a full adapter, L3) |
+| [`opencode/`](opencode/README.md) | OpenCode 2 (the `opencode` command line, OpenCode Desktop's included) | native tools, skill, system prompt section, `/open-artifacts`, a new session started from an artifact's page with the model you pick, pages in OpenCode Desktop's side browser (its part for Desktop's windows) | right away: the owner's words as a user message (a new turn when the session is idle, steered into the running turn otherwise), anyone else's and system messages as a synthetic message labelled "Open Artifacts" that the model reads, which wakes an idle session too (a full adapter, L3) |
 | [`hermes/`](hermes/README.md) | Hermes Agent (CLI and gateway) | native tools, skill | in the gateway, right away: the owner's words as a new turn of the session that owns the artifact; anyone else's wait for its next turn, where the model reads them as data (a full adapter over `open-artifacts harness --stdio`, L3) |
 | [`chatgpt/`](chatgpt/README.md) | ChatGPT on the web | MCP tools over HTTPS, a card | in the next tool result, or when the person presses "Send comments to ChatGPT" on the card |
 | [`../skills/open-artifacts/`](../skills/open-artifacts/SKILL.md) | any other agent that reads skills (`npx skills add openartifactsai/open-artifacts-skills -g`) | the command line | in the result of any call, or by `wait` |
@@ -81,17 +81,18 @@ person picks that app in the consent dialog. The daemon reaches each app by the 
 | OMP | its adapter (`sample.create`) | the tiers from your `smol` / `default` / `slow` roles, images when the session's model reads them; streaming, page tools, cancel |
 | DeepSeek Harness | its adapter (`sample.create`) | its default model (the session's for "the model you use"), text only; streaming, page tools, cancel |
 | Hermes Agent | its adapter (`sample.create`, through `open-artifacts harness --stdio`) | your active Hermes model (`ctx.llm`), text only; the answer arrives in one piece, page tools are described in text, a request cannot be stopped; a model the page names only with `llm.model_override` granted |
+| OpenCode | its adapter (`sample.create`, through OpenCode's `generate.text`) | OpenCode's default model (the session's for "the model you use"), text only; the round's system text and turns go as one message, the answer arrives in one piece, page tools are described in text, cancel; the output cap is not enforced and no token counts come back |
 | Claude Code, GitHub Copilot CLI | its command line (`generate` in the shipped profile, run with no tools) | listed only when `claude` / `copilot` is found on this computer |
 | Codex, Cursor | its command line (`generate`, run read-only) | listed only when `codex` / `cursor-agent` is found; the dialog says the command line can still read files while it writes |
 | any MCP client that declares `sampling` | MCP sampling (`sampling/createMessage`) | the answer arrives in one piece; through `open-artifacts mcp` or HTTP MCP |
 | Antigravity, ZCode, Devin, Grok Build, WorkBuddy, Kimi Work, MiniMax Code, ChatGPT | MCP sampling only, if their MCP client declares it | no adapter that declares `caps.sample` and no `generate` in their profiles |
-| OpenCode | none | its adapter does not declare `caps.sample`, and its profile has no `generate` |
 | Doubao Work | none | its agent runs the command line: no MCP client, no adapter and no `generate` in its profile |
 
-How far each row was checked: the adapters' rows (Pi, OMP, DeepSeek Harness, Hermes Agent) are what their code and
-tests show, against the kit's fake daemon with the app's model call faked: the apps themselves were not run for
-them. Each command-line entry was checked against one captured run of that app's command line. MCP sampling was
-tested with a fake MCP client only.
+How far each row was checked: the adapters' rows (Pi, OMP, DeepSeek Harness, Hermes Agent, OpenCode) are what their
+code and tests show, against the kit's fake daemon with the app's model call faked; of the apps, only OpenCode was run
+for it (2.5.1, a page's call through the daemon answered by a scripted local model, `e2e/opencode.test.mjs`). Each
+command-line entry was checked against one captured run of that app's command line. MCP sampling was tested with a
+fake MCP client only.
 
 An app whose adapter later declares `caps.sample` answers by it instead of its command line.
 `open-artifacts doctor --harness <name>` says which way an app answers by, or why it cannot.
@@ -101,10 +102,13 @@ A page can also call tools of MCP servers (`use("mcp")`): the connectors set up 
 [Lending your app's connectors to pages](../docs/integrating/connectors.md)). None of the plugins here lends its
 servers.
 
-Pages open where the person already is: in the app itself when its adapter can show them (DeepSeek Harness), else
+Pages open where the person already is: in the app itself when its adapter can show them (DeepSeek Harness; OpenCode
+Desktop, in the session's side browser, through the plugin's part for its windows), else
 in the agent app's built-in browser (Codex, Cursor, Claude, Antigravity, VS Code, Kimi Work through its `InAppBrowser`
 tool; WorkBuddy's preview panel), which the agent opens with the page's `view_url`. The daemon opens the computer's browser only when the agent asks it to (`Artifact {action: "open"}`), which
-it does when it has no browser of its own. When the person has turned on "Open agents' artifacts in this app" in Open
+it does when it has no browser of its own, or when the app's adapter did not show a page its profile sends to the
+browser (`open: "browser"`: OpenCode's command line and terminal UI, or no OpenCode Desktop window with the session's
+tab). When the person has turned on "Open agents' artifacts in this app" in Open
 Artifact Desktop (off by default), that browser step goes to the app instead (`opened_in: "desktop"`). Where the
 daemon cannot open a browser (no screen, as on a Remote Orca Server) and Orca's command line is there, the page becomes
 a tab in the Orca workspace that holds the agent's folder, on the Orca desktop paired with it (`opened_in: "orca"`).
@@ -429,7 +433,11 @@ install `omp-open-artifacts` from npm directly (`omp plugin install npm:omp-open
 OpenCode 2 runs its TypeScript as it is, under the Bun built into its own executable, and fetches it from npm itself
 (`opencode plugin add opencode-open-artifacts@<version>`), so it has no catalog in `dist/plugins` either. It carries no
 skill folder: it renders the skill for OpenCode into `~/.agents/open-artifacts/skills/opencode/` and offers it to
-OpenCode as `open-artifacts`.
+OpenCode as `open-artifacts`. Its one built file is the part for OpenCode Desktop's windows, `dist/gui-experimental.cjs`
+(the `./gui-experimental` export), which `npm run build` (`--only opencode`) bundles from `src/gui.ts`; staging fails
+without it. Desktop runs that part for a plugin in the global `opencode.json`, where `opencode plugin add` puts it: the
+pages the agent opens show in the session's side browser. OpenCode's command line and terminal UI keep opening the
+computer's browser.
 
 `orca/` is an Orca app plugin, not an agent plugin: `build-plugins.mjs` bundles its worker (`src/main.mjs`, with
 `harness-kit`) into `dist/main.mjs`, copies the manifest, the panel (`panel/index.tsx`, which Orca compiles when it loads)
@@ -555,7 +563,7 @@ A call that names no folder leaves the choice to the daemon. With nothing set, i
 | Antigravity, ZCode, Devin, Grok Build, WorkBuddy, Kimi Work, MiniMax Code, DeepSeek Harness, the `orca` MCP server | `<workspace>/artifacts/<slug>` | not measured |
 | Doubao Work | `<task folder>/artifacts/<slug>`, the task folder being `~/DoubaoWork/chats/<date>/<slug>` | not measured |
 | ChatGPT on the web | `<workspace>/artifacts/<slug>` | keep the workspace: the connector knows its artifacts by that path |
-| OpenCode | `~/OpenArtifacts/<project>/<slug>` | nothing to set; if OpenCode asks before its agent writes outside the project, allow that folder |
+| OpenCode | `~/OpenArtifacts/<project>/<slug>` | nothing to set: OpenCode 2 lets its agent write outside the project without asking; if your own `permissions` ask for `external_directory`, add `{ "action": "external_directory", "resource": "~/OpenArtifacts/*", "effect": "allow" }` |
 | Pi, OMP, Hermes Agent, the skill's command line, an app without a profile | `~/OpenArtifacts/<project>/<slug>` | nothing to set |
 
 The person chooses otherwise with `open-artifacts config set artifactsLocation home | workspace` (`--local` for one

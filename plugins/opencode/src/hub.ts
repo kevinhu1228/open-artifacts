@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { createHarness, installSkill, localSkill, openArtifactsHome, readDaemon, renderSkill, type DaemonSpawn, type Harness, type HarnessOptions, type InstallSkillOptions } from '@openartifactsai/harness-kit';
+import { createHarness, installSkill, localSkill, openArtifactsHome, readDaemon, renderSkill, type DaemonSpawn, type Harness, type HarnessOptions, type InstallSkillOptions, type OpenRequest } from '@openartifactsai/harness-kit';
 import {
   AGENT_PROMPT,
   SKILL_GENERATED_BY,
@@ -25,9 +25,12 @@ import {
   type WakeDeliverStatus,
 } from '@openartifactsai/protocol';
 import pkg from '../package.json' with { type: 'json' };
+import type { OpenState } from './gui-rpc.ts';
 import { findNode, spawnDaemon } from './node.ts';
+import { daemonPages, openWaitFromEnv, PageOpens, type OpenRpc } from './open.ts';
 import type { OpenCodeContext, OpenCodeEvent, OpenCodeModel, OpenCodeModelRef, OpenCodeSession, OpenCodeSkill, OpenCodeTextContent, OpenCodeToolAfter, OpenCodeToolResult } from './opencode.ts';
 import { hostRuntime } from './runtime.ts';
+import { generateOf, openCodeSample } from './sample.ts';
 
 /** This package's version. */
 export const VERSION: string = (pkg as { version?: string }).version ?? '0.0.0';
@@ -73,8 +76,14 @@ export const EVENT_TYPES = [
   'skill.updated',
 ] as const;
 
-/** OpenCode's own tools that write files: `write {path}`, `edit {path}`, `patch {patchText}`. */
-const WRITING_TOOLS = new Set(['write', 'edit', 'patch']);
+/**
+ * OpenCode's own tools that write files: `write {path}`, `edit {path}`, `patch {patchText}`. OpenCode 2 gives GPT
+ * models `patch` in place of `edit` and `write`; `apply_patch {patchText}` is its name from OpenCode 1, which OpenCode
+ * 2 still maps to `patch` and which a call may still carry.
+ */
+const WRITING_TOOLS = new Set(['write', 'edit', 'patch', 'apply_patch']);
+/** Those of {@link WRITING_TOOLS} whose input is a patch's text. */
+const PATCH_TOOLS = new Set(['patch', 'apply_patch']);
 /** How many tool calls' writes are remembered, so a call seen by more than one location is reported once. */
 const REPORTED_MAX = 500;
 
@@ -92,6 +101,8 @@ export interface HubOptions {
   spawn?: DaemonSpawn;
   /** Where the hub is kept on `globalThis` (default {@link HUB_KEY}). */
   key?: symbol;
+  /** How long an OpenCode Desktop window has to show a page (default `open.ts`'s `OPEN_WAIT_MS`). */
+  openWaitMs?: number;
 }
 
 /** The plugin's options. */
@@ -108,6 +119,8 @@ export interface HubLocation {
   skillChanged(): void | Promise<void>;
   /** The location's skills changed: see that the `open-artifacts` one is still this plugin's. */
   skillsUpdated(): void | Promise<void>;
+  /** The location's RPC with the GUI part in OpenCode Desktop (`open.ts`), once registered; none without plugin RPC. */
+  rpc?: OpenRpc | null;
 }
 
 /** What the hub knows of a session. */
@@ -165,7 +178,7 @@ export function patchPaths(patch: string): string[] {
 export function writtenPaths(tool: string, input: unknown): string[] {
   if (!WRITING_TOOLS.has(tool) || !input || typeof input !== 'object') return [];
   const args = input as Record<string, unknown>;
-  if (tool === 'patch') return typeof args.patchText === 'string' ? patchPaths(args.patchText) : [];
+  if (PATCH_TOOLS.has(tool)) return typeof args.patchText === 'string' ? patchPaths(args.patchText) : [];
   const path = args.path ?? args.filePath;
   return typeof path === 'string' && path ? [path] : [];
 }
@@ -221,6 +234,8 @@ export class Hub {
   skill: OpenCodeSkill;
   /** Resolves once the skill file is in place (written, or found from an earlier connection). */
   readonly skillReady: Promise<void>;
+  /** The pages waiting for an OpenCode Desktop window to show them, and whether a window is there (`open.ts`). */
+  readonly opens: PageOpens;
 
   private readonly options: HubOptions;
   private readonly sessions = new Map<string, SessionEntry>();
@@ -261,6 +276,7 @@ export class Hub {
     const kit = localSkill(SKILL);
     this.skill = { id: COMMAND, name: kit.name, description: kit.description, path: join(this.skillsDir, COMMAND, 'SKILL.md'), content: kit.body };
     this.skillReady = this.loadSkill();
+    this.opens = new PageOpens(options.openWaitMs ?? openWaitFromEnv());
   }
 
   /** Whether the last instance left (or the hub was closed). */
@@ -307,6 +323,7 @@ export class Hub {
   close(): void {
     if (this.closedNow) return;
     this.closedNow = true;
+    this.opens.close();
     if (this.resubscribe) clearTimeout(this.resubscribe);
     this.resubscribe = null;
     this.subscription?.controller.abort();
@@ -342,8 +359,12 @@ export class Hub {
       caps: { tools: 'native', wake: { resume: true } },
       profile: { ...PROFILE, markers: [...PROFILE.markers], wake: [...PROFILE.wake] },
       wake: (params) => this.wake(params),
+      // Pages in OpenCode Desktop's side browser, through the GUI part (open.ts); the browser when no window shows one.
+      open: (request) => this.showPage(request),
       startSession: (request) => this.startSession(request),
       sessionModels: () => this.sessionModels(),
+      // Pages' model calls, through OpenCode's `generate.text` in the location of the artifact's session (sample.ts).
+      ...([...this.locations].some((location) => generateOf(location.ctx)) ? { sample: openCodeSample((round) => this.locationFor(round.session ?? null, round.workspace ?? null)?.ctx) } : {}),
       // OpenCode's own executable is not Node: the daemon starts with a Node.js found on this computer.
       daemon: { spawn: this.options.spawn ?? ((start) => spawnDaemon(start, (this.node ??= findNode()))) },
       log: this.log,
@@ -671,6 +692,32 @@ export class Hub {
     if (entry.status === status) return;
     entry.status = status;
     this.onceAttached(sessionID, 'status', (h, caller) => h.status(caller, status));
+  }
+
+  // ---- pages in OpenCode Desktop ----
+
+  /**
+   * `host.open`: shows the page in the session's side browser in OpenCode Desktop, through the `open` event of the
+   * session's location (any location with the RPC, else); false (the daemon opens the browser) when no window there
+   * showed it.
+   */
+  async showPage(request: OpenRequest): Promise<boolean> {
+    const session = request.session;
+    if (this.closedNow || !session) return false;
+    const own = this.locationFor(session);
+    const location = own?.rpc ? own : [...this.locations].find((l) => l.rpc);
+    const rpc = location?.rpc;
+    if (!rpc) return false;
+    const opened = await this.opens.open({ session, url: request.viewUrl, title: request.title ?? '' }, (event) => rpc.emit(event));
+    this.log(`open-artifacts open ${request.url}: ${opened ? 'shown in OpenCode Desktop' : this.opens.windows ? 'no OpenCode Desktop window showed it' : 'no OpenCode Desktop window'}`);
+    return opened;
+  }
+
+  /** `state`, a window's hello: the daemon's address and library page, starting the daemon first when `start`. */
+  async pageState(start = false): Promise<OpenState> {
+    this.opens.seen();
+    if (start && !this.closedNow) await this.connect().catch((error: unknown) => this.log(`open-artifacts library: ${messageOf(error)}`));
+    return daemonPages(this.options.home);
   }
 
   // ---- new sessions from a page ----

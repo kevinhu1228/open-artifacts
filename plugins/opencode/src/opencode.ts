@@ -206,6 +206,42 @@ export interface OpenCodeModel {
   variants?: Array<{ id: string }>;
 }
 
+// ---- generation ----
+
+/** `generate.text`'s input: one user prompt, on `model` (OpenCode's default model when left out). */
+export interface OpenCodeGenerateTextInput {
+  prompt: string;
+  model?: OpenCodeModelRef;
+}
+
+/** Options of one request: `signal` aborts it, and the model provider's request with it. */
+export interface OpenCodeRequestOptions {
+  signal?: AbortSignal;
+}
+
+/**
+ * OpenCode's stateless generation: one prompt in, text out, with no session, history, tools, system prompt, output cap,
+ * images, token counts or streaming.
+ */
+export interface OpenCodeGenerate {
+  text(input: OpenCodeGenerateTextInput, options?: OpenCodeRequestOptions): Promise<{ text: string }>;
+}
+
+/**
+ * What a generation rejects with. `_tag` is `Generate.<Name>` inside OpenCode (`<Name>` over its HTTP API):
+ * `ModelNotFoundError` (`providerID`, `modelID`), `UnsupportedModelError`, `UnavailableError`, `InvalidRequestError`,
+ * and `ProviderRequestError` (`status`, `reason`: `authentication`, `rate_limit`, `content_filter`, `invalid_request`,
+ * `overloaded` or `provider`), whose `message` is the provider's.
+ */
+export interface OpenCodeGenerateError {
+  readonly _tag?: string;
+  readonly message?: string;
+  readonly status?: number;
+  readonly reason?: string;
+  readonly providerID?: string;
+  readonly modelID?: string;
+}
+
 // ---- events ----
 
 /** The events this package reads (OpenCode sends many more). */
@@ -220,6 +256,28 @@ export type OpenCodeEvent =
 export interface OpenCodeSubscribeOptions {
   types?: readonly string[];
   signal?: AbortSignal;
+}
+
+// ---- plugin RPC ----
+
+/**
+ * An RPC definition (`Rpc.define` of `@opencode/plugin/rpc`): methods with JSON Schemas of their input and output, and
+ * events with the schema of their data (an object). Over HTTP a method is `POST /api/rpc/<id>/<method>` with
+ * `{ input }`, answering `{ output }`; an event reaches every client of `/api/event` as `rpc.<id>.<event>`, with the
+ * location that sent it.
+ */
+export interface OpenCodeRpcDefinition {
+  readonly id: string;
+  readonly methods: Readonly<Record<string, { readonly input: unknown; readonly output: unknown }>>;
+  readonly events: Readonly<Record<string, { readonly schema: unknown }>>;
+}
+
+/** A method's handler: its input as the caller sent it (checked against the schema); it answers a JSON value. */
+export type OpenCodeRpcHandler = (input: unknown, context: { readonly signal: AbortSignal }) => Promise<unknown>;
+
+/** What `rpc.register` returns: `events.emit` sends one of the definition's events from this location. */
+export interface OpenCodeRpcRegistration extends OpenCodeRegistration {
+  readonly events: { emit(name: string, data: Record<string, unknown>): Promise<void> };
 }
 
 // ---- the context ----
@@ -257,6 +315,14 @@ export interface OpenCodeContext {
     list(input?: { location?: { directory?: string } }): Promise<{ data: OpenCodeModel[] }>;
     /** The model a new session runs on (the configuration's `model`), or `null`. */
     default?(input?: { location?: { directory?: string } }): Promise<{ data: OpenCodeModel | null }>;
+  };
+  /** `generate.text` (OpenCode 2.5); an OpenCode without it has none. */
+  readonly experimental?: { readonly generate?: OpenCodeGenerate };
+  /** The same `text`, under its older name (deprecated in OpenCode for `experimental.generate`). */
+  readonly generate?: OpenCodeGenerate;
+  /** The plugin's own RPC, which its GUI part in OpenCode Desktop calls (registered per location). */
+  readonly rpc?: {
+    register(definition: OpenCodeRpcDefinition, handlers: Record<string, OpenCodeRpcHandler>): Promise<OpenCodeRpcRegistration>;
   };
 }
 

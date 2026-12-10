@@ -24,7 +24,7 @@ opencode plugin add opencode-open-artifacts@<版本>
 { "plugins": ["/path/to/open-artifact/plugins/opencode"] }
 ```
 
-OpenCode 用它可执行文件里自带的 Bun 直接运行插件的 TypeScript。
+OpenCode 用它可执行文件里自带的 Bun 直接运行插件的 TypeScript。OpenCode Desktop 只为写在这个全局 `opencode.json` 里的插件运行它给窗口的那部分（`dist/gui-experimental.cjs`，由 `npm run build` 构建）；`opencode plugin add` 和 `agents install` 都写在这里，写在项目的配置里则不行。
 
 ## 给 OpenCode 带来什么
 
@@ -36,13 +36,21 @@ OpenCode 用它可执行文件里自带的 Bun 直接运行插件的 TypeScript�
 | Skill `open-artifacts` | 按 OpenCode 的方式渲染（原生工具、页面在电脑的浏览器里打开），写到 `~/.agents/open-artifacts/skills/opencode/`，作为 `open-artifacts` skill 提供；别的应用为命令行装在 `~/.agents/skills` 或 `~/.claude/skills` 里的同名 skill 会被它取代。连上 daemon 后按已安装的类型重新渲染。 |
 | 命令 `/open-artifacts <类型> <要做什么>` | 把你的要求连同这个 skill 一起发出，模型拿到它的说明。 |
 | 会话状态 | 会话工作时为 `running`，结束后为 `idle`，页面据此显示 agent 是否在忙；会话改名后页面上也是新标题，会话归档或删除后就 detach。OpenCode 自己的 `write`、`edit` 和 `patch` 工具改动的文件会上报（`agent.wrote`），打开着的页面立刻跟上。 |
+| 向模型提问的页面（`sample`） | 你允许页面使用 OpenCode 后，它的调用由 OpenCode 的 `generate.text` 回答，不进任何会话：用 OpenCode 的默认模型；页面要"你在用的模型"时，用做出这个作品的会话所用的模型；页面要的思考强度，在该模型有同名 variant 时作为它的 variant。OpenCode 在这里只收一条消息，所以页面的说明和各轮对话合成一条，每段标明角色；页面的工具也在这段文字里描述。只有文字：不收图片，回答一次整段到达。OpenCode 在这里不收输出上限，也不返回 token 用量。停止调用就停止这次请求。 |
+| OpenCode Desktop 里的页面 | `Artifact {action: "open"}`，以及 agent 第一次写入后自动打开的页面，显示在该会话标签页的侧边浏览器里，这个标签页会切到前面。会话消息里指向 Open Artifacts 页面的链接也在那里打开；**Open Artifacts 作品库**（在命令面板和侧边栏的 **+** 菜单里）在那里打开作品库页面，Open Artifacts 没在运行时先启动它；在首页、没有会话时，作品库在电脑的浏览器里打开。这是本包给 Desktop 窗口的那部分（`./gui-experimental`）。 |
 | 从页面开新会话 | 作品页面上的 "New session in OpenCode" 在存放该作品的项目里开一个会话，用你选的模型：OpenCode 里能调用工具的聊天模型，模型的 variant 作为思考强度，起初选中 OpenCode 的默认模型。 |
 
-OpenCode 没有插件能打开的页面视图：`Artifact {action: "open"}` 在电脑的浏览器里打开页面，agent 也会把 `view_url` 给你。页面向模型提问（`sample`）时，OpenCode 不回答。
+页面在哪里打开：在 OpenCode Desktop 里，在会话的侧边浏览器里。其他情况在电脑的浏览器里打开，agent 也会把 `view_url` 给你：OpenCode 的命令行和终端界面没有页面视图；没有哪个 Desktop 窗口显示着这个会话的标签页（最多等 8 秒），或者那个窗口的浏览器被关掉了；以及 Desktop 连接的其他服务器（不是它自己的）上的会话，它们的侧边浏览器会到那台服务器所在的电脑上找页面。
 
 ## 作品放在哪里
 
-新作品放在你自己的 Open Artifacts 文件夹下，每个项目一个文件夹：`~/OpenArtifacts/<项目>/<slug>`，仓库保持干净。如果 OpenCode 在 agent 往项目外写文件前询问你，允许这个文件夹即可。想放在项目里（`<会话所在文件夹>/artifacts/<slug>`），在终端运行 `open-artifacts config set artifactsLocation workspace`，只对一个项目生效加 `--local`。见[设置](../../docs/settings.zh-CN.md)。
+新作品放在你自己的 Open Artifacts 文件夹下，每个项目一个文件夹：`~/OpenArtifacts/<项目>/<slug>`，仓库保持干净。OpenCode 2 的 agent 往项目外写文件时不会询问（它的默认策略允许 `external_directory`）。如果你自己在 `opencode.jsonc` 的 `permissions` 里让 `external_directory` 询问，在你的规则之后加上这一条（最后一条匹配的规则生效）：
+
+```jsonc
+{ "action": "external_directory", "resource": "~/OpenArtifacts/*", "effect": "allow" }
+```
+
+想放在项目里（`<会话所在文件夹>/artifacts/<slug>`），在终端运行 `open-artifacts config set artifactsLocation workspace`，只对一个项目生效加 `--local`。见[设置](../../docs/settings.zh-CN.md)。
 
 ## 它怎样启动 daemon
 
@@ -56,8 +64,10 @@ daemon 里 OpenCode 的 profile 是 `packages/daemon/harnesses/opencode.json`（
 
 ## 构建和测试
 
-不需要构建：OpenCode 直接加载 `src/index.ts`。插件用到的那部分 OpenCode 插件 API 在 `src/opencode.ts` 里声明，所以这个包不依赖 OpenCode 的任何副本。
+OpenCode 直接加载 `src/index.ts`。给 OpenCode Desktop 窗口的那部分 `src/gui.ts` 由 `scripts/build-gui.mjs` 打包成一个 CommonJS 文件 `dist/gui-experimental.cjs`（即 `./gui-experimental` 导出），Desktop 提供给插件的模块不打进去；`dist/` 不提交，npm 包里带着它。两部分通过插件的 RPC（`src/gui-rpc.ts`）通信。插件用到的 OpenCode 插件 API 在 `src/opencode.ts`（服务器部分）和 `src/opencode-gui.d.ts`（窗口部分）里声明，所以这个包不依赖 OpenCode 的任何副本。没有这个打包文件时 OpenCode 照样加载插件，页面在电脑的浏览器里打开。
 
 ```bash
-node --test plugins/opencode/test/*.test.ts   # 用假的 OpenCode 和 kit 的假 daemon 测试（属于 npm test）
+npm run build -- --only opencode              # dist/gui-experimental.cjs（属于 npm run build）
+node --test plugins/opencode/test/*.test.ts   # 用假的 OpenCode、假的 Desktop 窗口和 kit 的假 daemon 测试（属于 npm test）
+npm run e2e -- --only opencode --no-browser   # 在真的 OpenCode 2 里测试（装了才跑；不运行 OpenCode Desktop 本身）
 ```
