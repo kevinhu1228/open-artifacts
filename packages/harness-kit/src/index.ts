@@ -40,6 +40,7 @@ export {
   type RuntimeRecord,
   type RuntimesFile,
 } from './runtimes.ts';
+export { copiedFromRuntime, isWholeRuntime, keepRuntimeCopy, publishFolder, sharedCopyOf, stagingFolder } from './runtime-copy.ts';
 export {
   DEFAULT_HOME,
   DEFAULT_HOME_WORKSPACE,
