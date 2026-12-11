@@ -15,6 +15,8 @@
  * from a stylesheet".
  */
 
+import { FontSizes } from './FontSizes.tsx';
+import { TweakAsk } from './TweakAsk.tsx';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import {
   AlignCenter,
@@ -127,6 +129,12 @@ import {
 
 import { isFixedPreset, nextPanelWidth, type PanelWidths } from '../lib/panel-width.ts';
 import { shownStyle } from '../lib/css-vars.ts';
+
+/** A computed px value as a number (one decimal), or undefined. */
+const pxNumber = (value: string | undefined): number | undefined => {
+  const n = Number.parseFloat(value ?? '');
+  return Number.isFinite(n) ? Math.round(n * 10) / 10 : undefined;
+};
 
 /* --------------------------------- storage -------------------------------- */
 
@@ -751,7 +759,10 @@ function TextSection({ ctx, source }: { ctx: ElementContext; source: string }) {
       </PRow>
       <PRow label="Weight">
         <PSelect aria-label="Font weight" source={ctx.varSources['font-weight']} value={normalWeight(ctx.shown['font-weight'] ?? ctx.computed['font-weight'])} options={WEIGHTS} disabled={ctx.locked} onChange={(next) => ctx.set({ 'font-weight': next })} />
-        <PInput aria-label="Font size" min={1} max={400} className="w-[76px] shrink-0" source={ctx.varSources['font-size']} value={withoutUnit(ctx.shown['font-size'])} placeholder={roundPx(size)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ 'font-size': next || null })} />
+        <span className="flex shrink-0 items-center">
+          <PInput aria-label="Font size" min={1} max={400} className="w-[76px] shrink-0" source={ctx.varSources['font-size']} value={withoutUnit(ctx.shown['font-size'])} placeholder={roundPx(size)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ 'font-size': next || null })} />
+          <FontSizes current={pxNumber(size)} min={1} max={400} disabled={ctx.locked} onPick={(next) => ctx.set({ 'font-size': `${next}px` })} />
+        </span>
       </PRow>
       <PRow label="Spacing">
         <Tip label="Line height" side="top">
@@ -2113,7 +2124,14 @@ function TweaksBody() {
   if (!doc) return null;
   if (doc.propsError) return <PNote className="text-danger">{doc.propsError}</PNote>;
   const entries = tweakEntries(doc.props);
-  if (!entries.length) return empty('This design has no tweaks yet. Ask the agent in chat to add some, and they show up here.');
+  if (!entries.length) {
+    return (
+      <>
+        <TweakAsk disabled={readOnly} />
+        {empty('This design has no tweaks yet. Ask the agent in chat to add some, and they show up here.')}
+      </>
+    );
+  }
   const groups = new Map<string, [string, PropSpec][]>();
   for (const entry of entries) {
     const key = entry[1].section ?? '';
@@ -2122,6 +2140,7 @@ function TweaksBody() {
   const changed = Boolean(overrides && Object.keys(overrides).length > 0);
   return (
     <div className="flex min-h-full flex-col">
+      <TweakAsk disabled={readOnly} />
       <div className="flex-1">
         {[...groups].map(([section, list]) => (
           <PSection key={section || '_'} title={section || undefined}>

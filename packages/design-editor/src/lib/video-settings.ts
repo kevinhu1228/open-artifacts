@@ -91,7 +91,7 @@ export const MEDIA_MESSAGES = {
   notReplaced: (reason: string) => `The video was not replaced: ${clause(reason)}.`,
   replaceFailed: 'Couldn’t replace the video here. Try again.',
   pickVideo: 'Pick a video file here. To set a cover image, use Cover image in Properties.',
-  pictureReplaced: 'Picture replaced',
+  pictureReplaced: 'Image replaced',
   coverSet: 'Cover image set',
   coverReset: 'Cover image reset',
   coverNotSet: (why: string) => `Couldn’t set the cover image: ${clause(why)}.`,

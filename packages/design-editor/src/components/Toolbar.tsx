@@ -47,10 +47,12 @@ import { dragScrollStep, dropLine, PAGE_DRAG_THRESHOLD, pageAfterDrop, pageDropI
 import { ZOOM_PRESETS, zoomStep, zoomTo, zoomToBoards, zoomToFit } from '../services/viewport.ts';
 import { stepArtboard } from '../services/artboard-steps.ts';
 import { steppableArtboards } from '../lib/artboard-steps.ts';
+import { KEYBOARD_SHORTCUTS } from '../lib/shortcut-sheet.ts';
+import { setShortcutSheet } from '../services/single-keys.ts';
 import { MAX_ZOOM, MIN_ZOOM } from '../state/view.ts';
 import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, Tip, useShellDraw, useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { ErrorsList } from './BoardErrors.tsx';
-import { ArrowIcon, CursorIcon, FrameIcon, LineIcon, NoteIcon, OvalIcon, PencilIcon, RectIcon, TextIcon } from './tool-icons.tsx';
+import { ArrowIcon, CursorIcon, FrameIcon, LineIcon, NoteIcon, OvalIcon, PencilIcon, RectIcon, TableIcon, TextIcon } from './tool-icons.tsx';
 import { boardsReached } from '../lib/selection.ts';
 import { boardTitle } from './BoardErrors.tsx';
 import { FillFit } from './FocusedView.tsx';
@@ -599,6 +601,9 @@ function ZoomMenu() {
       <ChromeMenuItem shortcut={`${MOD}F`} onSelect={() => useView.getState().setFindOpen(true)}>
         Find…
       </ChromeMenuItem>
+      <ChromeMenuItem shortcut={`${MOD}/`} onSelect={() => setShortcutSheet(true)}>
+        {KEYBOARD_SHORTCUTS}
+      </ChromeMenuItem>
       <ChromeMenuItem checked={toolbarTop} onSelect={() => useView.getState().setToolbarTop(!toolbarTop)}>
         Toolbar at top
       </ChromeMenuItem>
@@ -659,6 +664,7 @@ const SHAPES: ToolSpec[] = [
   { tool: 'oval', label: 'Ellipse', key: 'O', icon: <OvalIcon /> },
   { tool: 'arrow', label: 'Arrow', key: '⇧L', icon: <ArrowIcon /> },
   { tool: 'line', label: 'Line', key: 'L', icon: <LineIcon /> },
+  { tool: 'table', label: 'Table', tip: 'Table. Click inside an artboard to add one', key: '⇧T', icon: <TableIcon /> },
 ];
 
 /** Foot-bar tooltips open away from the window edge the toolbar sits on. */

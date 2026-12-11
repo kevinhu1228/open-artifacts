@@ -32,7 +32,7 @@ export interface TextEditState {
 }
 
 /** Canvas tools. */
-export type Tool = 'select' | 'hand' | 'board' | 'sticky' | 'title' | 'rect' | 'oval' | 'line' | 'arrow' | 'pen' | 'path' | 'image';
+export type Tool = 'select' | 'hand' | 'board' | 'sticky' | 'title' | 'rect' | 'oval' | 'line' | 'arrow' | 'table' | 'pen' | 'path' | 'image';
 
 export type {
   BoardElements,

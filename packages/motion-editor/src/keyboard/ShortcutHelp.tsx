@@ -1,5 +1,5 @@
 import { createElement, type ReactElement } from 'react';
-import { MenuItem, SwitchInput, onApplePlatform } from '@openartifactsai/ui';
+import { MenuItem, SwitchInput, chordLabel, onApplePlatform } from '@openartifactsai/ui';
 import { ShortcutsSheet } from '@openartifactsai/editor-kit/react';
 import { filmComments, useComments } from '../comments/comments.ts';
 import { momentLinksOn } from '../review/moment.ts';
@@ -36,7 +36,7 @@ export function ShortcutHelp(): ReactElement {
       open={open}
       onOpenChange={setShortcutHelp}
       title={KEYBOARD_SHORTCUTS}
-      groups={sheetGroups(groups, singleKeys, onApplePlatform())}
+      groups={sheetGroups(groups, singleKeys, (chord) => chordLabel(chord, onApplePlatform()))}
       finalFocus={() => {
         const more = fromMenu ? document.querySelector<HTMLElement>('[data-video-more]') : null;
         fromMenu = false;

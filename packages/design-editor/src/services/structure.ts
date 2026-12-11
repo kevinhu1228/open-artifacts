@@ -236,6 +236,17 @@ function ungroupRefusal(element: HtmlElement): string | null {
   return null;
 }
 
+/** Why Ungroup does not apply to the selected elements (the menu leaves it out then), or null. */
+export function ungroupMenuRefusal(): string | null {
+  const selected = selectedElements();
+  if (!selected) return UNGROUP_REFUSALS.nothing;
+  for (const element of selected.elements) {
+    const refusal = ungroupRefusal(element);
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
 /**
  * Ungroups the selected groups (⇧⌘G): each one's children take its place
  * and stay where they are on screen; they are selected afterwards.

@@ -58,6 +58,8 @@ import { boardsReached, elementGroupsOf } from './lib/selection.ts';
 import { groupSelection, ungroupSelection } from './services/structure.ts';
 import { noteCropKey } from './services/note-crop.ts';
 import { stepArtboard } from './services/artboard-steps.ts';
+import { isCharacterPress, isHelpPress } from './lib/shortcut-sheet.ts';
+import { toggleShortcutSheet, useSingleKeys } from './services/single-keys.ts';
 
 /** A key press, from the window or from a frame. */
 export interface KeyPress {
@@ -91,6 +93,14 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
     // What is left while cropping goes on: the canvas zoom keys (⌘ − = 0 1).
     if (useView.getState().noteCrop && !meta) return false;
   }
+
+  // ⌘/ opens and closes the keyboard shortcuts sheet.
+  if (isHelpPress({ key, meta, alt })) {
+    toggleShortcutSheet();
+    return true;
+  }
+  // Single-key shortcuts turned off: a character alone does nothing on the canvas.
+  if (!useSingleKeys.getState().on && isCharacterPress({ key, meta, ctrl, alt })) return false;
 
   const scaling = useScale.getState().session !== null;
   if (scaling && key === 'Escape') {
@@ -304,6 +314,11 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
     view.setTool('arrow');
     return true;
   }
+  // ⇧T: the Table tool (inside an artboard).
+  if (!alt && shift && letter === 't' && !doc.readOnly) {
+    view.setTool('table');
+    return true;
+  }
   // ⇧P: the Pen (bezier paths; P stays the Pencil). ⇧I: place an image.
   if (!alt && shift && letter === 'p' && !doc.readOnly) {
     view.setTool('path');
@@ -386,6 +401,12 @@ export function installKeyboard(): () => void {
       if (event.defaultPrevented) return;
       event.preventDefault();
       saveNow();
+      return;
+    }
+    // ⌘/ works from a text field too.
+    if (isHelpPress(press) && isTextField(event.target)) {
+      event.preventDefault();
+      toggleShortcutSheet();
       return;
     }
     // F6 / ⇧F6 step between the page's regions (Escape in the selection bar: `escapeHome`).

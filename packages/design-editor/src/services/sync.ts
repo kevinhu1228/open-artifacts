@@ -25,6 +25,7 @@ import { artifactPath, projectPath, session } from './session.ts';
 import { remoteCanvasChanged } from './follow.ts';
 import { lostTextEdits } from './text-edit.ts';
 import type { BoardOp } from '../lib/ops.ts';
+import { noteRemoteChange } from './remote-changes.ts';
 
 /** Delay between the last change and the save, ms. */
 const SAVE_DELAY = 600;
@@ -168,6 +169,7 @@ function remoteFile(path: string, _hash: string | null, run: RemoteRun): RemoteF
       apply(text, hash) {
         useDocument.getState().remoteCanvas(text, hash);
         remoteCanvasChanged();
+        noteRemoteChange();
       },
     };
   }
@@ -177,6 +179,7 @@ function remoteFile(path: string, _hash: string | null, run: RemoteRun): RemoteF
     held: run.textEdit?.board === project,
     apply(text, hash) {
       useDocument.getState().remoteBoard(project, text, text === null ? null : hash, (ops) => run.lost.push({ board: project, ops }));
+      noteRemoteChange();
     },
   };
 }

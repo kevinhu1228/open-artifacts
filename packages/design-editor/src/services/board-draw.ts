@@ -7,7 +7,7 @@
  * at once.
  */
 
-import { elementChildren, elementPath, type TemplateModel } from '@openartifactsai/dc';
+import { contains, elementChildren, elementPath, resolveElement, type TemplateModel } from '@openartifactsai/dc';
 import { isLockedObject, type Rect } from '@openartifactsai/design-core';
 import { toast } from '@openartifactsai/ui';
 import {
@@ -202,12 +202,25 @@ export function drawInBoard(board: string, draw: BoardDraw): boolean {
   const items = place(board, landing, html, PLACE_FAILED);
   if (!items) return false;
   if (draw.tool === 'text' && items[0]) editWhenShown(board, items[0]);
+  if (draw.tool === 'table' && items[0]) editFirstCell(board, items[0]);
   return true;
 }
 
-/** Starts editing the new text once the artboard shows it, its words selected. */
-function editWhenShown(board: string, item: ElementSelection): void {
-  placedText = { board, tid: item.tid };
+/** A new table: its first heading is selected and opened for typing, its words selected. */
+function editFirstCell(board: string, table: ElementSelection): void {
+  const source = useDocument.getState().boards[board]?.source;
+  const model = source ? templateOf(source) : null;
+  const element = model ? resolveElement(model, table.tid, table.path) : null;
+  const first = element ? model!.elements.find((each) => (each.tag === 'th' || each.tag === 'td') && contains(element, each)) : undefined;
+  if (!model || !first) return;
+  const cell = { tid: model.tidOf.get(first)!, path: elementPath(model, first), instance: 0 };
+  useView.getState().select({ kind: 'elements', board, items: [cell] });
+  editWhenShown(board, cell, false);
+}
+
+/** Starts editing the new text once the artboard shows it, its words selected; emptied, new text goes again (`removeEmpty`). */
+function editWhenShown(board: string, item: ElementSelection, removeEmpty = true): void {
+  if (removeEmpty) placedText = { board, tid: item.tid };
   const started = performance.now();
   const attempt = (): void => {
     const view = useView.getState();

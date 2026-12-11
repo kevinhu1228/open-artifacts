@@ -639,6 +639,20 @@ export function stackSelection(order: StackOrder): boolean {
 }
 
 /** Whether ⌘G / ⇧⌘G would group or ungroup the selected notes. */
+/**
+ * How Group shows in the menu for the selected objects: offered (null), or
+ * shown off with its reason (two or more needed, nesting too deep); a
+ * selection that is already one group (or holds artboards) does not show it.
+ */
+export function noteGroupMenu(): { shown: boolean; why: string | null } {
+  const { canvas } = useDocument.getState();
+  const { selection } = useView.getState();
+  if (selection.kind !== 'objects' || selection.boards.length || !selection.notes.length) return { shown: false, why: null };
+  const plan = planGroup(groupItems(canvas), selection.notes, '');
+  if (plan instanceof Map) return { shown: true, why: null };
+  return plan.refused === 'already' ? { shown: false, why: null } : { shown: true, why: groupRefusalMessage(plan.refused) };
+}
+
 export function noteGroupingFor(kind: 'group' | 'ungroup'): boolean {
   const { canvas } = useDocument.getState();
   const { selection } = useView.getState();

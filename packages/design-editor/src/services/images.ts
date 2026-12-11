@@ -1,3 +1,4 @@
+import { MAX_PLACED_IMAGES, placedFirstNotice, unopenableFormat, unopenableNotice } from '../lib/host-paste.ts';
 import { escapeAttribute } from '@openartifactsai/dc';
 import { toast } from '@openartifactsai/ui';
 import { addNote, edit } from './commands.ts';
@@ -18,9 +19,14 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
     refuseLocked();
     return;
   }
+  // A handful at a time: more than that, the first ones are placed and the notice says so.
+  // HEIC and TIFF pictures can't be drawn by the browser: they are named, not placed.
+  const format = files.map(unopenableFormat).find((found) => found !== undefined);
+  if (format) toast.add({ title: unopenableNotice(format) });
+  const images = files.filter((file) => file.type.startsWith('image/') && !unopenableFormat(file));
+  if (images.length > MAX_PLACED_IMAGES) toast.add({ title: placedFirstNotice(MAX_PLACED_IMAGES) });
   let offset = 0;
-  for (const file of files) {
-    if (!file.type.startsWith('image/')) continue;
+  for (const file of images.slice(0, MAX_PLACED_IMAGES)) {
     const refusal = isSvgFile(file) ? await svgRefusal(file) : null;
     if (refusal) {
       toast.add({ title: refusal });

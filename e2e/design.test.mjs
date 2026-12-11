@@ -1303,6 +1303,11 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`[...document.querySelectorAll('[data-toast]')].some(el => el.innerText.includes('px taller than its content'))`, 10000), `no blank-space notice: ${await toastText(page)}`);
         const px = Number(notice.exec(await toastText(page))[1]);
         assert.ok(px % 10 === 0 && px >= 700 && px <= 800, `about 780 px of blank space, said ${px}`);
+        assert.match(await toastText(page), /Export notes: “Tall page”’s frame/, 'the notes come in one Export notes toast');
+        await page.evaluate(`[...document.querySelectorAll('[data-toast]')].find(el => el.innerText.includes('Export notes:')).querySelector('button:not([aria-label="Dismiss"])').click()`);
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=dialog]:not([data-toast])')].some(el => el.innerText.includes('Export notes') && el.querySelector('[data-export-notes] li')?.innerText.includes('px taller than its content'))`, 5000), 'Details lists every note in the Export notes dialog');
+        await page.evaluate(`[...document.querySelectorAll('[role=dialog]:not([data-toast]) button')].find(el => el.innerText === 'Done').click()`);
+        assert.ok(await page.waitFor(`!document.querySelector('[data-export-notes]')`, 5000), 'Done closes it');
 
         const zip = await exported(page, 'Entire project (.zip)', /\.zip$/);
         const names = zipNames(fs.readFileSync(zip));
@@ -1310,6 +1315,101 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(!names.some(name => name.split('/').some(part => part.startsWith('.'))), `no hidden files: ${names}`);
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
+    });
+
+    // An empty canvas offers a first artboard by size. Typed over, the agent hears `editedFirst`; left as it
+    // was, the agent starting work takes it back off so it starts from a blank canvas.
+    it('the start card adds a first artboard by size: edited, the view context says so; untouched, the agent starting takes it back', T, async () => {
+      const empty = (_ctx, root) => {
+        copyFixture('design', root);
+        const index = canvasOf(root);
+        index.boards = {};
+        index.order = [];
+        fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(index));
+        fs.rmSync(path.join(root, BOARD));
+      };
+      const card = `document.querySelector('[data-start-card]')`;
+      const size = id => `document.querySelector('[data-first-size="${id}"]')`;
+      const context = root => {
+        try {
+          return JSON.parse(fs.readFileSync(path.join(root, '_agent/view-context.json'), 'utf8')).context;
+        } catch {
+          return null;
+        }
+      };
+      const browser = await ctx.browser();
+
+      const edited = await ctx.openNew('first-artboard', empty);
+      let page = await browser.load(new URL('index.html', edited.url).href, { ready: card, settle: 400 });
+      try {
+        assert.match(await page.evaluate(`${card}.innerText`), /Nothing here yet[\s\S]*Choose a first artboard\.[\s\S]*Desktop[\s\S]*Phone[\s\S]*Square[\s\S]*Letter/);
+        await clickOn(page, size('desktop'), 'Desktop');
+        assert.ok(await until(() => Object.values(canvasOf(edited.root).boards).some(entry => entry.title === 'Desktop' && entry.w === 1440 && entry.h === 1024), 10000), 'a 1440 × 1024 Desktop artboard was added');
+        assert.ok(await page.waitFor(`!${card}`, 5000), 'the card went');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Desktop artboard added'))`, 5000), 'it says what it added');
+        // The heading takes the typing at once.
+        const heading = `document.querySelector('iframe[data-board]')?.contentDocument`;
+        assert.ok(await page.waitFor(`${heading}?.activeElement?.tagName === 'H1' && ${heading}.activeElement.isContentEditable && ${heading}.getSelection().toString() === 'Heading'`, 10000), `the heading is open for typing, its words selected: ${await page.evaluate(`(d => d && JSON.stringify({ tag: d.activeElement?.tagName, editable: d.activeElement?.isContentEditable, sel: d.getSelection().toString(), h1: d.querySelector('h1')?.outerHTML.slice(0, 200), focus: document.activeElement?.tagName, live: [...document.querySelectorAll('[aria-live]')].map(e => e.textContent).join('|') }))(${heading})`)}`);
+        await page.type('Hello');
+        await page.press('Escape');
+        const file = () => fs.readdirSync(path.join(edited.root, 'project')).find(name => name.endsWith('.dc.html'));
+        assert.ok(await until(() => file() && /<h1[^>]*>Hello<\/h1>/.test(fs.readFileSync(path.join(edited.root, 'project', file()), 'utf8')), 10000), 'the heading was typed over');
+        assert.ok(await until(() => context(edited.root)?.editedFirst === true, 10000), `the view context says editedFirst: ${JSON.stringify(context(edited.root))}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+
+      const untouched = await ctx.openNew('first-artboard-back', empty);
+      page = await browser.load(new URL('index.html', untouched.url).href, { ready: card, settle: 400 });
+      try {
+        await clickOn(page, size('phone'), 'Phone');
+        assert.ok(await until(() => Object.values(canvasOf(untouched.root).boards).some(entry => entry.title === 'Phone' && entry.w === 390), 10000), 'a Phone artboard was added');
+        assert.ok(await page.waitFor(`document.querySelector('iframe[data-board]')?.contentDocument?.querySelector('h1[contenteditable]')`, 10000));
+        await page.press('Escape');
+        await page.press('Escape');
+        assert.equal(context(untouched.root)?.editedFirst, undefined, 'nothing was changed yet');
+        // The agent starts: it writes a file of its own.
+        fs.writeFileSync(path.join(untouched.root, 'project/Agent.dc.html'), fs.readFileSync(path.join(fixtures, 'design', BOARD), 'utf8'));
+        assert.ok(await until(() => Object.keys(canvasOf(untouched.root).boards).length === 0, 15000), `the untouched starter was taken back: ${JSON.stringify(canvasOf(untouched.root).boards)}`);
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => /Artboard removed so that .+ can start fresh/.test(e.textContent))`, 5000), 'it says why');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    // ⌘/ or Keyboard shortcuts in the zoom menu lists the keys; single-key shortcuts can be turned off there.
+    it('the keyboard shortcuts sheet lists the keys, and its switch turns single-key shortcuts off', T, async () => {
+      const { url } = await ctx.openNew('shortcut-sheet');
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('[data-board-title="Main.dc.html"]')`, settle: 400 });
+      const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+      const sheet = `document.querySelector('[data-shortcuts-sheet]')`;
+      const tool = name => `document.querySelector('[aria-label="Canvas tools"] button[aria-label^="${name}"]')?.getAttribute('aria-pressed') === 'true'`;
+      try {
+        await page.press('/', mod);
+        assert.ok(await page.waitFor(sheet, 5000), '⌘/ opens the sheet');
+        const titles = await page.evaluate(`[...${sheet}.querySelectorAll('h3')].map(h => h.textContent)`);
+        assert.deepEqual(titles, ['General', 'Tools', 'Text', 'Objects', 'View']);
+        assert.match(await page.evaluate(`${sheet}.innerText`), /Rectangle[\s\S]*R/);
+        await page.evaluate(`document.querySelector('[data-single-keys-switch] [role=switch], [data-single-keys-switch] input').click()`);
+        assert.ok(await page.waitFor(`![...${sheet}.querySelectorAll('h3')].some(h => h.textContent === 'Tools')`, 5000), 'with single keys off, the letter-only Tools rows go');
+        await page.press('/', mod);
+        assert.ok(await page.waitFor(`!${sheet}`, 5000), '⌘/ closes it');
+        await page.press('h');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await page.evaluate(tool('Hand')), false, 'H does nothing while single keys are off');
+        // From the zoom menu, and back on.
+        await clickOn(page, `document.querySelector('button[aria-label^="Zoom "]')`, 'the zoom menu');
+        await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.includes('Keyboard shortcuts'))`, 'Keyboard shortcuts');
+        assert.ok(await page.waitFor(sheet, 5000), 'the zoom menu opens it');
+        await page.evaluate(`document.querySelector('[data-single-keys-switch] [role=switch], [data-single-keys-switch] input').click()`);
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`!${sheet}`, 5000));
+        await page.press('h');
+        assert.ok(await until(() => page.evaluate(tool('Hand')), 3000), 'H picks the Hand again');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        // The switch is remembered by the browser, which the next cases share.
+        await page.evaluate(`localStorage.removeItem('open-artifacts:design:single-keys')`).catch(() => undefined);
+        await page.close();
+      }
     });
 
     it('zoomed out, an artboard shows a sharp snapshot in its web font, and keeps its frame for zooming back in', T, async () => {
@@ -4530,6 +4630,102 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await mouse.drag(corner, { x: corner.x + 120, y: corner.y + 80 });
         assert.ok(await until(() => /gap: 12px; padding: 16px; background-color: #ffffff;[^"]*position: absolute; left: 560px; top: 380px; width: \d+px; height: \d+px/.test(boardText()), 10000), `a frame was written inside the column: ${boardText()}`);
         assert.match(boardText(), /gap: 24px; position: relative"/);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    // ⇧T places a table in an artboard with its first heading open; the Table menu adds and deletes rows and columns.
+    it('the Table tool places a table with its first heading open, and the Table menu adds and deletes rows and columns', T, async () => {
+      const { root, url } = await ctx.openNew('table-tool', paintBoard);
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#box')`, settle: 800 });
+      const mouse = pointer(page);
+      const boardText = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const frame = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const onBoard = (x, y) => page.evaluate(`(() => { const rect = ${frame}.getBoundingClientRect(); const zoom = rect.width / ${frame}.offsetWidth; return { x: rect.left + ${x} * zoom, y: rect.top + ${y} * zoom }; })()`);
+      // The table's rows as the file has them, cell by cell ("·" for an empty cell).
+      const rows = () => {
+        const table = boardText().match(/<table[\s\S]*?<\/table>/)?.[0] ?? '';
+        return [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map(row => [...row[1].matchAll(/<(t[hd])\b[^>]*>([\s\S]*?)<\/t[hd]>/g)].map(cell => `${cell[1]}:${cell[2] === '<br>' ? '·' : cell[2]}`).join(' '));
+      };
+      const menuItem = text => `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === ${JSON.stringify(text)})`;
+      const fromTableMenu = async text => {
+        await clickOn(page, `document.querySelector('button[aria-label="Table"]')`, 'the Table menu');
+        await clickOn(page, menuItem(text), text);
+      };
+      try {
+        // Outside an artboard, it says where a table goes.
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('t', { shift: true });
+        assert.ok(await page.waitFor(`document.querySelector('button[aria-label^="Table"][aria-pressed="true"]')`, 5000), '⇧T picks the Table tool');
+        // A point of bare canvas beside the artboard (not under a toolbar or a panel).
+        const outside = await page.evaluate(`(() => {
+          const rect = ${frame}.getBoundingClientRect();
+          const tries = [[rect.left - 30, rect.top + rect.height / 2], [rect.right + 30, rect.top + rect.height / 2], [rect.left + rect.width / 2, rect.bottom + 30], [rect.left - 30, rect.bottom + 30]];
+          const bare = ([x, y]) => { const hit = document.elementFromPoint(x, y); return hit && hit.closest('[data-canvas-surface]') && !hit.closest('[data-board], button, [role=toolbar]'); };
+          const [x, y] = tries.find(bare) ?? tries[0];
+          return { x, y };
+        })()`);
+        await mouse.drag(outside, outside);
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[data-toast]')].some(el => el.innerText.includes('Click inside an artboard to add a table.'))`, 5000), 'it says a table goes in an artboard');
+
+        const at = await onBoard(420, 300);
+        await mouse.drag(at, at);
+        assert.ok(await until(() => rows().length === 3, 10000), `a table was written: ${boardText()}`);
+        assert.deepEqual(rows(), ['th:Column th:Column th:Column', 'td:· td:· td:·', 'td:· td:· td:·']);
+        assert.match(boardText(), /<table style="box-sizing: border-box; margin: 0; table-layout: fixed;[^"]*position: absolute; left: 420px; top: 300px; width: 300px/);
+        assert.ok(await page.waitFor(`${frame}.contentDocument.activeElement?.tagName === 'TH' && ${frame}.contentDocument.activeElement.isContentEditable && ${frame}.contentDocument.getSelection().toString() === 'Column'`, 10000), 'the first heading is open for typing, its words selected');
+        await page.type('Plan');
+        await page.press('Escape');
+        assert.ok(await until(() => rows()[0] === 'th:Plan th:Column th:Column', 10000), `the heading was written: ${rows()}`);
+
+        // The first heading is selected: the Table menu works on its column and on the table.
+        assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Table"]')`, 5000), 'a selected cell shows the Table menu');
+        await clickOn(page, `document.querySelector('button[aria-label="Table"]')`, 'the Table menu');
+        assert.ok(await page.waitFor(`document.querySelectorAll('[role=menuitem]').length > 0`, 5000), 'the Table menu opened');
+        const items = await page.evaluate(`[...document.querySelectorAll('[role=menuitem], [role=menuitemcheckbox]')].map(item => item.textContent.trim() + (item.getAttribute('aria-checked') === 'true' ? ' ✓' : ''))`);
+        assert.deepEqual(items, ['Insert row below', 'Delete row', 'Insert column left', 'Insert column right', 'Delete column', 'Add a row', 'Add a column', 'Move', 'Header row'], 'no row goes above the header row');
+        await page.press('Escape');
+        await fromTableMenu('Add a column');
+        assert.ok(await until(() => rows()[0] === 'th:Plan th:Column th:Column th:·', 10000), `a column was added: ${rows()}`);
+        assert.equal((boardText().match(/width: 25%/g) ?? []).length, 4, 'the headings share the width again');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=status], [aria-live]')].some(el => el.textContent.includes('Column added'))`, 5000), 'it says so');
+        // The new column's heading is selected now: deleting it gives back three.
+        await fromTableMenu('Delete column');
+        assert.ok(await until(() => rows()[0] === 'th:Plan th:Column th:Column', 10000), `the column was deleted: ${rows()}`);
+        await fromTableMenu('Add a row');
+        assert.ok(await until(() => rows().length === 4, 10000), `a row was added: ${rows()}`);
+        await fromTableMenu('Insert row below');
+        assert.ok(await until(() => rows().length === 5, 10000), `a row was inserted: ${rows()}`);
+        await fromTableMenu('Delete row');
+        assert.ok(await until(() => rows().length === 4, 10000), `a row was deleted: ${rows()}`);
+        assert.ok(rows().slice(1).every(row => row === 'td:· td:· td:·'), `body rows are plain cells: ${rows()}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    // Common sizes beside the font-size field; a paste with nothing behind the other app's marker says so.
+    it('Common sizes sets a font size, and a paste with nothing behind the marker says so', T, async () => {
+      const { root, url } = await ctx.openNew('common-sizes', paintBoard);
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#box')`, settle: 800 });
+      const mouse = pointer(page);
+      const boardText = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const frame = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const onBoard = (x, y) => page.evaluate(`(() => { const rect = ${frame}.getBoundingClientRect(); const zoom = rect.width / ${frame}.offsetWidth; return { x: rect.left + ${x} * zoom, y: rect.top + ${y} * zoom }; })()`);
+      try {
+        // A paste whose HTML is only another app's marker.
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.evaluate(`(() => { const data = new DataTransfer(); data.setData('text/html', '<meta charset="utf-8"><div data-clipservice-type="note"></div>'); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[data-toast]')].some(el => el.innerText.includes('That app didn’t share anything to paste. Try a screenshot instead.'))`, 5000), 'it says the other app shared nothing');
+
+        const heading = await onBoard(120, 62);
+        await mouse.drag(heading, heading);
+        await page.evaluate(`document.querySelector('button[aria-label="Show the properties panel"]')?.click()`);
+        await clickOn(page, `document.querySelector('[data-font-sizes]')`, 'Common sizes');
+        assert.ok(await page.waitFor(`document.querySelectorAll('[role=menuitemcheckbox], [role=menuitemradio], [role=menuitem]').length > 0`, 5000), 'the Common sizes menu opened');
+        const sizes = await page.evaluate(`[...document.querySelectorAll('[role=menuitemcheckbox], [role=menuitemradio], [role=menuitem]')].map(item => item.textContent.trim())`);
+        assert.deepEqual(sizes, ['10', '12', '14', '16', '18', '20', '24', '28', '32', '40', '48', '64', '72', '96', '120', '160', '200'], 'the common sizes, the current 40 among them');
+        await clickOn(page, `[...document.querySelectorAll('[role=menuitemcheckbox], [role=menuitemradio], [role=menuitem]')].find(item => item.textContent.trim() === '24')`, '24');
+        assert.ok(await until(() => /<h1 style="margin: 0; font-size: 24px">Heading<\/h1>/.test(boardText()), 10000), `the heading is 24px now: ${boardText()}`);
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });

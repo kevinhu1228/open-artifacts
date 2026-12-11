@@ -68,6 +68,9 @@ import { KEEP_TEXT_EDIT, applyEditedTextLink, cancelEditedTextLink, commitTextEd
 import { cancelScale, commitScale, setScaleFactor, useScale } from '../services/scale.ts';
 import { parseScaleInput } from '../lib/scale.ts';
 import { BAR_MARGIN, barLeft, barLimit } from '../lib/bar-place.ts';
+import { FontSizes } from './FontSizes.tsx';
+import { TableMenu } from './TableMenu.tsx';
+import { selectedTable } from '../services/table.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, TipButton, TipGroup, useFolded } from '@openartifactsai/editor-kit/react';
 import { toggleSelectionLock, useDeleteLockedWhy, useLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON } from '../lib/locks.ts';
@@ -608,7 +611,10 @@ function TypographyPopup({ ctx }: { ctx: StripContext }) {
       <Hint>Font</Hint>
       <PInput aria-label="Font family" value={ctx.inline['font-family'] ?? ''} placeholder={ctx.computed['font-family']} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-family': v || null })} />
       <div className="grid grid-cols-2 gap-1.5">
-        <PInput aria-label="Font size" prefix="Size" value={fieldValue(ctx.inline['font-size'])} placeholder={sizeText} unit="px" disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-size': v || null })} />
+        <span className="flex min-w-0 items-center">
+          <PInput aria-label="Font size" prefix="Size" value={fieldValue(ctx.inline['font-size'])} placeholder={sizeText} unit="px" disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-size': v || null })} />
+          <FontSizes current={sizeText ? Number(sizeText) : undefined} min={1} max={400} disabled={ctx.locked} onPick={(next) => ctx.set({ 'font-size': `${next}px` })} />
+        </span>
         <PInput aria-label="Font weight" prefix="Wt" value={ctx.inline['font-weight'] ?? ''} placeholder={ctx.computed['font-weight']} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-weight': v || null })} />
         <PInput aria-label="Line height" prefix="LH" value={ctx.inline['line-height'] ?? ''} placeholder={roundPx(ctx.computed['line-height']) || ctx.computed['line-height']} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'line-height': v || null })} />
         <PInput aria-label="Letter spacing" prefix="LS" value={ctx.inline['letter-spacing'] ?? ''} placeholder={ctx.computed['letter-spacing'] === 'normal' ? '0' : roundPx(ctx.computed['letter-spacing'])} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'letter-spacing': v || null })} />
@@ -1360,7 +1366,7 @@ function NoteTextStylePopup({ id, note, typing = false, onClosed }: { id: string
                 className={cn('h-6 rounded-[5px] text-[12px] text-chrome-muted', tab === name && 'bg-chrome text-chrome-fg shadow-[0_0_0_1px_var(--dc-field-ring)]')}
                 onClick={() => setTab(name)}
               >
-                {name === 'theme' ? 'Theme' : 'Custom'}
+                {name === 'theme' ? 'Styles' : 'Custom'}
               </button>
             ))}
           </div>
@@ -1849,6 +1855,8 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
   const canEditText = items.length === 1 && !readOnly && isTextEditable(element);
   const format = (verb: TextFormat, whole: () => void) => (editing ? formatEditedText(verb) : whole());
   const listValue = formats?.ol ? 'number' : formats?.ul ? 'bullet' : 'none';
+  // One table cell: its rows and columns (\`source\` and the selection pick it again on change).
+  const table = items.length === 1 && source ? selectedTable() : null;
   const top = barTop(box);
   const aligning = items.length > 1 && !scaling && !editing && !readOnly;
 
@@ -1943,6 +1951,7 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
                   disabled={editing ? plain : !canEditText}
                   onStart={() => startTextEdit(board, first, 'all') && useView.getState().textEdit?.plain !== true}
                 />
+                {table ? <TableMenu commands={table.commands} header={table.header} disabled={readOnly || ctx.locked} /> : null}
               </Group>
               <FoldDivider />
               <Tail

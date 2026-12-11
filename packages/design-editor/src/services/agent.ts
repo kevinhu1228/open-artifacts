@@ -20,6 +20,7 @@ import { visibleBoards, visibleRect } from './viewport.ts';
 import { errorsKey, fixRequest, type BoardProblem } from '../lib/board-errors.ts';
 import { designSelectionSnapshot } from '../lib/selection-snapshot.ts';
 import { elementGroupsOf, selectedBoardsOf, selectedNotesOf } from '../lib/selection.ts';
+import { useFirstArtboard } from '../state/first-artboard.ts';
 
 /** Live agent status. */
 export const useAgent = create<{
@@ -97,6 +98,7 @@ export function currentViewContext(): DesignViewContext {
     errored,
     dirty: isDirty(doc),
     edits: doc.edits,
+    editedFirst: useFirstArtboard.getState().editedFirst,
   });
 }
 
@@ -130,6 +132,9 @@ export function startPresence(): void {
   });
   useDocument.subscribe((state, previous) => {
     if (state.edits !== previous.edits || state.save !== previous.save) publish();
+  });
+  useFirstArtboard.subscribe((state, previous) => {
+    if (state.editedFirst !== previous.editedFirst) publish();
   });
   publish();
 

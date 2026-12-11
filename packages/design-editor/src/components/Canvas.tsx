@@ -37,6 +37,7 @@ import {
   type Rect,
 } from '@openartifactsai/design-core';
 import { imageLook, shapeLook } from '../lib/note-look.ts';
+import { StartCard } from './StartCard.tsx';
 import { cn, toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { NO_SELECTION, toWorld, useView, type Camera, type ElementSelection, type ViewState } from '../state/view.ts';
@@ -54,7 +55,7 @@ import type { Address } from '../lib/ops.ts';
 import { placeImages } from '../services/images.ts';
 import { fillSlot, slotAt } from '../services/picture-slots.ts';
 import { boardDrawTargets, drawInBoard, drawPenInBoard, drawsInside, editingInside } from '../services/board-draw.ts';
-import type { PlaceTool } from '../lib/board-draw.ts';
+import { TABLE_MIN_WIDTH, TABLE_OUTSIDE, type PlaceTool } from '../lib/board-draw.ts';
 import { session } from '../services/session.ts';
 import { templateOf, useAgent } from '../services/agent.ts';
 import { pendingFit, viewportSize, visibleRect, zoomAt, zoomToBoards, zoomToFit } from '../services/viewport.ts';
@@ -152,7 +153,7 @@ const DRAW_TOOLS: ReadonlySet<string> = new Set<DrawTool>(['board', 'rect', 'ova
 const isDrawTool = (tool: string): tool is DrawTool => DRAW_TOOLS.has(tool);
 
 /** Tools that draw into an artboard pressed on (the Artboard tool only in the artboard being edited). */
-const BOARD_DRAW_TOOLS: ReadonlySet<string> = new Set(['title', 'rect', 'oval', 'line', 'arrow', 'pen']);
+const BOARD_DRAW_TOOLS: ReadonlySet<string> = new Set(['title', 'rect', 'oval', 'line', 'arrow', 'table', 'pen']);
 
 /** The artboard a press with `tool` draws into, or null when it draws on the canvas. */
 function drawBoardOf(hit: Hit, tool: string): string | null {
@@ -266,6 +267,8 @@ function finishBoardDraw(current: Extract<Drag, { kind: 'create' }>, world: Offs
     if (keys.shift && Math.abs(drawn.w - drawn.h) < 0.01) box.w = box.h = Math.max(box.w, box.h);
   }
   const dir = { x: span.to.x >= span.from.x ? 1 : -1, y: span.to.y >= span.from.y ? 1 : -1 } as const;
+  // A table takes the width dragged (at least its least width) and the height of its rows.
+  if (current.place === 'table' && box) box = { ...box, w: Math.max(box.w, TABLE_MIN_WIDTH), h: 0 };
   drawInBoard(board, { tool: current.place, press, box, ...(box ? { dir } : {}) });
   view.setTool('select');
 }
@@ -530,6 +533,8 @@ export function Canvas() {
   const screen = useView((s) => s.screen?.file ?? null);
   const tool = useView((s) => s.tool);
   const agentStatus = useAgent(s => s.status);
+  // The start card offers a first artboard only while the whole canvas (every page) is empty.
+  const firstOnCanvas = useDocument((s) => Object.keys(s.canvas.boards).length === 0 && Object.keys(s.canvas.notes).length === 0);
   const spacePan = useView((s) => s.spacePan);
   const canvas = useDocument((s) => s.canvas);
   const readOnly = useDocument((s) => s.readOnly);
@@ -908,10 +913,16 @@ export function Canvas() {
         const snaps = place !== 'text' && place !== 'pen' && !editingInside(into);
         const targets = snaps ? boardDrawTargets(into) : { xs: [], ys: [] };
         const start = drawStart(targets, world, snaps ? snapReach(keysOf(event)) : null);
-        const tool = place === 'frame' ? 'rect' : (view.tool as DrawTool | 'pen' | 'title');
+        const tool = place === 'frame' || place === 'table' ? 'rect' : (view.tool as DrawTool | 'pen' | 'title');
         lastWorld.current = world;
         drag.current = { kind: 'create', tool, startX: world.x, startY: world.y, ...(place === 'pen' ? { points: [[0, 0]] as [number, number][] } : {}), start, targets, board: into, place };
         showGuides(snaps ? hoverGuides(targets, world, snapReach(keysOf(event))) : []);
+        return;
+      }
+      // A table goes in an artboard's page only.
+      if (view.tool === 'table') {
+        drag.current = null;
+        toast.add({ title: TABLE_OUTSIDE });
         return;
       }
       if (view.tool === 'sticky' || view.tool === 'title') {
@@ -1696,8 +1707,17 @@ export function Canvas() {
         <UploadBoxes />
       </div>
       {boards.length === 0 && notes.length === 0 ? (
-        <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center text-[13px] text-fg-subtle">
-          {agentStatus.busy ? `${agentStatus.name} is working…` : readOnly ? 'This page is empty.' : 'Press B and drag to add an artboard, or ask your agent to design something.'}
+        <div className="pointer-events-none absolute inset-0 z-[3] flex flex-col items-center justify-center gap-3 text-[13px] text-fg-subtle">
+          {agentStatus.busy ? (
+            `${agentStatus.name} is working…`
+          ) : readOnly ? (
+            'This page is empty.'
+          ) : (
+            <>
+              {firstOnCanvas ? <StartCard /> : null}
+              <span>Press B and drag to add an artboard, or ask your agent to design something.</span>
+            </>
+          )}
         </div>
       ) : null}
     </div>

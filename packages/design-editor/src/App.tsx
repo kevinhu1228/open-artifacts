@@ -46,6 +46,9 @@ import { guardFileDrops } from '@openartifactsai/editor-kit';
 import { Announcer } from '@openartifactsai/editor-kit/react';
 import { FindBar } from './components/FindBar.tsx';
 import { RecoveryBanner } from './components/RecoveryBanner.tsx';
+import { ExportNotesDialog } from './components/ExportNotes.tsx';
+import { ShortcutSheet } from './components/ShortcutSheet.tsx';
+import { startFirstArtboard } from './services/first-artboard.ts';
 
 /**
  * Turns to the page (or artboard) the design opens on. Runs as soon as the
@@ -80,6 +83,7 @@ async function boot(): Promise<void> {
   startDesignSystems();
   startAnnouncer();
   startArtboardSteps();
+  startFirstArtboard();
   startRecovery();
   startPresence();
   startFollow();
@@ -252,6 +256,8 @@ export function App() {
             {pendingPaste.boards.map(board => board.entry.title).join(', ')}
           </Dialog> : null}
           <HistoryPreview />
+          <ExportNotesDialog />
+          <ShortcutSheet />
           <CommentList />
           <Announcer />
           <VideoShrinkNotice />

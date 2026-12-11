@@ -3,22 +3,14 @@
  * open it; with single-key shortcuts off, the rows that need a plain letter leave their letter out.
  */
 
-import { chordLabel, type KeyChord } from '@openartifactsai/ui';
-import type { SheetGroup } from '@openartifactsai/editor-kit/react';
+import type { KeyChord } from '@openartifactsai/ui';
+import type { HelpGroup, HelpRow } from '@openartifactsai/editor-kit';
 import { create } from 'zustand';
+
+export { isSingleKey, sheetGroups, type HelpGroup, type HelpRow } from '@openartifactsai/editor-kit';
 
 export const KEYBOARD_SHORTCUTS = 'Keyboard shortcuts';
 export const HELP_CHORD: KeyChord = { mod: true, key: '/' };
-
-export interface HelpRow {
-  label: string;
-  keys: readonly KeyChord[];
-}
-
-export interface HelpGroup {
-  name: string;
-  rows: readonly HelpRow[];
-}
 
 /** What the page offers now, which decides the rows. */
 export interface HelpOffer {
@@ -93,21 +85,6 @@ export function helpGroups(offer: HelpOffer): HelpGroup[] {
     );
   }
   return groups.filter((group) => group.rows.length > 0);
-}
-
-/** A key that is a character alone (no ⌘, Ctrl or Alt), which the single-key switch turns off. */
-export const isSingleKey = (chord: KeyChord): boolean => !chord.mod && !chord.ctrl && !chord.alt && [...chord.key].length === 1;
-
-/** The groups as the sheet shows them: single keys left out while they are off, and rows with no key left out. */
-export function sheetGroups(groups: readonly HelpGroup[], singleKeys: boolean, apple: boolean): SheetGroup[] {
-  return groups
-    .map((group) => ({
-      title: group.name,
-      rows: group.rows
-        .map((each) => ({ label: each.label, keys: each.keys.filter((chord) => singleKeys || !isSingleKey(chord)).map((chord) => chordLabel(chord, apple)) }))
-        .filter((each) => each.keys.length > 0),
-    }))
-    .filter((group) => group.rows.length > 0);
 }
 
 export const useShortcutHelp = create<{ open: boolean }>()(() => ({ open: false }));

@@ -29,3 +29,9 @@ A design system with a table component: use that. Without one: the plain table, 
 
 These rules are for tables you write. A table already on the canvas is edited or restyled in the structure it has,
 merged cells and all, unless the person asks for it to be rebuilt.
+
+The person can add and delete rows and columns of a table that follows these rules by hand (the editor's Table menu on
+a selected cell), and the Table tool places a new one: a `<thead>` row of three `Column` headings, each with `width:
+33.3%`, over two rows of empty cells, with borders and the header tint drawn in `color-mix()` of `currentColor`. A row or
+column they add copies the one beside it with `<br>` in place of the words, and the first row's `%` widths are shared out
+again. So a table that breaks these rules (merged cells, rows from `sc-for`) is one they cannot change that way.

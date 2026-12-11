@@ -6,6 +6,7 @@
  * chat beside their pointers.
  */
 
+import { useOthersCursors } from '../services/others-cursors.ts';
 import { useMemo, type ReactNode } from 'react';
 import { PeerBoxes, PeerCursors, PresenceAvatars as SharedAvatars, type PeerBox } from '@openartifactsai/editor-kit/react';
 import { AGENT_COLOR } from '@openartifactsai/editor-kit';
@@ -59,12 +60,13 @@ export function PresenceLayer(): ReactNode {
     // layoutTick: element boxes move as artboards re-render.
   }, [peers, agentWrote, canvas, page, layoutTick]);
 
+  const cursorsShown = useOthersCursors((s) => s.shown);
   const camera = useLiveCamera(mode === 'canvas' && (boxes.length > 0 || peers.some(peer => peer.cursor && here(peer.state?.page))));
   if (mode !== 'canvas') return null;
   return (
     <div data-presence-layer="" className="contents">
       <PeerBoxes camera={camera} boxes={boxes} />
-      <PeerCursors camera={camera} peers={peers} shown={(peer: DesignPeer) => here(peer.state?.page)} interpolate={false} message={(peer: DesignPeer) => peer.state?.chat ?? ''} />
+      <PeerCursors camera={camera} peers={peers} shown={(peer: DesignPeer) => cursorsShown && here(peer.state?.page)} interpolate={false} message={(peer: DesignPeer) => peer.state?.chat ?? ''} />
     </div>
   );
 }

@@ -18,6 +18,7 @@ import {
   flipSelection,
   groupSelectedNotes,
   noteGroupingFor,
+  noteGroupMenu,
   renameBoardOnCanvas,
   selectAllSiblings,
   selectionIsPositioned,
@@ -31,9 +32,13 @@ import { armScale } from '../services/scale.ts';
 import { swapSelectionPaint } from '../services/paint.ts';
 import { copyProperties, copyPropertiesRefusal, pasteProperties, pastePropertiesRefusal } from '../services/properties.ts';
 import { StackingItems } from './StackingItems.tsx';
+import { OTHERS_CURSORS, toggleOthersCursors, useOthersCursors } from '../services/others-cursors.ts';
+import { usePresence } from '../services/presence.ts';
+import { TableSubmenu } from './TableMenu.tsx';
+import { selectedTable } from '../services/table.ts';
 import { ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, menuFit, POPUP } from '@openartifactsai/editor-kit/react';
 import { canMoveToPage, moveSelectionToPage, newPageRefusal, otherPages, tidyApplies, tidyRefusal, tidySelection } from '../services/arrange.ts';
-import { groupSelection, ungroupSelection } from '../services/structure.ts';
+import { groupSelection, ungroupMenuRefusal, ungroupSelection } from '../services/structure.ts';
 import { resolveElement } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
 import { describeElement } from '../lib/outline.ts';
@@ -99,6 +104,9 @@ function MenuItems() {
   // A text box open as the menu opened: its words are written as an item is chosen, and Cut waits for the next try.
   const typing = useView((s) => s.textEdit !== null);
   const readOnly = useDocument((s) => s.readOnly);
+  // Other viewers here (not the agent): their cursors can be hidden.
+  const othersHere = usePresence((s) => s.peers.length > 0);
+  const cursorsShown = useOthersCursors((s) => s.shown);
   const elements = selection.kind === 'elements' && selection.items.length > 0;
   const objects = selection.kind === 'objects' && selection.boards.length + selection.notes.length > 0;
   const here = canPasteHere();
@@ -187,6 +195,14 @@ function MenuItems() {
         <ChromeMenuItem shortcut="⌘A" onSelect={selectAll}>
           Select all
         </ChromeMenuItem>
+        {othersHere || !cursorsShown ? (
+          <>
+            <ChromeMenuSeparator />
+            <ChromeMenuItem checked={cursorsShown} onSelect={toggleOthersCursors}>
+              {OTHERS_CURSORS.item}
+            </ChromeMenuItem>
+          </>
+        ) : null}
       </>
     );
   }
@@ -204,7 +220,8 @@ function MenuItems() {
   const positioned = elements && selectionIsPositioned();
   const detachable = elements && detachSelectionRefusal() === null;
   // Canvas notes group among themselves; the menu offers only what applies.
-  const canGroupNotes = objects && noteGroupingFor('group');
+  const noteGroup = objects ? noteGroupMenu() : { shown: false, why: null };
+  const canGroupNotes = noteGroup.shown;
   const canUngroupNotes = objects && noteGroupingFor('ungroup');
   // Locked artboards and notes stay in place when restacking; with all of them locked there is nothing to do.
   const free = selection.kind === 'objects' ? unlockedObjects(useDocument.getState().canvas, selection.boards, selection.notes) : null;
@@ -217,6 +234,8 @@ function MenuItems() {
   const movable = objects && !readOnly && canMoveToPage();
   const newPageWhy = movable ? newPageRefusal() : null;
   const tidyWhy = objects ? tidyRefusal() : null;
+  // One table cell: its rows and columns.
+  const table = elements ? selectedTable() : null;
   return (
     <>
       <ChromeMenuItem shortcut="⌘X" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => (typing ? toast.add({ title: CUT_AGAIN }) : copyToSystem(true))}>
@@ -276,7 +295,7 @@ function MenuItems() {
         <>
           <ChromeMenuSeparator />
           {canGroupNotes ? (
-            <ChromeMenuItem shortcut="⌘G" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => groupSelectedNotes('group')}>
+            <ChromeMenuItem shortcut="⌘G" disabled={readOnly || Boolean(lockedWhy) || noteGroup.why !== null} title={lockedWhy ?? noteGroup.why ?? undefined} onSelect={() => groupSelectedNotes('group')}>
               Group
             </ChromeMenuItem>
           ) : null}
@@ -290,6 +309,12 @@ function MenuItems() {
       {elements ? (
         <>
           {propertyItems}
+          {table ? (
+            <>
+              <ChromeMenuSeparator />
+              <TableSubmenu commands={table.commands} header={table.header} disabled={blocked} />
+            </>
+          ) : null}
           <ChromeMenuSeparator />
           <ChromeMenuItem shortcut="⇧X" disabled={readOnly} onSelect={swapSelectionPaint}>
             Swap fill and stroke
@@ -300,9 +325,11 @@ function MenuItems() {
           <ChromeMenuItem shortcut="⌘G" disabled={blocked} title={lockedWhy} onSelect={groupSelection}>
             Group
           </ChromeMenuItem>
-          <ChromeMenuItem shortcut="⇧⌘G" disabled={blocked} title={lockedWhy} onSelect={ungroupSelection}>
-            Ungroup
-          </ChromeMenuItem>
+          {ungroupMenuRefusal() === null ? (
+            <ChromeMenuItem shortcut="⇧⌘G" disabled={blocked} title={lockedWhy} onSelect={ungroupSelection}>
+              Ungroup
+            </ChromeMenuItem>
+          ) : null}
           <ChromeMenuItem shortcut="K" disabled={blocked} title={lockedWhy} onSelect={armScale}>
             Scale…
           </ChromeMenuItem>

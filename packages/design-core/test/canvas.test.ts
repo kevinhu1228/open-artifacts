@@ -215,6 +215,16 @@ describe('view context', () => {
     assert.equal(validateViewContext({ ...record, selectedNotes: ['bad id'] }), null);
   });
 
+  it('says when the viewer started the first artboard and changed it', () => {
+    const base = { mode: 'canvas' as const, page: null, visible: [], selectedBoards: [], errored: [], dirty: false, selectedElements: [] };
+    assert.equal(buildViewContext(base).editedFirst, undefined);
+    assert.equal(buildViewContext({ ...base, editedFirst: false }).editedFirst, undefined);
+    const record = buildViewContext({ ...base, editedFirst: true });
+    assert.equal(record.editedFirst, true);
+    assert.ok(validateViewContext(record));
+    assert.equal(validateViewContext({ ...record, editedFirst: false }), null);
+  });
+
   it('says which page and which part of the canvas is in view', () => {
     const record = buildViewContext({
       mode: 'canvas',

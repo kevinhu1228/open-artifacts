@@ -27,7 +27,7 @@ import { toast } from '@openartifactsai/ui';
 import { contentBottom, groupLines, maxCaptureScale } from '@openartifactsai/export-kit';
 import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@openartifactsai/wasm-export';
 import { ExportFonts } from '../lib/export-fonts.ts';
-import { blankTail, blankTailNotice, type BlankTail } from '../lib/export-notices.ts';
+import { blankTail, blankTailNotice, exportNotesTitle, type BlankTail } from '../lib/export-notices.ts';
 import { FAILED, INCOMPLETE, keptInProjectZip, leftOutNotice, OVER_LIMIT, planZipParts, PREPARING, preparingPart, PROJECT_ZIP_LIMITS, projectReadme, readmeName, savedAll, savedSome, UNREADABLE, WAITING, zipPartName, type LeftOut } from '../lib/project-zip.ts';
 import type { ExportJob } from '../lib/export-formats.ts';
 import { assetName, blobRefs, canvasIndexHtml, dataUrl, exportReadme, relativePath, rewriteRefs, standaloneCanvas, standaloneDocument, TEXT_FILE, type ExportedBoard } from '../lib/export-html.ts';
@@ -37,6 +37,7 @@ import { readUploadFiles, SKIP_REASONS, type ReadUpload } from '../lib/upload-re
 import { pageBookmark, pageLinks, pageRuns } from '../lib/pdf-text.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
+import { useExportNotes } from '../state/export-notes.ts';
 import { captureFigmaHtml, captureLimits, pageImage } from './capture.ts';
 import { documentBackground, documentBands, documentHeight, documentKeepBlocks, documentLinks, documentWords } from './print.ts';
 import { artifactPath, projectPath, session } from './session.ts';
@@ -217,6 +218,13 @@ function noteTail(path: string, doc: Document, height: number): void {
   if (tail !== null) tails.push({ name: boardName(path), tail });
 }
 
+/** One toast for what an export could not do as asked; its Details lists every note. */
+function showExportNotes(list: readonly string[]): void {
+  const title = exportNotesTitle(list);
+  if (title === null) return;
+  toast.add({ title, actionProps: { children: 'Details', onClick: () => useExportNotes.getState().show(list) } });
+}
+
 /** True while an export runs. */
 export const exportBusy = (): boolean => busy;
 
@@ -237,10 +245,12 @@ async function run(label: string, work: (status: (title: string) => void) => Pro
   drewSmaller = false;
   try {
     await work((next) => toast.update(progress, { title: next }));
-    if (lostFonts.size) toast.add({ title: 'Some fonts could not be embedded', description: `Drawn in a fallback font: ${[...lostFonts].join(', ')}` });
     const tail = blankTailNotice(tails);
-    if (tail) toast.add({ title: tail });
-    for (const text of notes) toast.add({ title: text });
+    showExportNotes([
+      ...(lostFonts.size ? [`Some fonts could not be embedded and are drawn in a fallback font: ${[...lostFonts].join(', ')}.`] : []),
+      ...(tail ? [tail] : []),
+      ...notes,
+    ]);
     return { state: 'done' };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

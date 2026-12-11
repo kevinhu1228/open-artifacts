@@ -54,6 +54,8 @@ export interface DesignViewContext {
   edits?: number;
   /** The viewer may receive shader guidance. */
   shaders?: true;
+  /** The viewer started the first artboard themselves (a size from the empty canvas) and changed it since. */
+  editedFirst?: true;
   selected: string[];
   /** How many elements are selected, when `selected` lists fewer. */
   selectedCount?: number;
@@ -105,6 +107,8 @@ export interface ViewContextInput {
   dirty: boolean;
   edits?: number;
   shaders?: boolean;
+  /** The viewer started the first artboard and changed it before the agent wrote anything. */
+  editedFirst?: boolean;
   /** The canvas items (notes, titles, shapes, pictures) selected, by canvas id. */
   selectedNotes?: readonly string[];
   /** Words highlighted inside the one selected element, when they have not typed since. */
@@ -188,6 +192,7 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
   }
   if (typeof input.edits === 'number') record.edits = input.edits;
   if (input.shaders) record.shaders = true;
+  if (input.editedFirst) record.editedFirst = true;
   const notes = focused ? [] : (input.selectedNotes ?? []).filter((id) => NOTE_ID.test(id));
   if (notes.length) {
     record.selectedNotes = notes.slice(-VIEW_LIMITS.selectedNotes);
@@ -275,6 +280,7 @@ export function validateViewContext(value: unknown): DesignViewContext | null {
   if (typeof record.dirty !== 'boolean') return null;
   if (record.edits !== undefined && !(typeof record.edits === 'number' && Number.isInteger(record.edits) && record.edits >= 0)) return null;
   if (record.shaders !== undefined && record.shaders !== true) return null;
+  if (record.editedFirst !== undefined && record.editedFirst !== true) return null;
   if (!isStringList(record.selected, VIEW_LIMITS.selected, ADDRESS_PATTERN)) return null;
   const isCount = (value: unknown): boolean => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
   if (!isCount(record.selectedCount) || !isCount(record.selectedNotesCount) || !isCount(record.wordsAt)) return null;

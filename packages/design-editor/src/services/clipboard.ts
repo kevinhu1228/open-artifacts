@@ -31,6 +31,7 @@ import { looksLikeVideo, VIDEO_MESSAGES } from '../lib/video-files.ts';
 import { freeBoardName } from '../lib/frame.ts';
 import { looksLikeHtml, sanitizeHtml, textParagraphs } from '../lib/sanitize.ts';
 import { pasteRoute, type PasteContext, type PasteField } from '../lib/paste-route.ts';
+import { PASTE_SAYS, pasteVerdict } from '../lib/host-paste.ts';
 import type { Address } from '../lib/ops.ts';
 import { isElementLocked, LOCKED_REASON, withoutLocks } from '../lib/locks.ts';
 import { useDocument } from '../state/document.ts';
@@ -709,7 +710,8 @@ export function installClipboard(onFiles: (files: File[]) => void): () => void {
       onFiles(files);
       return;
     }
-    const payload = payloadFromHtml(data.getData('text/html'));
+    const html = data.getData('text/html');
+    const payload = payloadFromHtml(html);
     if (payload) {
       event.preventDefault();
       memory = payload;
@@ -717,9 +719,22 @@ export function installClipboard(onFiles: (files: File[]) => void): () => void {
       return;
     }
     const text = data.getData('text/plain');
+    // Another app's paste: pictures only in its HTML, or nothing at all behind its marker.
+    const verdict = pasteVerdict({ html, text });
+    if (verdict?.kind === 'nothing') {
+      event.preventDefault();
+      toast.add({ title: PASTE_SAYS.nothing });
+      return;
+    }
+    if (verdict?.kind === 'pictures') {
+      event.preventDefault();
+      onFiles(verdict.pictures.map((picture) => new File([picture.bytes as BlobPart], picture.name, { type: picture.type })));
+      return;
+    }
     if (text) {
       event.preventDefault();
       pasteText(text);
+      if (verdict?.kind === 'text-only') toast.add({ title: PASTE_SAYS.textOnly });
     }
   };
   window.addEventListener('copy', onCopy);

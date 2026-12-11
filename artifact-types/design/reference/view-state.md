@@ -59,7 +59,7 @@ deeper nesting) discard the record and ask. Use only ids that match content you 
 
 The Design page publishes `{ mode, page, pageName, visibleArtboards, selectedArtboards,
 pageNumber, framesInView, erroredArtboards, firstError, dirty, selected, selectedCount,
-selectedNotes, selectedNotesCount, words, wordsAt, selection }` (plus `edits`, above). Artboards are named by their .dc.html file with the
+selectedNotes, selectedNotesCount, words, wordsAt, selection, editedFirst }` (plus `edits`, above). Artboards are named by their .dc.html file with the
 part before `.dc.html` percent-encoded (`encodeURIComponent`:
 `"Coffee & Deck.dc.html"` arrives as `"Coffee%20%26%20Deck.dc.html"`;
 plain names are unchanged). Treat these as opaque tokens: to match one,
@@ -132,6 +132,11 @@ the whole record, as above.
   inside the single element in `selected`. Sent while the viewer edits
   that element's text and after, until the selection moves or the text
   changes.
+- `editedFirst` — `true` (otherwise absent) when the viewer started the
+  canvas from its empty-state card and has since changed that first
+  artboard (its placeholder heading, line and button), and nobody else
+  has written to the canvas since. Build on what they did: keep their
+  words and the artboard's size rather than starting over.
 
 How to resolve an entry against your own files. Find the file whose
 encoded name equals `<File>`, then take its text strictly between the `<x-dc>` open tag and the last
