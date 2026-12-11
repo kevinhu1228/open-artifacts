@@ -11,7 +11,11 @@
 
 import { BOARD_THEME_COLORS, mixHexColors, type ColorScheme } from '../theme.ts';
 import { hexToLch, nearLookColors, shiftLch } from './look-color.ts';
-import { cornerPieces, keptPieces, lookDistance, lookNumberFormat, outlinesBox, pointsPathData, polylineSpan, ringArea, seededLookRandom, ShapeCoverage, type LookBox, type LookPoint } from './look-geometry.ts';
+import { cornerPieces, keptPieces, lookDistance, lookNumberFormat, outlinesBox, pointsPathData, polylineSpan, ringArea, seededLookRandom, ShapeCoverage, type LookBox, type LookOutline, type LookPoint } from './look-geometry.ts';
+import { layerBounds, layerGrowth, placeOutlines, readLookLayers, type LayeredLookDrawing } from './look-layers.ts';
+import { layerMatrixText } from './layers.ts';
+import { IDENTITY_MATRIX, invertMatrix, type SvgMatrix } from './svg-geometry.ts';
+import { drawnWithFillsAlone, outlineLoneFills } from './look-fill-outlines.ts';
 import { isOpaqueMark, LOOK_INK, readLookMarks, type LookMark, type LookPaint, type LookStroke } from './look-marks.ts';
 import { createSvgElement, type XmlElement } from './xml.ts';
 
@@ -148,30 +152,45 @@ function longestEdgeAngle(mark: LookMark): number {
   return angle;
 }
 
+/** What drawing a blueprint shares across a drawing's layers. */
+interface BlueprintPass {
+  scheme: ColorScheme;
+  palette: BlueprintPalette;
+  /** The drawing's larger side. */
+  side: number;
+  /** Section-cut fill colors, each with its own hatching. */
+  materials: string[];
+  count: { lines: number; work: number; chars: number };
+}
+
+/** An opaque fill lines are cut against where they lie on their own color. */
+interface BlueprintCover {
+  color: string;
+  shape: ShapeCoverage;
+}
+
 /**
- * Rewrites a drawing (in place) as a blueprint for a board color scheme.
- * Parts in `skip` and parts it cannot redraw stay as drawn; `cuts` are the
- * parts marked as section cuts. Returns false, leaving the drawing
- * untouched, when it is too big to redraw.
+ * Draws marks (a whole drawing, or one layer in its own coordinates) as a
+ * blueprint: the parts in order and the boxes of what was drawn.
+ * `bounds` is the box hatching may span, `growth` how much larger the
+ * layer is shown (lines are drawn that much finer), and `below` the opaque
+ * fills of the layers under it. `undefined` when it would run too long.
  */
-export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>): boolean {
-  const drawing = readLookMarks(root, size, skip, cuts);
-  if (drawing === undefined) return false;
-  const palette = BLUEPRINT_PALETTES[scheme];
-  const unit = blueprintLineUnit(Math.max(...size));
-  const thin = Math.min(1, unit);
+function blueprintMarks(pass: BlueprintPass, marks: readonly LookMark[], bounds: Readonly<LookBox>, growth: number, below: readonly BlueprintCover[]): { body: Array<XmlElement | (() => XmlElement)>; boxes: LookBox[] } | undefined {
+  const { palette, scheme, materials, count } = pass;
+  const line = blueprintLineUnit(pass.side);
+  const unit = line / growth;
+  const thin = Math.min(1, line) / growth;
   const format = lookNumberFormat(unit);
   const opacityText = (value: number): string => String(Math.round(value * 100) / 100);
   const frame: LookPoint[] = [
-    [0, 0],
-    [size[0], 0],
-    [size[0], size[1]],
-    [0, size[1]],
+    [bounds[0], bounds[1]],
+    [bounds[2], bounds[1]],
+    [bounds[2], bounds[3]],
+    [bounds[0], bounds[3]],
   ];
-  const materials = [...new Set(drawing.marks.flatMap((mark) => (mark.cut && mark.fill !== undefined ? [mark.fill.color] : [])))];
-  const covers: Array<{ color: string; shape: ShapeCoverage }> = [];
-  let [lines, work, chars] = [0, 0, 0];
-  const spend = (amount: number): boolean => (work += amount) <= MAX_BLUEPRINT_WORK;
+  const covers: Array<{ color: string; shape: ShapeCoverage }> = [...below];
+  const spend = (amount: number): boolean => (count.work += amount) <= MAX_BLUEPRINT_WORK;
   const measured = <T>(shapes: readonly ShapeCoverage[], read: () => T): T => {
     const before = shapes.reduce((total, shape) => total + shape.work, 0);
     const result = read();
@@ -196,7 +215,7 @@ export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [numb
   };
   const lined = (d: string, color: string, weight: number, opacity: number): XmlElement[] => {
     if (d === '') return [];
-    chars += d.length;
+    count.chars += d.length;
     const path = createSvgElement('path');
     path.setAttribute('d', d);
     path.setAttribute('fill', 'none');
@@ -220,11 +239,11 @@ export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [numb
     const [left, right] = [Math.min(...corners.map(([x]) => x)), Math.max(...corners.map(([x]) => x))];
     const [top, bottom] = [Math.max(shape.box[1], Math.min(...corners.map(([, y]) => y))), Math.min(shape.box[3], Math.max(...corners.map(([, y]) => y)))];
     let d = '';
-    for (let level = (Math.ceil(top / gap) - 0.5) * gap; level < bottom && lines <= MAX_BLUEPRINT_LINES && work <= MAX_BLUEPRINT_WORK; level += gap)
+    for (let level = (Math.ceil(top / gap) - 0.5) * gap; level < bottom && count.lines <= MAX_BLUEPRINT_LINES && count.work <= MAX_BLUEPRINT_WORK; level += gap)
       for (const [from, to] of measured([shape], () => shape.spans(level))) {
         const [start, end] = [Math.max(from, left), Math.min(to, right)];
         if (end - start < unit) continue;
-        lines++;
+        count.lines++;
         d += `M${back(start, level)}L${back(end, level)}`;
       }
     return d;
@@ -325,7 +344,7 @@ export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [numb
       return element;
     };
     if (cutAway !== undefined) {
-      chars += cutAway.length;
+      count.chars += cutAway.length;
       const path = createSvgElement('path');
       path.setAttribute('d', cutAway);
       return [dressed(path)];
@@ -336,7 +355,7 @@ export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [numb
 
   const body: Array<XmlElement | (() => XmlElement)> = [];
   const drawnBoxes: LookBox[] = [];
-  for (const mark of drawing.marks) {
+  for (const mark of marks) {
     if (mark.kept !== undefined) {
       body.push(mark.kept);
       continue;
@@ -345,13 +364,83 @@ export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [numb
     if (mark.fill !== undefined) body.push(...fillOf(mark, mark.fill));
     if (mark.stroke !== undefined) body.push(...strokeOf(mark, mark.stroke));
     if (isOpaqueMark(mark)) covers.push({ color: mark.fill!.color, shape: new ShapeCoverage(mark.outlines, mark.evenOdd) });
-    if (lines > MAX_BLUEPRINT_LINES || work > MAX_BLUEPRINT_WORK || chars > MAX_BLUEPRINT_CHARS) return false;
+    if (count.lines > MAX_BLUEPRINT_LINES || count.work > MAX_BLUEPRINT_WORK || count.chars > MAX_BLUEPRINT_CHARS) return undefined;
   }
-  const marks = frameMarks(drawnBoxes, size, unit, format, palette);
+  return { body, boxes: drawnBoxes };
+}
+
+/** A fresh pass over a drawing's marks. */
+function blueprintPass(scheme: ColorScheme, size: readonly [number, number], marks: readonly LookMark[]): BlueprintPass {
+  return {
+    scheme,
+    palette: BLUEPRINT_PALETTES[scheme],
+    side: Math.max(...size),
+    materials: [...new Set(marks.flatMap((mark) => (mark.cut && mark.fill !== undefined ? [mark.fill.color] : [])))],
+    count: { lines: 0, work: 0, chars: 0 },
+  };
+}
+
+/** Writes a blueprint into the drawing's root in place of what it held: the frame marks, then each layer where it is placed. */
+function writeBlueprint(root: XmlElement, pass: BlueprintPass, frame: XmlElement[], layers: ReadonlyArray<{ place: SvgMatrix; body: Array<XmlElement | (() => XmlElement)> }>): void {
   for (const attribute of [...root.attributes]) if (!/^(?:xmlns(?::.*)?|viewBox|width|height|preserveAspectRatio)$/.test(attribute.name)) root.removeAttribute(attribute.name);
   for (const child of [...root.childNodes]) child.remove();
-  root.setAttribute('color', palette.ink);
-  root.append(...marks, ...body.map((part) => (typeof part === 'function' ? part() : part)));
+  root.setAttribute('color', pass.palette.ink);
+  root.append(...frame);
+  for (const { place, body } of layers) {
+    const parts = body.map((part) => (typeof part === 'function' ? part() : part));
+    const transform = layerMatrixText(place);
+    if (transform === '') root.append(...parts);
+    else {
+      const group = createSvgElement('g');
+      group.setAttribute('transform', transform);
+      group.append(...parts);
+      root.appendChild(group);
+    }
+  }
+}
+
+/** A drawing's layers drawn as a blueprint one by one; `undefined` when any could not be. */
+function blueprintLayers(pass: BlueprintPass, drawing: LayeredLookDrawing): Array<{ place: SvgMatrix; body: Array<XmlElement | (() => XmlElement)> }> | undefined {
+  const below: Array<{ color: string; outlines: LookOutline[]; evenOdd: boolean }> = [];
+  const drawn: Array<{ place: SvgMatrix; body: Array<XmlElement | (() => XmlElement)> }> = [];
+  for (const layer of drawing.layers) {
+    const back = invertMatrix(layer.place);
+    const covers = below.map(({ color, outlines, evenOdd }) => ({ color, shape: new ShapeCoverage(placeOutlines(outlines, back), evenOdd) }));
+    const done = blueprintMarks(pass, layer.marks, layerBounds(layer, pass.side), layerGrowth(layer.place), covers);
+    if (done === undefined) return undefined;
+    drawn.push({ place: layer.place, body: done.body });
+    for (const mark of layer.marks) if (isOpaqueMark(mark)) below.push({ color: mark.fill!.color, outlines: placeOutlines(mark.outlines, layer.place), evenOdd: mark.evenOdd });
+  }
+  return drawn;
+}
+
+/**
+ * Rewrites a drawing (in place) as a blueprint for a board color scheme.
+ * Parts in `skip` and parts it cannot redraw stay as drawn; `cuts` are the
+ * parts marked as section cuts. A drawing with layers (`layers`, its named
+ * layer groups) is drawn layer by layer when it can be. Returns false,
+ * leaving the drawing untouched, when it is too big to redraw.
+ */
+export function drawBlueprint(root: XmlElement, scheme: ColorScheme, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>, layers: readonly XmlElement[] = []): boolean {
+  const side = Math.max(...size);
+  const layered = readLookLayers(root, size, skip, cuts, layers, side);
+  if (layered !== undefined) {
+    const pass = blueprintPass(scheme, size, layered.layers.flatMap((layer) => layer.marks));
+    const drawn = blueprintLayers(pass, layered);
+    if (drawn !== undefined) {
+      const unit = blueprintLineUnit(side);
+      writeBlueprint(root, pass, frameMarks([[0, 0, size[0], size[1]]], size, unit, lookNumberFormat(unit), pass.palette), drawn);
+      return true;
+    }
+  }
+  const read = readLookMarks(root, size, skip, cuts);
+  if (read === undefined) return false;
+  const marks = drawnWithFillsAlone(root) ? outlineLoneFills(read.marks, side) : read.marks;
+  const pass = blueprintPass(scheme, size, marks);
+  const done = blueprintMarks(pass, marks, [0, 0, size[0], size[1]], 1, []);
+  if (done === undefined) return false;
+  const unit = blueprintLineUnit(side);
+  writeBlueprint(root, pass, frameMarks(done.boxes, size, unit, lookNumberFormat(unit), pass.palette), [{ place: IDENTITY_MATRIX, body: done.body }]);
   return true;
 }
 

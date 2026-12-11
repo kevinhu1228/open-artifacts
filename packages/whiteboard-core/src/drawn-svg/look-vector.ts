@@ -14,7 +14,11 @@
 
 import { BOARD_THEME_COLORS, type ColorScheme } from '../theme.ts';
 import { hexLuminance, hexToLch, tuneLookColor } from './look-color.ts';
-import { lookNumberFormat, LookBudget, outlinesBox, pointsPathData, polylineSpan, ringArea, seededLookRandom, ShapeCoverage, stepPoints, boxesOverlap, type LookBox, type LookPoint } from './look-geometry.ts';
+import { lookNumberFormat, LookBudget, outlinesBox, pointsPathData, polylineSpan, ringArea, seededLookRandom, ShapeCoverage, stepPoints, boxesOverlap, type LookBox, type LookOutline, type LookPoint } from './look-geometry.ts';
+import { drawnWithFillsAlone, outlineLoneFills } from './look-fill-outlines.ts';
+import { layerBounds, layerGrowth, placeOutlines, readLookLayers, type LayeredLookDrawing } from './look-layers.ts';
+import { layerMatrixText } from './layers.ts';
+import { IDENTITY_MATRIX, invertMatrix, type SvgMatrix } from './svg-geometry.ts';
 import { isOpaqueMark, LOOK_INK, LOOK_OPAQUE_ALPHA, readLookMarks, type LookMark, type LookPaint } from './look-marks.ts';
 import { dotScreen, LOOK_LIGHT, pencilFill, penRibbons, type DotFillStyle, type PaintArea, type PencilFillStyle, type PenStyle } from './look-pencil.ts';
 import { createSvgElement, type XmlElement } from './xml.ts';
@@ -149,38 +153,48 @@ function fillParts(mark: LookMark): Array<{ mark: LookMark; whole: boolean }> {
   return mark.outlines.map((outline, index) => ({ mark: { ...mark, outlines: [outline], box: boxes[index]! }, whole: false }));
 }
 
-/** A grid of cells over a drawing, filled from shapes along each row's middle. */
+/** A grid of cells over a box of a drawing (snapped to whole cells), filled from shapes along each row's middle. */
 class CellGrid {
   readonly cell: number;
   readonly columns: number;
   readonly rows: number;
+  private readonly left: number;
+  private readonly top: number;
   private readonly budget: LookBudget;
 
-  constructor(cell: number, size: readonly [number, number], budget: LookBudget) {
+  constructor(cell: number, box: Readonly<LookBox>, budget: LookBudget) {
     this.cell = cell;
     this.budget = budget;
-    this.columns = Math.ceil(size[0] / cell) + 2;
-    this.rows = Math.ceil(size[1] / cell) + 2;
+    this.left = Math.floor(box[0] / cell) * cell;
+    this.top = Math.floor(box[1] / cell) * cell;
+    this.columns = Math.ceil((box[2] - this.left) / cell) + 2;
+    this.rows = Math.ceil((box[3] - this.top) / cell) + 2;
   }
 
   /** The cell a point falls in, or -1 off the grid. */
   at([x, y]: Readonly<LookPoint>): number {
-    const [column, row] = [Math.floor(x / this.cell), Math.floor(y / this.cell)];
+    const [column, row] = [Math.floor((x - this.left) / this.cell), Math.floor((y - this.top) / this.cell)];
     return column < 0 || row < 0 || column >= this.columns || row >= this.rows ? -1 : row * this.columns + column;
+  }
+
+  /** The first and last columns whose centers lie in `[from, to]` (board x), within the grid. */
+  private columnsIn(from: number, to: number): [number, number] {
+    const fromCentre = (x: number): number => (x - this.left) / this.cell - 0.5;
+    return [Math.max(0, Math.ceil(fromCentre(from))), Math.min(this.columns - 1, Math.floor(fromCentre(to)))];
   }
 
   /** Calls `mark` with every cell whose center the shape covers. */
   cover(shape: ShapeCoverage, mark: (cell: number) => void): void {
     const { cell, columns } = this;
-    const [top, bottom] = [Math.max(0, Math.floor(shape.box[1] / cell)), Math.min(this.rows - 1, Math.ceil(shape.box[3] / cell))];
-    for (let row = top; row <= bottom && this.budget.spend(1); row++) {
+    const [first, last] = [Math.max(0, Math.floor((shape.box[1] - this.top) / cell)), Math.min(this.rows - 1, Math.ceil((shape.box[3] - this.top) / cell))];
+    for (let row = first; row <= last && this.budget.spend(1); row++) {
       const before = shape.work;
-      const spans = shape.spans((row + 0.5) * cell);
+      const spans = shape.spans(this.top + (row + 0.5) * cell);
       this.budget.spend(1 + shape.work - before);
       for (const [from, to] of spans) {
-        const [first, last] = [Math.max(0, Math.ceil(from / cell - 0.5)), Math.min(columns - 1, Math.floor(to / cell - 0.5))];
-        if (!this.budget.spend(1 + Math.max(0, last - first) / 8)) return;
-        for (let column = first; column <= last; column++) mark(row * columns + column);
+        const [start, end] = this.columnsIn(from, to);
+        if (!this.budget.spend(1 + Math.max(0, end - start) / 8)) return;
+        for (let column = start; column <= end; column++) mark(row * columns + column);
       }
     }
   }
@@ -221,29 +235,57 @@ function fillRimPath(mark: LookMark, unit: number, format: (value: number) => st
   return d;
 }
 
-/**
- * Rewrites a drawing (in place) in a hand-drawn look for a board color
- * scheme. Parts in `skip` and parts the look cannot redraw stay as drawn;
- * `cuts` are the parts marked as section cuts. Returns false, leaving the
- * drawing untouched, when it has no `0 0 W H` viewBox, is too big to redraw
- * or the redrawing would run too long.
- */
-export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorScheme, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>): boolean {
-  const drawing = readLookMarks(root, size, skip, cuts);
-  if (drawing === undefined) return false;
-  const { marks } = drawing;
-  const unit = Math.max(size[0], size[1]) / 800;
-  const format = lookNumberFormat(unit);
-  const budget = new LookBudget(MAX_HAND_WORK);
-  const limit = { chars: MAX_HAND_CHARS };
+/** What redrawing a drawing in a hand look shares across its layers. */
+interface HandPass {
+  look: HandLook;
+  dark: boolean;
+  /** Ink for the pen's own color over fills, and on the bare board. */
+  penInk: string;
+  boardInk: string;
+  paper: string;
+  budget: LookBudget;
+  limit: { chars: number };
+  clips: XmlElement[];
+  prefix: string;
+}
+
+/** Marks redrawn in a hand look: the parts in drawing order, and rim path data to lay under them. */
+interface HandParts {
+  drawn: Array<XmlElement | (() => XmlElement)>;
+  rims: string;
+  unit: number;
+}
+
+/** A fresh pass over a drawing. */
+function handPass(root: XmlElement, look: HandLook, scheme: ColorScheme): HandPass {
   const dark = scheme === 'dark';
-  const penInk = dark && look.darkInk !== undefined ? look.darkInk : look.ink;
-  const boardInk = dark ? (look.darkInk ?? BOARD_INK) : look.ink;
-  const paper = dark && look.darkInk !== undefined ? BOARD_THEME_COLORS.dark.paper : '#ffffff';
+  return {
+    look,
+    dark,
+    penInk: dark && look.darkInk !== undefined ? look.darkInk : look.ink,
+    boardInk: dark ? (look.darkInk ?? BOARD_INK) : look.ink,
+    paper: dark && look.darkInk !== undefined ? BOARD_THEME_COLORS.dark.paper : '#ffffff',
+    budget: new LookBudget(MAX_HAND_WORK),
+    limit: { chars: MAX_HAND_CHARS },
+    clips: [],
+    prefix: unusedIdPrefix(root, 'wbh-'),
+  };
+}
+
+/**
+ * Redraws marks (a whole drawing, or one layer in its own coordinates) in
+ * a hand look. `frame` is the box the redrawing covers, `unit` the look's
+ * measure there, and `below` the opaque fills of the layers under it
+ * (they decide the ink of lines over them as the drawing's own fills do).
+ * `undefined` when it would run too long.
+ */
+function drawHandMarks(pass: HandPass, marks: readonly LookMark[], frame: Readonly<LookBox>, unit: number, below: readonly ShapeCoverage[]): HandParts | undefined {
+  const { look, dark, penInk, boardInk, paper, budget, limit, clips, prefix } = pass;
+  const format = lookNumberFormat(unit);
   const colorOf = (color: string): string => (color === LOOK_INK ? penInk : tuneLookColor(color, ...look.tune));
-  const grid = new CellGrid(2 * unit, size, budget);
+  const grid = new CellGrid(2 * unit, frame, budget);
   const top = new Int16Array(grid.columns * grid.rows).fill(-1);
-  const covers: Array<{ index: number; shape: ShapeCoverage }> = [];
+  const covers: Array<{ index: number; shape: ShapeCoverage }> = below.map((shape) => ({ index: -1, shape }));
   const tested = <T>(shape: ShapeCoverage, test: () => T): T => {
     const before = shape.work;
     const result = test();
@@ -251,7 +293,7 @@ export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorSche
     return result;
   };
   for (const [index, mark] of marks.entries()) {
-    if (!budget.spend(mark.outlines.reduce((total, outline) => total + 2 * outline.points.length + polylineSpan(outline.points) / (12 * unit), 0))) return false;
+    if (!budget.spend(mark.outlines.reduce((total, outline) => total + 2 * outline.points.length + polylineSpan(outline.points) / (12 * unit), 0))) return undefined;
     if (!isOpaqueMark(mark)) continue;
     const shape = new ShapeCoverage(mark.outlines, mark.evenOdd);
     covers.push({ index, shape });
@@ -365,12 +407,10 @@ export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorSche
     return { fill: darkFill && openEdge, stroke: darkStroke };
   };
   const rimsWanted = dark && look.darkInk === undefined;
-  const prefix = unusedIdPrefix(root, 'wbh-');
   const drawn: Array<XmlElement | (() => XmlElement)> = [];
-  const clips: XmlElement[] = [];
   let rims = '';
   for (const [index, mark] of marks.entries()) {
-    if (limit.chars < 0 || !budget.spend(1)) return false;
+    if (limit.chars < 0 || !budget.spend(1)) return undefined;
     if (mark.kept !== undefined) {
       drawn.push(mark.kept);
       continue;
@@ -380,7 +420,7 @@ export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorSche
     if (rim.fill) rims += fillRimPath(mark, unit, format, budget);
     if (mark.fill !== undefined)
       for (const { mark: part, whole } of fillParts(mark)) {
-        if (!budget.spend(200) || limit.chars < 0) return false;
+        if (!budget.spend(200) || limit.chars < 0) return undefined;
         const area = areaOf(part, index, random);
         const styles = isOpaqueMark(mark) ? look.opaque : look.translucent;
         const [first, ...rest] = styles;
@@ -441,26 +481,87 @@ export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorSche
       if (rim.stroke) rims += d;
     }
   }
-  if (limit.chars < 0 || !budget.open) return false;
+  return limit.chars < 0 || !budget.open ? undefined : { drawn, rims, unit };
+}
+
+/** A drawing's layers redrawn one by one, each with where it is placed; `undefined` when any could not be. */
+function drawHandLayers(pass: HandPass, drawing: LayeredLookDrawing): Array<{ place: SvgMatrix; parts: HandParts }> | undefined {
+  const side = Math.max(...drawing.size);
+  const below: Array<{ outlines: LookOutline[]; evenOdd: boolean }> = [];
+  const drawn: Array<{ place: SvgMatrix; parts: HandParts }> = [];
+  for (const layer of drawing.layers) {
+    const back = invertMatrix(layer.place);
+    const covers = pass.dark ? below.map(({ outlines, evenOdd }) => new ShapeCoverage(placeOutlines(outlines, back), evenOdd)) : [];
+    const parts = drawHandMarks(pass, layer.marks, layerBounds(layer, side), side / 800 / layerGrowth(layer.place), covers);
+    if (parts === undefined) return undefined;
+    drawn.push({ place: layer.place, parts });
+    for (const mark of layer.marks) if (isOpaqueMark(mark)) below.push({ outlines: placeOutlines(mark.outlines, layer.place), evenOdd: mark.evenOdd });
+  }
+  return drawn;
+}
+
+/** Writes redrawn parts into the drawing's root in place of what it held. */
+function writeHandDrawing(root: XmlElement, pass: HandPass, layers: ReadonlyArray<{ place: SvgMatrix; parts: HandParts }>): void {
   for (const attribute of [...root.attributes]) if (!KEPT_ROOT_ATTRIBUTES.test(attribute.name)) root.removeAttribute(attribute.name);
   for (const child of [...root.childNodes]) child.remove();
-  root.setAttribute('color', boardInk);
-  if (clips.length > 0) {
+  root.setAttribute('color', pass.boardInk);
+  if (pass.clips.length > 0) {
     const defs = createSvgElement('defs');
-    defs.append(...clips);
+    defs.append(...pass.clips);
     root.appendChild(defs);
   }
-  if (rims !== '' && rims.length <= limit.chars) {
-    const rim = createSvgElement('path');
-    rim.setAttribute('d', rims);
-    rim.setAttribute('fill', 'none');
-    rim.setAttribute('stroke', boardInk);
-    rim.setAttribute('stroke-opacity', String(RIM_OPACITY));
-    rim.setAttribute('stroke-width', format(2 * Math.min(Math.max(1.3, 2 * unit), 4.5 * unit)));
-    rim.setAttribute('stroke-linejoin', 'round');
-    rim.setAttribute('stroke-linecap', 'round');
-    root.appendChild(rim);
+  const placed = (place: SvgMatrix, parts: XmlElement[]): XmlElement[] => {
+    const transform = layerMatrixText(place);
+    if (transform === '') return parts;
+    const group = createSvgElement('g');
+    group.setAttribute('transform', transform);
+    group.append(...parts);
+    return [group];
+  };
+  const rimLength = layers.reduce((total, { parts }) => total + parts.rims.length, 0);
+  if (rimLength > 0 && rimLength <= pass.limit.chars)
+    for (const { place, parts } of layers) {
+      if (parts.rims === '') continue;
+      const format = lookNumberFormat(parts.unit);
+      const rim = createSvgElement('path');
+      rim.setAttribute('d', parts.rims);
+      rim.setAttribute('fill', 'none');
+      rim.setAttribute('stroke', pass.boardInk);
+      rim.setAttribute('stroke-opacity', String(RIM_OPACITY));
+      rim.setAttribute('stroke-width', format(2 * Math.min(Math.max(1.3, 2 * parts.unit), 4.5 * parts.unit)));
+      rim.setAttribute('stroke-linejoin', 'round');
+      rim.setAttribute('stroke-linecap', 'round');
+      root.append(...placed(place, [rim]));
+    }
+  for (const { place, parts } of layers) root.append(...placed(place, parts.drawn.map((part) => (typeof part === 'function' ? part() : part))));
+}
+
+/**
+ * Rewrites a drawing (in place) in a hand-drawn look for a board color
+ * scheme. Parts in `skip` and parts the look cannot redraw stay as drawn;
+ * `cuts` are the parts marked as section cuts. A drawing with layers
+ * (`layers`, its named layer groups) is redrawn layer by layer when it
+ * can be, each in its own coordinates. Returns false, leaving the drawing
+ * untouched, when it has no `0 0 W H` viewBox, is too big to redraw or the
+ * redrawing would run too long.
+ */
+export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorScheme, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>, layers: readonly XmlElement[] = []): boolean {
+  const side = Math.max(size[0], size[1]);
+  const layered = readLookLayers(root, size, skip, cuts, layers, side);
+  if (layered !== undefined) {
+    const pass = handPass(root, look, scheme);
+    const drawn = drawHandLayers(pass, layered);
+    if (drawn !== undefined) {
+      writeHandDrawing(root, pass, drawn);
+      return true;
+    }
   }
-  root.append(...drawn.map((part) => (typeof part === 'function' ? part() : part)));
+  const drawing = readLookMarks(root, size, skip, cuts);
+  if (drawing === undefined) return false;
+  const marks = drawnWithFillsAlone(root) ? outlineLoneFills(drawing.marks, side) : drawing.marks;
+  const pass = handPass(root, look, scheme);
+  const parts = drawHandMarks(pass, marks, [0, 0, size[0], size[1]], side / 800, []);
+  if (parts === undefined) return false;
+  writeHandDrawing(root, pass, [{ place: IDENTITY_MATRIX, parts }]);
   return true;
 }

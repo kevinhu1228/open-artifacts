@@ -1,15 +1,15 @@
 /**
  * Tests of drawing looks in the editor: which looks are painted, the zoom
- * steps and pixel sizes they are painted at, their cache keys, the outline
- * helpers of the painted looks, and drawings rewritten in a look.
+ * steps and pixel sizes they are painted at, their cache keys, and drawings
+ * rewritten in a look.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BLUEPRINT_PALETTES, GRAPHITE_INK, decodeSvgDataUrl, type BoardElement, type ImageElement, DRAWING_LOOK_TONES, DRAWING_STYLES, seededLookRandom, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@openartifactsai/whiteboard-core';
-import { applyLookToDrawnSvg, applyPenToDrawnSvg, drawnImagePenFor, drawnImageSrc, drawnImageSrcForPen, drawnPenScheme } from '../src/export/drawn-svg.ts';
+import { BLUEPRINT_PALETTES, GRAPHITE_INK, decodeSvgDataUrl, type BoardElement, type ImageElement, DRAWING_LOOK_TONES, DRAWING_STYLES, svgToBase64DataUrl, UNREADABLE_DRAWING_SVG } from '@openartifactsai/whiteboard-core';
+import { applyLookToDrawnSvg, applyPenToDrawnSvg, drawnImagePenFor, drawnImageSrc, drawnImageSrcForPen, drawnPenScheme, parseRestylableDrawnSvg } from '../src/export/drawn-svg.ts';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SCALE_RANGE, lookPaintKey, lookPaintKeySource, lookPaintSize, MAX_LOOK_PX } from '../src/lib/drawing-looks.ts';
-import { canvasReadsBackFaithfully, grownOutline, outlineArea, pointInOutline, roughOutline, type ProbeContext } from '../src/lib/look-raster.ts';
+import { canvasReadsBackFaithfully, type ProbeContext } from '../src/lib/canvas-probe.ts';
 
 const SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" fill="none" stroke="currentColor" stroke-width="2">';
 const drawing = `${SVG_OPEN}<rect x="20" y="20" width="80" height="50" fill="#3b82f6"/><path d="M110 20L180 80"/></svg>`;
@@ -87,32 +87,6 @@ describe('lookPaintKey', () => {
       lookPaintKey(svgToBase64DataUrl(drawing.replace('#3b82f6', '#ef4444')), 'watercolor', 'light', 400, 200),
     ]);
     assert.equal(keys.size, 5);
-  });
-});
-
-describe('outlines of painted looks', () => {
-  const square: [number, number][] = [
-    [0, 0],
-    [100, 0],
-    [100, 100],
-    [0, 100],
-  ];
-
-  it('roughens an outline without moving it far', () => {
-    const rough = roughOutline(square, 4, 10, seededLookRandom('edge'));
-    assert.ok(rough.length >= 40);
-    assert.ok(Math.abs(outlineArea(rough) - 10_000) < 1_500);
-    for (const [x, y] of rough) assert.ok(x >= -4 && x <= 104 && y >= -4 && y <= 104);
-  });
-
-  it('grows an outline about its centre', () => {
-    assert.ok(outlineArea(grownOutline(square, 10)) > outlineArea(square));
-    assert.ok(outlineArea(grownOutline(square, -10)) < outlineArea(square));
-  });
-
-  it('tells inside from outside', () => {
-    assert.equal(pointInOutline([50, 50], square), true);
-    assert.equal(pointInOutline([150, 50], square), false);
   });
 });
 
@@ -204,5 +178,24 @@ describe('the pen of a drawing', () => {
     assert.equal(drawnPenScheme('graphite'), 'light');
     assert.match(applyPenToDrawnSvg(drawing, 'graphite'), new RegExp(`color="${GRAPHITE_INK}"`, 'i'));
     assert.match(applyLookToDrawnSvg(drawing, 'blueprint', 'graphite'), new RegExp(`color="${BLUEPRINT_PALETTES.light.ink}"`, 'i'));
+  });
+});
+
+describe('layered drawings in a look', () => {
+  const layered = `${SVG_OPEN}<rect x="0" y="0" width="200" height="60" fill="#dfe9f2" stroke="none"/><g id="hill"><path d="M0 80 Q100 50 200 80 L200 100 L0 100 Z" fill="#2f5d3a"/></g><g id="hut" transform="translate(30 4)"><rect x="60" y="40" width="40" height="30" fill="#e9d8b8"/></g></svg>`;
+
+  it('keeps the layer groups when the drawing is read, though their names are dropped', () => {
+    const parsed = parseRestylableDrawnSvg(layered);
+    assert.ok(parsed);
+    assert.equal(parsed.layers.length, 2);
+    assert.ok(parsed.layers.every((layer) => layer.getAttribute('id') === null));
+  });
+
+  it('draws each moved layer in its own place', () => {
+    for (const look of ['draft', 'comic', 'blueprint'] as const) {
+      const out = applyLookToDrawnSvg(layered, look, 'ink');
+      assert.match(out, /<g transform="matrix\(1 0 0 1 30 4\)">/, look);
+    }
+    assert.doesNotMatch(applyLookToDrawnSvg(layered.replace(' id="hut"', ''), 'comic', 'ink'), /<g transform="matrix\(/);
   });
 });

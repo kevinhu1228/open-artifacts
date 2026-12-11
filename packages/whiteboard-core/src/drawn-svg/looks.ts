@@ -186,22 +186,24 @@ function paintedShapes(root: XmlElement, skip: ReadonlySet<XmlElement>): Array<{
 /**
  * Rewrites a drawing as a pencil drawing (in place): soft graphite lines
  * that taper, drift and overshoot, and fills laid in broad strokes over
- * paper. Elements in `skip` are left as drawn. Returns whether it was
- * rewritten (it needs a `0 0 W H` viewBox).
+ * paper. Elements in `skip` are left as drawn; `layers` (the drawing's
+ * named layer groups) are drawn one by one where they can be. Returns
+ * whether it was rewritten (it needs a `0 0 W H` viewBox).
  */
-export function sketchDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set()): boolean {
+export function sketchDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set(), layers: readonly XmlElement[] = []): boolean {
   const size = drawingViewBox(root);
-  return size !== undefined && drawHandLook(root, DRAFT_LOOK, scheme, size, skip, new Set());
+  return size !== undefined && drawHandLook(root, DRAFT_LOOK, scheme, size, skip, new Set(), layers);
 }
 
 /**
  * Rewrites a drawing as a comic panel (in place): bold flat color with
  * halftone shading and heavy brush ink, dark parts rimmed on a dark board.
- * Elements in `skip` are left as drawn. Returns whether it was rewritten.
+ * Elements in `skip` are left as drawn; `layers` as for
+ * {@link sketchDrawnSvg}. Returns whether it was rewritten.
  */
-export function comicDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set()): boolean {
+export function comicDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set(), layers: readonly XmlElement[] = []): boolean {
   const size = drawingViewBox(root);
-  return size !== undefined && drawHandLook(root, COMIC_LOOK, scheme, size, skip, new Set());
+  return size !== undefined && drawHandLook(root, COMIC_LOOK, scheme, size, skip, new Set(), layers);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -229,11 +231,12 @@ export function drawingCutParts(root: XmlElement): Set<XmlElement> {
  * parts kept in their hue, section cuts (`cuts`, by default the parts marked
  * `class="cut"`) hatched by material, heavy lines running past their
  * corners, and corner marks and register crosses round a large drawing.
- * Elements in `skip` are left as drawn. Returns whether it was rewritten.
+ * Elements in `skip` are left as drawn; `layers` as for
+ * {@link sketchDrawnSvg}. Returns whether it was rewritten.
  */
-export function blueprintDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set(), cuts: ReadonlySet<XmlElement> = drawingCutParts(root)): boolean {
+export function blueprintDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set(), cuts: ReadonlySet<XmlElement> = drawingCutParts(root), layers: readonly XmlElement[] = []): boolean {
   const size = drawingViewBox(root);
-  return size !== undefined && drawBlueprint(root, scheme, size, skip, cuts);
+  return size !== undefined && drawBlueprint(root, scheme, size, skip, cuts, layers);
 }
 
 /**

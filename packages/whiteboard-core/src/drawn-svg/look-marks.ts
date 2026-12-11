@@ -178,11 +178,12 @@ function dotMark([x, y]: LookPoint, radius: number, paint: LookPaint, cut: boole
 
 /**
  * The marks of one shape, or `undefined` when a look cannot redraw it (it
- * is then kept as drawn). `unit` is the drawing's larger side.
+ * is then kept as drawn). `unit` is the drawing's larger side; `detail`
+ * makes curves finer, for a part that will be shown enlarged.
  */
-function shapeMarks(element: XmlElement, inherited: Inheritance, unit: number): LookMark[] | undefined {
+function shapeMarks(element: XmlElement, inherited: Inheritance, unit: number, detail: number): LookMark[] | undefined {
   const said = inherited.said;
-  const polylines = flattenSvgShape(element, inherited.at);
+  const polylines = flattenSvgShape(element, inherited.at, detail);
   if (polylines === undefined) return undefined;
   const scale = Math.sqrt(Math.abs(inherited.at[0] * inherited.at[3] - inherited.at[1] * inherited.at[2]));
   const fill = element.localName === 'line' ? undefined : readPaint(said.fill ?? '#000000', fraction(said['fill-opacity']) * inherited.opacity);
@@ -236,6 +237,16 @@ function shapeMarks(element: XmlElement, inherited: Inheritance, unit: number): 
   return marks;
 }
 
+/** Which part of a drawing to read, for reading one layer of it on its own. */
+export interface LookMarksPart {
+  /** The root's children to read (all of them when not given). */
+  children?: readonly XmlElement[];
+  /** A layer group read in its own coordinates: its transform is left out. */
+  still?: XmlElement;
+  /** How much larger the part is shown than drawn: lines and curves are measured against the drawing's larger side over it. */
+  grown?: number;
+}
+
 /** A drawing read as marks, with its viewBox size. */
 export interface LookDrawing {
   size: [number, number];
@@ -250,12 +261,18 @@ export interface LookDrawing {
  * marked as section cuts. `undefined` for a drawing with too many marks or
  * whose own paint cannot be read.
  */
-export function readLookMarks(root: XmlElement, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>): LookDrawing | undefined {
+export function readLookMarks(root: XmlElement, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>, part: LookMarksPart = {}): LookDrawing | undefined {
   if (skip.has(root) || !hasReadablePaint(root)) return undefined;
   const marks: LookMark[] = [];
-  const unit = Math.max(size[0], size[1]);
+  const grown = part.grown ?? 1;
+  const unit = Math.max(size[0], size[1]) / grown;
+  const detail = grown > 3 ? 8 : 1;
   const keep = (element: XmlElement, inherited: Inheritance): void => {
-    marks.push({ outlines: [], evenOdd: false, fill: undefined, stroke: undefined, cut: false, box: outlinesBox([]), seed: '', shape: undefined, kept: () => keptPart(element, inherited) });
+    const kept = (): XmlElement => {
+      if (element === part.still) element.removeAttribute('transform');
+      return keptPart(element, inherited);
+    };
+    marks.push({ outlines: [], evenOdd: false, fill: undefined, stroke: undefined, cut: false, box: outlinesBox([]), seed: '', shape: undefined, kept });
   };
   const visit = (element: XmlElement, inherited: Inheritance): void => {
     const own: Record<string, string> = {};
@@ -263,18 +280,18 @@ export function readLookMarks(root: XmlElement, size: [number, number], skip: Re
       const value = element.getAttribute(name);
       if (value !== null) own[name] = value;
     }
-    const at = element === root ? inherited.at : parseSvgTransform(inherited.at, element.getAttribute('transform') ?? '');
+    const at = element === root || element === part.still ? inherited.at : parseSvgTransform(inherited.at, element.getAttribute('transform') ?? '');
     if (skip.has(element) || at === undefined || !hasReadablePaint(element)) return keep(element, inherited);
     const opacity = fraction(element.getAttribute('opacity') ?? undefined);
     const state: Inheritance = { said: { ...inherited.said, ...own }, opacity: inherited.opacity * opacity, cut: inherited.cut || cuts.has(element), at };
     if (element !== root && element.localName !== 'g') {
-      const found = SHAPE_GEOMETRY[element.localName] === undefined ? undefined : shapeMarks(element, state, unit);
+      const found = SHAPE_GEOMETRY[element.localName] === undefined ? undefined : shapeMarks(element, state, unit, detail);
       if (found === undefined) keep(element, inherited);
       else marks.push(...found);
       return;
     }
     const start = marks.length;
-    for (const child of element.children) visit(child, state);
+    for (const child of element === root ? (part.children ?? element.children) : element.children) visit(child, state);
     if (opacity >= 1 || element === root) return;
     const inside = marks.slice(start);
     const paints = (mark: LookMark): LookPaint[] => [mark.fill, mark.stroke].filter((paint): paint is LookPaint => paint !== undefined);

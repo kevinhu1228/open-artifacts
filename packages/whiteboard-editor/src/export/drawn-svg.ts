@@ -31,6 +31,7 @@ import {
   comicDrawnSvg,
   decodeSvgDataUrl,
   drawingCutParts,
+  drawingLayerGroups,
   drawingLookOf,
   drawingLookRenderer,
   drawingPlate,
@@ -206,6 +207,8 @@ interface RestylableDrawing {
   shut: ReadonlySet<XmlElement>;
   /** Parts marked as section cuts (`class="cut"`; the class itself is dropped). */
   cuts: ReadonlySet<XmlElement>;
+  /** The drawing's named layer groups, which a look can draw one by one (their ids are dropped). */
+  layers: readonly XmlElement[];
 }
 
 /**
@@ -227,11 +230,12 @@ export function parseRestylableDrawnSvg(svg: string): RestylableDrawing | undefi
   if (nodes.length > MAX_RESTYLABLE_ELEMENTS || nodes.some((node) => node.namespaceURI !== SVG_NAMESPACE || /^(?:style|set|animate.*|discard)$/.test(node.localName))) return undefined;
   const all = [root, ...nodes];
   const cuts = drawingCutParts(root);
+  const layers = drawingLayerGroups(root, svg);
   const hasReferences = all.some((node) => node.attributes.some((attribute) => /href$/i.test(attribute.name) || /url\(|\\/i.test(attribute.value)));
   if (hasReferences && all.some((node) => /^wb(?:-\d+)?$/.test(node.getAttribute('id') ?? ''))) return undefined;
   for (const node of all) {
     for (const name of ATTRIBUTES_DROPPED_WHEN_NONE) if (/^(?:none)?$/i.test((node.getAttribute(name) ?? '').trim())) node.removeAttribute(name);
-    for (const name of hasReferences ? ['class'] : ['class', 'id']) node.removeAttribute(name);
+    for (const name of hasReferences && !layers.includes(node) ? ['class'] : ['class', 'id']) node.removeAttribute(name);
     inlineStyleAttribute(node);
     for (const name of ['fill', 'stroke']) {
       const value = node.getAttribute(name);
@@ -253,7 +257,7 @@ export function parseRestylableDrawnSvg(svg: string): RestylableDrawing | undefi
     ),
   );
   if (shut.has(root)) return undefined;
-  return { root, shut, cuts };
+  return { root, shut, cuts, layers };
 }
 
 /** The color a pen paints `currentColor` in. */
@@ -336,9 +340,9 @@ export function applyLookToDrawnSvg(svg: string, look: DrawingStyle, pen: DrawnP
   try {
     const drawing = parseRestylableDrawnSvg(look === 'blueprint' ? svg : sketchPaperForPen(svg, pen));
     if (drawing === undefined) return plain();
-    const { root, shut, cuts } = drawing;
+    const { root, shut, cuts, layers } = drawing;
     const scheme = drawnPenScheme(pen);
-    const rewritten = look === 'draft' ? sketchDrawnSvg(root, scheme, shut) : look === 'comic' ? comicDrawnSvg(root, scheme, shut) : blueprintDrawnSvg(root, scheme, shut, cuts);
+    const rewritten = look === 'draft' ? sketchDrawnSvg(root, scheme, shut, layers) : look === 'comic' ? comicDrawnSvg(root, scheme, shut, layers) : blueprintDrawnSvg(root, scheme, shut, cuts, layers);
     const result = rewritten ? serializeXml(root) : undefined;
     return result !== undefined && result.length <= MAX_LOOK_SVG_CHARS ? result : plain();
   } catch {
