@@ -130,6 +130,7 @@ async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withS
     const source = await input.getPrimaryVideoTrack();
     const matrix = source ? (await source.getColorSpace().catch(() => null))?.matrix : null;
     encoders.writeColours(matrix === undefined || matrix === null || matrix === 'bt709');
+    const sameSize = source !== null && source.displayWidth === plan.width && source.displayHeight === plan.height;
     const output = defaultTracks(new Output({ format: codec === 'avc' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(), target: new BufferTarget() }));
     conversion = await Conversion.init({
       input,
@@ -144,6 +145,8 @@ async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withS
         bitrate: plan.bitrate,
         forceTranscode: true,
         ...(plan.fps !== undefined ? { frameRate: plan.fps } : {}),
+        // A Baseline encode at the source's own size could hand the frames through untouched: the crop makes it redraw them.
+        ...(baseline && sameSize ? { crop: { left: 0, top: 0, width: plan.width, height: plan.height } } : {}),
       },
       audio: sound ?? { discard: true },
       tags: {},

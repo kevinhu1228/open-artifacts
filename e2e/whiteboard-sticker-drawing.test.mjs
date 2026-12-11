@@ -8,7 +8,11 @@
 // sticker, and it is saved with its strokes. Back in the picker it leads the grid and is found by its title. A word
 // the model will not draw says so.
 //
-// OA_E2E_SHOTS=<folder> saves screenshots (01-offer.png, 02-drawn.png, 03-redrawn.png, 04-placed.png, 05-cannot.png).
+// Then the picker's keys and the touch screen: Escape stops a drawing, a held Enter and an input method's Enter do not
+// use or redraw one, a closed picker keeps its drawing, and on a touch screen a drawing leaves the focus alone.
+//
+// OA_E2E_SHOTS=<folder> saves screenshots (01-offer.png, 02-drawn.png, 03-redrawn.png, 04-placed.png, 05-cannot.png,
+// 06-pixels.png, 07-touch.png).
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -250,5 +254,104 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await page.press('Enter');
     await until(() => inBoard(page, `!${search}`), 5000, 'Enter to use it');
     await shots(page, '06-pixels.png');
+  });
+
+  it('keeps a drawing when the picker closes; a held Enter, an input method’s Enter and Escape do what they should; on a touch screen the keyboard stays down', T, async () => {
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}`, { ready: `(${BOARD})`, settle: 500, ignore: [/favicon\.ico/] });
+    await page.colorScheme('light');
+    ctx.fake.handle(request => {
+      const messages = messagesOf(request.body);
+      if (messages.at(-1)?.includes('戴帽子')) return { text: HAT, chunkDelayMs: 80 };
+      if (messages.some(m => m.includes('"slowpoke"'))) return { text: LINES, chunkDelayMs: 1500 };
+      return { text: LINES, chunkDelayMs: 80 };
+    });
+    const stickers = `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')`;
+    const openPicker = async () => {
+      await clickBoard(page, stickers, 'the Stickers button');
+      await until(() => pointOf(page, search), 10000, 'the picker');
+    };
+    /** Enter on a word: the drawing starts (the Shell asks first when this page has not been allowed yet). */
+    const draw = async word => {
+      await page.press('Enter');
+      const started = button(`Drawing “${word}”…`);
+      const asked = await until(async () => ((await inBoard(page, `!!(${started})`)) ? 'drawing' : (await page.evaluate("!!document.querySelector('[data-grant-ask]')")) ? 'asked' : null), 15000, `drawing “${word}”`);
+      if (asked === 'asked') {
+        await page.waitFor(STILL, 5000);
+        await clickOn(page, byText('Allow this page'), 'Allow this page');
+        await until(() => inBoard(page, `!!(${started})`), 10000, `drawing “${word}” after the consent`);
+      }
+    };
+    const requests = () => ctx.fake.requests.filter(r => r.protocol === 'openai').length;
+
+    // Escape while a word is drawing stops it, and what comes after is dropped.
+    await openPicker();
+    await clickBoard(page, search, 'the search field');
+    await page.type('slowpoke');
+    await until(() => inBoard(page, `!!(${button('Make this sticker')})`), 5000, 'the offer to make “slowpoke”');
+    await draw('slowpoke');
+    await page.press('Escape');
+    await until(() => inBoard(page, `!(${button('Drawing “slowpoke”…')})`), 3000, 'the drawing to stop');
+    assert.equal(await inBoard(page, `${search}.value`), '', 'the word is cleared');
+    await sleep(3500);
+    assert.equal(await inBoard(page, `!!(${button('Use it')})`), false, 'the stopped drawing never arrives');
+    assert.equal(await inBoard(page, `!!${search}`), true, 'the picker stays open');
+
+    // A word drawn; a held Enter's repeats do not use it.
+    await page.type('frobnitz');
+    await until(() => inBoard(page, `!!(${button('Make this sticker')})`), 5000, 'the offer to make “frobnitz”');
+    await draw('frobnitz');
+    await until(() => inBoard(page, `!!(${button('Use it')})`), 15000, 'Use it');
+    assert.equal(await inBoard(page, `document.activeElement === ${search}`), true, 'the search box keeps the focus');
+    for (let n = 0; n < 3; n++) {
+      await page.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat: true });
+    }
+    await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await sleep(300);
+    assert.equal(await inBoard(page, `!!(${button('Use it')}) && !!${search}`), true, 'a held Enter leaves the drawing in the picker');
+
+    // An Enter that commits an input method's word does not redraw; the next Enter does, with the committed words.
+    const before = requests();
+    await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Process', windowsVirtualKeyCode: 229 });
+    await page.cdp('Input.imeSetComposition', { text: 'dai mao zi', selectionStart: 10, selectionEnd: 10 });
+    await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229 });
+    await page.cdp('Input.insertText', { text: '戴帽子' });
+    await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await sleep(300);
+    assert.equal(requests(), before, 'the composing Enter asks nothing');
+    assert.equal(await inBoard(page, `${search}.value`), '戴帽子');
+    await until(() => inBoard(page, `!!(${button('Redraw')})`), 5000, 'Redraw');
+    await page.press('Enter');
+    await until(() => inBoard(page, `!!(${button('Redrawing “frobnitz”…')})`), 5000, 'the redraw');
+    await until(() => inBoard(page, `!!(${button('Use it')})`), 15000, 'the redrawn sticker');
+    assert.equal(requests(), before + 1);
+    assert.ok(messagesOf(ctx.fake.requests.findLast(r => r.protocol === 'openai').body).at(-1).includes('戴帽子'), 'the committed words are the change');
+
+    // Closing the picker keeps the drawing; reopened, it waits with Use it. Escape then goes back to the stickers.
+    await clickBoard(page, stickers, 'the Stickers button to close the picker');
+    await until(() => inBoard(page, `!${search}`), 5000, 'the picker to close');
+    await openPicker();
+    await until(() => inBoard(page, `!!(${button('Use it')}) && ${search}.getAttribute('aria-label') === 'Tell the agent what to change'`), 5000, 'the drawing back in the reopened picker');
+    await clickBoard(page, search, 'the search field');
+    await page.press('Escape');
+    await until(() => inBoard(page, `!(${button('Use it')}) && ${search}.getAttribute('aria-label') === 'Search or make a sticker'`), 5000, 'back to the stickers');
+    await page.press('Escape');
+    await until(() => inBoard(page, `!${search}`), 5000, 'the picker to close');
+
+    // On a touch screen a finished drawing leaves the focus alone and says only what was drawn.
+    await page.cdpFrames('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    try {
+      await until(() => inBoard(page, "matchMedia('(pointer: coarse)').matches"), 5000, 'a coarse pointer in the board');
+      await openPicker();
+      await clickBoard(page, search, 'the search field');
+      await page.type('quuxle');
+      await until(() => inBoard(page, `!!(${button('Make this sticker')})`), 5000, 'the offer to make “quuxle”');
+      await clickBoard(page, button('Make this sticker'), 'Make this sticker');
+      await until(() => inBoard(page, `!!(${button('Use it')})`), 15000, 'Use it on a touch screen');
+      await until(() => inBoard(page, `(${announced}) === 'The agent drew quuxle.'`), 3000, `"The agent drew quuxle." (heard "${await inBoard(page, announced)}")`);
+      assert.equal(await inBoard(page, `document.activeElement !== ${search}`), true, 'the search box is not focused, so no keyboard comes up');
+      await shots(page, '07-touch.png');
+    } finally {
+      await page.cdpFrames('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+    }
   });
 });

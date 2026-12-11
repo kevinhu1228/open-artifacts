@@ -29,6 +29,15 @@ import {
   type ChromeReport,
 } from '@openartifactsai/protocol';
 
+/** A request the Shell never answered: it went away, or the page lost its line to it. */
+export class ShellNoAnswerError extends Error {
+  override readonly name = 'ShellNoAnswerError';
+
+  constructor() {
+    super('The Shell did not answer.');
+  }
+}
+
 export type { ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport };
 export { CHROME_PEER_KEY, MAX_CHROME_PEERS };
 
@@ -77,6 +86,8 @@ export interface ShellConnection {
   copySlideLink(hash: string): void;
   /** Has the Shell copy the link to a whiteboard element (its address at `#element=<id>`). */
   copyElementLink(id: string): void;
+  /** Has the Shell copy the link to a whiteboard group (its address at `#group=<id>`). */
+  copyGroupLink(group: string): void;
   /** Has the Shell copy the link to a whiteboard page (its address at `#page-<id>`). */
   copyBoardPageLink(page: string): void;
   /** Has the Shell copy the link to a moment of a film (its address at `#t<seconds>`). */
@@ -227,7 +238,7 @@ export function connectShell(): ShellConnection | null {
       const done = new Promise<void>((resolve, reject) => {
         // A Shell that went away never answers.
         const timer = setTimeout(() => {
-          if (clipboardWaiting.delete(id)) reject(new Error('The Shell did not answer.'));
+          if (clipboardWaiting.delete(id)) reject(new ShellNoAnswerError());
         }, CLIPBOARD_TIMEOUT_MS);
         clipboardWaiting.set(id, {
           resolve: () => (clearTimeout(timer), resolve()),
@@ -254,6 +265,9 @@ export function connectShell(): ShellConnection | null {
     },
     copyElementLink(id) {
       post({ openArtifacts: 'copy_element_link', id });
+    },
+    copyGroupLink(group) {
+      post({ openArtifacts: 'copy_group_link', group });
     },
     copyBoardPageLink(page) {
       post({ openArtifacts: 'copy_board_page_link', page });

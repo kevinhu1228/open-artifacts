@@ -16,6 +16,7 @@ import { useBoard } from '../state/board.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useCoarsePointer, useMediaQuery } from '../ui/hooks.ts';
 import {
+  TIP_ENDING_EVENTS,
   WORKING_HINT_FIRST_DELAY_MS,
   WORKING_HINT_INTERVAL_MS,
   WORKING_HINT_OUT_MS,
@@ -23,7 +24,6 @@ import {
   emptyBoardTips,
   pickTip,
   startedLine,
-  tipShownMs,
   workingHintLines,
   workingLabel,
   type TipSceneKey,
@@ -99,12 +99,18 @@ function EmptyBoardTip({ touch, name, slash, chance, gone, onUp, onShown }: Empt
   // The same tip while it still applies (its words may follow the agent's name).
   const current = tips.find((tip) => tip.scene === picked?.scene);
   const scene = (current ?? picked)?.scene;
-  // A tip that no longer applies (the screen turned touch) is over at once.
-  const shownMs = tipShownMs(current, reduced);
+  // A tip stays until the person scrolls or pinches (a click or key ends it too); one that no longer applies goes at once.
+  const applies = current !== undefined;
   useEffect(() => {
-    const timer = setTimeout(onShown, shownMs);
-    return () => clearTimeout(timer);
-  }, [shownMs, onShown]);
+    if (!applies) {
+      const timer = setTimeout(onShown, 0);
+      return () => clearTimeout(timer);
+    }
+    for (const type of TIP_ENDING_EVENTS) window.addEventListener(type, onShown, { capture: true, passive: true, once: true });
+    return () => {
+      for (const type of TIP_ENDING_EVENTS) window.removeEventListener(type, onShown, true);
+    };
+  }, [applies, onShown]);
   const [goneAtMount] = useState(gone);
   const { words, keys } = current ?? picked ?? { words: '' };
   const [before = '', after = ''] = words.split('{}');

@@ -38,7 +38,7 @@ const SAY_UNSEEN_EVERY_MS = 3000;
 /** Input that is the person taking over. */
 const INTERRUPTS = ['pointerdown', 'wheel', 'gesturestart', 'drop'] as const;
 
-const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
 
 let follower: Follower | null = null;
 /** Banner subscribers; they outlive the follower, which starts once the board is shown. */

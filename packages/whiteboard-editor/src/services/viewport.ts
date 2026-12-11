@@ -11,6 +11,11 @@ import { announce } from './announce.ts';
 import { penOrPalmDown } from './palm-rejection.ts';
 import { wheelZooms } from '@openartifactsai/editor-kit';
 
+/** ⇧ with a mostly vertical wheel pans sideways (a mouse wheel has no horizontal axis). */
+export function sidewaysWheel(event: Pick<WheelEvent, 'shiftKey' | 'deltaX' | 'deltaY'>): boolean {
+  return event.shiftKey && Math.abs(event.deltaX) < Math.abs(event.deltaY);
+}
+
 /** Wheel zoom factor of one wheel delta (pixels), clamped per event. */
 export function wheelZoomFactor(deltaY: number): number {
   return Math.min(1.25, Math.max(0.8, Math.exp(-deltaY * 0.01)));
@@ -307,6 +312,8 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
       const { min, max } = zoomRange();
       const zoom = Math.min(max, Math.max(min, state.camera.zoom * wheelZoomFactor(event.deltaY * lineY)));
       setCamera(zoomAround(state.camera, zoom, local(event.clientX, event.clientY)));
+    } else if (sidewaysWheel(event)) {
+      setCamera(panBy(state.camera, -event.deltaY * lineY, 0));
     } else {
       setCamera(panBy(state.camera, -event.deltaX * lineX, -event.deltaY * lineY));
     }

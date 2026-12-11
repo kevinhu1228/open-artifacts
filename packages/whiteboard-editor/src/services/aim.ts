@@ -611,7 +611,7 @@ function passesThrough(event: KeyboardEvent): boolean {
 export function aimKeyDown(event: KeyboardEvent): boolean {
   const aim = currentAim();
   if (aim === null || event.defaultPrevented || isComposingKey(event)) return false;
-  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'].includes(event.key)) return false;
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn'].includes(event.key)) return false;
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest('input, textarea, [contenteditable="true"]')) return false;
   const inBar = target?.closest('[data-wb-aim-bar]') != null;

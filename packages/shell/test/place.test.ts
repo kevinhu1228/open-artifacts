@@ -37,6 +37,8 @@ describe('the place the host is told about', () => {
     assert.deepEqual(gotoCommand('sheets', '#sheet-s2'), { cmd: 'goto_sheet', page: 's2' });
     assert.deepEqual(gotoCommand('whiteboard', '#element=e12'), { cmd: 'goto_element', id: 'e12' });
     assert.deepEqual(gotoCommand('whiteboard', '#page-p3'), { cmd: 'goto_board_page', page: 'p3' });
+    assert.deepEqual(gotoCommand('whiteboard', '#group=g1'), { cmd: 'goto_group', group: 'g1' });
+    assert.equal(gotoCommand('whiteboard', '#group=..'), null);
     assert.equal(gotoCommand('whiteboard', '#page-P3'), null);
     assert.deepEqual(gotoCommand('motion', '#t12.5'), { cmd: 'goto_moment', hash: '#t12.5' });
     assert.deepEqual(gotoCommand('motion', '#watch-t3'), { cmd: 'goto_moment', hash: '#watch-t3' });

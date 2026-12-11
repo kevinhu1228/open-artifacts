@@ -60,6 +60,21 @@ export function elementAnchorId(href: unknown): ElementId | undefined {
   return ELEMENT_ID_PATTERN.test(id) ? id : undefined;
 }
 
+/** The fragment that shows a whole group: `#group=<group id>`. */
+export const GROUP_ANCHOR_PREFIX = '#group=';
+
+/** The fragment that shows group `group` of the same board. */
+export function groupAnchor(group: string): string {
+  return GROUP_ANCHOR_PREFIX + group;
+}
+
+/** The group a `#group=<id>` fragment shows, or `undefined` for anything else. */
+export function groupAnchorId(href: unknown): string | undefined {
+  if (typeof href !== 'string' || !href.startsWith(GROUP_ANCHOR_PREFIX)) return undefined;
+  const id = href.slice(GROUP_ANCHOR_PREFIX.length);
+  return ELEMENT_ID_PATTERN.test(id) ? id : undefined;
+}
+
 /** A link to an element of the same board (`#element=<id>`), if it is one. */
 export function normalizeElementAnchor(href: unknown): string | undefined {
   const id = elementAnchorId(typeof href === 'string' ? href.trim() : href);

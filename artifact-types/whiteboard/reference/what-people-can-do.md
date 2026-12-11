@@ -9,8 +9,8 @@ missing from it may still exist.
 animated GIF or an MP4 video while the board has flowing arrows, and the portable board file. There is no PDF export:
 print or convert the PNG.
 
-**Sharing and copies.** Share, in the title menu, decides who can open the board and how. Copy link to item, on an
-item's right-click menu, gives a link that opens the board on that item. Duplicate, in the title menu, makes a copy.
+**Sharing and copies.** Share, in the title menu, decides who can open the board and how. Copy link to item, section or
+group (⌥⌘L), on the right-click menu, gives a link that opens the board on that thing. Duplicate, in the title menu, makes a copy.
 
 **Going back.** Undo (⌘Z) takes back only that person's own changes: never yours, never a colleague's. When they want
 something of yours gone, remove it yourself. Version history, in the title menu, shows the board as it was and puts back

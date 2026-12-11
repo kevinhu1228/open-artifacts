@@ -800,6 +800,11 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     }
     /** A raw DevTools call on the page's own session (benchmarks: Input, Performance, Memory). */
     const cdp = (method, params = {}, options) => call(method, params, top, undefined, options);
+    /**
+     * The same call on the page and on each frame in a process of its own: an Emulation setting made on the page alone
+     * does not reach a frame of another origin.
+     */
+    const cdpFrames = (method, params = {}) => Promise.all([...sessions].filter(askable).map(session => call(method, params, session, method)));
     /** Save what the tab shows now (its viewport, frames included) as a PNG at `file`; its folder is made. */
     async function screenshot(file) {
       const { data } = await onTop('Page.captureScreenshot', { format: 'png' });
@@ -809,7 +814,7 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     }
     /** The `prefers-color-scheme` the tab's pages see ('light' or 'dark'; '' for the system's). */
     const colorScheme = scheme => onTop('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
-    const page = { problems, crashedFrames, urls, evaluate, evaluateAll, evaluateFrames, crashed, waitFor, click, clickTimes, rightClick, hover, dragMouse, dragDrop, type, typeIme, press, close, cdp, screenshot, colorScheme };
+    const page = { problems, crashedFrames, urls, evaluate, evaluateAll, evaluateFrames, crashed, waitFor, click, clickTimes, rightClick, hover, dragMouse, dragDrop, type, typeIme, press, close, cdp, cdpFrames, screenshot, colorScheme };
     async function close() {
       closedAt ??= Date.now();
       pagesOpen.delete(page);

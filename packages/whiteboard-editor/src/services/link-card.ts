@@ -19,8 +19,9 @@
 
 import { isElementLocked, type ElementId, type PageId } from '@openartifactsai/whiteboard-core';
 import { writeClipboardText } from '@openartifactsai/editor-kit';
+import { ShellNoAnswerError } from '@openartifactsai/runtime';
 import { useAreaPick } from '../collab/area-pick.ts';
-import { boardLinkElement, boardLinkPage, boardLinkTarget, boardPageUrl, elementPageUrl, openBoardLink } from '../elements/links.ts';
+import { boardLinkElement, boardLinkPage, boardLinkTarget, boardPageUrl, elementPageUrl, groupPageUrl, openBoardLink } from '../elements/links.ts';
 import { LINK_CHORD_EVENT, caretLinkChip, editableRootOf, placeCaretAfter } from '../elements/rich-dom.ts';
 import {
   LINK_CARD_COOLDOWN_MS,
@@ -33,6 +34,7 @@ import {
   pressIsClick,
   type ScreenBox,
 } from '../lib/link-card.ts';
+import { COPY_LINK_REFUSAL, linkPlaceOf } from '../lib/link-place.ts';
 import { isApplePlatform } from '../lib/tools.ts';
 import { useBoard } from '../state/board.ts';
 import { useLinkCard } from '../state/link-card.ts';
@@ -41,7 +43,7 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import type { PointerSample } from '../tools/gesture.ts';
 import { pressKind } from '../tools/pen-input.ts';
 import { canEditBoard } from './actions.ts';
-import { announce, notify } from './announce.ts';
+import { announce, fail, notify } from './announce.ts';
 import { goToElement, goToPage, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { maybeSession } from './session.ts';
 
@@ -57,7 +59,31 @@ export const LINK_CARD_SELECTOR = '[data-wb-link-card]';
 export const LINK_COPIED_MESSAGE = 'Link copied';
 
 /** Told when copying the address fails. */
-export const LINK_COPY_FAILED_MESSAGE = "The link couldn't be copied. Try again.";
+export const LINK_COPY_FAILED_MESSAGE = 'The link couldn’t be copied. Try again.';
+
+/** What a failed copy of a link to a place on this board says: try again, or reload first when the Shell did not answer. */
+export const PLACE_COPY_FAILED_MESSAGES = {
+  again: 'Couldn’t copy the link. Try again in a moment.',
+  refresh: 'Couldn’t copy the link. Refresh the page, then try again.',
+} as const;
+
+/** How long the same failure is not said again, ms. */
+const PLACE_COPY_FAILED_QUIET_MS = 6000;
+
+/** The failure said last, and when. */
+let placeCopyFailure: { kind: keyof typeof PLACE_COPY_FAILED_MESSAGES; at: number } | undefined;
+
+/** A copy of a link to a place that has not finished: another press waits for it. */
+let placeCopyRunning = false;
+
+/** Says a copy of a link to a place failed, as an error, unless the same was said just now. */
+function sayPlaceCopyFailed(error: unknown): void {
+  const kind = error instanceof ShellNoAnswerError ? 'refresh' : 'again';
+  const now = Date.now();
+  if (placeCopyFailure !== undefined && placeCopyFailure.kind === kind && now - placeCopyFailure.at < PLACE_COPY_FAILED_QUIET_MS) return;
+  placeCopyFailure = { kind, at: now };
+  fail(PLACE_COPY_FAILED_MESSAGES[kind]);
+}
 
 /* ------------------------------------------------------------------------ */
 /* Finding links                                                            */
@@ -152,6 +178,9 @@ function followElementLink(id: ElementId): boolean {
   }
   return true;
 }
+
+/** Said when an address opens a place that is no longer on the board. */
+export const PLACE_GONE_MESSAGE = 'Couldn’t find what this link points to. It may have changed or been deleted.';
 
 /** Said when a link opens a page that was deleted. */
 export const PAGE_LINK_GONE_MESSAGE = 'The page this links to was deleted.';
@@ -313,15 +342,21 @@ export function tabOutOfLinkCard(from: Element, backwards: boolean): boolean {
 }
 
 /** What a copied link points at in this board, when it does. */
-type CopiedPlace = { element: ElementId } | { page: PageId };
+type CopiedPlace = { element: ElementId } | { group: string } | { page: PageId };
 
-/** Copies `text` (or, in the Shell, has the Shell copy the link it gives out to that place); says so, or that it failed. */
+/**
+ * Copies `text` (or, in the Shell, has the Shell copy the link it gives out to that place); says so, or that it failed.
+ * A link to a place on the board (`toast`) fails as an error; a card's own address as a plain notice.
+ */
 async function copyLink(text: string, place: CopiedPlace | undefined, toast: boolean): Promise<boolean> {
+  if (toast && placeCopyRunning) return false;
   const shell = maybeSession()?.shell;
+  if (toast) placeCopyRunning = true;
   try {
     if (place !== undefined && shell?.artifactId) {
       // The Shell copies the link it gives out for this board (an invite link when it is shared) and says so.
       if ('element' in place) shell.copyElementLink(place.element);
+      else if ('group' in place) shell.copyGroupLink(place.group);
       else shell.copyBoardPageLink(place.page);
       return true;
     }
@@ -329,10 +364,16 @@ async function copyLink(text: string, place: CopiedPlace | undefined, toast: boo
     announce(LINK_COPIED_MESSAGE);
     if (toast) notify(LINK_COPIED_MESSAGE);
     return true;
-  } catch {
-    announce(LINK_COPY_FAILED_MESSAGE);
-    notify(LINK_COPY_FAILED_MESSAGE);
+  } catch (error) {
+    if (toast) {
+      sayPlaceCopyFailed(error);
+    } else {
+      announce(LINK_COPY_FAILED_MESSAGE);
+      notify(LINK_COPY_FAILED_MESSAGE);
+    }
     return false;
+  } finally {
+    if (toast) placeCopyRunning = false;
   }
 }
 
@@ -346,6 +387,25 @@ export async function copyLinkAddress(): Promise<boolean> {
 /** Copies a link that opens this board at element `id` (Copy link to item). Resolves to whether it copied. */
 export async function copyElementLink(id: ElementId): Promise<boolean> {
   return copyLink(elementPageUrl(id), { element: id }, true);
+}
+
+/** Copies a link that shows group `group` of this board (Copy link to group). Resolves to whether it copied. */
+export async function copyGroupLink(group: string): Promise<boolean> {
+  return copyLink(groupPageUrl(group), { group }, true);
+}
+
+/**
+ * Copies the link to what is selected: one section, item or whole group
+ * (⌥⌘L, or the menu's Copy link row). Says why not otherwise.
+ */
+export async function copySelectionLink(ids: Iterable<ElementId> = useSelection.getState().ids): Promise<boolean> {
+  const place = linkPlaceOf(useBoard.getState().board.content.elements, ids);
+  if (place === undefined) {
+    announce(COPY_LINK_REFUSAL);
+    notify(COPY_LINK_REFUSAL);
+    return false;
+  }
+  return place.kind === 'group' ? copyGroupLink(place.group) : copyElementLink(place.id);
 }
 
 /** Copies a link that opens this board at page `id` (Copy link to page). Resolves to whether it copied. */

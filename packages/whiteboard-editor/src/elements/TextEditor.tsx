@@ -38,6 +38,9 @@ import {
   type TextProfile,
 } from '@openartifactsai/whiteboard-core';
 import { notify } from '../services/announce.ts';
+import { stepTextSize } from '../services/actions.ts';
+import { textSizeKeyStep } from '../lib/text-size-step.ts';
+import { layerOrderShortcutOf } from '../lib/tools.ts';
 import { updateElements, useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
@@ -46,7 +49,7 @@ import { RICH_TEXT_CLIPBOARD_TYPE } from '../lib/rich-clipboard.ts';
 import { linkClickAction } from '../lib/link-card.ts';
 import { focusLinkCard, hideLinkCard, linkCardFromEditor, openLink } from '../services/link-card.ts';
 import {
-  BULLETS_PRESS_EVENT,
+  LIST_PRESS_EVENT,
   STORED_WORDS_EVENT,
   LINK_CHORD_EVENT,
   attachTextArrowAutoformat,
@@ -631,7 +634,7 @@ function RichTextEditor({
         notifyOnce(textLimitNotice(limit));
       }
     };
-    const onBullets = () => bullets();
+    const onList = (event: Event) => (event instanceof CustomEvent && event.detail === 'ol' ? toggleList('ol') : bullets());
     const onPress = (event: PointerEvent) => {
       lastPress.current = { target: event.target, time: event.timeStamp };
     };
@@ -641,13 +644,13 @@ function RichTextEditor({
       const stored = event instanceof CustomEvent ? String(event.detail) : '';
       if (stored !== '' && !insertStored(stored)) notifyOnce(textLimitNotice(limit));
     };
-    root.addEventListener(BULLETS_PRESS_EVENT, onBullets);
+    root.addEventListener(LIST_PRESS_EVENT, onList);
     root.addEventListener(STORED_WORDS_EVENT, onStoredWords);
     root.ownerDocument.addEventListener('pointerdown', onPress, true);
     return () => {
       root.removeEventListener('beforeinput', onBeforeInput);
       stopArrows();
-      root.removeEventListener(BULLETS_PRESS_EVENT, onBullets);
+      root.removeEventListener(LIST_PRESS_EVENT, onList);
       root.removeEventListener(STORED_WORDS_EVENT, onStoredWords);
       root.ownerDocument.removeEventListener('pointerdown', onPress, true);
       releaseHold.current?.();
@@ -721,9 +724,23 @@ function RichTextEditor({
       return;
     }
     if (!mod || event.altKey) return;
-    if (!event.shiftKey && isLetterKey(event, 'k')) {
+    // Where Tab indents, ⌘] and ⌘[ indent and outdent too.
+    const bracket = keyAction(keys, 'Tab') === 'indent' ? layerOrderShortcutOf(event, false, APPLE) : undefined;
+    if (bracket === 'forward' || bracket === 'backward') {
       event.preventDefault();
-      if (profile.marks === 'on') root.dispatchEvent(new CustomEvent(LINK_CHORD_EVENT, { bubbles: true }));
+      if (profile.lists) indentListSelection(root, bracket === 'backward', fits);
+      return;
+    }
+    const sizeStep = textSizeKeyStep(event.nativeEvent, APPLE);
+    if (sizeStep !== undefined) {
+      event.preventDefault();
+      stepTextSize(sizeStep, [target.id]);
+      return;
+    }
+    // ⌘K, and ⇧⌘U as in other editors, open the link box.
+    if (event.shiftKey ? isLetterKey(event, 'u') : isLetterKey(event, 'k')) {
+      event.preventDefault();
+      if (!event.repeat && profile.marks === 'on') root.dispatchEvent(new CustomEvent(LINK_CHORD_EVENT, { bubbles: true }));
       return;
     }
     if (event.shiftKey && (event.code === 'Digit8' || event.code === 'Digit7')) {

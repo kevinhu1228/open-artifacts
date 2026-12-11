@@ -120,6 +120,19 @@ export function notify(title: string, description?: string): void {
     });
 }
 
+/** Reports something that went wrong: speaks it and shows it as an error toast. */
+export function fail(message: string): void {
+  announce(message);
+  if (typeof document === 'undefined') return;
+  void import('@openartifactsai/ui')
+    .then(({ errorToast }) => {
+      errorToast(message);
+    })
+    .catch(() => {
+      /* No toast kit: the announcement is enough. */
+    });
+}
+
 /** Turns an edit down: speaks the reason and shows it as a toast. Returns `false` for chaining. */
 export function refuse(message: string): false {
   announce(message);

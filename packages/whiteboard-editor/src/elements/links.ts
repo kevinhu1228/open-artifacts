@@ -21,6 +21,7 @@ import {
   elementAnchor,
   elementAnchorId,
   boardPageAnchorId,
+  groupAnchor,
   linkedElementId,
   linkedPageId,
   normalizeLinkHref,
@@ -123,6 +124,17 @@ export function boardPageUrl(id: PageId): string {
   const origin = maybeSession()?.shell?.origin;
   if (here !== undefined && origin) return `${origin}/a/${encodeURIComponent(here)}${boardPageAnchor(id)}`;
   return (typeof location === 'undefined' ? '' : location.href.replace(/#.*$/, '')) + boardPageAnchor(id);
+}
+
+/**
+ * The URL that shows group `group` of this board: its address in the Shell,
+ * else this page with `#group=<id>`.
+ */
+export function groupPageUrl(group: string): string {
+  const here = thisBoardId();
+  const origin = maybeSession()?.shell?.origin;
+  if (here !== undefined && origin) return `${origin}/a/${encodeURIComponent(here)}${groupAnchor(group)}`;
+  return (typeof location === 'undefined' ? '' : location.href.replace(/#.*$/, '')) + groupAnchor(group);
 }
 
 /** The text shown for a link's address: the host and path of a web link, else the address. */

@@ -69,6 +69,9 @@ export const INLINE_VIEW_FRAGMENT = '#view-inline';
 /** An element of a whiteboard: `#element=<element id>`. The board shows it when opened at this fragment. */
 export const ELEMENT_FRAGMENT = /^#element=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
 
+/** A group of a whiteboard: `#group=<group id>`. The board shows the whole group when opened at this fragment. */
+export const GROUP_FRAGMENT = /^#group=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
+
 /** A page of a whiteboard: `#page-<page id>`. The board opens that page when opened at this fragment. */
 export const BOARD_PAGE_FRAGMENT = /^#page-[a-z][a-z0-9]{0,23}$/;
 
@@ -290,6 +293,8 @@ export type ChromeCommand =
   | { cmd: 'goto_slide'; hash: string }
   /** A whiteboard shows the element with this id. */
   | { cmd: 'goto_element'; id: string }
+  /** A whiteboard shows every element of the group with this id. */
+  | { cmd: 'goto_group'; group: string }
   /** A whiteboard opens the page with this id. */
   | { cmd: 'goto_board_page'; page: string }
   /** A motion film goes to the moment its fragment names ({@link MOMENT_FRAGMENT}). */
@@ -446,6 +451,7 @@ export type PageToShell =
   | { openArtifacts: 'copy_slide_link'; hash: string }
   /** Copy the link to a whiteboard element (the Shell's address at `#element=<id>`). */
   | { openArtifacts: 'copy_element_link'; id: string }
+  | { openArtifacts: 'copy_group_link'; group: string }
   | { openArtifacts: 'copy_board_page_link'; page: string }
   /** Copy the link to a moment of a motion film (the Shell's address at a {@link MOMENT_FRAGMENT}). */
   | { openArtifacts: 'copy_moment_link'; hash: string }

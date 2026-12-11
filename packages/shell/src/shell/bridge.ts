@@ -37,7 +37,7 @@
  */
 
 import { copyGivenLink, frameDenied } from './actions.ts';
-import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, HOST_PROTOCOL, MOMENT_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, HOST_PROTOCOL, MOMENT_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
 import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
 import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
@@ -408,6 +408,11 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
         void copyGivenLink('#element=' + message.id);
       }
       break;
+    case 'copy_group_link':
+      if (store.boot?.type === 'whiteboard' && typeof message.group === 'string' && GROUP_FRAGMENT.test('#group=' + message.group)) {
+        void copyGivenLink('#group=' + message.group);
+      }
+      break;
     case 'copy_board_page_link':
       if (store.boot?.type === 'whiteboard' && typeof message.page === 'string' && BOARD_PAGE_FRAGMENT.test('#page-' + message.page)) {
         void copyGivenLink('#page-' + message.page);
@@ -613,6 +618,7 @@ export function startBridge(): () => void {
     }
     if (useShell.getState().boot?.type === 'slides' && SLIDE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_slide', hash: location.hash });
     if (useShell.getState().boot?.type === 'whiteboard' && ELEMENT_FRAGMENT.test(location.hash)) command({ cmd: 'goto_element', id: location.hash.slice('#element='.length) });
+    if (useShell.getState().boot?.type === 'whiteboard' && GROUP_FRAGMENT.test(location.hash)) command({ cmd: 'goto_group', group: location.hash.slice('#group='.length) });
     if (useShell.getState().boot?.type === 'whiteboard' && BOARD_PAGE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_board_page', page: location.hash.slice('#page-'.length) });
     if (useShell.getState().boot?.type === 'page' && PAGE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_anchor', hash: location.hash });
     if (useShell.getState().boot?.type === 'motion' && FILM_PLACE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_moment', hash: location.hash });

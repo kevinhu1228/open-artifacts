@@ -19,7 +19,7 @@ import {
   themedInkColor,
   type HexColor,
 } from '@openartifactsai/whiteboard-core';
-import { DRAW_TOOLS, MORE_SHAPE_KINDS, BASIC_SHAPE_KINDS, shapesButtonTools, toolPickForShapeKind, modKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
+import { DRAW_TOOLS, MORE_SHAPE_KINDS, BASIC_SHAPE_KINDS, shapesButtonTools, toolPickForShapeKind, isApplePlatform, modKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
 import { addBoardInk, removeBoardInk } from '../services/commands.ts';
 import { insertFiles } from '../services/files.ts';
 import { waitForFileChoice } from '../lib/file-choice.ts';
@@ -159,7 +159,7 @@ function BoardToolbar({ touch }: { touch: boolean }) {
           label="Comment"
           tip={commentMode ? 'Comment mode is on: click the board to comment' : 'Comment'}
           icon={<MessageCircle aria-hidden="true" />}
-          shortcut={keysOn ? 'C' : undefined}
+          shortcut={keysOn ? 'C' : isApplePlatform() ? '⌥⌘M' : 'Ctrl+Alt+M'}
           pressed={commentMode}
           onClick={() => useTool.getState().setCommentMode(!commentMode)}
         />

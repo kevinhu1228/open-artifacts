@@ -21,6 +21,7 @@ import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
+import { resizeView, watchHeldPointers } from '../services/resize-view.ts';
 import { installPalmRejection } from '../services/palm-rejection.ts';
 import { installFingerTaps } from '../services/finger-taps.ts';
 import { sampleOf, toolPress, type Gesture } from '../tools/gesture.ts';
@@ -49,6 +50,8 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
   const layer = useRef<HTMLDivElement>(null);
   const tool = useTool((state) => effectiveTool(state));
   const commenting = useTool((state) => state.commentMode);
+  // The board fades in once, when it is first shown.
+  const arrives = useBoard((state) => state.revealed);
   // Flowing arrows stand still when the viewer turned "Animate lines" off (elements.css).
   const stillLines = usePreferences((state) => !state.animateLines);
   const spacePan = useTool((state) => state.commentMode && state.handOverride);
@@ -66,12 +69,14 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
     surfaceRef.current = element;
     const measure = (): void => {
       const bounds = element.getBoundingClientRect();
-      useCamera.getState().setViewport(bounds.width, bounds.height);
+      resizeView(bounds.width, bounds.height);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
+    const stopWatching = watchHeldPointers();
     return () => {
+      stopWatching();
       observer.disconnect();
       if (surfaceRef.current === element) surfaceRef.current = null;
     };
@@ -170,6 +175,8 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const current = active.current;
       if (!current || current.pointerId !== event.pointerId) return;
       active.current = null;
+      // Releasing the middle button after a pan must not paste (Linux) or start the browser's autoscroll.
+      if (event.button === 1) event.preventDefault();
       current.gesture.up?.(sampleOf(event, element));
     };
     const onCancel = (event: PointerEvent): void => {
@@ -256,6 +263,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       style={commenting ? ({ '--wb-comment-cursor': COMMENT_CURSOR } as CSSProperties) : undefined}
       {...(spacePan ? { 'data-wb-space-pan': '' } : {})}
       {...(stillLines ? { 'data-wb-still-lines': '' } : {})}
+      {...(arrives ? { 'data-wb-arrives': '' } : {})}
       tabIndex={-1}
       role="region"
       aria-label={label}

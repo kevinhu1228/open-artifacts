@@ -18,6 +18,7 @@
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import {
+  GROUPING_REFUSALS,
   MAX_PAGES,
   arrowNeedsEndsMessage,
   boardPages,
@@ -27,6 +28,7 @@ import {
   isElementLocked,
   planGroupSelection,
   planUngroupSelection,
+  quoteSpokenText,
   type BoardContent,
   type ElementId,
   type TableAxis,
@@ -73,7 +75,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useSelection } from '../state/selection.ts';
-import { useTool } from '../state/tool.ts';
+import { effectiveTool, useTool } from '../state/tool.ts';
 import { elementIdAt } from '../tools/gesture.ts';
 import { createNoteAt, placeElement } from '../tools/place.ts';
 import { isTouchScreenPen } from '../tools/pen-input.ts';
@@ -84,7 +86,11 @@ import { hidePartRefusal, hidePickedPart, rightClickWhilePartPicked, screenParts
 import { SCREEN_LAYER_MESSAGES } from '../lib/screen-parts.ts';
 import { ScreenPartRows } from './ScreenPartBar.tsx';
 import { useCoarsePointer } from './hooks.ts';
-import { copyElementLink, openLink } from '../services/link-card.ts';
+import { copyElementLink, copyPageLink, copySelectionLink, openLink } from '../services/link-card.ts';
+import { COPY_LINK_LABELS, COPY_LINK_REFUSAL, linkPlaceOf } from '../lib/link-place.ts';
+import { rowsLeftOut } from '../lib/menu-rows.ts';
+import { currentMeasures } from '../state/measures.ts';
+import { containerAtPoint, hitContext, hitElementAt } from '../tools/hit.ts';
 import { linkAction, selectionLinks } from './selection-links.ts';
 import { severalLinksMessage } from '../lib/link-card.ts';
 import { aimCommandLabel, aimCommandsFor, aimWords, type AimCommand } from '../lib/aim.ts';
@@ -126,9 +132,19 @@ function insideSelection(point: Point): boolean {
 export function openContextMenuAt(client: Point, target: Element | null): void {
   const rect = surfaceRef.current?.getBoundingClientRect();
   const board = rect ? screenToBoard(useCamera.getState().camera, { x: client.x - rect.left, y: client.y - rect.top }) : null;
+  // The hand tool's right-click is always the board's menu, and leaves the selection as it is.
+  if (effectiveTool() === 'hand') {
+    useContextMenu.getState().show({ at: client, kind: 'board', board, cell: null });
+    return;
+  }
   const selection = useSelection.getState();
   const byId = useBoard.getState().byId;
-  const id = elementIdAt(target);
+  const pressed = elementIdAt(target);
+  // A viewer right-clicking inside a section, off its title and edges, gets the board's menu (with a link to the section).
+  const id =
+    pressed !== null && board !== null && !canEditBoard() && byId.get(pressed)?.type === 'container' && hitElementAt(hitContext(), board, 'mouse')?.id !== pressed
+      ? null
+      : pressed;
   let kind: MenuKind = 'board';
   let cell: MenuCell | null = null;
   if (board !== null && id !== null && id === selection.layer?.el) {
@@ -240,6 +256,7 @@ type ItemCommand =
   | 'hide-layer'
   | AimMenuCommand
   | 'comment'
+  | 'center'
   | 'ask';
 
 /** The aiming commands of the item menu (Resize… and Rotate… open the size fields). */
@@ -285,6 +302,7 @@ function itemRefusals(
   if (arrowsOnly) {
     refusals.copy = arrowNeedsEndsMessage('copy');
   }
+  if (linkPlaceOf(elements, ids) === undefined) refusals['copy-element-link'] = COPY_LINK_REFUSAL;
   const ask = askRefusal(facts.editable, facts.agentAvailable);
   if (ask) refusals.ask = ask;
   if (!facts.editable) {
@@ -366,6 +384,9 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
     case 'comment':
       commentFromMenu(useSelection.getState().ids, board ?? viewCenter(), true);
       return;
+    case 'center':
+      if (board !== null) centerViewOn(board);
+      return;
     case 'move':
     case 'connect':
     case 'move-start':
@@ -383,11 +404,9 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
     case 'open-link':
       if (link !== undefined) openLink(link);
       return;
-    case 'copy-element-link': {
-      const ids = useSelection.getState().ids;
-      if (ids.length === 1) void copyElementLink(ids[0]!);
+    case 'copy-element-link':
+      void copySelectionLink();
       return;
-    }
     case 'alt': {
       const [id] = useSelection.getState().ids;
       if (id !== undefined) requestAnimationFrame(() => useAltTextField.getState().open(id));
@@ -558,8 +577,16 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   const [only] = selected;
   const section = selected.length === 1 && only?.type === 'container' ? only : undefined;
   const locked = selected.length > 0 && selected.every(isElementLocked);
+  const byPointer = useContextMenu((state) => !state.keyboard && !state.fromBar);
+  const leftOut = rowsLeftOut(refusals, {
+    locked,
+    readOnly: !editable,
+    partPicked: picked !== undefined || pickedPart !== undefined,
+    groupTooDeep: refusals.group === GROUPING_REFUSALS.deep,
+  });
   const run = (command: ItemCommand) => (): void => runItemCommand(command, cell, board, link);
-  const item = (command: ItemCommand, label: string, shortcut?: string, danger?: boolean) => (
+  const item = (command: ItemCommand, label: string, shortcut?: string, danger?: boolean) =>
+    leftOut.has(command) ? null : (
     <CommandItem
       key={command}
       label={label}
@@ -602,9 +629,10 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   }
   if (selected.length === 1 && only?.type === 'image') first.push(item('alt', imageAltText(only) !== '' ? ALT_TEXT_MESSAGES.edit : ALT_TEXT_MESSAGES.add));
   if (section) first.push(item('rename', section.text.trim() === '' ? 'Add a title' : 'Rename'));
-  const groups: ReactNode[][] = cell
-    ? [
-        first,
+  // Comment first, then rows about the items themselves, then (in a table cell) the cell's rows and columns.
+  const groups: ReactNode[][] = [commenting ? [item('comment', commentWords().comment)] : [], first];
+  if (cell)
+    groups.push(
         [
           item('row-above', 'Insert row above'),
           item('row-below', 'Insert row below'),
@@ -614,9 +642,7 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
           item('col-delete', 'Delete column'),
         ],
         heatItems,
-        [lockItem],
-      ]
-    : [[...first, lockItem]];
+    );
   const commentMode = useTool.getState().commentMode;
   const aims = aimCommandsFor(selected, arrowBends);
   const reshapes = aims.includes('move-start') && refusals['move-start'] === undefined;
@@ -681,11 +707,14 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   groups.push([
     item('cut', 'Cut', keyLabel('X', { mod: true })),
     item('copy', 'Copy', keyLabel('C', { mod: true })),
-    ...(selected.length === 1 ? [item('copy-element-link', 'Copy link to item')] : []),
+    item('copy-element-link', COPY_LINK_LABELS[linkPlaceOf(content.elements, idSet)?.kind ?? 'item'], keyLabel('L', { mod: true, alt: true })),
     item('paste', 'Paste', keyLabel('V', { mod: true })),
     item('duplicate', 'Duplicate', keyLabel('D', { mod: true })),
+    lockItem,
   ]);
-  if (aimRows.length > 0) groups.push(aimRows);
+  // Someone who can only look can still center the view where they pressed.
+  const centerHere = !editable && byPointer && board !== null ? [item('center', VIEW_WORDS.center)] : [];
+  if (aimRows.length > 0) groups.push([...aimRows, ...centerHere]);
   groups.push(
     [
       item('front', 'Bring to front', keysOn ? ']' : isApplePlatform() ? keyLabel(']', { mod: true, alt: true }) : keyLabel(']', { mod: true, shift: true })),
@@ -696,20 +725,24 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     ],
     [picked !== undefined || pickedPart !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : 'Delete') : item('delete', 'Delete', isApplePlatform() ? '⌫' : 'Delete', true)],
   );
-  if (commenting) groups.push([item('comment', commentWords().comment)]);
   if (refusals.ask === undefined) groups.push([item('ask', 'Ask the agent', modKey() + 'K')]);
   return <MenuGroups groups={groups} />;
 }
 
 /** The rows of the board menu. */
 function BoardMenuItems({ board }: { board: Point | null }) {
-  const empty = useBoard((state) => state.board.content.elements.length === 0);
+  const elements = useBoard((state) => state.board.content.elements);
+  const zoom = useCamera((state) => state.camera.zoom);
+  const empty = elements.length === 0;
   const agentAvailable = useAgent((state) => state.available);
   const byPointer = useContextMenu((state) => !state.keyboard && !state.fromBar);
   const cursorsShown = usePreferences((state) => state.othersCursors);
   const othersHere = useCollabPeers((state) => [...state.peers.values()].some((peer) => peer.kind === 'person'));
   const commenting = useComments((state) => state.available) && canCommentHere();
   const words = commentWords();
+  const keysOn = usePreferences((state) => state.letterKeys);
+  const paged = useBoard((state) => boardPages(state.whole.content).length > 1);
+  const open = useBoard((state) => state.page);
   const editable = canEditBoard();
   const refusals: Partial<Record<BoardCommand, string>> = {};
   if (!editable) {
@@ -724,20 +757,42 @@ function BoardMenuItems({ board }: { board: Point | null }) {
   }
   const ask = askRefusal(editable, agentAvailable);
   if (ask) refusals.ask = ask;
-  const item = (command: BoardCommand, label: string, shortcut?: string) => (
-    <CommandItem key={command} label={label} refusal={refusals[command]} onSelect={() => runBoardCommand(command, board)} {...(shortcut !== undefined ? { shortcut } : {})} />
-  );
+  const leftOut = rowsLeftOut(refusals, { locked: false, readOnly: !editable, partPicked: false, groupTooDeep: false });
+  const item = (command: BoardCommand, label: string, shortcut?: string) =>
+    leftOut.has(command) ? null : (
+      <CommandItem key={command} label={label} refusal={refusals[command]} onSelect={() => runBoardCommand(command, board)} {...(shortcut !== undefined ? { shortcut } : {})} />
+    );
+  // Right-clicked inside a section: a link to that section.
+  const section = byPointer && board !== null ? containerAtPoint(elements, board, 0, currentMeasures(), zoom) : undefined;
+  const sectionTitle = section === undefined ? '' : (quoteSpokenText(section.text, section) ?? '');
+  const sectionLink =
+    section === undefined
+      ? []
+      : [
+          <CommandItem
+            key="section-link"
+            label={COPY_LINK_LABELS.section}
+            refusal={undefined}
+            onSelect={() => void copyElementLink(section.id)}
+            {...(sectionTitle !== '' ? { description: sectionTitle } : {})}
+          />,
+        ];
+  // With more than one page, a link to the open one (⌥⌘L with nothing selected).
+  const pageLink = paged
+    ? [<CommandItem key="page-link" label={PAGE_MESSAGES.copyLink} refusal={undefined} shortcut={keyLabel('L', { mod: true, alt: true })} onSelect={() => void copyPageLink(open)} />]
+    : [];
   return (
     <MenuGroups
       groups={[
+        commenting ? [item('comment', words.comment), item('comment-area', words.onArea)] : [],
         [item('paste', 'Paste', keyLabel('V', { mod: true })), item('select-all', 'Select all', keyLabel('A', { mod: true }))],
+        [...sectionLink, ...pageLink],
         [
-          item('fit', 'Fit the board', keyLabel('0', { mod: true })),
+          item('fit', 'Fit the board', keysOn ? keyLabel('1', { shift: true }) : undefined),
           ...(byPointer && board !== null ? [item('center', VIEW_WORDS.center)] : []),
           ...(!cursorsShown || othersHere ? [<ChromeMenuItem key="cursors" checked={cursorsShown} onSelect={() => runBoardCommand('cursors', board)}>{CURSOR_WORDS.show}</ChromeMenuItem>] : []),
           item('add-note', 'Add a note here'),
         ],
-        commenting ? [item('comment', words.comment), item('comment-area', words.onArea)] : [],
         [item('ask', 'Ask the agent', modKey() + 'K')],
       ]}
     />
@@ -746,7 +801,7 @@ function BoardMenuItems({ board }: { board: Point | null }) {
 
 /** Menu groups with separators between the non-empty ones. */
 function MenuGroups({ groups }: { groups: readonly (readonly ReactNode[])[] }) {
-  const shown = groups.filter((group) => group.length > 0);
+  const shown = groups.map((group) => group.filter((row) => row !== null)).filter((group) => group.length > 0);
   return (
     <>
       {shown.map((group, index) => (

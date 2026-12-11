@@ -1,7 +1,8 @@
 /**
- * The pill at the top right of the board: save status (when the Shell does
- * not draw it), the board timer, the zoom menu and, for viewers, a
- * “Read-only” badge (“Comment only” for commenters) saying why.
+ * The pill at the top right of the board: for editors an “Undo or redo”
+ * menu and the save status (when the Shell does not draw it), the board
+ * timer, the zoom menu and, for viewers, a “Read-only” badge (“Comment
+ * only” for commenters) saying why.
  *
  * The zoom menu also holds going to a section and the view options: follow
  * someone, ask everyone to follow you, single-key tool shortcuts, "Scroll
@@ -10,7 +11,7 @@
  */
 
 import { LIVE_MESSAGES, hasFlowingArrow } from '@openartifactsai/whiteboard-core';
-import { ChevronDown, CloudOff, Loader2, Lock, MessageCircle, TriangleAlert } from 'lucide-react';
+import { ChevronDown, CloudOff, Loader2, Lock, MessageCircle, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MAX_ZOOM, ZOOM_PRESETS, zoomPercent } from '../lib/camera.ts';
 import { modKey } from '../lib/tools.ts';
@@ -20,7 +21,7 @@ import { fitBoard, fitSelection, goToSection, titledSections } from '../services
 import { readOnlyLabel } from '@openartifactsai/editor-kit';
 import { useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { maybeSession } from '../services/session.ts';
-import { stopCameraGlideAloud, zoomStep, zoomTo } from '../services/viewport.ts';
+import { announceZoom, stopCameraGlideAloud, zoomStep, zoomTo } from '../services/viewport.ts';
 import { PAGE_ZOOM_HINT, PAGE_ZOOM_LABEL, pageZoomOffered, togglePageZoom } from '../services/page-zoom.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
@@ -45,6 +46,7 @@ export function BoardPill() {
   return (
     <>
       <Card role="toolbar" aria-label="Board view" data-wb-region={corner ? 'document' : 'zoom'} className="wb-pill h-9 px-1">
+        {readOnly ? null : <UndoMenu />}
         {readOnly ? null : <SaveStatus />}
         <BoardTimer />
         {corner ? null : <ZoomMenu readOnly={readOnly} />}
@@ -52,6 +54,42 @@ export function BoardPill() {
       </Card>
       {corner && <CornerZoom readOnly={readOnly} badge={lockLabel ? <ReadOnlyBadge commenter={lockLabel === 'Comment only'} /> : null} />}
     </>
+  );
+}
+
+/** Undo and Redo, each with its key and why it is off. */
+function UndoItems({ canUndo, canRedo }: { canUndo: boolean; canRedo: boolean }) {
+  const mod = modKey();
+  return (
+    <>
+      <ChromeMenuItem shortcut={`${mod}Z`} disabled={!canUndo} reason={canUndo ? undefined : 'Nothing to undo yet'} onSelect={undo} closeOnClick={false}>
+        Undo
+      </ChromeMenuItem>
+      <ChromeMenuItem shortcut={`⇧${mod}Z`} disabled={!canRedo} reason={canRedo ? undefined : 'Nothing to redo'} onSelect={redo} closeOnClick={false}>
+        Redo
+      </ChromeMenuItem>
+    </>
+  );
+}
+
+/** “Undo or redo”: always at hand for editors, on touch screens too, where there are no keys for it. */
+function UndoMenu() {
+  const canUndo = useHistory((state) => state.canUndo);
+  const canRedo = useHistory((state) => state.canRedo);
+  return (
+    <ChromeMenu
+      side="bottom"
+      align="start"
+      tip={{ label: 'Undo or redo' }}
+      trigger={
+        <ChromeButton className="px-1.5" aria-label="Undo or redo" data-testid="wb-undo-menu">
+          <RotateCcw className="size-4" aria-hidden="true" />
+          <ChevronDown className="!size-3 text-chrome-muted" strokeWidth={2} aria-hidden="true" />
+        </ChromeButton>
+      }
+    >
+      <UndoItems canUndo={canUndo} canRedo={canRedo} />
+    </ChromeMenu>
   );
 }
 
@@ -114,6 +152,8 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
   const mod = modKey();
   const percent = zoomPercent(zoom);
   const preset = ZOOM_PRESETS.some((value) => Math.abs(value - zoom) < 1e-4);
+  // ⌘0 is the board's unless the browser's own zoom has it; ⇧0 does the same with single keys on.
+  const fullSizeKey = !browserZooms ? `${mod}0` : keysOn ? '⇧0' : undefined;
   return (
     <ChromeMenu
       side={corner ? 'top' : 'bottom'}
@@ -131,20 +171,20 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
         </ChromeButton>
       }
     >
-      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}+`} disabled={zoom >= Math.min(MAX_ZOOM, range.max) - 1e-6} onSelect={() => (stopCameraGlideAloud(), zoomStep(1))} closeOnClick={false}>
+      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}+`} disabled={zoom >= Math.min(MAX_ZOOM, range.max) - 1e-6} onSelect={() => (stopCameraGlideAloud(), zoomStep(1), announceZoom())} closeOnClick={false}>
         Zoom in
       </ChromeMenuItem>
-      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}−`} disabled={zoom <= range.min + 1e-6} onSelect={() => (stopCameraGlideAloud(), zoomStep(-1))} closeOnClick={false}>
+      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}−`} disabled={zoom <= range.min + 1e-6} onSelect={() => (stopCameraGlideAloud(), zoomStep(-1), announceZoom())} closeOnClick={false}>
         Zoom out
       </ChromeMenuItem>
-      <ChromeMenuItem shortcut={browserZooms ? undefined : `${mod}0`} disabled={empty} onSelect={fitBoard}>
+      <ChromeMenuItem shortcut={keysOn ? '⇧1' : undefined} disabled={empty} onSelect={() => (fitBoard(), announceZoom())}>
         Fit the board
       </ChromeMenuItem>
       <ChromeMenuItem
         shortcut={keysOn ? '⇧2' : undefined}
         disabled={!hasSelection}
         reason={hasSelection ? undefined : 'Select something to zoom to it.'}
-        onSelect={fitSelection}
+        onSelect={() => (fitSelection(), announceZoom())}
       >
         Zoom to selection
       </ChromeMenuItem>
@@ -152,19 +192,14 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
       <ChromeMenuSeparator />
       {preset ? null : <ChromeMenuLabel>Now {percent}</ChromeMenuLabel>}
       {ZOOM_PRESETS.map((value) => (
-        <ChromeMenuItem key={value} checked={Math.abs(value - zoom) < 1e-4} onSelect={() => zoomTo(value)}>
+        <ChromeMenuItem key={value} checked={Math.abs(value - zoom) < 1e-4} shortcut={value === 1 ? fullSizeKey : undefined} onSelect={() => (zoomTo(value), announceZoom())}>
           {Math.round(value * 100)}%
         </ChromeMenuItem>
       ))}
       {readOnly ? null : (
         <>
           <ChromeMenuSeparator />
-          <ChromeMenuItem shortcut={`${mod}Z`} disabled={!canUndo} onSelect={undo} closeOnClick={false}>
-            Undo
-          </ChromeMenuItem>
-          <ChromeMenuItem shortcut={`⇧${mod}Z`} disabled={!canRedo} onSelect={redo} closeOnClick={false}>
-            Redo
-          </ChromeMenuItem>
+          <UndoItems canUndo={canUndo} canRedo={canRedo} />
         </>
       )}
       <ChromeMenuSeparator />
@@ -210,8 +245,8 @@ function ZoomTip({ mod, keysOn, wheelZooms, browserZooms }: { mod: string; keysO
         ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
       ]
     : [
-        ['Fit the board', keysOn ? `${mod}0 or ⇧1` : `${mod}0`],
-        ...(keysOn ? [['Zoom to selection', '⇧2'] as [string, string]] : []),
+        ['Zoom to 100%', `${mod}0`],
+        ...(keysOn ? [['Fit the board', '⇧1'] as [string, string], ['Zoom to selection', '⇧2'] as [string, string]] : []),
         ['Zoom in / out', `${mod}+ / ${mod}−`],
         ['Zoom at the pointer', wheelZooms ? 'Scroll or pinch' : `${mod}scroll or pinch`],
         ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],

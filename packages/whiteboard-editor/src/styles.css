@@ -1016,6 +1016,20 @@ html[data-frame-capture] :is(.wb-history-panel, .wb-history-preview) {
 .wb-paused-media { display: grid; place-items: center; border: 1px dashed currentColor; opacity: .7; }
 .wb-corner-zoom { position: absolute; z-index: 30; right: 12px; bottom: 12px; padding: 4px; }
 .wb-pill:empty { display: none; }
+html:not([data-frame-capture]) .wb-surface[data-wb-arrives] {
+  animation: wb-arrives 0.18s ease-out;
+}
+@keyframes wb-arrives {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-surface[data-wb-arrives] {
+    animation: none;
+  }
+}
+
 .wb-veil {
   position: absolute;
   inset: 0;
@@ -1088,4 +1102,52 @@ html[data-frame-capture] :is(.wb-history-panel, .wb-history-preview) {
 }
 .wb-looks > * {
   flex: 1;
+}
+
+/* ---- Printing ------------------------------------------------------------- */
+
+/* The width the board had on screen, fitted to the paper (services/print.ts). */
+@property --wb-paper-width {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@media print {
+  /* What only helps while editing: the grid, selection marks and handles, guides, hover marks, other people's cursors and picks. */
+  .wb-grid,
+  .wb-overlay > :not(.wb-collab-overlay),
+  .wb-collab-overlay :is(.wb-cursor, .wb-cursor-chat, .wb-peer-ring, .wb-peer-sketch),
+  .wb-comment-hover,
+  .wb-hover-dots {
+    display: none !important;
+  }
+
+  /* The editor around the board: toolbars, bars, panels, menus and notices. */
+  [data-wb-chrome],
+  [data-base-ui-portal],
+  [data-toast],
+  .wb-follow-banner,
+  [data-wb-follow-agent-banner],
+  .wb-veil {
+    display: none !important;
+  }
+
+  /* Notes, tables and a dark board keep their colors on paper. */
+  .wb-note,
+  .wb-table,
+  :root[data-theme='dark'] .wb-surface {
+    print-color-adjust: exact;
+  }
+
+  html[data-wb-print-as-shown] body {
+    --wb-paper-width: 100vw;
+    width: var(--wb-shown-width);
+    transform-origin: 0 0;
+    /* paper ÷ shown, as a number: never larger than on screen. */
+    scale: min(1, tan(atan2(var(--wb-paper-width), var(--wb-shown-width))));
+  }
+  html[data-wb-print-as-shown]:dir(rtl) body {
+    transform-origin: 100% 0;
+  }
 }

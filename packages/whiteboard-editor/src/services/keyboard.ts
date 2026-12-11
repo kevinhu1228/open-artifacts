@@ -11,10 +11,15 @@
  * - ⌘F opens the find bar; while it is open ⌘G / ⇧⌘G steps through matches
  *   unless items are selected (then it groups), F3 / ⇧F3 always
  *   (`find/FindBar.tsx`).
- * - C (single keys on) toggles comment mode; the Menu key or ⇧F10 opens
- *   the context menu. (⌘K, which asks the agent, belongs to the Ask panel.)
+ * - C (single keys on) or ⌥⌘M (single keys off) toggles comment mode; the
+ *   Menu key or ⇧F10 opens the context menu. (⌘K, which asks the agent,
+ *   belongs to the Ask panel.)
  * - ⇧0 / ⇧1 / ⇧2 (single keys on) zoom to 100%, the board or the selection;
- *   ⌘0 fits the board; ⌘= / ⌘- zoom in and out.
+ *   ⌘0 goes to 100%; ⌘= / ⌘- zoom in and out. Each says the zoom.
+ * - ⌘S writes the waiting edits now (`save-key.ts`).
+ * - A command keyed from one of the page's controls hands focus back to
+ *   the board when the control went away, or when it sits in the selection
+ *   bar and the command changed what is selected (`lib/key-focus.ts`).
  * - Arrows nudge the selection (⇧: ×10) or pan the view when nothing is
  *   selected; ⌥← / ⌥→ turn it (⇧: by 1°).
  * - Tab / ⇧Tab walk the board in reading order (Home / End jump to the
@@ -43,12 +48,13 @@ import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
 import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
-import { alignShortcutOf, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
+import { alignShortcutOf, isApplePlatform, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { embedEnterAction, enterEmbed, focusBoardHome, isInSelectionBar, runEmbedAgain } from '../elements/embed-control.ts';
 import { toggleVideo } from '../elements/video-playback.ts';
 import { openLink } from './link-card.ts';
 import { describeElement } from '../elements/describe.ts';
-import { markShortcutOf } from '../elements/mark-across.ts';
+import { isRichTextItem, markShortcutOf } from '../elements/mark-across.ts';
+import { LINK_CHORD_EVENT, LIST_PRESS_EVENT } from '../elements/rich-dom.ts';
 import { useContextMenu } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
 import { useBoard } from '../state/board.ts';
@@ -71,10 +77,13 @@ import {
   rotateSelectionBy,
   selectAll,
   selectedIds,
+  stepTextSize,
   toggleLockSelection,
   ungroupSelection,
 } from './actions.ts';
-import { NOTHING_SELECTED_MESSAGE, announce, announceItem, groupSelectedMessage, selectionCountMessage, toolNameMessage } from './announce.ts';
+import { LOCKED_MESSAGE, NOTHING_SELECTED_MESSAGE, announce, announceItem, groupSelectedMessage, refuse, selectionCountMessage, toolNameMessage } from './announce.ts';
+import { listedPages, openPage } from './pages.ts';
+import { typeIntoWhole } from './whole-text.ts';
 import { redo, undo } from './commands.ts';
 import { cancelCrop } from './crop.ts';
 import { deleteAfterHide, enterFirstLayer, holdWholeDrawing, leaveLayer, pickedDrawingLayer, runLayerAction, sayPickedLayer } from './drawing-layers.ts';
@@ -84,7 +93,9 @@ import { toggleSelectionMark } from './text-marks.ts';
 import { maybeSession } from './session.ts';
 import { groupKeyStep } from './group-keys.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
-import { setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
+import { announceZoom, setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
+import { focusAfterKeyCommand } from '../lib/key-focus.ts';
+import { textSizeKeyStep } from '../lib/text-size-step.ts';
 import { pageZooms } from './page-zoom.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
 import { keyBentArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
@@ -135,6 +146,35 @@ export function isLockShortcut(event: KeyPress): boolean {
   return hasMod(event) && event.shiftKey && !event.altKey && isLetter(event, 'l');
 }
 
+/** ⌥⌘L (Ctrl+Alt+L off Apple) copies the link to the selection, by the key's place under ⌘. */
+export function isCopyLinkShortcut(event: KeyPress, apple = isApplePlatform()): boolean {
+  if (!event.altKey || event.shiftKey || (apple && event.ctrlKey)) return false;
+  return event.metaKey ? event.code === 'KeyL' : event.ctrlKey && event.key.toLowerCase() === 'l';
+}
+
+/** PageDown / PageUp with no modifier: the next (`1`) or previous (`-1`) page. */
+export function pageStepKey(event: KeyPress): 1 | -1 | undefined {
+  if (hasMod(event) || event.altKey || event.shiftKey) return undefined;
+  return event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : undefined;
+}
+
+/**
+ * ⇧⌘8 toggles a bulleted list and ⇧⌘7 a numbered one, by the key's place;
+ * not on layouts where ⇧ makes that key / = + or − (⌘/ is another command).
+ */
+export function listKeyOf(event: KeyPress): 'ul' | 'ol' | undefined {
+  if (!hasMod(event) || !event.shiftKey || event.altKey || /^[/=+-]$/.test(event.key)) return undefined;
+  return event.code === 'Digit8' ? 'ul' : event.code === 'Digit7' ? 'ol' : undefined;
+}
+
+/** ⇧⌘U links the selected text (or picture). */
+export function isSelectionLinkShortcut(event: KeyPress): boolean {
+  return hasMod(event) && event.shiftKey && !event.altKey && isLetter(event, 'u');
+}
+
+/** Dispatched on the document by ⇧⌘U with one picture selected: its link field opens. */
+export const PICTURE_LINK_KEY_EVENT = 'wb-picture-link-key';
+
 /** ⌘D duplicates. */
 export function isDuplicateShortcut(event: KeyPress): boolean {
   return hasMod(event) && !event.shiftKey && !event.altKey && isLetter(event, 'd');
@@ -150,9 +190,15 @@ export function isContextMenuKey(event: Pick<KeyPress, 'key' | 'shiftKey'>): boo
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
 
-/** C (single keys on, no modifiers) toggles comment mode. */
+/** C toggles comment mode while single keys are on; ⌥⌘M does while they are off. */
 export function isCommentModeShortcut(event: KeyPress, keysOn: boolean): boolean {
-  return keysOn && !hasMod(event) && !event.altKey && !event.shiftKey && isLetter(event, 'c');
+  if (keysOn) return !hasMod(event) && !event.altKey && !event.shiftKey && isLetter(event, 'c');
+  return hasMod(event) && event.altKey && !event.shiftKey && isLetter(event, 'm');
+}
+
+/** ⌘S / Ctrl+S, on any keyboard layout. */
+export function isSaveShortcut(event: KeyPress): boolean {
+  return hasMod(event) && !event.altKey && isLetter(event, 's');
 }
 
 /** ⌥← / ⌥→ turn by 15°, or by 1° with ⇧; `undefined` for other keys. */
@@ -193,7 +239,7 @@ export function zoomKeyCommand(event: KeyPress, keysOn: boolean, browserZooms = 
   const preset = zoomShortcutOf(event, keysOn);
   if (preset) return preset;
   if (!hasMod(event) || event.altKey || browserZooms) return undefined;
-  if (event.key === '0' || (event.code === 'Digit0' && !event.shiftKey)) return 'fit';
+  if (event.key === '0' || (event.code === 'Digit0' && !event.shiftKey)) return 'actual';
   if (event.key === '=' || event.key === '+' || event.code === 'Equal' || event.code === 'NumpadAdd') return 'in';
   if (event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract') return 'out';
   return undefined;
@@ -578,6 +624,58 @@ export function selectEverything(): void {
 /* Install                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/**
+ * The list keys and ⇧⌘U on a selection: on one text item they start typing
+ * into all of its text and toggle the list or open the link field; ⇧⌘U on
+ * one picture opens its link field. A locked selection says so. Returns
+ * whether the key was taken.
+ */
+function selectionTextKeys(listKind: 'ul' | 'ol' | undefined, linkKey: boolean, repeat: boolean): boolean {
+  const { byId } = useBoard.getState();
+  const items = useSelection.getState().ids.flatMap((id) => byId.get(id) ?? []);
+  if (items.length === 0) return false;
+  if (items.every(isElementLocked)) {
+    if (!repeat) refuse(LOCKED_MESSAGE);
+    return true;
+  }
+  const only = items.length === 1 ? items[0] : undefined;
+  if (only !== undefined && isRichTextItem(only)) {
+    if (!repeat) {
+      typeIntoWhole(only.id, (root) =>
+        listKind !== undefined ? root.dispatchEvent(new CustomEvent(LIST_PRESS_EVENT, { detail: listKind })) : document.dispatchEvent(new CustomEvent(LINK_CHORD_EVENT)),
+      );
+    }
+    return true;
+  }
+  if (!linkKey || only?.type !== 'image' || useSelection.getState().layer !== null) return false;
+  if (!repeat) document.dispatchEvent(new CustomEvent(PICTURE_LINK_KEY_EVENT));
+  return true;
+}
+
+/** Whether any of the items carries text with a size (a note, shape, text or table). */
+function hasSizedText(ids: readonly ElementId[]): boolean {
+  const { byId } = useBoard.getState();
+  return ids.some((id) => {
+    const type = byId.get(id)?.type;
+    return type === 'note' || type === 'shape' || type === 'text' || type === 'table';
+  });
+}
+
+/** After a key command run from a control: brings focus back to the board when {@link focusAfterKeyCommand} says so. */
+function settleKeyFocus(control: HTMLElement, selectedBefore: readonly ElementId[]): void {
+  const selection = useSelection.getState();
+  const where = focusAfterKeyCommand({
+    stillThere: control.isConnected,
+    stillFocused: document.activeElement === control,
+    focusLost: document.activeElement === null || document.activeElement === document.body,
+    inSelectionBar: isInSelectionBar(control),
+    selectionChanged: selection.ids.length !== selectedBefore.length || selection.ids.some((id, index) => id !== selectedBefore[index]),
+    somethingSelected: selection.ids.length > 0,
+    editing: selection.editing !== null,
+  });
+  if (where === 'board') focusBoardHome();
+}
+
 /** Installs the board's keyboard shortcuts; returns a function that removes them. */
 export function installKeyboard(): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -616,13 +714,29 @@ export function installKeyboard(): () => void {
     const onChrome = isChromeTarget(target);
     const keysOn = usePreferences.getState().letterKeys;
     const editable = canEditBoard();
+    const focused = document.activeElement;
+    const selectedBefore = selection.ids;
     const run = (done: boolean | void = true): void => {
-      if (done !== false) event.preventDefault();
+      if (done === false) return;
+      event.preventDefault();
+      if (focused instanceof HTMLElement && focused !== document.body && !focused.classList.contains('wb-surface')) {
+        requestAnimationFrame(() => settleKeyFocus(focused, selectedBefore));
+      }
     };
 
     if (screenPartKeys(event, keysOn, onChrome) || layerKeys(event, keysOn, onChrome)) {
       run();
       return;
+    }
+    const pageStep = onChrome ? undefined : pageStepKey(event);
+    if (pageStep !== undefined) {
+      const pages = listedPages();
+      if (pages.length > 1) {
+        run();
+        const next = pages[pages.findIndex((page) => page.id === useBoard.getState().page) + pageStep];
+        if (next !== undefined && !event.repeat) openPage(next.id);
+        return;
+      }
     }
     if (history) {
       run();
@@ -632,6 +746,18 @@ export function installKeyboard(): () => void {
     }
     const mark = markShortcutOf(event);
     if (mark && toggleSelectionMark(mark, event.repeat)) {
+      run();
+      return;
+    }
+    const sizeStep = editable ? textSizeKeyStep(event) : undefined;
+    if (sizeStep !== undefined && hasSizedText(selection.ids)) {
+      run();
+      stepTextSize(sizeStep);
+      return;
+    }
+    const listKind = editable ? listKeyOf(event) : undefined;
+    const linkKey = editable && isSelectionLinkShortcut(event);
+    if ((listKind !== undefined || linkKey) && selection.ids.length > 0 && selectionTextKeys(listKind, linkKey, event.repeat)) {
       run();
       return;
     }
@@ -684,6 +810,7 @@ export function installKeyboard(): () => void {
       else if (zoom === 'board' || zoom === 'fit') fitBoard();
       else if (zoom === 'selection') fitSelection();
       else zoomStep(zoom === 'in' ? 1 : -1);
+      announceZoom();
       return;
     }
 

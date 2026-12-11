@@ -175,7 +175,7 @@ function keyStep(step: readonly [number, number] | undefined, resize: boolean): 
 /** The keys while choosing an area; returns whether the key was taken. */
 export function areaChoiceKeyDown(event: KeyboardEvent): boolean {
   if (useAreaChoice.getState().choice === null || event.defaultPrevented || isComposingKey(event)) return false;
-  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'].includes(event.key)) return false;
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn'].includes(event.key)) return false;
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return false;
   if (event.key === 'Escape') {

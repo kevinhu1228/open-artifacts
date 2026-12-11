@@ -32,7 +32,7 @@
  */
 
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Check, CircleDot, Crop, Ellipsis, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
-import { forwardRef, isValidElement, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { forwardRef, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
   INK_COLOR_NAMES,
@@ -85,7 +85,9 @@ import { ScrubNumberField } from '@openartifactsai/ui';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { linkDisplayUrl } from '../elements/links.ts';
-import { openLink } from '../services/link-card.ts';
+import { copyElementLink, openLink } from '../services/link-card.ts';
+import { COPY_LINK_LABELS } from '../lib/link-place.ts';
+import { PICTURE_LINK_KEY_EVENT } from '../services/keyboard.ts';
 import { isRichTextItem, type RichTextItem } from '../elements/mark-across.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { colorName } from '../lib/color-names.ts';
@@ -1012,6 +1014,16 @@ function ArrowEndPicker({ end, current, side }: SideProps & { end: 'start' | 'en
 function PictureLinkButton({ image, side }: SideProps & { image: ImageElement }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const href = image.href;
+  useEffect(() => {
+    // ⇧⌘U with the picture selected.
+    const onKey = (): void => {
+      setDraft(href ?? '');
+      setOpen(true);
+    };
+    document.addEventListener(PICTURE_LINK_KEY_EVENT, onKey);
+    return () => document.removeEventListener(PICTURE_LINK_KEY_EVENT, onKey);
+  }, [href]);
   return (
     <ChromePopover
       open={open}
@@ -1355,6 +1367,19 @@ export function SelectionBar(): ReactNode {
       onClick={() => toggleLockSelection()}
     />
   );
+  const [onlySelected] = selected;
+  const sectionLinkControl =
+    selected.length === 1 && onlySelected?.type === 'container' ? (
+      <ToolButton
+        key="section-link"
+        label={COPY_LINK_LABELS.section}
+        data-testid="wb-copy-link"
+        tipSide={side}
+        shortcut={shortcutLabel('L', { mod: true, alt: true })}
+        icon={<Link2 aria-hidden="true" />}
+        onClick={() => void copyElementLink(onlySelected.id)}
+      />
+    ) : null;
   const [link] = model.links;
   const moreButton = (
     <ToolButton
@@ -1458,6 +1483,7 @@ export function SelectionBar(): ReactNode {
         styleControl,
         ...imageControls,
         model.alignable ? <AlignItemsPopover key="align-items" side={side} refused={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
+        sectionLinkControl,
         lockControl,
       ],
       actions,

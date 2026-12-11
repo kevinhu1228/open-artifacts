@@ -42,8 +42,12 @@ import { RICH_TEXT_CLIPBOARD_TYPE, hasInlineFormat, richClipboardHtml } from '..
 /** Dispatched (bubbling) on the editing surface for ⌘K: the format bar opens its link field. */
 export const LINK_CHORD_EVENT = 'wb-link-chord';
 
-/** Dispatched on the editing surface by the format bar's bullets button: the editor toggles a bulleted list. */
-export const BULLETS_PRESS_EVENT = 'wb-bullets-press';
+/**
+ * Dispatched on the editing surface by the format bar's bullets button, or
+ * by the list keys pressed with an item selected: the editor toggles a
+ * numbered list when the event's detail is `'ol'`, a bulleted list otherwise.
+ */
+export const LIST_PRESS_EVENT = 'wb-list-press';
 
 /**
  * Dispatched on the editing surface with stored text as its `detail` (a link

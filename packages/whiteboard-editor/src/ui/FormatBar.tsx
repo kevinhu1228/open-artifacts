@@ -26,7 +26,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_TEXT_PROFILE, MAX_TEXT_CHARS, anchorTitle, elementAnchor, elementAnchorId, textProfileForElement, type InlineToken } from '@openartifactsai/whiteboard-core';
 import { markCoverage, markDisabledReason, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
 import {
-  BULLETS_PRESS_EVENT,
+  LIST_PRESS_EVENT,
   LINK_CHORD_EVENT,
   captureLinkTarget,
   editableRootOfRange,
@@ -53,6 +53,7 @@ import { isApplePlatform } from '../lib/tools.ts';
 import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
 import { titledSections } from '../services/navigation.ts';
 import { toggleSelectionMark } from '../services/text-marks.ts';
+import { selectionEditable, typeIntoWhole } from '../services/whole-text.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ToolButton, type ChromeSide } from './chrome.tsx';
@@ -104,36 +105,8 @@ function selectOnMount(input: HTMLInputElement | null): void {
   input?.select();
 }
 
-/** The editing surface the document selection is in. */
-function selectionEditable(): HTMLElement | null {
-  const selection = document.getSelection();
-  return selection && selection.rangeCount > 0 ? editableRootOfRange(selection.getRangeAt(0)) : null;
-}
-
 /** The names of the mark buttons. */
 const MARK_LABELS: Readonly<Record<TextMark, string>> = { bold: 'Bold', italic: 'Italic' };
-
-/** Frames to wait for a started edit's text field before giving up. */
-const EDIT_START_FRAMES = 30;
-
-/**
- * Starts typing into an item with all of its text selected, then hands the
- * text field to `then` once it has focus (link and bullets on the whole
- * text work through the field, as while typing).
- */
-function typeIntoWhole(item: RichTextItem, then: (root: HTMLElement) => void): void {
-  useSelection.getState().edit({ kind: 'element', id: item.id, selectAll: true, formatted: true });
-  let frames = 0;
-  const wait = (): void => {
-    const root = selectionEditable();
-    if (root !== null && document.activeElement === root) {
-      then(root);
-      return;
-    }
-    if (++frames < EDIT_START_FRAMES) requestAnimationFrame(wait);
-  };
-  requestAnimationFrame(wait);
-}
 
 /** Every line's tokens of some blocks, lists included. */
 function blockLines(blocks: readonly EditorBlock[]): InlineToken[][] {
@@ -189,7 +162,7 @@ function wholeControls(item: RichTextItem, side: ChromeSide): FormatControls {
         icon={<Link2 aria-hidden="true" />}
         pressed={links.length > 0}
         disabled={!marksOn}
-        onClick={() => typeIntoWhole(item, () => document.dispatchEvent(new CustomEvent(LINK_CHORD_EVENT)))}
+        onClick={() => typeIntoWhole(item.id, () => document.dispatchEvent(new CustomEvent(LINK_CHORD_EVENT)))}
       />,
     ],
     bullets: profile.lists ? (
@@ -199,7 +172,7 @@ function wholeControls(item: RichTextItem, side: ChromeSide): FormatControls {
         tipSide={side}
         icon={<List aria-hidden="true" />}
         pressed={bulleted}
-        onClick={() => typeIntoWhole(item, (root) => root.dispatchEvent(new CustomEvent(BULLETS_PRESS_EVENT)))}
+        onClick={() => typeIntoWhole(item.id, (root) => root.dispatchEvent(new CustomEvent(LIST_PRESS_EVENT)))}
       />
     ) : null,
   };
@@ -468,7 +441,7 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
         icon={<List aria-hidden="true" />}
         pressed={format.ul}
         onClick={() => {
-          editable?.dispatchEvent(new CustomEvent(BULLETS_PRESS_EVENT));
+          editable?.dispatchEvent(new CustomEvent(LIST_PRESS_EVENT));
           bump();
         }}
       />

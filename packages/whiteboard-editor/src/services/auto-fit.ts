@@ -5,20 +5,26 @@
  * and new items as it adds them. A tab that restored its own remembered
  * camera never auto-fits, and neither does one following someone.
  *
+ * On a small or touch screen a fit that would make the board too small to
+ * read opens close up instead (`lib/compact-view.ts`), unless the agent is
+ * working in claimed areas.
+ *
  * A fit happens only when the content outgrows the box last fitted or the
  * view changed its size since, so a board that only changes
  * inside its bounds keeps a steady view, and a page that opened in a pane
  * still settling its size ends up fitted to the size it settles on.
  */
 
-import { unionBounds, type Box } from '@openartifactsai/whiteboard-core';
+import { elementBounds, unionBounds, type Box } from '@openartifactsai/whiteboard-core';
+import { fitRect } from '../lib/camera.ts';
+import { COMPACT_ZOOM, compactCamera, isCompactScreen } from '../lib/compact-view.ts';
 import { claimFrame } from '../collab/claim-frames.ts';
 import { useBoard } from '../state/board.ts';
-import { useCamera } from '../state/camera.ts';
+import { useCamera, zoomRange } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { usePresence } from '../state/presence.ts';
 import { contentBounds } from './navigation.ts';
-import { fitTo } from './viewport.ts';
+import { fitTo, setCamera } from './viewport.ts';
 
 /** A view's size. */
 interface ViewShape {
@@ -46,6 +52,26 @@ function boardBox(): Box | undefined {
   const measures = currentMeasures();
   const claims = (content.claimed ?? []).map((claim) => claimFrame(claim, content.elements, measures));
   return unionBounds([contentBounds(content.elements, measures), ...claims].filter((box): box is Box => box !== undefined));
+}
+
+/** The close-up view when a fit of `box` would be too small to read on this screen; undefined to fit as usual. */
+function closeUpView(box: Box) {
+  const content = useBoard.getState().board.content;
+  if ((content.claimed ?? []).length > 0 || (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-frame-capture'))) return undefined;
+  const { width, height, insets } = useCamera.getState();
+  const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
+  if (!isCompactScreen(width, coarse)) return undefined;
+  if (fitRect(box, width, height, { insets, minZoom: zoomRange().min }).zoom >= COMPACT_ZOOM) return undefined;
+  const measures = currentMeasures();
+  const items: Box[] = [];
+  const solid: Box[] = [];
+  for (const element of content.elements) {
+    const bounds = elementBounds(element, measures);
+    if (bounds === undefined) continue;
+    items.push(bounds);
+    if (element.type !== 'container' && element.type !== 'arrow' && !(element.type === 'shape' && element.hollow === true)) solid.push(bounds);
+  }
+  return compactCamera(items, solid, { width, height, top: insets.top, bottom: insets.bottom });
 }
 
 /**
@@ -80,7 +106,9 @@ export function startAutoFit({ ownView }: { ownView: boolean }): () => void {
     fittedView = { width: camera.width, height: camera.height, insets: camera.insets };
     fitting = true;
     try {
-      fitTo(box);
+      const closeUp = closeUpView(box);
+      if (closeUp === undefined) fitTo(box);
+      else setCamera(closeUp);
     } finally {
       fitting = false;
     }

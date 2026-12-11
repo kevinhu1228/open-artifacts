@@ -22,10 +22,11 @@ import {
   type ElementId,
   type ElementMeasures,
   type PageId,
+  withoutLockedIdsUnlessAll,
 } from '@openartifactsai/whiteboard-core';
 import { boardToScreen, panBy, sameCamera, screenToBoard, type Point } from '../lib/camera.ts';
 import { useBoard } from '../state/board.ts';
-import { announce } from './announce.ts';
+import { announce, selectionCountMessage } from './announce.ts';
 import { PAGE_MESSAGES, switchPage } from './pages.ts';
 import { useCamera } from '../state/camera.ts';
 import { MAX_JUMP_BACK, useJump, type JumpView } from '../state/jump.ts';
@@ -105,6 +106,30 @@ export function goToElement(id: ElementId, options: { glide?: boolean; back?: bo
   if (options.back !== false) pushJumpBack(from);
   fitTo(bounds, { glide: options.glide !== false });
   flashElement(id);
+  return true;
+}
+
+/**
+ * Takes the view to every element of group `group` (opening their page
+ * first) and selects them, as a link to the group does. Back returns to the
+ * view left unless `back` is false. Returns `false` when no element is in
+ * the group any more.
+ */
+export function goToGroup(group: string, options: { glide?: boolean; back?: boolean } = {}): boolean {
+  const { whole, page } = useBoard.getState();
+  const from: JumpView = { page, camera: useCamera.getState().camera };
+  const first = whole.content.elements.find((element) => element.groups?.includes(group) === true);
+  if (first === undefined) return false;
+  const onPage = pageOf(whole.content, first.id);
+  if (onPage !== page) switchPage(onPage);
+  const members = useBoard.getState().board.content.elements.filter((element) => element.groups?.includes(group) === true);
+  const bounds = contentBounds(members);
+  if (bounds === undefined) return false;
+  if (options.back !== false) pushJumpBack(from);
+  fitTo(bounds, { glide: options.glide !== false });
+  const picked = withoutLockedIdsUnlessAll(members, new Set(members.map((element) => element.id)));
+  useSelection.getState().select([...picked]);
+  announce(selectionCountMessage(picked.size));
   return true;
 }
 

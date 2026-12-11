@@ -69,6 +69,9 @@ import {
   type TableElement,
   type TextAlign,
   type BoardTextSize,
+  DEFAULT_TEXT_STYLE,
+  normalizeBoardTextSize,
+  textStyleForSize,
 } from '@openartifactsai/whiteboard-core';
 import type { LayerMove } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, setKindForElements, setShapeFillMode, type BlockKind } from '../selection/kind-change.ts';
@@ -105,6 +108,7 @@ import {
 } from './announce.ts';
 import { maybeSession } from './session.ts';
 import { STYLE_MESSAGES } from '../lib/style-menu.ts';
+import { steppedTextPx } from '../lib/text-size-step.ts';
 import { flushTableCell, tableEditor } from './table-edits.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -575,6 +579,34 @@ export function setTextSize(size: BoardTextSize): boolean {
     'Text size',
     textSizeMessage(size),
   );
+}
+
+/**
+ * Makes the text of the selected notes, shapes, texts and tables (or of
+ * `ids`) one size bigger or smaller, each from its own size; says the
+ * first new size.
+ */
+export function stepTextSize(direction: 1 | -1, ids: Iterable<ElementId> = selectedIds()): boolean {
+  if (!ensureEditable()) return false;
+  const wanted = new Set(ids);
+  const open = withoutLockedIds(boardElements(), wanted);
+  if (open.size === 0) return refuse(wanted.size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
+  let said: BoardTextSize | undefined;
+  const changed = patchElements(
+    open,
+    (element) => {
+      if (element.type !== 'note' && element.type !== 'shape' && element.type !== 'text' && element.type !== 'table') return element;
+      const current = element.size ?? (element.type === 'table' ? 'body' : undefined);
+      const px = steppedTextPx(current === undefined ? DEFAULT_TEXT_STYLE.px : textStyleForSize(current).px, direction);
+      const size = px === undefined ? undefined : normalizeBoardTextSize(px);
+      if (size === undefined || size === element.size) return element;
+      said ??= size;
+      return { ...element, size };
+    },
+    { label: 'Text size' },
+  );
+  if (changed && said !== undefined) announce(textSizeMessage(said));
+  return changed;
 }
 
 /** Sets the text alignment of notes, shapes, texts and tables. */

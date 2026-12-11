@@ -1,15 +1,13 @@
 /**
  * Tests of the empty board's tips: which tips apply (keyboard or touch,
- * cursor chat, prototypes), how long one shows (its scene plus a moment,
- * or a fixed time with no scene or with motion reduced), which keys leave
- * it up, and the hints that rotate while the agent works.
+ * cursor chat, prototypes), what ends one, which keys leave it up, and
+ * the hints that rotate while the agent works.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  EMPTY_TIP_AFTER_SCENE_MS,
-  EMPTY_TIP_SHOWN_MS,
+  TIP_ENDING_EVENTS,
   TIP_SCENE_MS,
   WORKING_HINTS_BOARD_BASICS,
   WORKING_HINTS_SHARING,
@@ -18,7 +16,6 @@ import {
   emptyBoardTips,
   pickTip,
   startedLine,
-  tipShownMs,
   workingHintLines,
   workingLabel,
   type EmptyTipOptions,
@@ -70,11 +67,8 @@ describe('the tips', () => {
 });
 
 describe('how long a tip shows', () => {
-  it('lasts its scene and a moment, or a fixed time without a scene or with motion reduced', () => {
-    assert.equal(tipShownMs({ words: 'x', scene: 'slash' }, false), TIP_SCENE_MS.slash + EMPTY_TIP_AFTER_SCENE_MS);
-    assert.equal(tipShownMs({ words: 'x', scene: 'slash' }, true), EMPTY_TIP_SHOWN_MS);
-    assert.equal(tipShownMs({ words: 'Tap Ask Agent' }, false), EMPTY_TIP_SHOWN_MS);
-    assert.equal(tipShownMs(undefined, false), 0);
+  it('stays until a scroll or a pinch, not for a set time', () => {
+    assert.deepEqual([...TIP_ENDING_EVENTS], ['wheel', 'gesturestart']);
   });
 
   it('times every scene as drawn', () => {

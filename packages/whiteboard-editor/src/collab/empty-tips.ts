@@ -2,11 +2,10 @@
  * What the empty board says: one tip about asking the agent, picked at
  * random, and the hints that rotate while the agent fills the board.
  *
- * A tip with a scene (`tip-scenes.ts`) shows for the scene's length plus
- * {@link EMPTY_TIP_AFTER_SCENE_MS}; one without a scene, or with motion
- * reduced, for {@link EMPTY_TIP_SHOWN_MS}. The person's first click or key
- * hides it, except keys that only move focus or are modifiers
- * ({@link dismissesTip}).
+ * A tip stays until the person scrolls or pinches the board
+ * ({@link TIP_ENDING_EVENTS}), or clicks or presses a key, except keys that
+ * only move focus or are modifiers ({@link dismissesTip}); one that no
+ * longer applies (the screen turned touch) is over at once.
  *
  * On a touch screen the keyboard tips give way to "Tap Ask …", and while
  * the agent works only the sharing hint rotates (the others are about a
@@ -15,10 +14,8 @@
  * Pure: unit-tested. `EmptyBoard.tsx` draws it.
  */
 
-/** How long a tip stays after its scene ends, ms. */
-export const EMPTY_TIP_AFTER_SCENE_MS = 2000;
-/** How long a tip without a scene (or with motion reduced) shows, ms. */
-export const EMPTY_TIP_SHOWN_MS = 6000;
+/** Window events that end a shown tip: a scroll, or a pinch on a trackpad. */
+export const TIP_ENDING_EVENTS = ['wheel', 'gesturestart'] as const;
 
 /** Delay before the first hint while the agent works, ms. */
 export const WORKING_HINT_FIRST_DELAY_MS = 3000;
@@ -128,12 +125,6 @@ export function emptyBoardTips(options: EmptyTipOptions): EmptyTip[] {
 /** The tip `chance` (0 ≤ chance < 1) picks. */
 export function pickTip(tips: readonly EmptyTip[], chance: number): EmptyTip | undefined {
   return tips[Math.min(tips.length - 1, Math.max(0, Math.floor(chance * tips.length)))];
-}
-
-/** How long `tip` shows, ms (0 for none: it is over at once). */
-export function tipShownMs(tip: EmptyTip | undefined, reducedMotion: boolean): number {
-  if (tip === undefined) return 0;
-  return tip.scene === undefined || reducedMotion ? EMPTY_TIP_SHOWN_MS : TIP_SCENE_MS[tip.scene] + EMPTY_TIP_AFTER_SCENE_MS;
 }
 
 /** The line screen readers hear about getting started. */
