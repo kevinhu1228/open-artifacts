@@ -218,6 +218,13 @@ describe('words for changes', () => {
     assert.equal(marksSummary(undefined, { bold: true, fontSize: '12', baseline: 'sub' }), 'Bold added, Font size 12 added, Subscript added');
   });
 
+  it('names a changed table look and paragraph spacing when comparing versions', () => {
+    const cell = (id: string, text: string): Block => ({ id, type: 'cell', children: [para(`${id}p`, text)] });
+    const table = (attrs?: Record<string, unknown>): Block => ({ id: 't', type: 'table', ...(attrs ? { attrs } : {}), children: [{ id: 'r', type: 'tableRow', children: [cell('c1', 'a'), cell('c2', 'b')] }] });
+    const compared = compareVersions(doc(para('p', 'Hello'), table()), doc(para('p', 'Hello', { lineSpacing: 150 }), table({ align: 'full', borders: 'none' })));
+    assert.deepEqual(summaries(compared), ['chg: Line spacing: default → 1.5', 'chg: Table alignment: none → full page width; Table borders: all → none']);
+  });
+
   it('words block settings', () => {
     assert.equal(attrsSummary({ type: 'codeBlock' }, { type: 'codeBlock', attrs: { language: 'js' } }), 'Code language: plain → js');
     assert.equal(attrsSummary({ type: 'codeBlock', attrs: { language: 'js' } }, { type: 'codeBlock', attrs: { language: 'toc' } }), 'Code block → Table of contents');

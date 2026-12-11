@@ -38,5 +38,7 @@ export const HIGHLIGHT_ROWS: readonly ColorRow<HighlightColor>[] = HIGHLIGHT_COL
   said: `Highlight ${lower(COLOR_WORDS[key])}`,
 }));
 
+export const HIGHLIGHT_OFF = 'Highlight off';
+
 /** The menu's name: it also colours cells when the selection is in a table. */
 export const colorMenuLabel = (inCells: boolean) => (inCells ? 'Text, highlight, and cell color' : 'Text and highlight color');

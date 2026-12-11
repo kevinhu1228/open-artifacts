@@ -260,16 +260,23 @@ interface VersionCardProps {
 
 const VersionCard = forwardRef<HTMLDivElement, VersionCardProps>(function VersionCard({ card, index, cards, picked, onPick, className, style }, ref) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === 'Enter') {
+    if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const moves: Record<string, number> = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: cards.length - 1 };
+    if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       onPick(card.id, true);
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    } else if (event.key in moves) {
       event.preventDefault();
-      const next = cards[index + (event.key === 'ArrowDown' ? 1 : -1)];
-      if (!next) return;
+      const next = cards[moves[event.key]!];
+      if (!next || next.id === card.id) return;
       onPick(next.id, false);
       event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-version-suggestion="${CSS.escape(next.id)}"]`)?.focus();
+    } else if (event.key === 'Escape') {
+      // Leaves the cards for the version they belong to, in the list.
+      const row = document.querySelector<HTMLElement>('[data-testid="history-list"] button[aria-pressed="true"]');
+      if (!row) return;
+      event.preventDefault();
+      row.focus();
     }
   };
   return (

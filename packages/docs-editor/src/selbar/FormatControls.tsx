@@ -37,7 +37,7 @@ import { type FormatState, currentView, runOnEditor, useEditor } from '../editor
 import type { HighlightColor, TextColor } from '../editor/schema.ts';
 import { ColorItems } from '../tables/CellMenu.tsx';
 import { cellMenu } from '../tables/table-menu.ts';
-import { colorMenuLabel, DEFAULT_TEXT_ROW, HIGHLIGHT_ROWS, TEXT_COLOR_ROWS } from './colors.ts';
+import { colorMenuLabel, DEFAULT_TEXT_ROW, HIGHLIGHT_OFF, HIGHLIGHT_ROWS, TEXT_COLOR_ROWS } from './colors.ts';
 import { formatChord } from './chords.ts';
 import { startLinkEdit } from './links.ts';
 import { AlignMenu, SpacingMenu, StyleMenu, UnderlineControls } from './StyleControls.tsx';
@@ -79,9 +79,9 @@ function HighlightSwatch({ color }: { color: HighlightColor | null }): ReactNode
   return <span aria-hidden="true" className="block size-3.5 rounded-[3px] ring-1 ring-inset ring-chrome-line" style={{ background: fill }} />;
 }
 
-/** Runs a colour choice, then says what it set. */
-const choose = (command: Command, said: string | null) => () => {
-  if (runOnEditor(command) && said) announce(said);
+/** Runs a colour choice and says what it set; choosing what the words already have does nothing. */
+const choose = (command: Command, said: string, already: boolean) => () => {
+  if (!already && runOnEditor(command)) announce(said);
 };
 
 /** The cell colours, first in the menu while the selection is in a table. */
@@ -123,18 +123,18 @@ function ColorMenu({ format, hold }: { format: FormatState; hold: MenuHold }): R
       <ChromeMenuItem
         icon={<ColorSwatch color={null} />}
         checked={format.textColor === null}
-        onSelect={choose(setTextColor(null), format.textColor === null ? null : DEFAULT_TEXT_ROW.said)}
+        onSelect={choose(setTextColor(null), DEFAULT_TEXT_ROW.said, format.textColor === null)}
       >
         {DEFAULT_TEXT_ROW.label}
       </ChromeMenuItem>
       {TEXT_COLOR_ROWS.map(row => (
-        <ChromeMenuItem key={row.key} icon={<ColorSwatch color={row.key} />} checked={format.textColor === row.key} onSelect={choose(setTextColor(row.key), row.said)}>
+        <ChromeMenuItem key={row.key} icon={<ColorSwatch color={row.key} />} checked={format.textColor === row.key} onSelect={choose(setTextColor(row.key), row.said, format.textColor === row.key)}>
           {row.label}
         </ChromeMenuItem>
       ))}
       <ChromeMenuSeparator />
       <ChromeMenuLabel>Highlight</ChromeMenuLabel>
-      <ChromeMenuItem icon={<HighlightSwatch color={null} />} checked={!format.highlight} onSelect={choose(setHighlight(null), null)}>
+      <ChromeMenuItem icon={<HighlightSwatch color={null} />} checked={!format.highlight} onSelect={choose(setHighlight(null), HIGHLIGHT_OFF, !format.highlight)}>
         No highlight
       </ChromeMenuItem>
       {HIGHLIGHT_ROWS.map(row => (
@@ -143,7 +143,7 @@ function ColorMenu({ format, hold }: { format: FormatState; hold: MenuHold }): R
           icon={<HighlightSwatch color={row.key} />}
           checked={format.highlightColor === row.key}
          
-          onSelect={choose(setHighlight(row.key), row.said)}
+          onSelect={choose(setHighlight(row.key), row.said, format.highlightColor === row.key)}
         >
           {row.label}
         </ChromeMenuItem>

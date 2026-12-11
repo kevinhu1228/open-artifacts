@@ -129,6 +129,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { label: 'Select the version', keys: ['Enter', 'Space'] },
       { label: 'Restore the selected version', keys: ['Enter'] },
       { label: 'Close the version preview', keys: ['Escape'] },
+      { label: 'Next or previous suggestion card', keys: ['ArrowDown', 'ArrowUp'] },
+      { label: 'First or last suggestion card', keys: ['Home', 'End'] },
+      { label: "Show the focused suggestion card's change in the version", keys: ['Enter', 'Space'] },
+      { label: 'Leave the suggestion card', keys: ['Escape'] },
     ],
   },
   {

@@ -2316,6 +2316,44 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     }
   });
 
+  it("a past version's suggestion cards move with the arrow keys, Home and End, show their change with Space, and Escape leaves them", T, async () => {
+    const root = path.join(tmpDir('docs-v-cards'), 'cards');
+    fs.mkdirSync(root, { recursive: true });
+    const { url } = await ctx.cli.json(['open', root, '--type', TYPE, '--json']);
+    const [file] = (await ctx.cli.json(['read', root])).files;
+    for (const line of ['First suggested line.', 'Second suggested line.', 'Third suggested line.'])
+      await ctx.cli.json(['update', root, JSON.stringify({ ...insert(file.id, line), suggest: true })]);
+    await ctx.cli.json(['update', root, JSON.stringify(insert(file.id, 'Plain words after it.'))]);
+    const { browser, page } = await opened(url, 'Plain words after it.');
+    try {
+      // Wide enough for the cards beside the text.
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 2400, height: 1000, deviceScaleFactor: 1, mobile: false });
+      // The version just before the plain words: it holds all three suggestions.
+      await clickOn(page, buttonNamed('Version history'));
+      const rows = `[...document.querySelectorAll('[data-testid="history-version"] button[aria-pressed]')]`;
+      assert.ok(await page.waitFor(`${rows}.length >= 2`, 10000), 'the history lists no earlier version');
+      await clickInEditor(page, `${rows}[1]`);
+      const cards = `[...document.querySelectorAll('[data-version-suggestion]')]`;
+      assert.ok(await page.waitFor(`${cards}.length === 3`, 10000), 'the version does not show three suggestion cards');
+      const focused = `(document.activeElement?.closest('[data-version-suggestion]') ? ${cards}.indexOf(document.activeElement) : -1)`;
+      await clickInEditor(page, `${cards}[0]`);
+      assert.ok(await page.waitFor(`${focused} === 0`, 5000), 'the first card did not take the focus');
+      await page.press('End');
+      assert.ok(await page.waitFor(`${focused} === 2`, 5000), 'End did not go to the last card');
+      await page.press('ArrowUp');
+      assert.ok(await page.waitFor(`${focused} === 1`, 5000), 'ArrowUp did not go to the card above');
+      await page.press('Home');
+      assert.ok(await page.waitFor(`${focused} === 0`, 5000), 'Home did not go to the first card');
+      await page.press(' ');
+      assert.ok(await page.waitFor(`${cards}[0]?.getAttribute('aria-current') === 'true'`, 5000), 'Space did not show the card');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`document.activeElement?.matches('[data-testid="history-list"] button[aria-pressed="true"]')`, 5000), 'Escape did not leave the cards for the version in the list');
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]')`, 1000), 'Escape closed the version preview');
+    } finally {
+      await browser.close();
+    }
+  });
+
   it('a copy made while its version is still shown opens in a new tab and says so', T, async () => {
     const { root, url, tab } = await blankThenWritten('copied');
     const { browser, page } = await opened(url, 'Second words');
@@ -3163,6 +3201,101 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
     }
   });
 
+  it('the colour menu sets a text colour and a highlight from its two groups, says each, and saves them', T, async () => {
+    const root = path.join(tmpDir('docs-colors'), 'colors');
+    const source = path.join(tmpDir('docs-colors-src'), 'colors.md');
+    fs.writeFileSync(source, ['# Colors', '', 'Warm words here.', '', '| a | b |', '| --- | --- |', '| one | two |', ''].join('\n'));
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Colors']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const tab = (await ctx.cli.json(['read', root])).files[0].id;
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('Warm words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const select = async (block, words) =>
+        (await page.evaluateAll(`(() => {
+          const p = [...document.querySelectorAll(${JSON.stringify(block)})].find(el => el.textContent.includes(${JSON.stringify(words)}));
+          if (!p) return null;
+          const texts = [];
+          for (const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); walker.nextNode(); ) texts.push(walker.currentNode);
+          const node = texts.find(text => text.data.includes(${JSON.stringify(words)}));
+          const at = node ? node.data.indexOf(${JSON.stringify(words)}) : -1;
+          if (at < 0) return null;
+          p.closest('[contenteditable]')?.focus();
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + ${JSON.stringify(words)}.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return true;
+        })()`)).includes(true);
+      // The rows under a heading of the open menu, by their words.
+      const under = heading => `(() => {
+        const menu = [...document.querySelectorAll('[role=menu]')].find(m => m.textContent.includes('No highlight'));
+        if (!menu) return null;
+        const all = [...menu.querySelectorAll('*')];
+        const at = all.findIndex(el => !el.children.length && el.textContent.trim() === ${JSON.stringify(heading)} && !el.closest('[role^=menuitem]'));
+        if (at < 0) return null;
+        const rows = [];
+        for (const el of all.slice(at + 1)) {
+          if (el.getAttribute('role') === 'separator') break;
+          if (el.getAttribute('role')?.startsWith('menuitem')) rows.push(el);
+        }
+        return rows;
+      })()`;
+      // A row's words without its swatch, which is hidden from readers.
+      const plain = `(el => { const copy = el.cloneNode(true); copy.querySelectorAll('[aria-hidden="true"]').forEach(n => n.remove()); return copy.textContent.trim(); })`;
+      const row = (heading, words) => `(${under(heading)})?.find(el => ${plain}(el) === ${JSON.stringify(words)})`;
+      const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+      const trigger = label => `document.querySelector('[aria-label=${JSON.stringify(label)}]')`;
+
+      assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words');
+      assert.ok(await page.waitFor(trigger('Text and highlight color'), 5000), 'no colour menu on the selection toolbar');
+      await clickInEditor(page, trigger('Text and highlight color'));
+      assert.ok(await page.waitFor(`(${under('Text')})?.length === 9`, 5000), 'the Text group is not Default and eight colours');
+      const words = async heading => (await page.evaluateAll(`(${under(heading)})?.map(${plain}) ?? null`)).find(Array.isArray);
+      assert.deepEqual(await words('Text'), ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Purple', 'Pink']);
+      assert.deepEqual(await words('Highlight'), ['No highlight', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+      await clickInEditor(page, row('Text', 'Orange'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text [data-text-color="orange"]')?.textContent === 'Warm'`, 5000), 'the text colour was not set');
+      assert.ok(await until(() => said('Text color orange'), 5000), 'the text colour was not said');
+
+      assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words again');
+      await clickInEditor(page, trigger('Text and highlight color'));
+      assert.ok(await page.waitFor(row('Highlight', 'Teal'), 5000), 'the Highlight group has no teal');
+      await clickInEditor(page, row('Highlight', 'Teal'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text mark[data-color="teal"]')?.textContent === 'Warm'`, 5000), 'the highlight was not set');
+      assert.ok(await until(() => said('Highlight teal'), 5000), 'the highlight was not said');
+      assert.ok(
+        await until(async () => {
+          const markdown = (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+          const files = fs.readdirSync(root, { recursive: true }).filter(name => String(name).endsWith('.json')).map(name => fs.readFileSync(path.join(root, String(name)), 'utf8'));
+          return /==<span data-text-color="orange">Warm<\/span>==/.test(markdown) && files.some(text => /"(highlight|color)":\s*"teal"/.test(text));
+        }, 8000),
+        'the colours were not saved',
+      );
+
+      // In a table cell the menu also colours cells, first.
+      assert.ok(await until(() => select('.doc-text td', 'one'), 5000), 'could not select words in the cell');
+      assert.ok(await page.waitFor(trigger('Text, highlight, and cell color'), 5000), 'the menu is not named for cells in a table');
+      await clickInEditor(page, trigger('Text, highlight, and cell color'));
+      assert.ok(await page.waitFor(`(${under('Cell')})?.length > 1`, 5000), 'the menu has no Cell group in a table');
+      await page.press('Escape');
+
+      // In Suggesting a colour is proposed: the words show it, marked as a suggested format change.
+      await clickInEditor(page, `document.querySelector('button[aria-label="Editing, mode"]')`);
+      await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Suggesting'))`);
+      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"]')`, 5000), 'Suggesting did not come on');
+      assert.ok(await until(() => select('.doc-text p', 'words'), 5000), 'could not select words to suggest a colour on');
+      await clickInEditor(page, trigger('Text and highlight color'));
+      assert.ok(await page.waitFor(row('Highlight', 'Red'), 5000), 'the Highlight group has no red in Suggesting');
+      await clickInEditor(page, row('Highlight', 'Red'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text .doc-suggest-fmt[data-fmt-highlight="red"]')?.textContent.includes('words')`, 5000), 'the red highlight was not suggested');
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('the selection toolbar sets a typed size, superscript, line spacing, alignment and a paragraph indent; Font styles sets one font for all', T, async () => {
     const root = path.join(tmpDir('docs-styles'), 'styles');
     const source = path.join(tmpDir('docs-styles-src'), 'styles.md');
@@ -3175,10 +3308,14 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       const FIRST = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('First'))`;
       const named = text => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(text)}))`;
       const menus = async () => Math.max(0, ...(await page.evaluateAll(`document.querySelectorAll('[role=menu]').length`)).filter(n => typeof n === 'number'));
-      const select = words =>
-        page.evaluateAll(`(() => {
+      // Selects the words wherever they are in the paragraph, even split off by a style; true once done.
+      const select = async words =>
+        (await page.evaluateAll(`(() => {
           const p = ${FIRST};
-          const node = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+          if (!p) return null;
+          const texts = [];
+          for (const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); walker.nextNode(); ) texts.push(walker.currentNode);
+          const node = texts.find(text => text.data.includes(${JSON.stringify(words)}));
           const at = node ? node.data.indexOf(${JSON.stringify(words)}) : -1;
           if (at < 0) return null;
           p.closest('[contenteditable]')?.focus();
@@ -3188,7 +3325,7 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
           getSelection().removeAllRanges();
           getSelection().addRange(range);
           return true;
-        })()`);
+        })()`)).includes(true);
       const pick = async (trigger, row) => {
         await clickInEditor(page, trigger);
         assert.ok(await page.waitFor(`(${named(row)}) && (${named(row)}).getAttribute('aria-disabled') !== 'true'`, 5000), `${row} did not show`);
@@ -3274,87 +3411,6 @@ describe('docs in Chrome: footnotes', { skip: skip() || chromeSkip() }, () => {
   after(async () => {
     await ctx.cli?.run(['stop']).catch(() => {});
     removeTmp();
-  });
-
-  it('the colour menu sets a text colour and a highlight from its two groups, says each, and saves them', T, async () => {
-    const root = path.join(tmpDir('docs-colors'), 'colors');
-    const source = path.join(tmpDir('docs-colors-src'), 'colors.md');
-    fs.writeFileSync(source, ['# Colors', '', 'Warm words here.', '', '| a | b |', '| --- | --- |', '| one | two |', ''].join('\n'));
-    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Colors']);
-    const { url } = await ctx.cli.json(['open', root, '--json']);
-    const tab = (await ctx.cli.json(['read', root])).files[0].id;
-    const browser = await launch();
-    try {
-      const page = await browser.load(url, { ready: textIn('Warm words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
-      const select = (block, words) =>
-        page.evaluateAll(`(() => {
-          const p = [...document.querySelectorAll(${JSON.stringify(block)})].find(el => el.textContent.includes(${JSON.stringify(words)}));
-          const node = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
-          const at = node ? node.data.indexOf(${JSON.stringify(words)}) : -1;
-          if (at < 0) return null;
-          p.closest('[contenteditable]')?.focus();
-          const range = document.createRange();
-          range.setStart(node, at);
-          range.setEnd(node, at + ${JSON.stringify(words)}.length);
-          getSelection().removeAllRanges();
-          getSelection().addRange(range);
-          return true;
-        })()`);
-      // The rows under a heading of the open menu, by their words.
-      const under = heading => `(() => {
-        const menu = [...document.querySelectorAll('[role=menu]')].find(m => m.textContent.includes('No highlight'));
-        if (!menu) return null;
-        const all = [...menu.querySelectorAll('*')];
-        const at = all.findIndex(el => !el.children.length && el.textContent.trim() === ${JSON.stringify(heading)} && !el.closest('[role^=menuitem]'));
-        if (at < 0) return null;
-        const rows = [];
-        for (const el of all.slice(at + 1)) {
-          if (el.getAttribute('role') === 'separator') break;
-          if (el.getAttribute('role')?.startsWith('menuitem')) rows.push(el);
-        }
-        return rows;
-      })()`;
-      // A row's words without its swatch, which is hidden from readers.
-      const plain = `(el => { const copy = el.cloneNode(true); copy.querySelectorAll('[aria-hidden="true"]').forEach(n => n.remove()); return copy.textContent.trim(); })`;
-      const row = (heading, words) => `(${under(heading)})?.find(el => ${plain}(el) === ${JSON.stringify(words)})`;
-      const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
-      const trigger = label => `document.querySelector('[aria-label=${JSON.stringify(label)}]')`;
-
-      assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words');
-      assert.ok(await page.waitFor(trigger('Text and highlight color'), 5000), 'no colour menu on the selection toolbar');
-      await clickInEditor(page, trigger('Text and highlight color'));
-      assert.ok(await page.waitFor(`(${under('Text')})?.length === 9`, 5000), 'the Text group is not Default and eight colours');
-      const words = async heading => (await page.evaluateAll(`(${under(heading)})?.map(${plain}) ?? null`)).find(Array.isArray);
-      assert.deepEqual(await words('Text'), ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Purple', 'Pink']);
-      assert.deepEqual(await words('Highlight'), ['No highlight', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
-      await clickInEditor(page, row('Text', 'Orange'));
-      assert.ok(await page.waitFor(`document.querySelector('.doc-text [data-text-color="orange"]')?.textContent === 'Warm'`, 5000), 'the text colour was not set');
-      assert.ok(await until(() => said('Text color orange'), 5000), 'the text colour was not said');
-
-      assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words again');
-      await clickInEditor(page, trigger('Text and highlight color'));
-      assert.ok(await page.waitFor(row('Highlight', 'Teal'), 5000), 'the Highlight group has no teal');
-      await clickInEditor(page, row('Highlight', 'Teal'));
-      assert.ok(await page.waitFor(`document.querySelector('.doc-text mark[data-color="teal"]')?.textContent === 'Warm'`, 5000), 'the highlight was not set');
-      assert.ok(await until(() => said('Highlight teal'), 5000), 'the highlight was not said');
-      assert.ok(
-        await until(async () => {
-          const markdown = (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
-          const files = fs.readdirSync(root, { recursive: true }).filter(name => String(name).endsWith('.json')).map(name => fs.readFileSync(path.join(root, String(name)), 'utf8'));
-          return /==<span data-text-color="orange">Warm<\/span>==/.test(markdown) && files.some(text => /"(highlight|color)":\s*"teal"/.test(text));
-        }, 8000),
-        'the colours were not saved',
-      );
-
-      // In a table cell the menu also colours cells, first.
-      assert.ok(await until(() => select('.doc-text td', 'one'), 5000), 'could not select words in the cell');
-      assert.ok(await page.waitFor(trigger('Text, highlight, and cell color'), 5000), 'the menu is not named for cells in a table');
-      await clickInEditor(page, trigger('Text, highlight, and cell color'));
-      assert.ok(await page.waitFor(`(${under('Cell')})?.length > 1`, 5000), 'the menu has no Cell group in a table');
-    } finally {
-      await browser.close();
-      await ctx.cli.run(['stop', root]);
-    }
   });
 
   it('[^1] opens as a numbered footnote with its note; ⌘⌥F adds one before it, numbered first; Enter on a number goes to its note', T, async () => {

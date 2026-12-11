@@ -679,6 +679,12 @@ class Writer {
   }
 
   private sourceBlocks(source: Json): Block[] {
+    const blocks = this.readSource(source);
+    if (this.options.guards) refusePageOnlyColors(blocks);
+    return blocks;
+  }
+
+  private readSource(source: Json): Block[] {
     const content = this.sourceContent(source);
     // The paragraph's id first, then its text's.
     const paragraph = (fill: () => NonNullable<Block['inline']>): Block => Object.assign(newBlock('paragraph', this.ids.take()), { inline: fill() });
@@ -1830,6 +1836,16 @@ function pageOnlyColor(spec: unknown, mark: keyof typeof PAGE_ONLY_COLORS): stri
   const asked = colorAskedOf(spec, mark);
   const name = asked === null ? undefined : mark === 'textColor' ? textColorOf(asked.color) : highlightColorOf(asked.color);
   return name !== undefined && (PAGE_ONLY_COLORS[mark] as readonly string[]).includes(name) ? String(asked!.color) : undefined;
+}
+
+/** Words an agent writes in a colour only the page's colour menu sets are refused, as a format op asking for it is. */
+function refusePageOnlyColors(blocks: Block[]): void {
+  for (const { block } of walk(blocks))
+    for (const item of block.inline ?? []) {
+      const marks = isAtom(item) ? undefined : item.marks;
+      if (marks?.textColor !== undefined) refuseUnknownMark({ type: 'textColor', color: marks.textColor }, true);
+      if (marks?.highlight) refuseUnknownMark({ type: 'highlight', color: marks.highlight }, true);
+    }
 }
 
 /** A mark the page could not show is refused before any word changes: a colour it lacks, or a spec it cannot read. */

@@ -247,3 +247,16 @@ test('the colours only the page offers are kept from the page and refused from t
   assert.match(text.message, /red, yellow, green, teal or purple \(got "orange"\)/);
   assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: range, add: [{ type: 'highlight', color: 'red' }] }], session, { guards: true })).code, 'bad_op');
 });
+
+test('an agent writing words in a colour only the page offers is refused, in JSON or markdown', () => {
+  const { doc, session } = docOf('Hello world');
+  const at = { target: { kind: 'blocks', ids: [doc.blocks[0]!.id] }, side: 'after' };
+  const json = { as: 'blocks', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Warm', marks: [{ type: 'textColor', attrs: { color: 'pink' } }] }] }] };
+  for (const source of [json, { as: 'markdown', content: '<span data-text-color="orange">Warm</span>' }]) {
+    assert.equal(refusal(() => applyOps(doc, [{ op: 'insert', ...at, source }], session, { guards: true })).code, 'bad_op');
+  }
+  const kept = applyOps(doc, [{ op: 'insert', ...at, source: json }], session);
+  assert.equal(kept.doc.blocks[1]!.inline![0]!.marks?.textColor, 'pink');
+  const red = applyOps(doc, [{ op: 'insert', ...at, source: { as: 'markdown', content: '<span data-text-color="red">Warm</span>' } }], session, { guards: true });
+  assert.equal(red.doc.blocks[1]!.inline![0]!.marks?.textColor, 'red');
+});
