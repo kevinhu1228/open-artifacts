@@ -226,11 +226,21 @@ export function unsupportedFilesMessage(): string {
   return unsupportedDropMessage(false);
 }
 
-/** Says why HEIC or TIFF files the browser did not type as pictures were not added; returns the other files. */
-function sayUnopenedFormats(files: readonly File[]): File[] {
+/** Why HEIC or TIFF files among `files` that the browser did not type as pictures can't be added, if there are any. */
+function unopenedReason(files: readonly File[]): string | undefined {
   const format = files.map(partlyOpenedFormat).find((found) => found !== undefined);
-  if (format !== undefined) toast.add({ title: unopenedFormatMessage(format) });
-  return files.filter((file) => partlyOpenedFormat(file) === undefined);
+  return format === undefined ? undefined : unopenedFormatMessage(format);
+}
+
+/**
+ * Says what happens to the files of a drop that are not pictures or videos, in one notice: why HEIC or TIFF files
+ * the browser did not type as pictures were not added, then what became of the others.
+ */
+function sayAboutOtherFiles(files: readonly File[]): void {
+  const lead = unopenedReason(files);
+  const others = files.filter((file) => partlyOpenedFormat(file) === undefined);
+  if (others.length > 0) offerFilesToAsk(others, lead);
+  else if (lead !== undefined) toast.add({ title: lead });
 }
 
 /**
@@ -258,10 +268,7 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
   if (!maybeSession()?.canEdit) return;
   forgetInlineCopyNotes(saidInlineCopies);
   const media = files.filter(isBoardMediaFile);
-  if (media.length < files.length) {
-    const others = sayUnopenedFormats(files.filter((file) => !isBoardMediaFile(file)));
-    if (others.length > 0) offerFilesToAsk(others);
-  }
+  if (media.length < files.length) sayAboutOtherFiles(files.filter((file) => !isBoardMediaFile(file)));
   if (media.length === 0) return;
   const room = !wouldExceedElementLimit(useBoard.getState().whole.content, media.length);
   if (!room) {
@@ -411,7 +418,8 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
 export async function replaceImageFile(id: ElementId, file: File): Promise<void> {
   if (!maybeSession()?.canEdit) return;
   if (!isBoardMediaFile(file)) {
-    sayUnopenedFormats([file]);
+    const reason = unopenedReason([file]);
+    if (reason !== undefined) toast.add({ title: reason });
     return;
   }
   forgetInlineCopyNotes(saidInlineCopies);

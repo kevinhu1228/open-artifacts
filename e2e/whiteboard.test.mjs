@@ -5239,6 +5239,13 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await fileDrag(p, at, [{ name: 'photo.heic', type: '' }]);
         assert.ok(await p.waitFor(said('HEIC files can\u2019t be opened here. Save as JPEG or PNG and try again.'), 10000), 'a HEIC known by its name is not mentioned');
         assert.equal(Object.values(saved()).filter(e => e.type === 'image').length, 1, 'neither went on the board');
+        await p.evaluate(`document.querySelectorAll('[data-toast]').forEach(node => node.setAttribute('data-e2e-earlier', ''))`);
+        const newToasts = `[...document.querySelectorAll('[data-toast]:not([data-e2e-earlier])')]`;
+        await fileDrag(p, at, [{ name: 'other.heic', type: '' }, { name: 'archive.zip', type: 'application/zip' }]);
+        assert.ok(await p.waitFor(`${newToasts}.some(node => node.textContent.includes('HEIC files'))`, 10000), 'the HEIC is mentioned');
+        await new Promise(r => setTimeout(r, 600));
+        assert.equal(await p.evaluate(`${newToasts}.length`), 1, 'one notice for the drop');
+        assert.match(await p.evaluate(`${newToasts}[0].textContent`), /try again\.\s*\S/, 'what became of the other file is said in the same notice');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); await stop(); }
     });

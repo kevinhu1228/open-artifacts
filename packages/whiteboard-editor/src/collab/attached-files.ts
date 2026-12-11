@@ -319,17 +319,20 @@ export interface AttachHost {
  * Offers the files of a drop that are not pictures or videos to the Ask
  * panel: they are attached (with a notice about any that could not be) and
  * the panel opens. When this viewer cannot ask, the board says what it takes
- * instead. Resolves once the files were read.
+ * instead. `lead` (what was said about other files of the same drop) opens
+ * that one notice, or is the notice when nothing else needs saying. Resolves
+ * once the files were read.
  */
-export async function offerTextFiles(dropped: readonly (AttachableFile & Pick<File, 'type' | 'name'>)[], host: AttachHost): Promise<void> {
+export async function offerTextFiles(dropped: readonly (AttachableFile & Pick<File, 'type' | 'name'>)[], host: AttachHost, lead?: string): Promise<void> {
+  const say = (said: readonly string[]): void => {
+    const words = lead === undefined ? said : [lead, ...said];
+    if (words.length > 0) host.toast(words.join(' '));
+  };
   const textFiles = dropped.filter((file) => !isBoardMediaFile(file));
-  if (textFiles.length === 0) return;
-  if (!host.isOpen() && !host.canAsk()) {
-    host.toast(unsupportedDropMessage(false));
-    return;
-  }
+  if (textFiles.length === 0) return say([]);
+  if (!host.isOpen() && !host.canAsk()) return say([unsupportedDropMessage(false)]);
   const { took, said } = await attachFiles(textFiles);
-  if (said.length > 0) host.toast(said.join(' '));
+  say(said);
   if (took.length === 0) return;
   host.announce(`Attached ${quotedNameList(took)}.`);
   if (!host.isOpen()) host.open();

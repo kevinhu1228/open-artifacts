@@ -85,9 +85,9 @@ export function canAsk(): boolean {
 /**
  * Attaches the files that are not pictures or videos to the Ask panel and
  * opens it (about the selection, or the board); when this viewer cannot
- * ask, says what the board takes instead.
+ * ask, says what the board takes instead. `lead` opens that notice.
  */
-export function offerFilesToAsk(files: readonly File[]): void {
+export function offerFilesToAsk(files: readonly File[], lead?: string): void {
   void offerTextFiles(files, {
     canAsk,
     isOpen: () => useAsk.getState().open,
@@ -97,7 +97,7 @@ export function offerFilesToAsk(files: readonly File[]): void {
     },
     toast: (message) => toast.add({ title: message }),
     announce,
-  });
+  }, lead);
 }
 
 /**
