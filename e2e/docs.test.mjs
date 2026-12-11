@@ -2123,6 +2123,40 @@ describe(`${TYPE}: long links and refused comments`, { skip: skip() }, () => {
     removeTmp();
   });
 
+  it('offers Add link and Copy link to selection beside the toolbar’s Link', { ...T, skip: chromeSkip() }, async () => {
+    const { url } = await ctx.cli.json(['open', ctx.root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('whole route'), ignore: [/\/favicon\.ico$/] });
+      const words = "[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'whole route')";
+      await clickSteady(page, words);
+      await page.press('Home');
+      await page.press('End', { shift: true });
+      assert.ok(await page.waitFor(`getSelection().toString() === 'whole route'`, 3000), 'the words are not selected');
+      // Mod-k puts the focus in the box once it shows.
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('k', mod);
+      assert.ok(await page.waitFor(`document.activeElement?.matches('input[aria-label^="Link"]')`, 3000), 'the link box has no focus after Mod-k');
+      await page.press('Escape');
+      await clickSteady(page, words);
+      await page.press('Home');
+      await page.press('End', { shift: true });
+      const options = `document.querySelector('[data-testid="selbar-link-options"]')`;
+      assert.ok(await page.waitFor(`${options}?.getAttribute('aria-label') === 'Link options'`, 5000), 'no Link options beside Link');
+      await clickInEditor(page, options);
+      const items = `[...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent.trim())`;
+      assert.ok(await page.waitFor(`${items}.some(text => text.startsWith('Add link')) && ${items}.some(text => text.startsWith('Copy link to selection'))`, 5000), 'the options name no Add link and Copy link to selection');
+      await clickInEditor(page, `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim().startsWith('Add link'))`);
+      assert.ok(await page.waitFor(`document.querySelector('input[aria-label="Link text"]')?.value === 'whole route'`, 5000), 'Add link opened no link box on the words');
+      // The menu closing does not take the focus back to a toolbar that is gone.
+      assert.ok(await page.waitFor(`document.activeElement?.matches('input[aria-label^="Link"]')`, 3000), 'the link box has no focus after Add link');
+      await page.press('Escape');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   it('keeps the full address of a long web link from the link box to disk and the exports', { ...T, skip: chromeSkip() }, async () => {
     assert.ok(Buffer.byteLength(LONG) > 5000);
     const { url } = await ctx.cli.json(['open', ctx.root, '--json']);
@@ -3568,6 +3602,52 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       await clickInEditor(page, `${suggestion}.querySelector('p, div')`);
       await clickInEditor(page, reply);
       assert.ok(await page.waitFor(`${box}?.value === 'Eleven is too late.'`, 5000), 'Reply on the card did not bring the words back');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('a talk on a suggestion says who accepted it, and Undo takes that back', T, async () => {
+    const suggested = await ctx.cli.json(['update', ctx.root, JSON.stringify({ tab: ctx.tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'nine' }, source: { text: 'eight' } }] })]);
+    const suggestion = `document.querySelector('[data-suggest-card="${suggested.suggestId}"]')`;
+    const reply = `[...(${suggestion})?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === 'Reply')`;
+    const box = `document.querySelector('[data-comment-card="new"] textarea')`;
+    const { url } = await ctx.cli.json(['open', ctx.root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('The ferry leaves'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(suggestion, 10000), 'no card for the suggestion');
+      // Another suggestion's card sits next to this one: click what is on top.
+      await clickOnTop(page, `${suggestion}.querySelector('p, div')`);
+      await clickOnTop(page, reply);
+      assert.ok(await page.waitFor(box, 5000), 'Reply opened no box');
+      await clickOnTop(page, box);
+      assert.ok(await page.waitFor(`document.activeElement === ${box}`, 3000), 'the box has no focus');
+      await page.cdp('Input.insertText', { text: 'Eight is earlier.' });
+      await page.press('Enter');
+      const threads = () => JSON.parse(fs.readFileSync(path.join(ctx.root, 'comments.json'), 'utf8')).threads;
+      const talkOf = thread => JSON.parse(thread.anchor).talk;
+      let talk;
+      assert.ok(await until(() => (talk = threads().find(thread => talkOf(thread)?.suggestion === suggested.suggestId)) !== undefined, 10000), 'the reply made no thread that keeps which suggestion it talks about');
+      const saved = () => talkOf(threads().find(thread => thread.id === talk.id));
+      const line = `${card(talk.id)}?.querySelector('[data-testid="closed-talk"]')`;
+      assert.ok(await page.waitFor(card(talk.id), 5000), 'no card for the talk');
+      assert.ok(await page.evaluateAll(`!${line}`).then(all => all.every(Boolean)), 'a pending suggestion’s talk says it is closed');
+
+      await clickInEditor(page, `${suggestion}.querySelector('button[aria-label="Accept suggestion"]')`);
+      assert.ok(await page.waitFor(`${line}?.textContent.trim() === 'Accepted by E2E'`, 10000), 'the talk does not say who accepted it');
+      assert.ok(await until(() => saved().closed?.gone === 'accepted', 5000), 'the thread does not keep how it went');
+
+      const undo = `[...document.querySelectorAll('[data-suggest-notice] button')].find(button => button.textContent.trim() === 'Undo')`;
+      await clickInEditor(page, undo);
+      assert.ok(await page.waitFor(`${suggestion} && !${line}`, 10000), 'Undo left the talk closed');
+      assert.ok(await until(() => saved().closed === undefined, 5000), 'the thread still keeps the taken-back decision');
+      // Leaves the words as they were, and no open thread on them, for what comes next.
+      await clickOnTop(page, `${suggestion}.querySelector('p, div')`);
+      await clickOnTop(page, `${suggestion}.querySelector('button[aria-label="Reject suggestion"]')`);
+      assert.ok(await page.waitFor(`${line}?.textContent.trim() === 'Rejected by E2E'`, 10000), 'the talk does not say who rejected it');
+      assert.equal((await ctx.cli.run(['comment-resolve', ctx.root, talk.id])).code, 0);
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

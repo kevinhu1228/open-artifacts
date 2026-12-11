@@ -3,7 +3,7 @@ import type { CommentThread } from '@openartifactsai/runtime';
 import { agentSessionLine, draftedText, queuedNote } from '@openartifactsai/editor-kit';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { ConfirmDialog, cn } from '@openartifactsai/ui';
-import { CircleCheck, UserRound } from 'lucide-react';
+import { CircleCheck, CircleDashed, UserRound } from 'lucide-react';
 import { type ReactNode, type Ref, type RefCallback, useCallback, useEffect, useState } from 'react';
 import { assignableIn, mentionsAgent, pressReactionThread, reply, replyGoesToAgent } from './actions.ts';
 import { type AssignStep, assignNoteText, assignSteps, assignedLabel } from './assign.ts';
@@ -15,6 +15,7 @@ import { type Hold, agentName, agentNeedsEditAccess, canAskAgent, canComment, ca
 import { canDeleteThread, isOwn, reactionCount, resolvedWords } from './threads.ts';
 import { unreadIsReply } from './unread.ts';
 import { workingThreadOf } from '../presence/places.ts';
+import { useClosedTalkLine } from '../suggest/talks.ts';
 
 export interface ThreadCardProps {
   thread: CommentThread;
@@ -212,6 +213,18 @@ function useSeenCard(id: string, news: boolean, cardRef: Ref<HTMLDivElement> | u
   );
 }
 
+/** On a talk about a suggestion that is no longer pending: how it went, and by whom. */
+function ClosedTalk({ thread }: { thread: CommentThread }): ReactNode {
+  const line = useClosedTalkLine(docComments.anchorOf(thread));
+  if (!line) return null;
+  return (
+    <div className="mb-2 flex items-center gap-1 text-[12px] text-chrome-muted" data-testid="closed-talk">
+      <CircleDashed aria-hidden="true" className="size-3.5" />
+      {line}
+    </div>
+  );
+}
+
 export function ThreadCard({ thread, hold, open, inList = false, elsewhere = false, tabName, removablePlace, cardRef, onOpen }: ThreadCardProps): ReactNode {
   const news = useUnread(thread) > 0;
   const ref = useSeenCard(thread.id, news, cardRef);
@@ -278,6 +291,7 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
           {resolvedWords(thread, me, agentName())}
         </div>
       ) : null}
+      <ClosedTalk thread={thread} />
       {assigned ? (
         <div className="mb-2 flex" data-assigned={assignee ?? ''}>
           <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-chrome-hover px-2 py-0.5 text-[12px] text-chrome-fg">

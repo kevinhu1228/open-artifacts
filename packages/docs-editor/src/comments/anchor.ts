@@ -11,14 +11,36 @@ export interface AnchorPlace {
   range: [string, string];
 }
 
-export type DocAnchor =
+/** How a suggestion a thread talks about went: `closed` when it went without a verdict anyone here saw. */
+export type TalkGone = 'accepted' | 'rejected' | 'withdrawn' | 'closed';
+
+/** A thread started as a reply on a suggestion's card: which suggestion, and once it is no longer pending, how and by whom. */
+export interface AnchorTalk {
+  suggestion: string;
+  closed?: { gone: TalkGone; by?: string };
+}
+
+export type DocAnchor = (
   | { kind: 'words'; tab: string; range: [string, string]; places: AnchorPlace[] }
   | { kind: 'cell'; tab: string; cell: string }
   /** Several cells of one table (`table`: its block id, when known), in the table's order. */
   | { kind: 'cells'; tab: string; cells: string[]; table?: string }
   | { kind: 'block'; tab: string; block: string }
   /** Nothing readable: shown as a comment on the whole doc. */
-  | { kind: 'doc'; tab: string | null };
+  | { kind: 'doc'; tab: string | null }
+) & { talk?: AnchorTalk };
+
+const GONE: readonly TalkGone[] = ['accepted', 'rejected', 'withdrawn', 'closed'];
+
+function talkOf(value: unknown): AnchorTalk | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.suggestion !== 'string' || !raw.suggestion || raw.suggestion.length > 64) return undefined;
+  const closed = raw.closed && typeof raw.closed === 'object' ? (raw.closed as Record<string, unknown>) : null;
+  const gone = closed && GONE.find(item => item === closed.gone);
+  if (!gone) return { suggestion: raw.suggestion };
+  return { suggestion: raw.suggestion, closed: { gone, ...(typeof closed.by === 'string' && closed.by ? { by: closed.by } : {}) } };
+}
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 64;
 const isRange = (value: unknown): value is [string, string] => Array.isArray(value) && value.length === 2 && isId(value[0]) && isId(value[1]);
@@ -27,6 +49,15 @@ const isRange = (value: unknown): value is [string, string] => Array.isArray(val
 export const CELLS_MAX = 1000;
 
 export function parseAnchor(text: string): DocAnchor {
+  const anchor = parsePlace(text);
+  let talk: AnchorTalk | undefined;
+  try {
+    talk = talkOf((JSON.parse(text) as Record<string, unknown> | null)?.talk);
+  } catch {}
+  return talk ? { ...anchor, talk } : anchor;
+}
+
+function parsePlace(text: string): DocAnchor {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -56,6 +87,12 @@ export function parseAnchor(text: string): DocAnchor {
 }
 
 export function serializeAnchor(anchor: DocAnchor): string {
+  const place = serializePlace(anchor);
+  if (!anchor.talk) return place;
+  return JSON.stringify({ ...(JSON.parse(place) as Record<string, unknown>), talk: anchor.talk });
+}
+
+function serializePlace(anchor: DocAnchor): string {
   switch (anchor.kind) {
     case 'words':
       return JSON.stringify(anchor.places.length ? { tab: anchor.tab, range: anchor.range, places: anchor.places } : { tab: anchor.tab, range: anchor.range });

@@ -293,3 +293,24 @@ describe('what a new thread is on, when it is posted', () => {
     assert.equal(goneTarget({ kind: 'doc', tab: null }, pmDocOf(tableGone), tableGone), null);
   });
 });
+
+describe('a talk on a suggestion', () => {
+  it('keeps which suggestion it is on and how it went, through a save and a read', async () => {
+    const { closedTalkLine, withTalkClosed } = await import('../src/suggest/talk-line.ts');
+    const open = parseAnchor(JSON.stringify({ tab: 't1', range: ['a', 'b'], talk: { suggestion: 's1' } }));
+    assert.deepEqual(open.talk, { suggestion: 's1' });
+    const closed = withTalkClosed(open, 'accepted', 'u1');
+    assert.deepEqual(parseAnchor(serializeAnchor(closed)), { kind: 'words', tab: 't1', range: ['a', 'b'], places: [], talk: { suggestion: 's1', closed: { gone: 'accepted', by: 'u1' } } });
+    assert.deepEqual(parseAnchor(serializeAnchor(withTalkClosed(closed, null))).talk, { suggestion: 's1' });
+    assert.equal(closedTalkLine({ gone: 'rejected' }, 'Ana'), 'Rejected by Ana');
+    assert.equal(closedTalkLine({ gone: 'withdrawn' }, null), 'Withdrawn');
+    assert.equal(closedTalkLine({ gone: 'closed' }, null), 'No longer pending');
+    // Pasting the words elsewhere, or taking a place off, keeps what the thread talks about.
+    const placed = withPlace(open, ['c', 'd']);
+    assert.deepEqual(parseAnchor(serializeAnchor(placed)).talk, { suggestion: 's1' });
+    assert.deepEqual(parseAnchor(serializeAnchor(withoutPlace(placed, null))).talk, { suggestion: 's1' });
+    // A thread not started on a suggestion keeps its anchor as it was.
+    assert.equal(serializeAnchor(parseAnchor('{"tab":"t1","block":"p"}')), '{"tab":"t1","block":"p"}');
+    assert.equal(parseAnchor('{"tab":"t1","block":"p","talk":{"closed":{"gone":"accepted"}}}').talk, undefined);
+  });
+});

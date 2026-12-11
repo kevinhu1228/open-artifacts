@@ -393,8 +393,10 @@ export async function createThread(text: string, composer: Composer | null = use
   }
   const to = addressees(body);
   const parts = newThreadParts(typed, composer);
+  // Started as a reply on a suggestion's card: the thread keeps which one, to say later how it went.
+  const anchor = composer.suggestion ? { ...composer.anchor, talk: { suggestion: composer.suggestion } } : composer.anchor;
   const input = {
-    anchor: docComments.adapter.serialize(composer.anchor),
+    anchor: docComments.adapter.serialize(anchor),
     label: composer.label,
     ...(composer.detail ? { detail: composer.detail } : {}),
     location: composer.location,

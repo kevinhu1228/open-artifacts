@@ -8,6 +8,7 @@ import {
   IndentDecrease,
   IndentIncrease,
   Italic,
+  Link,
   Link2,
   List,
   ListOrdered,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { Command } from 'prosemirror-state';
 import { announce } from '@openartifactsai/editor-kit';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import {
   type BlockStyle,
   type ListKind,
@@ -41,6 +42,7 @@ import { cellMenu } from '../tables/table-menu.ts';
 import { colorMenuLabel, DEFAULT_TEXT_ROW, HIGHLIGHT_OFF, HIGHLIGHT_ROWS, TEXT_COLOR_ROWS } from './colors.ts';
 import { formatChord } from './chords.ts';
 import { startLinkEdit } from './links.ts';
+import { copyPlaceLink } from './place-link.ts';
 import { AlignMenu, SpacingMenu, StyleMenu, UnderlineControls } from './StyleControls.tsx';
 
 const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
@@ -225,7 +227,50 @@ export function FormatControls({ format, hold, inList, canIndent, canOutdent, di
       <SpacingMenu hold={hold} />
       <AlignMenu hold={hold} inList={inList} canIndent={canIndent} canOutdent={canOutdent} listIndent={indent} listOutdent={outdent} />
       {divider}
-      <ToolButton size="md" tipSide={hold.side} label="Link" shortcut={formatChord('Mod-k')} icon={<Link2 {...ICON} />} pressed={format.link !== null} onClick={() => void startLinkEdit()} />
+      <LinkControls format={format} hold={hold} />
     </>
+  );
+}
+
+/** Link, with its options beside it: add or edit the link, or copy a link to the selected words. */
+function LinkControls({ format, hold }: { format: FormatState; hold: MenuHold }): ReactNode {
+  const tab = useEditor(state => state.tab);
+  // The link box opens once the menu has closed: the menu would take the focus back from it.
+  const openBox = useRef(false);
+  const label = 'Link options';
+  return (
+    <span className="inline-flex items-center">
+      <ToolButton size="md" tipSide={hold.side} label="Link" shortcut={formatChord('Mod-k')} icon={<Link2 {...ICON} />} pressed={format.link !== null} onClick={() => void startLinkEdit()} />
+      <ChromeMenu
+        tip={{ label, side: hold.side }}
+        onOpenChange={open => {
+          if (open) openBox.current = false;
+          hold.onMenu('link', open);
+        }}
+        onClosed={() => {
+          if (!openBox.current) return;
+          openBox.current = false;
+          void startLinkEdit();
+        }}
+        trigger={
+          <ChromeButton aria-label={label} className="-ml-1 w-4 px-0" data-testid="selbar-link-options">
+            <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={1.5} />
+          </ChromeButton>
+        }
+      >
+        <ChromeMenuItem
+          icon={<Link2 {...ICON} />}
+          shortcut={formatChord('Mod-k')}
+          onSelect={() => {
+            openBox.current = true;
+          }}
+        >
+          {format.link !== null ? 'Edit link' : 'Add link'}
+        </ChromeMenuItem>
+        <ChromeMenuItem icon={<Link {...ICON} />} shortcut={formatChord('Mod-Alt-l')} disabled={!tab} onSelect={() => void copyPlaceLink()}>
+          Copy link to selection
+        </ChromeMenuItem>
+      </ChromeMenu>
+    </span>
   );
 }

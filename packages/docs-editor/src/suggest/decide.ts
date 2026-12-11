@@ -14,6 +14,7 @@ import { markDecidedHere } from './focused-card.ts';
 import { firstPosOf } from './positions.ts';
 import { editSerialOf } from './plugin.ts';
 import { getSuggest, setSuggest, showNotice, type Verdict } from './store.ts';
+import { closeTalks, reopenTalks } from './talks.ts';
 
 type Json = Record<string, unknown>;
 
@@ -74,6 +75,7 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     await open.sync.settled();
     // A suggestion that changed meanwhile is refused and stays open.
     const left = new Set(proposalIds(open.sync.shadow.blocks));
+    void closeTalks(taken.filter(id => !left.has(id)), verdict);
     const stillOpen = taken.filter(id => left.has(id)).length;
     if (!stillOpen) return;
     const done = taken.length - stillOpen;
@@ -140,6 +142,7 @@ export async function undoLastDecision(): Promise<void> {
     await open.sync.settled();
     refreshOpenSuggestions();
     const reopened = proposalIds(open.sync.shadow.blocks).filter(id => ids.has(id));
+    void reopenTalks(reopened);
     const count = last.ids.length;
     const past = PAST[last.verdict];
     let line: string;

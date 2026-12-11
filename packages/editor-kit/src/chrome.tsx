@@ -202,6 +202,7 @@ export function ChromeMenu({
   mark,
   popupBase = POPUP,
   tabCloses = false,
+  onClosed,
 }: {
   trigger: ReactElement<Record<string, unknown>>;
   children: ReactNode;
@@ -220,6 +221,8 @@ export function ChromeMenu({
   popupBase?: string;
   /** Tab closes the menu as Escape does, the focus going back to the trigger (a controlled menu only). */
   tabCloses?: boolean;
+  /** Called once the menu has closed and given the focus back: a row that opens something focused waits for it. */
+  onClosed?: () => void;
 }): ReactNode {
   const triggerElement = <BaseMenu.Trigger render={trigger} />;
   const { tree, popupProps } = useMenuShortcutPopup();
@@ -229,7 +232,11 @@ export function ChromeMenu({
     stopKeeping.current = popup === null ? null : keepMenuFocus(popup);
   };
   return (
-    <BaseMenu.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
+    <BaseMenu.Root
+      open={open}
+      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+      onOpenChangeComplete={onClosed ? (next) => void (next || onClosed()) : undefined}
+    >
       {tip ? (
         <Tip label={tip.label} shortcut={tip.shortcut} side={tip.side ?? (side === 'top' ? 'top' : 'bottom')}>
           {triggerElement}
