@@ -32,6 +32,7 @@ import {
   boardPageAnchorId,
   boardPages,
   clipboardTextIsFileNames,
+  copiedItemsText,
   escapeInlineMarkdown,
   normalizeArrowLabel,
   pageLinkMarkup,
@@ -857,7 +858,8 @@ function RichTextEditor({
     if (handlers.current.onPasteText?.(text) || pasteAddressOver(text)) return;
     // ⇧⌘V pastes the words only, without the formatting copied with them.
     const plain = pastingPlainText();
-    const own = plain ? '' : event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE);
+    // Words copied from a text here, or the texts of items copied from the board.
+    const own = plain ? '' : event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE) || (copiedItemsText(event.clipboardData.getData('text/html')) ?? '');
     // A link to one of the board's pages goes in as a mention of it, not as the formatting it was copied with.
     const page = pastedBoardPage(text);
     const formatted = own !== '' ? own : plain || profile.marks !== 'on' || page !== undefined ? undefined : pastedFormattedText(text, event.clipboardData.getData('text/html'));

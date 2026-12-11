@@ -3472,6 +3472,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         q: { type: 'note', x: 900, y: 300, w: 220, h: 180, color: 'yellow', text: 'keep', tilt: 0 },
         u: { type: 'note', x: 0, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
         v: { type: 'note', x: 300, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
+        w: { type: 'note', x: 600, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
         pg: { type: 'note', x: 900, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
       };
       fixed = Object.keys(els);
@@ -3578,13 +3579,36 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
-    it('pastes a link to one of the board’s pages into text as a mention of it', async () => {
+    it('reads Markdown pasted as plain text in a note and on the board, and keeps words copied from a text here', async () => {
+      const p = await browser.load(entry, { ready: byId('w') });
+      try {
+        await typeInto(p, 'w');
+        await pasteFlavors(p, { text: '**bold** and [link](https://x.dev/)' });
+        await p.press('Escape');
+        assert.ok(await until(() => saved().w?.text === '**bold** and [link](https://x.dev/)', 4000), JSON.stringify(saved().w?.text));
+        const shapesSaying = text => Object.values(saved()).filter(e => e.type === 'shape' && e.text === text).length;
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: '# Plan\n\n* **a** 2 * 3\n* b' });
+        assert.ok(await until(() => shapesSaying('**Plan**\n- **a** 2 \\* 3\n- b') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: 'x y', own: '`x` **y**' });
+        assert.ok(await until(() => shapesSaying('`x` **y**') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('pastes items copied from the board into text as their texts, and a link to a page as a mention of it', async () => {
       const p = await browser.load(entry, { ready: byId('pg') });
       try {
+        const items = [{ type: 'note', x: 0, y: 0, w: 200, h: 120, color: 'yellow', text: 'See [@Two](#page-p2)' }];
+        const encoded = Buffer.from(JSON.stringify({ openArtifacts: 1, kind: 'whiteboard-elements', data: items })).toString('base64');
         await typeInto(p, 'pg');
+        await pasteFlavors(p, { text: 'See Two', html: `<span data-open-artifacts-object="${encoded}"><p>See <a href="#page-p2">Two</a></p></span>` });
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a[data-href="#page-p2"]')?.textContent === '@Two'`, 3000), await p.evaluate(`document.activeElement.innerHTML`));
+        // Clicking the mention would open its page: the second paste goes in while still typing.
         await pasteFlavors(p, { text: '#page-p2', html: '<b>#page-p2</b>' });
         await p.press('Escape');
-        assert.ok(await until(() => saved().pg?.text === '[@Two](#page-p2)', 4000), JSON.stringify(saved().pg?.text));
+        assert.ok(await until(() => /^See \[@Two\]\(#page-p2\)\s*\[@Two\]\(#page-p2\)$/.test(saved().pg?.text ?? ''), 4000), JSON.stringify(saved().pg?.text));
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

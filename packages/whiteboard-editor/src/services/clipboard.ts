@@ -402,10 +402,11 @@ function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
  * link to an element of this board or to an artifact (an address, or a
  * page URL of the Shell) becomes a link card, tab-separated rows a table,
  * and anything else a block of text in the middle of the view, keeping
- * the formatting another app's `html` carries (with ⇧⌘V, every character
- * as typed).
+ * the formatting of words copied from a text here (`own`, stored text)
+ * or read from another app's `html` or Markdown (with ⇧⌘V, every
+ * character as typed).
  */
-export function pasteText(text: string, html = ''): boolean {
+export function pasteText(text: string, html = '', own = ''): boolean {
   if (!ensureEditable()) return false;
   const picture = linkablePicture();
   const stored = storedLinkOf(text.trim());
@@ -424,7 +425,8 @@ export function pasteText(text: string, html = ''): boolean {
   const anchored = elementAnchorId(stored);
   const target = anchored === undefined ? undefined : useBoard.getState().byId.get(anchored);
   const card = linkCardFromPaste(stored, content.elements, center, step, measures, target === undefined ? undefined : anchorTitle(target));
-  const words = pastingPlainText() ? plainPastedText(text) : (pastedFormattedText(text, html) ?? text);
+  const plain = pastingPlainText();
+  const words = !plain && own !== '' ? own : plain ? plainPastedText(text) : (pastedFormattedText(text, html) ?? text);
   const element: BoardElement = card ?? table?.el ?? pastedTextShape(words, center);
   const label = element.type === 'link' ? 'Paste link' : element.type === 'table' ? 'Paste table' : 'Paste text';
   if (!addElements([element], label)) return false;
@@ -547,7 +549,7 @@ export function installClipboard(): () => void {
     }
     if (kind === 'text') {
       event.preventDefault();
-      pasteText(text, html);
+      pasteText(text, html, data.getData(RICH_TEXT_CLIPBOARD_TYPE));
     }
   };
 

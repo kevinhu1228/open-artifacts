@@ -7,6 +7,7 @@
 
 import { sanitizeClipboardTableCell } from './clipboard.ts';
 import { normalizeHttpUrl } from './links.ts';
+import { linesOfPastedMarkdown } from './pasted-markdown.ts';
 import { linePaddedWith, linesOfPastedHtml, marksOfLooks, PASTE_READ_LIMITS, type PastedLine, type PastedMark } from './pasted-lines.ts';
 import { MAX_TEXT_CHARS } from './schema.ts';
 import { escapeInlineMarkdown } from './text/inline-markdown.ts';
@@ -175,12 +176,13 @@ function holdsTable(html: string): boolean {
 /**
  * The board's text for a paste from another app with formatting worth
  * keeping (lists, headings, bold, italic, underline, strike-through,
- * links), read from its HTML; `undefined` when there is none to keep or
- * it cannot be read faithfully (the words are then pasted as they are).
+ * links), read from its HTML, or from Markdown or list lines in plain
+ * text pasted alone; `undefined` when there is none to keep or it cannot
+ * be read faithfully (the words are then pasted as they are).
  */
 export function pastedFormattedText(text: string, html: string): string | undefined {
-  if (text.length > PASTE_READ_LIMITS.text || html.length > PASTE_READ_LIMITS.html || html === '' || holdsTable(html)) return undefined;
-  const lines = linesOfPastedHtml(html, text, false) ?? linesOfPastedHtml(html, text, true);
+  if (text.length > PASTE_READ_LIMITS.text || html.length > PASTE_READ_LIMITS.html || holdsTable(html)) return undefined;
+  const lines = html === '' ? linesOfPastedMarkdown(text) : (linesOfPastedHtml(html, text, false) ?? linesOfPastedHtml(html, text, true));
   if (lines === undefined) return undefined;
   const tidied = tidyPastedLines(lines);
   const formatted = tidied.some((line) => line.marks.length > 0 || line.list !== undefined || line.label !== undefined || line.heading !== undefined);

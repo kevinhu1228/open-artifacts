@@ -112,7 +112,7 @@ function styleIsItalic(style: string | undefined): boolean | undefined {
 }
 
 /** A pasted link target worth keeping: short, readable, and a web address with a host and no sign-in. */
-function pastedHref(raw: string | undefined): string | undefined {
+export function pastedHref(raw: string | undefined): string | undefined {
   const href = raw?.trim();
   if (href === undefined || href.length > 2048 || /[\\\p{Cc}\p{Cf}\p{Cn}]/u.test(href) || !/^https?:\/\/[^\s]*$/.test(href)) return undefined;
   try {

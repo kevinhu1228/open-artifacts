@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { listMarkerText, looksLikeAmount, typedBullet, withoutListLabels } from '../src/pasted-lines.ts';
+import { looksLikeMarkdown } from '../src/pasted-markdown.ts';
 import { pastedFormattedText, plainPastedText } from '../src/pasted-text.ts';
 
 describe('formatted text pasted from other apps', () => {
@@ -81,6 +82,60 @@ describe('formatted text pasted from other apps', () => {
     assert.equal(pastedFormattedText('more words here', '<b>more</b>'), undefined);
     assert.equal(pastedFormattedText('just words', '<p>just words</p>'), undefined);
     assert.equal(pastedFormattedText('bold', ''), undefined);
+    assert.equal(pastedFormattedText('**bold** words', '<table><tr><td>x</td></tr></table>'), undefined);
+  });
+});
+
+describe('Markdown pasted as plain text', () => {
+  it('knows Markdown by a bold word or a link to a web address', () => {
+    assert.equal(looksLikeMarkdown('ship **today** please'), true);
+    assert.equal(looksLikeMarkdown('see [docs](https://x.dev/a)'), true);
+    assert.equal(looksLikeMarkdown('2 ** 3 is 8'), false);
+    assert.equal(looksLikeMarkdown('a**b** c'), false);
+    assert.equal(looksLikeMarkdown('**bold **'), false);
+    assert.equal(looksLikeMarkdown('plain words'), false);
+    assert.equal(looksLikeMarkdown('**\u{1d400}** wide letters'), true);
+  });
+
+  it('reads headings, bold, lists and numbers, dropping blank lines', () => {
+    assert.equal(pastedFormattedText('# Plan\n\n- **ship** it\n- test\n\n1. one\n2. two', ''), '**Plan**\n- **ship** it\n- test\n1. one\n2. two');
+  });
+
+  it('keeps links, with parentheses in the address, and pictures as links', () => {
+    assert.equal(pastedFormattedText('See [docs](https://x.dev/a(b)) **now**', ''), 'See [docs](https://x.dev/a%28b%29) **now**');
+    assert.equal(pastedFormattedText('**a** ![chart](https://x.dev/c.png)', ''), '**a** [chart](https://x.dev/c.png)');
+    // A heading with a link is not made bold.
+    assert.equal(pastedFormattedText('## See [x](https://x.dev/)\n**b**', ''), 'See [x](https://x.dev/)\n**b**');
+  });
+
+  it('pastes code blocks as their words, and drops quotes and rules', () => {
+    assert.equal(pastedFormattedText('**Run**:\n```sh\nnpm i\n```', ''), '**Run**:\nnpm i');
+    assert.equal(pastedFormattedText('> **quoted**\n\n---\nafter', ''), '**quoted**\nafter');
+  });
+
+  it('escapes stars that pair with nothing', () => {
+    assert.equal(pastedFormattedText('**a** 2 * 3', ''), '**a** 2 \\* 3');
+  });
+
+  it('keeps the quirks of reading Markdown: a dash in an item, links out of bold, line marks as typed, quoted code, links that go nowhere', () => {
+    assert.equal(pastedFormattedText('**a**\n- - x', ''), '**a**\n- • x');
+    assert.equal(pastedFormattedText('**[link](https://x.dev/) inside**', ''), '[link](https://x.dev/) **inside**');
+    assert.equal(pastedFormattedText('**a** ~~x~~ <u>y</u>', ''), '**a** ~\u200c~x~\u200c~ <\u200cu>y<\u200c/u>');
+    assert.equal(pastedFormattedText('x\n> **q**\n> ```\n> code\n> ```\nafter', ''), 'x\n**q**\n> code\nafter');
+    assert.equal(pastedFormattedText('**a** [bad](javascript:x)', ''), '**a** bad');
+  });
+
+  it('gives up on a table', () => {
+    assert.equal(pastedFormattedText('**a**\n| x | y |\n|---|---|\n| 1 | 2 |', ''), undefined);
+    // Rows of pipes with no separator row are ordinary lines.
+    assert.equal(pastedFormattedText('**a**\n| x |', ''), '**a**\n| x |');
+  });
+
+  it('reads lists from text that is not Markdown, only when two list lines meet', () => {
+    assert.equal(pastedFormattedText('• one\n• two\nplain', ''), '- one\n- two\nplain');
+    assert.equal(pastedFormattedText('1) a\n\n2) b', ''), '1. a\n2. b');
+    assert.equal(pastedFormattedText('Notes:\n- one', ''), undefined);
+    assert.equal(pastedFormattedText('intro\n  - a\n  - b', ''), undefined);
   });
 });
 

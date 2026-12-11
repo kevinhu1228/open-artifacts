@@ -24,7 +24,7 @@ import type { ElementMeasures } from './geometry.ts';
 import { tableCellGrid, tableColumnIds, tableRowIds, tableToTsv } from './table.ts';
 import { tableCellFill } from './table-tints.ts';
 import { blockColorHex, contrastRatio, parseRgbaColor, strongerContrastColor } from './theme.ts';
-import { plainTextOfMarkup, textLinesWithSpans } from './text/markup.ts';
+import { TEXT_PROFILE_BY_ELEMENT_TYPE, plainTextOfMarkup, textLinesWithSpans } from './text/markup.ts';
 import { breakMarkdownLinkSyntax } from './text-limits.ts';
 
 /* -------------------------------------------------------------------------- */
@@ -124,6 +124,24 @@ export function parseArtifactClipboardHtml(html: string): ClipboardPayload | und
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The words of items copied from a board, for pasting into a text: their
+ * stored texts, one after another, when every item copied holds formatted
+ * text (notes, shapes, text); `undefined` for any other clipboard HTML.
+ */
+export function copiedItemsText(html: string): string | undefined {
+  const payload = parseArtifactClipboardHtml(html);
+  if (payload?.kind !== BOARD_CLIPBOARD_KIND || !Array.isArray(payload.data) || payload.data.length === 0) return undefined;
+  const texts: string[] = [];
+  for (const item of payload.data as unknown[]) {
+    const { type, text } = typeof item === 'object' && item !== null ? (item as { type?: unknown; text?: unknown }) : {};
+    if (typeof type !== 'string' || typeof text !== 'string' || !Object.hasOwn(TEXT_PROFILE_BY_ELEMENT_TYPE, type)) return undefined;
+    if (TEXT_PROFILE_BY_ELEMENT_TYPE[type as keyof typeof TEXT_PROFILE_BY_ELEMENT_TYPE]?.marks !== 'on') return undefined;
+    if (text.trim() !== '') texts.push(text);
+  }
+  return texts.join('\n');
 }
 
 /**

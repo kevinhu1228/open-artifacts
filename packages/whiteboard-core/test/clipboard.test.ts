@@ -8,6 +8,7 @@ import {
   boardClipboardCopy,
   breakHiddenLinkSyntax,
   copiedCell,
+  copiedItemsText,
   boardClipboardPayload,
   clipboardFileBaseName,
   clipboardTextIsFileNames,
@@ -226,5 +227,19 @@ describe('board copies', () => {
       ['n1'],
     );
     assert.deepEqual(readBoardClipboardElements('not a list'), []);
+  });
+});
+
+describe('items copied from a board, pasted into a text', () => {
+  const copied = (data: unknown[]): string => artifactClipboardHtml({ kind: BOARD_CLIPBOARD_KIND, data }, 'words');
+  it('gives their stored texts, one after another, blank ones left out', () => {
+    const note = { type: 'note', x: 0, y: 0, w: 200, h: 120, color: 'yellow', text: '**a**' };
+    assert.equal(copiedItemsText(copied([note, { ...note, text: ' ' }, { ...note, type: 'text', text: '- b' }])), '**a**\n- b');
+  });
+  it('gives nothing when an item has no formatted text, or the HTML is not a board copy', () => {
+    assert.equal(copiedItemsText(copied([{ type: 'note', text: 'a' }, { type: 'image', src: 'x' }])), undefined);
+    assert.equal(copiedItemsText(copied([{ type: 'constructor', text: 'a' }])), undefined);
+    assert.equal(copiedItemsText(copied([])), undefined);
+    assert.equal(copiedItemsText('<p>a</p>'), undefined);
   });
 });
