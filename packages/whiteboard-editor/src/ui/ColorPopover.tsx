@@ -105,6 +105,9 @@ function ColorRowButton({
   );
 }
 
+/** The color panel's planned height: the Colors and Custom tabs over the color column (at most 22.5rem) or the picker. */
+const COLOR_PANEL_HEIGHT = 440;
+
 /** Props of {@link ColorPopover}. */
 export interface ColorPopoverProps {
   /** The control's name (the popover's title). */
@@ -239,6 +242,7 @@ export function ColorPopover({ label, side, rows, current, paint, code, mixed, n
       side={row ? 'right' : side}
       label={label}
       className="w-60 p-1.5"
+      planHeight={COLOR_PANEL_HEIGHT}
       trigger={trigger}
     >
       {tabbed ? (

@@ -46,6 +46,7 @@ import { BoardContextMenu } from './ui/ContextMenu.tsx';
 import { LinkCard } from './ui/LinkCard.tsx';
 import { SelectionBar } from './ui/SelectionBar.tsx';
 import { TimerEndGlow } from './ui/Timer.tsx';
+import { ShortcutSheet } from './ui/ShortcutSheet.tsx';
 import { BoardFoot } from './ui/Toolbar.tsx';
 import { VersionHistory } from './ui/VersionHistory.tsx';
 import './tools/index.ts';
@@ -163,6 +164,7 @@ export function App() {
             <ReplaceHint />
             <VideoShrinkNotice />
             <VersionHistory />
+            <ShortcutSheet />
           </>
         )}
       </div>

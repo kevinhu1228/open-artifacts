@@ -10,7 +10,7 @@
  * being typed into, gets the text bar, groups split by dividers:
  *
  *   [kind] | size, (text color), bold, italic, link | bullets, alignment |
- *   fill, (cell color), border, lock | open link, (delete), More actions
+ *   fill, (cell color), border, lock | open link, (delete), (More actions)
  *
  * (kind for shapes and texts only, text color for texts only, cell color
  * and heat maps for a table cell; while typing there is no lock, and the
@@ -19,11 +19,12 @@
  *
  *   [video] | [kind] | size, text color, alignment |
  *   fill, arrow start, border / line / ink, arrow end, crop, picture link,
- *   align items, lock | open link, (delete), More actions
+ *   align items, lock | open link, (delete), (More actions)
  *
  * each control only when every selected item takes it (arrows aside).
  * Delete is on the bar for touch only; layer order, group, tidy up,
- * delete, copy and the rest are in More actions (the context menu).
+ * delete, copy and the rest are in the context menu (a right-click, ⇧F10 or
+ * the menu key), which a touch screen also opens from More actions.
  * Locked items in a mixed selection are left out (they cannot change);
  * an all-locked selection keeps its controls, which then refuse.
  *
@@ -159,7 +160,7 @@ import { isUnreadableDrawing } from '../export/drawn-svg.ts';
 import { sharedDrawingStyle, styleMenuDrawings } from '../lib/style-menu.ts';
 import { FormatBar } from './FormatBar.tsx';
 import { textSizeName, textStyleChip, textStyleChipText, type TextStyleChip } from '../lib/text-style-chip.ts';
-import { useCoarsePointer } from './hooks.ts';
+import { useAnyCoarsePointer, useCoarsePointer } from './hooks.ts';
 import { LineWeightIcon, ShapeKindIcon } from './icons.tsx';
 import { LineMarksControl } from './LineMarks.tsx';
 import { linkAction, selectionLinks } from './selection-links.ts';
@@ -791,6 +792,8 @@ function KindPicker({ current, side }: SideProps & { current: BlockKind | undefi
 }
 
 const SIZE_ITEM = 'button[data-size-item]';
+/** The text size panel's planned height: a 28px row per size, the divider, Custom and the padding. */
+const TEXT_SIZE_PANEL_HEIGHT = TEXT_SIZES.length * 28 + 9 + 36 + 12;
 
 /** An unmodified Arrow Up or Down: on the text size button it opens the panel. */
 function isPlainArrowUpOrDown(event: KeyboardEvent): boolean {
@@ -854,6 +857,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
       align="center"
       label="Text size"
       className="min-w-40 p-1.5"
+      planHeight={TEXT_SIZE_PANEL_HEIGHT}
       initialFocus={(openedBy) =>
         openedBy !== 'keyboard' && openedBy !== ''
           ? false
@@ -1564,17 +1568,20 @@ function AlignItemsPopover({ side, refused }: SideProps & { refused: string | un
 /* ------------------------------------------------------------------------ */
 
 /**
- * Joins non-empty groups of controls with dividers. The last group is the
- * bar's tail (open link, Delete, More actions): when the bar is too wide
- * for the view, the other controls fold into "More tools" and it stays.
+ * Joins non-empty groups of controls with dividers. The last group, when it
+ * has controls, is the bar's tail (open link, Delete, More actions): when the
+ * bar is too wide for the view, the other controls fold into "More tools"
+ * and it stays.
  */
 function withDividers(groups: readonly (readonly ReactNode[])[]): ReactNode[] {
-  const shown = groups.map((group) => group.filter((control) => control !== null && control !== false && control !== undefined)).filter((group) => group.length > 0);
+  const kept = groups.map((group) => group.filter((control) => control !== null && control !== false && control !== undefined));
+  const hasTail = (kept[kept.length - 1]?.length ?? 0) > 0;
+  const shown = kept.filter((group) => group.length > 0);
   return shown.flatMap((group, index) => {
     // Keyed by the group's first control, so a group that comes or goes does not remount the others.
     const first = group[0];
     const name = isValidElement(first) && first.key !== null ? first.key : String(index);
-    const tail = index === shown.length - 1 && index > 0;
+    const tail = hasTail && index === shown.length - 1 && index > 0;
     return [
       ...(index > 0 ? [<FoldDivider key={`divider-${name}`} />] : []),
       <FoldGroup key={`group-${name}`} tail={tail} className="gap-1">
@@ -1600,6 +1607,7 @@ export function SelectionBar(): ReactNode {
   const viewHeight = useCamera((state) => state.height);
   const menuOpen = useContextMenu((state) => state.open && state.fromBar);
   const coarse = useCoarsePointer();
+  const touchMenu = useAnyCoarsePointer();
   const pickedLayer = usePickedLayer();
   const pickedPart = usePickedScreenPart();
   const pinned = useBoard((state) => state.board.content.pinnedStyle);
@@ -1715,7 +1723,8 @@ export function SelectionBar(): ReactNode {
       />
     ) : null;
   const [link] = model.links;
-  const moreButton = (
+  // Only a touch screen gets More actions; elsewhere the same menu opens with a right-click, ⇧F10 or the menu key.
+  const moreButton = touchMenu ? (
     <ToolButton
       key="more"
       label="More actions"
@@ -1730,7 +1739,7 @@ export function SelectionBar(): ReactNode {
         useContextMenu.getState().show({ at: { x: rect.left, y: rect.bottom + 6 }, kind: 'items', keyboard: event.detail === 0, fromBar: true });
       }}
     />
-  );
+  ) : null;
   const actions = [
     model.links.length === 1 && link !== undefined ? (
       <ToolButton

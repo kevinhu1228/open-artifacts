@@ -20,7 +20,7 @@ import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
-import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
+import { forwardRef, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import type { ChromeDraw, ShellConnection } from '@openartifactsai/runtime';
 import {
   ariaPressed,
@@ -35,7 +35,7 @@ import {
   useTipClosesOnDialogEscape,
   type KeyChord,
 } from '@openartifactsai/ui';
-import { menuFit } from './menu-fit.ts';
+import { menuFit, plannedSide, type SidePlan } from './menu-fit.ts';
 import { keepMenuFocus } from './menu-refocus.ts';
 
 /** A floating chrome card. */
@@ -208,7 +208,7 @@ export const SplitToolButton = forwardRef<HTMLButtonElement, SplitToolButtonProp
 
 /** Classes of a chrome menu's popup. */
 export const POPUP =
-  'min-w-[128px] max-w-[320px] rounded-[14px] bg-chrome p-1.5 text-[14px] leading-5 font-control text-chrome-fg shadow-chrome-popup outline-none origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0';
+  'min-w-[128px] max-w-[320px] rounded-[14px] bg-chrome p-1.5 text-[14px] leading-5 font-control text-chrome-fg shadow-chrome-popup outline-none origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 motion-reduce:transition-none data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0';
 const ITEM =
   'flex h-7 cursor-default select-none items-center gap-2 rounded-[8px] px-2.5 outline-none data-[highlighted]:bg-chrome-hover data-[popup-open]:bg-chrome-hover data-[disabled]:opacity-40';
 
@@ -606,6 +606,11 @@ export interface ChromePopoverProps {
    * popup's own buttons, do.
    */
   holdWhileTyped?: boolean;
+  /**
+   * The height (px) the panel plans for, on a side above or below: it opens where there is room for that height (or
+   * where there is more room), scrolls within the room it gets, and never moves beside its trigger.
+   */
+  planHeight?: number;
 }
 
 /** Why a {@link ChromePopover} opens or closes; `cancel()` keeps it as it is. */
@@ -635,8 +640,21 @@ export function ChromePopover({
   popupBase = POPUP,
   style,
   holdWhileTyped = false,
+  planHeight,
 }: ChromePopoverProps): ReactNode {
   const typed = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [openHere, setOpenHere] = useState(false);
+  const shown = open ?? openHere;
+  const [plan, setPlan] = useState<SidePlan | null>(null);
+  const planned = planHeight !== undefined && (side === 'top' || side === 'bottom');
+  // Planned as it opens (and kept while it closes, so it leaves from where it was).
+  useLayoutEffect(() => {
+    if (!shown) return;
+    if (planHeight === undefined || (side !== 'top' && side !== 'bottom')) return setPlan(null);
+    const at = (typeof anchor === 'function' ? anchor() : anchor) ?? triggerRef.current;
+    setPlan(at === null ? null : plannedSide(at.getBoundingClientRect(), window.innerHeight, planHeight, side));
+  }, [shown, planned]);
   const change = (next: boolean, details: ChromePopoverChange) => {
     if (!next && details.reason === 'outside-press') {
       if (holdWhileTyped && typed.current) {
@@ -645,6 +663,7 @@ export function ChromePopover({
       }
       if (details.event instanceof MouseEvent) swallowFollowUpClicks(details.event);
     }
+    setOpenHere(next);
     onOpenChange?.(next, details);
   };
   return (
@@ -655,15 +674,22 @@ export function ChromePopover({
         if (!done) typed.current = false;
       }}
     >
-      <BasePopover.Trigger render={trigger} />
+      <BasePopover.Trigger ref={triggerRef} render={trigger} />
       <BasePopover.Portal>
-        <BasePopover.Positioner side={side} align={align} sideOffset={gap} anchor={anchor ?? undefined} className="z-[1000]">
+        <BasePopover.Positioner
+          side={plan?.side ?? side}
+          align={align}
+          sideOffset={gap}
+          anchor={anchor ?? undefined}
+          {...(planned ? { collisionAvoidance: { fallbackAxisSide: 'none' as const } } : {})}
+          className="z-[1000]"
+        >
           <BasePopover.Popup
             {...marked(mark)}
             aria-label={label}
             initialFocus={typeof initialFocus === 'function' ? (openedBy) => initialFocus(openedBy) ?? true : initialFocus ? undefined : false}
             className={cn(popupBase, className)}
-            style={style}
+            style={plan?.maxHeight === undefined ? style : { ...style, maxHeight: `min(${plan.maxHeight}px, var(--available-height))`, overflowY: 'auto' }}
             onInput={(event) => {
               if (!isSearchField(event.target)) typed.current = true;
             }}

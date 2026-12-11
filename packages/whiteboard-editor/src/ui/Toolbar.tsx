@@ -90,7 +90,7 @@ function BoardToolbar({ touch, phone }: { touch: boolean; phone: boolean }) {
   const showAsk = (session?.canAsk ?? false) && agent.available;
 
   return (
-    <FoldToolbar aria-label="Board tools" className="wb-fbar" {...(canEdit ? { 'data-wb-editor': '' } : {})} size="xl" fold={canEdit && !touch} shortens={!touch} arrowKeys={false}>
+    <FoldToolbar aria-label="Board tools" className="wb-fbar" {...(canEdit ? { 'data-wb-editor': '' } : {})} size="xl" fold={canEdit && !touch} shortens={!touch} arrowKeys="keyboard">
       <FoldGroup>
         <ToolButton
           label="Select"

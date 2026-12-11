@@ -106,6 +106,7 @@ import { pageZooms } from './page-zoom.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
 import { keyBentArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
 import { noteHintUsed } from '../state/item-hints.ts';
+import { useShortcutSheet } from './shortcut-sheet.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Pure key readers                                                         */
@@ -704,7 +705,7 @@ export function installKeyboard(): () => void {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!useBoard.getState().revealed) return;
+    if (!useBoard.getState().revealed || useShortcutSheet.getState().open) return;
     if (event.defaultPrevented || isComposingKey(event)) return;
     const target = event.target;
     const selection = useSelection.getState();

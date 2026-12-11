@@ -45,7 +45,7 @@ const MARK: ChromeMark = 'data-wb-chrome';
 
 /** Popup look of the board's menus and popovers (in place of the kit's `POPUP`). */
 export const POPUP =
-  'min-w-[128px] max-w-[min(360px,calc(100vw-16px))] max-h-[var(--available-height)] overflow-y-auto overscroll-contain rounded-[14px] bg-chrome p-1.5 text-[14px] leading-5 font-control text-chrome-fg shadow-chrome-popup outline-none origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 [&_[data-chrome-icon]_svg]:size-4';
+  'min-w-[128px] max-w-[min(360px,calc(100vw-16px))] max-h-[var(--available-height)] overflow-y-auto overscroll-contain rounded-[14px] bg-chrome p-1.5 text-[14px] leading-5 font-control text-chrome-fg shadow-chrome-popup outline-none origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 motion-reduce:transition-none data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 [&_[data-chrome-icon]_svg]:size-4';
 
 /** A floating chrome card. */
 export const Card = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function Card(props, ref) {

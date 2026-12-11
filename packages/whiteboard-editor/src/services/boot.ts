@@ -40,6 +40,7 @@ import { startChangedPages } from './changed-pages.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
+import { installShortcutSheet } from './shortcut-sheet.ts';
 import { startSession } from './session.ts';
 import { setShellReport, startShell } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
@@ -146,6 +147,7 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(installZoomTool());
   stops.push(installPenClicks());
   stops.push(installRegions());
+  stops.push(installShortcutSheet());
   stops.push(installPageNotices());
   stops.push(startCropMemory());
   stops.push(installClipboard());

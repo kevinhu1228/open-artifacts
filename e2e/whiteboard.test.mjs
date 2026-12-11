@@ -788,10 +788,17 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const p = await browser.load(shellUrl, { ready });
       try {
         await p.evaluateAll("document.querySelector('.wb-foot') && document.querySelector('button[aria-label^=Zoom]').click()");
-        const shortcuts = "[...document.querySelectorAll('[role^=menuitem]')].find(e => e.textContent.includes('Single-key tool shortcuts'))";
-        assert.ok(await p.waitFor(shortcuts));
+        const sheetItem = "[...document.querySelectorAll('[role^=menuitem]')].find(e => e.textContent.includes('Keyboard shortcuts'))";
+        assert.ok(await p.waitFor(sheetItem));
         assert.ok(await p.waitFor("document.querySelector('.wb-foot [aria-label=Select]') && !document.body.innerText.includes('Download board')"));
-        await p.evaluateAll(shortcuts + '?.click()');
+        assert.ok(await p.waitFor("document.querySelector('.wb-foot') && ![...document.querySelectorAll('[role^=menuitem]')].some(e => e.textContent.includes('Single-key tool shortcuts'))"), 'single keys are switched in the sheet, not the zoom menu');
+        await p.evaluateAll(sheetItem + '?.click()');
+        const singleKeys = "document.querySelector('[data-single-keys-switch] [role=switch]')";
+        assert.ok(await p.waitFor(singleKeys));
+        await p.evaluateAll(singleKeys + '?.click()');
+        assert.ok(await p.waitFor(singleKeys + "?.getAttribute('aria-checked') === 'true'"), 'the sheet turns single keys on');
+        await p.press('Escape');
+        assert.ok(await p.waitFor("document.querySelector('.wb-foot') && !document.querySelector('[data-shortcuts-sheet]')"), 'Escape closes the sheet');
         await p.click(420, 320);
         await p.evaluate(`addEventListener('message', e => {
           if (e.source === document.querySelector('iframe').contentWindow && e.data?.openArtifacts === 'request_comment_mode') window.requestedOn = e.data.on;
@@ -1405,14 +1412,25 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const at = await p.evaluate(`(() => { const r = document.querySelector('#wb-box').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
       await p.rightClick(...at);
       assert.ok(await p.waitFor(`${bar} && document.querySelector('[role="menu"]')`, 4000), 'the right-click did not open the menu with the bar');
-      assert.equal(await p.evaluate(`${bar}.querySelector('[data-fold-more]')?.getAttribute('aria-expanded')`), 'false', 'More actions shows as open for a right-click menu');
+      assert.equal(await p.evaluate(`${bar}.querySelector('[data-fold-more]') === null`), true, 'a screen with only a mouse has no More actions on the bar');
       assert.equal(await p.evaluate(toggleShown), false, 'More tools shows on a bar that fits while the menu is open');
       await p.press('Escape');
       assert.ok(await p.waitFor(`!document.querySelector('[role="menu"]')`, 2000), 'Escape did not close the menu');
       await p.evaluate('new Promise(r => setTimeout(r, 400))');
       assert.equal(await p.evaluate(toggleShown), false, 'More tools shows on a bar that fits after the menu closed');
+      // A touch screen has More actions; a menu opened with a right-click leaves it shown as closed.
+      await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      assert.ok(await p.waitFor(`matchMedia('(any-pointer: coarse)').matches && ${bar}?.querySelector('[data-fold-more]') != null`, 5000), 'a touch screen has More actions on the bar');
+      await p.rightClick(...at);
+      assert.ok(await p.waitFor(`document.querySelector('[role="menu"]')`, 4000), 'the right-click opens the menu on a touch screen');
+      assert.equal(await p.evaluate(`${bar}.querySelector('[data-fold-more]')?.getAttribute('aria-expanded')`), 'false', 'More actions shows as open for a right-click menu');
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!document.querySelector('[role="menu"]')`, 2000));
       assert.deepEqual(p.problems, []);
-    } finally { await p.close(); } // No `stop`: the type server is shared with the rest of the suite.
+    } finally {
+      await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+      await p.close();
+    } // No `stop`: the type server is shared with the rest of the suite.
   });
 
   it('recovers after an interrupted load and restores pictures on request', { skip: noBrowser }, async () => {
@@ -2930,19 +2948,26 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor(focusedItem, 2000), 'its first item has focus');
         await p.press('Escape');
         assert.ok(await p.waitFor(`!document.querySelector('[role="menu"]')`, 5000));
-        await p.evaluate(`document.querySelector('button[aria-label="More actions"]').focus()`);
+        const more = `document.querySelector('button[aria-label="More actions"]')`;
+        assert.equal(await p.evaluate(`${more} === null`), true, 'a screen with only a mouse has no More actions');
+        // A touch screen has More actions: Enter on it opens the same menu, a click leaves the focus to Base UI.
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        assert.ok(await p.waitFor(`${more} !== null`, 5000), 'a touch screen has More actions');
+        await p.evaluate(`${more}.focus()`);
         await p.press('Enter');
         assert.ok(await p.waitFor(`document.querySelector('[role="menu"]')`, 5000), 'Enter on More actions opens the menu');
         assert.ok(await p.waitFor(focusedItem, 2000), 'its first item has focus');
         await p.press('Escape');
         assert.ok(await p.waitFor(`!document.querySelector('[role="menu"]')`, 5000));
-        const more = `document.querySelector('button[aria-label="More actions"]')`;
         await clickOn(p, more);
         assert.ok(await p.waitFor(`document.querySelector('[role="menu"]')`, 5000));
         await new Promise(resolve => setTimeout(resolve, 200));
         assert.equal(await p.evaluate(focusedItem), false, 'a click leaves focus where Base UI puts it');
         assert.deepEqual(p.problems, []);
-      } finally { await p.close(); }
+      } finally {
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+        await p.close();
+      }
     });
 
     it('sets a pixel text size from Custom in the text size panel and shows it on the button', async () => {
@@ -6317,6 +6342,170 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         })()`), 'a notice shows the comment pointer');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); await run.run(['stop', board]); }
+    });
+  });
+
+  // ⌘/ (or Keyboard shortcuts in the zoom menu) shows the board's keys over a board that takes none of them, Escape
+  // gives the focus back; a note being typed in keeps its edit under the sheet and ⌘Z there goes to the text; the arrow
+  // keys walk the tool bar only once the keyboard brought the focus to it.
+  describe('whiteboard polish: keys, menus and shortcuts', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const tools = '[aria-label="Board tools"]';
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const sheet = `document.querySelector('[data-shortcuts-sheet]')`;
+    const titles = `[...document.querySelectorAll('[data-shortcuts-sheet] h3')].map(h => h.textContent)`;
+    const state = 'window.__openArtifactsWhiteboard.state()';
+    const settle = () => new Promise(resolve => setTimeout(resolve, 400));
+    const fresh = async () => {
+      const entry = new URL(boardUrl);
+      entry.searchParams.set('open_artifacts_bench', '1');
+      const p = await browser.load(entry.href, { ready });
+      assert.ok(await p.waitFor(`document.querySelector('[data-wb-id="n1"]')`, 10000));
+      return p;
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-polish-keys');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Keys', order: ['n1'] }));
+      fs.writeFileSync(path.join(board, 'db/elements/n1.json'), JSON.stringify({ type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Keys' }));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+
+    it('lists the keys from the keyboard and the zoom menu while the board takes none, and gives the focus back', async () => {
+      const p = await fresh();
+      try {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-letter-keys')`);
+        await clickOn(p, `document.querySelector('[data-wb-id="n1"]')`);
+        assert.ok(await p.waitFor(`document.activeElement?.classList.contains('wb-surface') && ${state}.selection[0] === 'n1'`, 3000), 'the note is selected on the board');
+        await p.press('c', { ...mod, commands: ['copy'] });
+        await p.press('/', mod);
+        assert.ok(await p.waitFor(sheet, 3000), 'the sheet opens');
+        assert.deepEqual(await p.evaluate(titles), ['General', 'Text', 'While typing', 'Objects', 'View'], 'no tools while single keys are off');
+        assert.ok(await p.evaluate(`${sheet}.textContent.includes('Underline') && ${sheet}.textContent.includes('Strikethrough') && ${sheet}.textContent.includes('Next page')`));
+        await p.evaluate(`document.querySelector('[data-single-keys-switch] [role=switch]').click()`);
+        assert.ok(await p.waitFor(`${titles}.includes('Tools') && ${sheet}.textContent.includes('Rectangle')`, 3000), 'the switch brings the tools in');
+        await p.press('r');
+        await p.press('Backspace');
+        await p.press('x', { ...mod, commands: ['cut'] });
+        await p.press('v', { ...mod, commands: ['paste'] });
+        await settle();
+        assert.equal(await p.evaluate(`document.querySelector('.wb-surface').classList.contains('wb-tool-shape')`), false, 'R picked no tool under the sheet');
+        assert.deepEqual(await p.evaluate(`[${state}.elements, ${state}.selection]`), [1, ['n1']], 'nothing deleted, cut or pasted under the sheet');
+        assert.ok(await p.evaluate(`${sheet} !== null`), 'the sheet stays open');
+        await p.press('Escape');
+        assert.ok(await p.evaluate(`document.activeElement?.classList.contains('wb-surface')`), 'Escape gives the board the focus at once');
+        assert.ok(await p.waitFor(`!${sheet}`, 3000), 'and closes the sheet');
+        assert.ok(await p.evaluate(`localStorage.getItem('open-artifacts-whiteboard-letter-keys') === '1'`), 'the switch is kept');
+        await p.press('v', { ...mod, commands: ['paste'] });
+        assert.ok(await p.waitFor(`${state}.elements === 2`, 3000), 'the same paste on the board adds the copy');
+        await p.press('z', mod);
+        assert.ok(await p.waitFor(`${state}.elements === 1`, 3000));
+        await clickOn(p, `document.querySelector('button[aria-label^="Zoom "]')`);
+        const item = `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Keyboard shortcuts'))`;
+        assert.ok(await p.waitFor(item, 3000), 'the zoom menu offers the sheet');
+        await p.evaluate(`${item}.click()`);
+        assert.ok(await p.waitFor(sheet, 3000), 'the menu item opens it');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${sheet} && document.activeElement?.matches('button[aria-label^="Zoom "]')`, 3000), 'the focus goes back to the zoom button');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-letter-keys')`).catch(() => undefined);
+        await p.close();
+      }
+    });
+
+    it('closes back into the find field where its caret was, and pastes there', async () => {
+      const p = await fresh();
+      const field = `document.querySelector('[data-wb-find] input, [role="search"] input')`;
+      try {
+        await clickOn(p, `document.querySelector('[data-wb-id="n1"]')`);
+        await p.press('c', { ...mod, commands: ['copy'] });
+        await p.press('f', mod);
+        assert.ok(await p.waitFor(`document.activeElement === ${field}`, 3000), 'Find has the focus');
+        await p.type('Ke');
+        await p.evaluate(`${field}.setSelectionRange(1, 1)`);
+        await p.press('/', mod);
+        assert.ok(await p.waitFor(sheet, 3000));
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${sheet} && document.activeElement === ${field} && ${field}.selectionStart === 1`, 3000), 'the caret is back where it was');
+        await p.press('/', mod);
+        assert.ok(await p.waitFor(sheet, 3000));
+        await p.press('v', { ...mod, commands: ['paste'] });
+        assert.ok(await p.waitFor(`!${sheet} && document.activeElement === ${field} && ${field}.value !== 'Ke'`, 3000), 'the paste closes the sheet and lands in the field');
+        assert.equal(await p.evaluate(`${state}.elements`), 1, 'the board pasted nothing');
+        await p.press('Escape');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps a note being typed in under the sheet, and sends the undo key to its text', async () => {
+      const p = await fresh();
+      const note = `document.querySelector('[data-wb-id="n1"] [contenteditable="true"]')`;
+      try {
+        await p.clickTimes(...await p.evaluate(`(() => { const r = document.querySelector('[data-wb-id="n1"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`), 2);
+        assert.ok(await p.waitFor(`document.activeElement === ${note}`, 3000), 'the note is typed in');
+        await p.press('End');
+        await p.type(' one');
+        await p.press('/', mod);
+        assert.ok(await p.waitFor(sheet, 3000), 'the sheet opens over the note');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${sheet} && document.activeElement === ${note}`, 3000), 'the note is still typed in');
+        await p.type(' two');
+        assert.ok(await p.waitFor(`${note}.textContent.includes('Keys one two')`, 3000), 'typing goes on where it was');
+        await p.press('/', mod);
+        assert.ok(await p.waitFor(sheet, 3000));
+        await p.press('z', { ...mod, commands: ['undo'] });
+        assert.ok(await p.waitFor(`!${sheet} && document.activeElement === ${note}`, 3000), 'the undo key closes the sheet into the note');
+        assert.ok(await p.waitFor(`!${note}.textContent.includes('two')`, 3000), 'and takes back the typing');
+        await p.press('Escape');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('walks the tool bar with the arrow keys only once the keyboard brought the focus there', async () => {
+      const p = await fresh();
+      const label = `document.activeElement?.getAttribute('aria-label')`;
+      try {
+        await p.evaluate(`document.querySelector('.wb-surface').focus()`);
+        for (let i = 0; i < 8 && !(await p.evaluate(`document.activeElement?.closest('${tools}') != null`)); i++) await p.press('F6');
+        assert.ok(await p.evaluate(`document.activeElement?.closest('${tools}') != null`), 'F6 reaches the tool bar');
+        await p.press('Home');
+        assert.equal(await p.evaluate(label), 'Select');
+        await p.press('ArrowRight');
+        assert.equal(await p.evaluate(label), 'Hand', 'the arrow moves along the bar');
+        await p.press('ArrowLeft');
+        assert.equal(await p.evaluate(label), 'Select');
+        await p.press('ArrowLeft');
+        assert.notEqual(await p.evaluate(label), 'Select', 'it wraps to the end');
+        await clickOn(p, `document.querySelector('${tools} button[aria-label="Text"]')`);
+        await p.evaluate(`document.querySelector('${tools} button[aria-label="Text"]').focus()`);
+        await p.press('ArrowRight');
+        assert.equal(await p.evaluate(label), 'Text', 'after a click the arrows stay put');
+        await p.press('Escape');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('opens the text size panel above or below its button in a short window, never beside it', async () => {
+      const p = await fresh();
+      const button = `document.querySelector('button[aria-label^="Text style: "]')`;
+      const panel = `document.querySelector('[role="dialog"][aria-label="Text size"]')`;
+      try {
+        await clickOn(p, `document.querySelector('[data-wb-id="n1"]')`);
+        assert.ok(await p.waitFor(`${button}?.getClientRects().length > 0`, 3000), 'the text size button shows');
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1000, height: 240, deviceScaleFactor: 1, mobile: false });
+        await settle();
+        assert.ok(await p.waitFor(`${button}?.getClientRects().length > 0`, 3000), 'the button shows in the short window');
+        await clickOn(p, button);
+        assert.ok(await p.waitFor(panel, 3000), 'the panel opens');
+        await settle();
+        const place = await p.evaluate(`(() => { const b = ${button}.getBoundingClientRect(), q = ${panel}.getBoundingClientRect(); return { above: q.bottom <= b.top + 1, below: q.top >= b.bottom - 1, across: q.left < b.right && q.right > b.left, inside: q.top >= -1 && q.bottom <= innerHeight + 1 }; })()`);
+        assert.ok((place.above || place.below) && place.across, `the panel sits above or below its button: ${JSON.stringify(place)}`);
+        assert.ok(place.inside, `and inside the window, scrolling what does not fit: ${JSON.stringify(place)}`);
+        await p.press('Escape');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
     });
   });
 });

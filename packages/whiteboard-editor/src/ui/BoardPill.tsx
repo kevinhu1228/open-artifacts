@@ -4,10 +4,12 @@
  * timer, the zoom menu and, for viewers, a “Read-only” badge (“Comment
  * only” for commenters) saying why.
  *
- * The zoom menu also holds going to a section and the view options: follow
- * someone, ask everyone to follow you, single-key tool shortcuts, "Scroll
- * to zoom", the timer chime and, on a board with flowing arrows, whether
- * they move.
+ * The zoom menu also holds going to a section, Find, the keyboard
+ * shortcuts sheet and the view options: follow someone, ask everyone to
+ * follow you, "Scroll to zoom", the timer chime and, on a board with
+ * flowing arrows, whether they move. Single-key tool shortcuts are switched
+ * at the foot of the shortcuts sheet; on a touch screen, which has no sheet
+ * here, the zoom menu switches them.
  */
 
 import { LIVE_MESSAGES, hasFlowingArrow } from '@openartifactsai/whiteboard-core';
@@ -36,6 +38,9 @@ import { BoardTimer } from './Timer.tsx';
 import { useVersionHistoryEntry } from './VersionHistory.tsx';
 import { toggleVersionHistory } from '../services/version-history.ts';
 import { openFindBar } from '../find/FindBar.tsx';
+import { setShortcutSheet } from '../services/shortcut-sheet.ts';
+import { KEYBOARD_SHORTCUTS } from '../lib/shortcut-sheet.ts';
+import { useCoarsePointer } from './hooks.ts';
 import { Card, ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu, Tip } from './chrome.tsx';
 
 /** The top-right pill. */
@@ -150,6 +155,7 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
   const animateLines = usePreferences((state) => state.animateLines);
   const flowing = useBoard((state) => hasFlowingArrow(state.board.content.elements));
   const history = useVersionHistoryEntry();
+  const touchScreen = useCoarsePointer() && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
   const mod = modKey();
   const percent = zoomPercent(zoom);
   const preset = ZOOM_PRESETS.some((value) => Math.abs(value - zoom) < 1e-4);
@@ -207,11 +213,18 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
       <ChromeMenuItem shortcut={`${mod}F`} onSelect={openFindBar}>
         Find
       </ChromeMenuItem>
+      {touchScreen ? null : (
+        <ChromeMenuItem shortcut={`${mod}/`} onSelect={() => setShortcutSheet(true)}>
+          {KEYBOARD_SHORTCUTS}
+        </ChromeMenuItem>
+      )}
       <ChromeMenuSeparator />
       <FollowItems />
-      <ChromeMenuItem checked={keysOn} onSelect={() => usePreferences.getState().setLetterKeys(!keysOn)}>
-        Single-key tool shortcuts
-      </ChromeMenuItem>
+      {touchScreen ? (
+        <ChromeMenuItem checked={keysOn} onSelect={() => usePreferences.getState().setLetterKeys(!keysOn)}>
+          Single-key tool shortcuts
+        </ChromeMenuItem>
+      ) : null}
       {pageZoomOffered() ? (
         <ChromeMenuItem checked={pageZoom} title={PAGE_ZOOM_HINT} onSelect={togglePageZoom}>
           {PAGE_ZOOM_LABEL}

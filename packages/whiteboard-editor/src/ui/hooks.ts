@@ -25,6 +25,13 @@ export function useCoarsePointer(): boolean {
   return useSyncExternalStore(coarse.subscribe, coarse.get, () => false);
 }
 
+const anyCoarse = mediaStore('(any-pointer: coarse)');
+
+/** True when some pointer is a finger (a touch screen, even one with a mouse beside it). */
+export function useAnyCoarsePointer(): boolean {
+  return useSyncExternalStore(anyCoarse.subscribe, anyCoarse.get, () => false);
+}
+
 const narrowTouch = mediaStore('(pointer: coarse) and (max-width: 599px)');
 
 /**

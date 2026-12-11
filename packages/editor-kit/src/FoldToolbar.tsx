@@ -14,7 +14,8 @@
  * strip `data-fold-keep`, and the last group `tail`.
  *
  * Arrow keys, Home and End move focus through the strip's and the open
- * card's controls. An editor whose own Escape handling runs first (capturing
+ * card's controls (with `arrowKeys: 'keyboard'`, only once the focus came in
+ * from the keyboard). An editor whose own Escape handling runs first (capturing
  * on the window) leaves alone a press inside {@link FOLD_OWNS_ESCAPE}.
  */
 
@@ -48,6 +49,8 @@ const MORE_TOOLS = 'More tools';
 /** Controls the arrow keys visit, and those they pass over. */
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const PASSED_OVER = ':disabled, [role="radio"][tabindex="-1"]';
+/** With `arrowKeys: 'keyboard'`, also passed over (and left alone when focused): radio groups walk their own arrows. */
+const KEYBOARD_PASSED_OVER = '[role="radiogroup"], [inert]';
 const TEXT_FIELD = 'input, select, textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]';
 /** A popup (menu, popover) opened from a control of the strip; a tooltip is not one. */
 const STRIP_POPUP = '[aria-expanded="true"]:not([data-fold-toggle])';
@@ -272,8 +275,11 @@ export interface FoldToolbarProps extends HTMLAttributes<HTMLDivElement> {
   rowClassName?: string;
   /** Size of the "More tools" button, matching the strip's controls. */
   size?: 'md' | 'lg' | 'xl';
-  /** Arrow keys, Home and End move focus along the strip (default on). */
-  arrowKeys?: boolean;
+  /**
+   * Arrow keys, Home and End move focus along the strip (default on). `'keyboard'`: only once the focus came in from
+   * the keyboard (a press of the pointer in the strip stops them until it does again), never with Shift held.
+   */
+  arrowKeys?: boolean | 'keyboard';
   /** Tab inside the strip: return true when it took the focus elsewhere itself. */
   onTabOut?: () => boolean;
   /** Before folding, give controls with a short form the room they free (`data-fold-short` on the strip). */
@@ -282,7 +288,7 @@ export interface FoldToolbarProps extends HTMLAttributes<HTMLDivElement> {
 
 /** A floating toolbar strip that folds what does not fit into a "More tools" card. */
 export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function FoldToolbar(
-  { fold = false, foldKey, band, placed = 'above', limit, rowClassName, size = 'md', arrowKeys = true, onTabOut, shortens = false, className, style, children, onKeyDown, onKeyDownCapture, onKeyUpCapture, onBlurCapture, ...rest },
+  { fold = false, foldKey, band, placed = 'above', limit, rowClassName, size = 'md', arrowKeys = true, onTabOut, shortens = false, className, style, children, onKeyDown, onKeyDownCapture, onKeyUpCapture, onBlurCapture, onFocusCapture, onPointerDownCapture, ...rest },
   ref,
 ) {
   const narrowTouch = useSyncExternalStore(subscribeNarrowTouch, isNarrowTouch, () => false);
@@ -298,6 +304,8 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
   const [escapeDown, setEscapeDown] = useState(false);
   const opening = useRef(false);
   const tabbing = useRef(false);
+  /** The focus came into the strip from the keyboard (for `arrowKeys: 'keyboard'`). */
+  const byKey = useRef(false);
   const remeasure = useRef<() => void>(() => undefined);
   const place = useRef<() => void>(() => undefined);
   const measuredKey = useRef<string | null>(null);
@@ -477,12 +485,15 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
       return;
     }
     if (!arrowKeys) return;
-    const controls = [...strip.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((control) => control.getClientRects().length > 0 && (control === target || !control.matches(PASSED_OVER)));
+    const keyboard = arrowKeys === 'keyboard';
+    if (keyboard && (!byKey.current || event.shiftKey || target.closest(KEYBOARD_PASSED_OVER) !== null)) return;
+    const passed = (control: HTMLElement): boolean => control.matches(PASSED_OVER) || (keyboard && (control.closest(KEYBOARD_PASSED_OVER) !== null || getComputedStyle(control).visibility === 'hidden'));
+    const controls = [...strip.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((control) => control.getClientRects().length > 0 && (control === target || !passed(control)));
     const next = arrowStep(event, controls.findIndex((control) => control.contains(target)), controls.length);
     if (next === null) return;
     event.preventDefault();
     const control = controls[next]!;
-    control.focus({ preventScroll: true });
+    control.focus(keyboard ? ({ preventScroll: true, focusVisible: true } as FocusOptions) : { preventScroll: true });
     showControl(control);
   };
 
@@ -526,6 +537,14 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
       onKeyDown={keyDown}
       onKeyUpCapture={keyUpCapture}
       onBlurCapture={blurCapture}
+      onFocusCapture={(event) => {
+        byKey.current = event.target instanceof Element && event.target.matches(':focus-visible, [data-initial-focus]');
+        onFocusCapture?.(event);
+      }}
+      onPointerDownCapture={(event) => {
+        byKey.current = false;
+        onPointerDownCapture?.(event);
+      }}
       {...rest}
     >
       <div
