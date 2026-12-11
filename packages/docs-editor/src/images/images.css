@@ -291,3 +291,9 @@
     display: none;
   }
 }
+
+/* A picture waiting for its new crop to be cut. */
+.doc-crop-waiting {
+  opacity: 0.6;
+  transition: opacity 120ms;
+}

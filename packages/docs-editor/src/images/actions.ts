@@ -1,5 +1,7 @@
 /** What the picture tools do to the picture they were opened on: size, alt text, copy, delete, resize and crop. */
+import { blobRef } from '@openartifactsai/docs-core';
 import { announce } from '@openartifactsai/editor-kit';
+import { closeHistory, redoDepth } from 'prosemirror-history';
 import { toast } from '@openartifactsai/ui';
 import type { Attrs, Node as PMNode } from 'prosemirror-model';
 import { type Command, NodeSelection, Selection } from 'prosemirror-state';
@@ -10,6 +12,8 @@ import { cropOf, mediaSrc } from '../editor/node-views.ts';
 import { schema } from '../editor/schema.ts';
 import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileName, isVideoType, pixelDims, sameCrop, sizeLabel, storedCrop, widthAfterCrop } from './geometry.ts';
 import { type ImageTarget, getImages, setImages } from './store.ts';
+import { upload } from './upload.ts';
+import { suggestingNow } from '../suggest/mode.ts';
 
 /** The picture selected in the tab shown. */
 export function selectedTarget(): ImageTarget | null {
@@ -151,8 +155,94 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return image.decode().then(() => image);
 }
 
-/** The picture as PNG bytes, cut to its crop. */
-async function pngOf(src: string, crop: CropRect | null): Promise<Blob> {
+/** Said when a crop stays a frame over the whole picture, whose cut-out part can still be fetched. */
+export const CROP_KEPT_WHOLE = 'People who can view this document can still get the part you cropped out. To keep it private, crop the image before you add it.';
+
+/** Said when the cut file came back for a picture that had changed meanwhile. */
+export const CROP_NOT_APPLIED = 'Your crop wasn’t applied. Try again.';
+
+/** Pictures a crop cut, by the file they were cut to: the whole picture's file, its size and the crop, so cropping again starts from all of it. */
+const cutFrom = new Map<string, { blob: string; natural: { w: number; h: number }; crop: CropRect; mime: string | null }>();
+
+/** Files whose cut failed once: leaving crop mode without a change doesn't try them again. */
+const uncut = new Set<string>();
+
+/** Picture types a canvas writes as they were; any other is cut to a PNG. */
+const KEEPS_TYPE = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+interface WholePicture {
+  blob: string;
+  natural: { w: number; h: number };
+  mime: string | null;
+  name: string | null;
+}
+
+/** Uploads the cropped part of `whole`; null when it couldn't be made or sent. */
+async function cutFile(whole: WholePicture, crop: CropRect): Promise<{ ref: string; mime: string } | null> {
+  const type = whole.mime && KEEPS_TYPE.has(whole.mime) ? whole.mime : 'image/png';
+  try {
+    const part = await partOf(mediaSrc({ blob: whole.blob }), crop, type);
+    const record = await upload(new File([part], whole.name ?? `cropped.${type.slice(6)}`, { type }));
+    const ref = blobRef(record.id);
+    cutFrom.set(ref, { blob: whole.blob, natural: whole.natural, crop, mime: whole.mime });
+    return { ref, mime: record.contentType || type };
+  } catch {
+    uncut.add(whole.blob);
+    return null;
+  }
+}
+
+/**
+ * Swaps every picture still showing `whole` framed by `crop` for the file of just that part, so the rest can't be
+ * fetched from the doc. `history` says whether the swap is an undo step of its own.
+ */
+async function cutToCrop(tab: string, whole: WholePicture, crop: CropRect, history: boolean): Promise<void> {
+  const cut = await cutFile(whole, crop);
+  if (!cut) {
+    toast.add({ title: CROP_KEPT_WHOLE });
+    return;
+  }
+  const view = currentView();
+  if (!view || view.isDestroyed || useEditor.getState().tab !== tab) return;
+  if (suggestingNow()) {
+    toast.add({ title: CROP_KEPT_WHOLE });
+    return;
+  }
+  const dims = pixelDims(whole.natural.w * crop.w, whole.natural.h * crop.h);
+  const tr = view.state.tr;
+  view.state.doc.descendants((node, pos) => {
+    const shown = node.type === schema.nodes.media && node.attrs.blob === whole.blob ? cropOf(node.attrs.crop) : null;
+    // Attribute steps map cleanly, so undoing the crop afterwards still finds the picture.
+    if (shown && sameCrop(shown, crop)) tr.setNodeAttribute(pos, 'blob', cut.ref).setNodeAttribute(pos, 'mime', cut.mime).setNodeAttribute(pos, 'crop', null).setNodeAttribute(pos, 'dims', dims);
+    return !node.isInline;
+  });
+  if (!tr.docChanged) return;
+  if (history) closeHistory(tr).setMeta('addToHistory', redoDepth(view.state) === 0);
+  else tr.setMeta('addToHistory', false);
+  view.dispatch(tr);
+}
+
+/** Crops a picture an earlier crop cut: from its whole file, and only once the new part is cut, so nothing shows the rest meanwhile. */
+async function cropAgain(target: ImageTarget, whole: WholePicture, crop: CropRect, width: unknown): Promise<void> {
+  const shownBlob = target.blob;
+  const dom = (() => {
+    const found = findTarget(target);
+    return found ? mediaElement(found.view, found.pos) : null;
+  })();
+  dom?.classList.add('doc-crop-waiting');
+  const cut = await cutFile(whole, crop);
+  dom?.classList.remove('doc-crop-waiting');
+  const found = findTarget(target);
+  if (!cut || !found || found.node.attrs.blob !== shownBlob || cropOf(found.node.attrs.crop)) {
+    toast.add({ title: CROP_NOT_APPLIED, type: 'error' });
+    return;
+  }
+  update(found.view, found.pos, { blob: cut.ref, mime: cut.mime, crop: null, width, dims: pixelDims(whole.natural.w * crop.w, whole.natural.h * crop.h) });
+  announce('Image cropped');
+}
+
+/** The picture's cropped part as bytes of `type`. */
+async function partOf(src: string, crop: CropRect | null, type: string): Promise<Blob> {
   const image = await loadImage(src);
   const part = crop ?? FULL_CROP;
   const canvas = document.createElement('canvas');
@@ -161,8 +251,11 @@ async function pngOf(src: string, crop: CropRect | null): Promise<Blob> {
   const context = canvas.getContext('2d');
   if (!context) throw new Error('No canvas');
   context.drawImage(image, image.naturalWidth * part.x, image.naturalHeight * part.y, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('No PNG'))), 'image/png'));
+  return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('No picture'))), type, 0.92));
 }
+
+/** The picture as PNG bytes, cut to its crop. */
+const pngOf = (src: string, crop: CropRect | null): Promise<Blob> => partOf(src, crop, 'image/png');
 
 export function copyImage(target: ImageTarget): void {
   const found = findTarget(target);
@@ -323,8 +416,10 @@ export function startCrop(target: ImageTarget): boolean {
   const dom = mediaElement(view, pos);
   const page = view.dom.closest('.doc-page');
   const img = dom?.querySelector('img') ?? null;
-  const natural = naturalOf(node, img);
-  const src = mediaSrc(node.attrs);
+  // A picture an earlier crop cut is cropped again from the whole one, framed where it was cut.
+  const whole = typeof node.attrs.blob === 'string' ? cutFrom.get(node.attrs.blob) : undefined;
+  const natural = whole?.natural ?? naturalOf(node, img);
+  const src = whole ? mediaSrc({ blob: whole.blob }) : mediaSrc(node.attrs);
   if (!dom || !page || !natural || !src) {
     toast.add({ title: 'Can’t crop the image yet. Try again in a moment.' });
     return false;
@@ -332,7 +427,7 @@ export function startCrop(target: ImageTarget): boolean {
   const box = dom.getBoundingClientRect();
   const origin = page.getBoundingClientRect();
   if (!box.width) return false;
-  const entry = cropOf(node.attrs.crop) ?? FULL_CROP;
+  const entry = whole?.crop ?? cropOf(node.attrs.crop) ?? FULL_CROP;
   const width = box.width / entry.w;
   const height = (width * natural.h) / natural.w;
   setImages({
@@ -344,6 +439,7 @@ export function startCrop(target: ImageTarget): boolean {
       frame: { left: box.left - origin.left - entry.x * width, top: box.top - origin.top - entry.y * height, width, height },
       entry,
       rect: { ...entry },
+      ...(whole ? { from: whole.blob } : {}),
     },
   });
   announce('Crop mode: drag an edge of the image to crop it. Enter keeps the crop, Escape cancels it.');
@@ -375,16 +471,32 @@ export function applyCrop(): void {
     toast.add({ title: 'Couldn’t apply the crop' });
     return;
   }
+  const { node } = found;
+  const name = typeof node.attrs.name === 'string' ? node.attrs.name : null;
+  const own: WholePicture | null = typeof node.attrs.blob === 'string' ? { blob: node.attrs.blob, natural: session.natural, mime: typeof node.attrs.mime === 'string' ? node.attrs.mime : null, name } : null;
   if (sameCrop(crop, before)) {
     endCrop();
     announce('Crop unchanged');
+    // A crop that was only a frame (an older one, the agent's, or one whose cut failed) is cut on the way out.
+    const shown = cropOf(node.attrs.crop);
+    if (shown && own && !session.from && !uncut.has(own.blob) && !suggestingNow()) void cutToCrop(session.tab, own, shown, true);
     return;
   }
-  const { node } = found;
-  const dims = naturalOf(node, null) ? node.attrs.dims : session.natural;
-  update(found.view, found.pos, { crop, dims, width: widthAfterCrop(node.attrs.width, session.frame.width, crop) });
+  const width = widthAfterCrop(node.attrs.width, session.frame.width, crop);
+  const whole = session.from ? cutFrom.get(String(node.attrs.blob)) : undefined;
+  if (whole && crop) {
+    endCrop();
+    void cropAgain(session, { blob: whole.blob, natural: whole.natural, mime: whole.mime, name }, crop, width);
+    return;
+  }
+  // Taking the crop off a cut picture brings back the whole one.
+  const dims = whole ? whole.natural : naturalOf(node, null) ? node.attrs.dims : session.natural;
+  update(found.view, found.pos, { crop, dims, width, ...(whole ? { blob: whole.blob, mime: whole.mime } : {}) });
   endCrop();
   announce(crop ? 'Image cropped' : 'Crop removed');
+  // In Suggesting mode the crop is refused, so there is nothing to cut.
+  const kept = found.view.state.doc.nodeAt(found.pos);
+  if (crop && own && kept?.attrs.blob === own.blob && sameCrop(cropOf(kept.attrs.crop), crop)) void cutToCrop(session.tab, own, crop, false);
 }
 
 export function setCropRect(rect: CropRect): void {

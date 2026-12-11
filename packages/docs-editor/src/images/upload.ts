@@ -70,7 +70,7 @@ function sayRefusals(refused: readonly { kind: MediaRefusal; name: string }[]): 
   for (const title of refusalMessages(refused)) toast.add({ title, type: 'error' });
 }
 
-async function upload(file: File): Promise<AssetRecord> {
+export async function upload(file: File): Promise<AssetRecord> {
   const assets = maybeSession()?.assets;
   if (!assets) throw new Error('This doc can’t take uploads.');
   return assets.upload(file, file.name ? { name: file.name } : undefined);

@@ -19,6 +19,8 @@ export interface CropSession extends ImageTarget {
   entry: CropRect;
   /** The crop being set. */
   rect: CropRect;
+  /** The whole picture's file, when the one shown was cut from it by an earlier crop. */
+  from?: string;
 }
 
 /** A picture shown larger: its address once it is ready (cut to its crop), and how wide it is in the text. */

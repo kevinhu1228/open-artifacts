@@ -968,6 +968,109 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('a kept crop swaps the picture for a file of just the cropped part; cropping again starts from the whole picture', T, async () => {
+    const root = path.join(tmpDir('docs-crop'), 'crop');
+    const source = path.join(tmpDir('docs-crop-src'), 'crop.md');
+    fs.writeFileSync(source, '# Crop\n\nAbove the picture.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Crop'])).lids.f;
+    const picture = path.join(path.dirname(source), 'wide.png');
+    fs.writeFileSync(picture, png([200, 80, 30], { width: 400, height: 200 }));
+    const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+    assert.ok(blob, 'the picture is uploaded');
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: `![Wide](blob/${blob})\n\nBelow the picture.` } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const inFrame = body => `(document => ${body})(document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument)`;
+    const onPage = selector => `(() => {
+      const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
+      const box = frame?.contentDocument?.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+      const outer = frame?.getBoundingClientRect();
+      return box?.width ? { x: outer.x + box.x + box.width / 2, y: outer.y + box.y + box.height / 2, width: box.width } : null;
+    })()`;
+    const pointer = (page, type, x, y, buttons) => page.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+    const mediaLine = async () => /<media [^>]*>/.exec((await ctx.cli.run(['read', root, tab, '--view'])).stdout)?.[0] ?? '';
+    try {
+      const page = await browser.load(url, { ready: textIn('Below the picture.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('.doc-media img')`), 10000), 'the picture shows');
+      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      await clickInEditor(page, `document.querySelector('[data-image-bar] button[aria-label="Crop image"]')`);
+      assert.ok(await page.waitFor(`!!${onPage('.doc-crop-handle-e')}`, 5000), 'crop mode shows its handles');
+      const grab = await page.evaluate(onPage('.doc-crop-handle-e'));
+      const frameWidth = (await page.evaluate(onPage('.doc-crop-window'))).width;
+      await pointer(page, 'mousePressed', grab.x, grab.y, 1);
+      for (let i = 1; i <= 4; i++) await pointer(page, 'mouseMoved', grab.x - (frameWidth / 8) * i, grab.y, 1);
+      await pointer(page, 'mouseReleased', grab.x - frameWidth / 2, grab.y, 0);
+      await page.press('Enter');
+      let line = '';
+      assert.ok(await until(async () => !(line = await mediaLine()).includes(`blob/${blob}`) && /blob='blob\/[0-9a-f]+'/.test(line), 15000), `the picture becomes a new file: ${line}`);
+      assert.doesNotMatch(line, /crop=/, 'the new file is the cropped part, with no crop left on it');
+      assert.match(line, /dims='\{&quot;w&quot;:200,&quot;h&quot;:200\}'/, 'the new file is the left half');
+      // Undo brings back the whole picture; redo brings back the cut one.
+      const mods = process.platform === 'darwin' ? 4 : 2;
+      const chord = async (key, extra = 0) => {
+        for (const type of ['rawKeyDown', 'keyUp']) await page.cdp('Input.dispatchKeyEvent', { type, key, code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mods | extra });
+      };
+      const cutLine = line;
+      await chord('z');
+      assert.ok(await until(async () => (line = await mediaLine()).includes(`blob/${blob}`) && !/crop=/.test(line), 10000), `undo brings back the whole picture: ${line}`);
+      await chord('Z', 8);
+      assert.ok(await until(async () => (line = await mediaLine()) === cutLine, 10000), `redo brings back the cut picture: ${line}`);
+      // Cropping again shows the whole picture, framed where it was cut.
+      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      await clickInEditor(page, `document.querySelector('[data-image-bar] button[aria-label="Crop image"]')`);
+      assert.ok(await page.waitFor(inFrame(`document.querySelector('.doc-crop img')?.getAttribute('src')?.endsWith(${JSON.stringify(blob)})`), 5000), 'crop mode starts from the whole picture');
+      const west = await page.evaluate(onPage('.doc-crop-handle-w'));
+      const whole = (await page.evaluate(onPage('.doc-crop-image'))).width;
+      await pointer(page, 'mousePressed', west.x, west.y, 1);
+      for (let i = 1; i <= 4; i++) await pointer(page, 'mouseMoved', west.x + (whole / 16) * i, west.y, 1);
+      await pointer(page, 'mouseReleased', west.x + whole / 4, west.y, 0);
+      await page.press('Enter');
+      const first = /blob='(blob\/[0-9a-f]+)'/.exec(line)?.[1];
+      assert.ok(await until(async () => !(line = await mediaLine()).includes(first) && !line.includes(`blob/${blob}`), 15000), `cropping again makes another file: ${line}`);
+      assert.match(line, /dims='\{&quot;w&quot;:100,&quot;h&quot;:200\}'/, 'the new file is cut from the whole picture');
+      assert.doesNotMatch(line, /crop=/);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a crop that is only a frame over the whole picture is cut when crop mode is left unchanged', T, async () => {
+    const root = path.join(tmpDir('docs-crop-frame'), 'frame');
+    const source = path.join(tmpDir('docs-crop-frame-src'), 'frame.md');
+    fs.writeFileSync(source, '# Frame\n\nAbove the picture.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Frame'])).lids.f;
+    const picture = path.join(path.dirname(source), 'wide.png');
+    fs.writeFileSync(picture, png([40, 160, 90], { width: 400, height: 200 }));
+    const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: `![Wide](blob/${blob})\n\nBelow the picture.` } }] })]);
+    // A doc saved before crops were cut keeps only the frame.
+    const file = path.join(root, 'doc', 'tabs', `${tab}.json`);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const block of saved.blocks) for (const item of block.inline ?? []) if (item.atom === 'media') Object.assign(item.attrs, { crop: { x: 0.5, y: 0, w: 0.5, h: 1 }, dims: { w: 400, h: 200 } });
+    fs.writeFileSync(file, JSON.stringify(saved, null, 2));
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const mediaLine = async () => /<media [^>]*>/.exec((await ctx.cli.run(['read', root, tab, '--view'])).stdout)?.[0] ?? '';
+    try {
+      const page = await browser.load(url, { ready: textIn('Below the picture.'), ignore: [/\/favicon\.ico$/] });
+      assert.match(await mediaLine(), /crop=/, 'the picture starts as a frame');
+      assert.ok(await page.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('.doc-media img')`, 10000), 'the picture shows');
+      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      await clickInEditor(page, `document.querySelector('[data-image-bar] button[aria-label="Crop image"]')`);
+      assert.ok(await page.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('.doc-crop')`, 5000), 'crop mode opens');
+      await page.press('Enter');
+      let line = '';
+      assert.ok(await until(async () => !(line = await mediaLine()).includes(`blob/${blob}`) && !/crop=/.test(line), 15000), `leaving crop mode cuts the framed picture: ${line}`);
+      assert.match(line, /dims='\{&quot;w&quot;:200,&quot;h&quot;:200\}'/, 'the new file is the right half');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a pasted MP4 plays in the page and stays a video after a reload; a QuickTime movie is refused by name', T, async () => {
     const root = path.join(tmpDir('docs-video'), 'video');
     const source = path.join(tmpDir('docs-video-src'), 'video.md');
