@@ -3,6 +3,7 @@
  * same key. The page numbers them in the order the numbers appear, keeps each number paired with one note as people
  * type, cut and paste, and moves between a number and its note from the keyboard.
  */
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import { footnoteKeyFrom, footnoteKeyOf } from '@openartifactsai/docs-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { Fragment, type Node as PMNode } from 'prosemirror-model';
@@ -364,7 +365,7 @@ export function footnotesPlugin(): Plugin {
       handleKeyDown(view, event) {
         if (!event.repeat) wentWithEnter = false;
         const { selection } = view.state;
-        const plainEnter = event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing;
+        const plainEnter = event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !isComposingKey(event);
         if (wentWithEnter && plainEnter) return true;
         if (plainEnter && selection instanceof NodeSelection && selection.node.type === nodes.footnote) {
           if (goToNote(view, selection.from)) wentWithEnter = true;
