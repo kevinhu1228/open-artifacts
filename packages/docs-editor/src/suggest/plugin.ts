@@ -38,9 +38,10 @@ export const UNDO_LEFT_SUGGESTED = 'Undo restored the saved text, but not the su
 const isHistory = (tr: Transaction): boolean => !!tr.getMeta('history$');
 
 /**
- * Undo or redo (not in Suggesting) can bring back words of a suggestion an edit took out, marks and all; the page never
- * writes suggestion marks outside Suggesting, so the doc would turn the whole step down. In what the step put back,
- * what a suggestion added stays out and what it struck or reformatted comes back as plain text.
+ * Undo or redo (not in Suggesting) can bring back words of a suggestion an edit took out, marks and all; outside
+ * Suggesting the doc only takes words a suggestion adds when that suggestion is still open (they join it), and turns
+ * the whole step down otherwise. In what the step put back, words a suggestion added whose suggestion is gone stay out,
+ * and words a suggestion struck or reformatted come back as plain text.
  */
 function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorState): Transaction | null {
   const ranges: Array<[number, number]> = [];
@@ -57,21 +58,31 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
     });
   });
   if (!ranges.length) return null;
+  const inside = (pos: number, size: number) => ranges.some(([from, to]) => pos >= from && pos + size <= to);
+  const idsOf = (node: PMNode): string[] => [
+    ...(typeof node.attrs.suggestId === 'string' && node.attrs.suggestId ? [node.attrs.suggestId] : []),
+    ...node.marks.filter(mark => SUGGEST_MARKS.has(mark.type) && typeof mark.attrs.suggestId === 'string').map(mark => mark.attrs.suggestId as string),
+  ];
+  // Suggestions that still have words or blocks the step did not put back: still open, so what it adds may join them.
+  const open = new Set<string>();
+  state.doc.descendants((node, pos) => {
+    if (!inside(pos, node.nodeSize)) for (const id of idsOf(node)) open.add(id);
+    return true;
+  });
   const tr = state.tr;
   const added: Array<[number, number]> = [];
-  for (const [from, to] of ranges)
-    state.doc.nodesBetween(Math.max(0, from), Math.min(state.doc.content.size, to), (node, pos) => {
-      if (typeof node.attrs.suggestId === 'string' && node.attrs.suggestId) tr.setNodeMarkup(pos, undefined, { ...node.attrs, suggestId: null, suggestOp: null });
-      for (const mark of node.marks) {
-        if (!SUGGEST_MARKS.has(mark.type)) continue;
-        const start = Math.max(pos, from);
-        const end = Math.min(pos + node.nodeSize, to);
-        if (end <= start) continue;
-        if (mark.type === schema.marks.suggestIns) added.push([start, end]);
-        else tr.removeMark(start, end, mark);
-      }
-      return true;
-    });
+  state.doc.descendants((node, pos) => {
+    if (!inside(pos, node.nodeSize)) return true;
+    const id = node.attrs.suggestId;
+    if (typeof id === 'string' && id && !(node.attrs.suggestOp === 'ins' && open.has(id))) tr.setNodeMarkup(pos, undefined, { ...node.attrs, suggestId: null, suggestOp: null });
+    for (const mark of node.marks) {
+      if (!SUGGEST_MARKS.has(mark.type)) continue;
+      if (mark.type === schema.marks.suggestIns) {
+        if (!open.has(mark.attrs.suggestId)) added.push([pos, pos + node.nodeSize]);
+      } else tr.removeMark(pos, pos + node.nodeSize, mark);
+    }
+    return true;
+  });
   const merged = added.sort((a, b) => b[0] - a[0]).filter((range, at, all) => at === 0 || range[1] <= all[at - 1]![0]);
   for (const [from, to] of merged) tr.delete(from, to);
   return tr.docChanged ? tr : null;

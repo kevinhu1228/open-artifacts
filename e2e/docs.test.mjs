@@ -1293,6 +1293,106 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await page.waitFor(`${meet}?.textContent === 'We meet on Monday.' && !document.querySelector('.doc-text [data-suggest-id]')`, 5000), 'the editor does not show the saved words alone');
       assert.ok(await until(async () => (await onDisk()).includes('We meet on Monday.'), 8000), `the saved words are not back on disk: ${await onDisk()}`);
       assert.deepEqual(JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions, []);
+      // Redo takes the words out again, as the edit did.
+      await page.press('z', { ...mod, shift: true });
+      assert.ok(await until(async () => !(await onDisk()).includes('We meet'), 8000), `redo did not take the words out: ${await onDisk()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('undo and redo in Editing keep a suggestion that is still open: words typed into it, words cut from it, a word cut beside a joined line', T, async () => {
+    const root = path.join(tmpDir('docs-keep'), 'keep');
+    const source = path.join(tmpDir('docs-keep-src'), 'keep.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    // What the agent reads: the suggestion's words are inside its tags.
+    const suggested = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    const added = `document.querySelector('.doc-text ins[data-suggest-id]')`;
+    /** Puts the caret `at` characters into the words the suggestion adds, and selects `length` of them. */
+    const caretInAdded = (at, length = 0) => page.evaluateAll(`(() => {
+      const ins = ${added};
+      const text = ins && document.createTreeWalker(ins, NodeFilter.SHOW_TEXT).nextNode();
+      if (!text) return null;
+      ins.closest('[contenteditable]').focus();
+      const range = document.createRange();
+      range.setStart(text, ${at});
+      range.setEnd(text, ${at} + ${length});
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return true;
+    })()`);
+    let page;
+    try {
+      page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
+      // A letter typed into the added words joins the suggestion; undo and redo take it out and put it back.
+      assert.ok((await caretInAdded(4)).includes(true), 'no caret in the added words');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.type('x');
+      assert.ok(await until(async () => (await suggested()).includes('Tuesxday'), 8000), `the letter did not join the suggestion: ${await suggested()}`);
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await suggested()).includes('Tuesday') && !(await suggested()).includes('Tuesxday'), 8000), `undo did not take the letter out: ${await suggested()}`);
+      await page.press('z', { ...mod, shift: true });
+      assert.ok(await until(async () => (await suggested()).includes('Tuesxday'), 8000), `redo did not put the letter back: ${await suggested()}`);
+      // Some of the added words cut and put back by undo: the suggestion is still open, so they join it again.
+      assert.ok((await caretInAdded(5, 3)).includes(true), 'could not select some added words');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('Backspace');
+      assert.ok(await until(async () => (await suggested()).includes('Tuesx') && !(await suggested()).includes('Tuesxday'), 8000), `the cut did not land: ${await suggested()}`);
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await suggested()).includes('Tuesxday'), 8000), `undo did not put the cut words back into the suggestion: ${await suggested()}`);
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-suggest-card]')`, 3000), 'the card went');
+      assert.match(await onDisk(), /We meet on/);
+
+      // A line break suggested in Suggesting; back in Editing, a word cut from the new line and put back by undo
+      // leaves the suggested break as it was.
+      const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'));
+        const text = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().collapse(text, 'The budget'.length);
+        return true;
+      })()`)).includes(true), 'no caret after The budget');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 2`, 8000), 'the break did not become a suggestion');
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
+      await clickInEditor(page, item('Editing'));
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.includes('is firm'));
+        const walker = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        for (let node = walker?.nextNode(); node; node = walker.nextNode()) {
+          const at = node.data.indexOf('firm');
+          if (at < 0) continue;
+          p.closest('[contenteditable]').focus();
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + 4);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return true;
+        }
+        return null;
+      })()`)).includes(true), 'could not select firm');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('Backspace');
+      assert.ok(await until(async () => !(await onDisk()).includes('firm'), 8000), 'the cut did not land');
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await onDisk()).includes('firm'), 8000), 'undo did not put the word back');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      assert.equal(await page.evaluateAll(`document.querySelectorAll('[data-suggest-card]').length`).then(all => Math.max(...all.filter(n => typeof n === 'number'))), 2, 'the suggested break went from the page');
+      assert.equal(JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions.length, 2, 'the suggested break went from the doc');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

@@ -24,6 +24,8 @@ export function useClosedTalkLine(anchor: DocAnchor): string | null {
   const me = useDocs(state => state.me);
   const named = usePeopleNames(state => (talk?.closed?.by ? (state.names[talk.closed.by] ?? null) : null));
   if (!talk) return null;
+  // Open again (a version restored, the agent took the decision back): pending wins over what was kept.
+  if (pending === true) return null;
   if (talk.closed) return closedTalkLine(talk.closed, talk.closed.by && talk.closed.by === me?.id ? me.name : named);
   return pending === false ? PLAIN.closed : null;
 }
