@@ -5,7 +5,9 @@
  *
  * - Local edits arrive through the board store's sink ({@link changeBoard}).
  *   Each becomes one step that records what changed field by field, so
- *   undoing a move never takes back someone else's text edit. Edits with
+ *   undoing a move never takes back someone else's text edit, and an undo
+ *   that would take back text edited elsewhere since leaves that item and
+ *   says so. Edits with
  *   the same gesture key merge into one step, including across pauses.
  *   Repeated keyboard edits and follow-up corrections merge in quick succession.
  * - The engine's snapshots flow back into the board store: the board, the
@@ -32,6 +34,7 @@ import {
   MAX_BOARD_ELEMENTS,
   boardPages,
   createBoardStepCommitter,
+  TEXT_KEPT_MESSAGES,
   createCommandHistory,
   createFontFitContent,
   createLiveBoardDocument,
@@ -352,6 +355,11 @@ export function startSync(options: SyncOptions = {}): () => void {
       growth: {
         plan: (elements, changed) => planSectionGrowth(elements, changed, currentMeasures()),
         stillNeedsGrowth: (elements, section, height, moved) => sectionStillNeedsGrowth(elements, section, height, currentMeasures(), moved),
+      },
+      onTextKept(direction) {
+        const message = TEXT_KEPT_MESSAGES[direction];
+        stepSays(message);
+        toast.add({ title: message });
       },
     },
   );

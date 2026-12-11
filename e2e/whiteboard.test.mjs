@@ -5037,4 +5037,37 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
+
+  describe('whiteboard polish: undo around edits made elsewhere', { skip: noBrowser }, () => {
+    it('leaves text the agent rewrote since out of an undo and says so', { timeout: 60000 }, async () => {
+      const board = tmpDir('whiteboard-undo-elsewhere');
+      const file = path.join(board, 'db/elements/idea.json');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Ideas', order: ['idea'] }));
+      fs.writeFileSync(file, JSON.stringify({ type: 'text', x: 0, y: 0, text: '', placeholder: 'First idea' }));
+      const idea = '[data-wb-id="idea"]';
+      const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+      const message = 'The text was edited elsewhere, so your earlier changes to it can\u2019t be undone.';
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl, { ready });
+      try {
+        assert.ok(await p.waitFor(`Boolean(document.querySelector('${idea} .wb-text-hint'))`, 5000));
+        const at = await p.evaluate(`(() => { const r = document.querySelector('${idea}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+        await p.click(...at);
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable && document.querySelector('${idea}')?.contains(document.activeElement)`, 3000));
+        await p.type('Mine');
+        await p.press('Escape');
+        assert.ok(await until(() => JSON.parse(fs.readFileSync(file)).text === 'Mine'), 'the typed text is saved');
+        // The agent rewrites the text on disk.
+        fs.writeFileSync(file, JSON.stringify({ type: 'text', x: 0, y: 0, text: 'Theirs', placeholder: 'First idea' }));
+        assert.ok(await p.waitFor(`document.querySelector('${idea}')?.textContent.includes('Theirs')`, 10000), 'the rewrite shows');
+        await p.press('z', mod);
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('[data-toast]')].some(t => t.textContent.includes(${JSON.stringify(message)}))`, 5000), 'the page says why');
+        assert.ok(await p.evaluate(`document.querySelector('${idea}').textContent.includes('Theirs')`), 'their text stays');
+        await new Promise(resolve => setTimeout(resolve, 600));
+        assert.equal(JSON.parse(fs.readFileSync(file)).text, 'Theirs');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+  });
 });
