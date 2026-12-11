@@ -47,7 +47,7 @@ export function VideoControls({ id, side }: { id: ElementId; side: ChromeSide })
 function VideoPlayButton({ id, side }: { id: ElementId; side: ChromeSide }) {
   const playing = useVideoPlayback((state) => state.playing === id && !state.paused);
   const label = playing ? 'Pause video' : 'Play video';
-  return <ToolButton label={label} tipSide={side} size="lg" icon={playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />} onClick={() => toggleVideo(id)} />;
+  return <ToolButton label={label} tipSide={side} size="lg" icon={playing ? <Pause fill="currentColor" aria-hidden="true" /> : <Play aria-hidden="true" />} onClick={() => toggleVideo(id)} />;
 }
 
 /** The time slider, with where the video is and how long it is. */

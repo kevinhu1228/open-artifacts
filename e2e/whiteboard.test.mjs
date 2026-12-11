@@ -5874,4 +5874,39 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
+
+  describe('whiteboard polish: video and embeds', { skip: noBrowser }, () => {
+    let entry, board;
+    before(async () => {
+      board = tmpDir('whiteboard-video-icons');
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Video', order: ['video'] }));
+      fs.writeFileSync(path.join(board, 'db/elements/video.json'), JSON.stringify({ type: 'image', x: 0, y: 0, w: 320, h: 200, src: '_blob/' + pictureId, video: '_blob/' + videoId }));
+      fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+      fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'poster.png', contentType: 'image/png', bytes: bytes.length }));
+      const movie = fs.readFileSync(path.join(fixtures, 'whiteboard/blue.webm'));
+      fs.writeFileSync(path.join(board, '_blobs', videoId), movie);
+      fs.writeFileSync(path.join(board, '_blobs', videoId + '.json'), JSON.stringify({ name: 'blue.webm', contentType: 'video/webm', bytes: movie.length }));
+      ({ url: entry } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(() => run.run(['stop', board]));
+
+    it('shows a filled pause button while the selected video plays', { timeout: 60000 }, async () => {
+      const p = await browser.load(entry + '?open_artifacts_bench=1', { ready });
+      try {
+        assert.ok(await p.waitFor("document.querySelector('#wb-video [data-video-play]')", 10000));
+        const at = await p.evaluate(`(() => { const r = document.querySelector('#wb-video').getBoundingClientRect(); return [r.x + r.width * 0.85, r.y + r.height * 0.8]; })()`);
+        await p.click(...at);
+        assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.state().selection) === '["video"]'`, 5000), 'the video is selected');
+        const button = label => `document.querySelector('button[aria-label="${label}"]')`;
+        assert.ok(await p.waitFor(button('Play video'), 5000), 'the selection bar offers Play video');
+        assert.notEqual(await p.evaluate(`${button('Play video')}.querySelector('svg').getAttribute('fill')`), 'currentColor', 'the play icon is an outline');
+        await p.evaluate(`${button('Play video')}.click()`);
+        assert.ok(await p.waitFor(`${button('Pause video')}?.querySelector('svg')?.getAttribute('fill') === 'currentColor'`, 5000), 'while it plays the pause icon is filled');
+        await p.evaluate(`${button('Pause video')}.click()`);
+        assert.ok(await p.waitFor("document.querySelector('#wb-video video')?.paused === true", 3000));
+        assert.ok(await p.waitFor(button('Play video'), 3000));
+      } finally { await p.close(); }
+    });
+  });
 });

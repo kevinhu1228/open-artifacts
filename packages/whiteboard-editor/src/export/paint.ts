@@ -581,8 +581,8 @@ function paintCard(scope: PaintScope, box: Box, radius: number): void {
   ctx.fillStyle = dark ? DARK_THEME_INK : DARK_CONTRAST_TEXT;
 }
 
-/** Paints a web embed with its page as it looked: its tab with the page's title, the card below, the page inside. */
-function paintEmbedShot(scope: PaintScope, el: HtmlElement, shot: CanvasImageSource): void {
+/** Paints a web embed as it looks on the board: its tab with the page's title, the card below, and inside it the page as it looked, or nothing when no picture of it was taken. */
+function paintEmbed(scope: PaintScope, el: HtmlElement, shot: CanvasImageSource | undefined): void {
   const { ctx, dark } = scope;
   const page = embedPageBox(el);
   const card = { x: el.x, y: page.y - EMBED_PAGE_INSET.edge, w: el.w, h: page.h + 2 * EMBED_PAGE_INSET.edge };
@@ -595,10 +595,12 @@ function paintEmbedShot(scope: PaintScope, el: HtmlElement, shot: CanvasImageSou
   ctx.textBaseline = 'middle';
   ctx.fillText(title, el.x + 18, el.y + EMBED_PAGE_INSET.tab / 2 + 2, Math.max(0, tabWidth - 20));
   paintCard(scope, card, 8);
-  traceRoundedRect(ctx, page.x, page.y, page.w, page.h, 7);
-  ctx.clip();
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(shot, page.x, page.y, page.w, page.h);
+  if (shot !== undefined) {
+    traceRoundedRect(ctx, page.x, page.y, page.w, page.h, 7);
+    ctx.clip();
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(shot, page.x, page.y, page.w, page.h);
+  }
   ctx.restore();
 }
 
@@ -843,18 +845,8 @@ function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
     }
     case 'sticker':
       return paintSticker(scope, el, turn);
-    case 'html': {
-      const shot = scope.options.embedShots?.get(el.id);
-      if (shot !== undefined) return paintEmbedShot(scope, el, shot);
-      ctx.save();
-      paintCard(scope, el, 10);
-      ctx.font = canvasFontFor(13, 500);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(htmlDocumentTitle(el.html) ?? 'Embed', el.x + el.w / 2, el.y + el.h / 2, Math.max(0, el.w - 24));
-      ctx.restore();
-      return;
-    }
+    case 'html':
+      return paintEmbed(scope, el, scope.options.embedShots?.get(el.id));
     case 'link': {
       const page = el.look === 'page' ? boardPageAnchorId(el.href) : undefined;
       if (page !== undefined) return paintPageCard(scope, el, page);
