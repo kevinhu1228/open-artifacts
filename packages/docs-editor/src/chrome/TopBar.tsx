@@ -11,6 +11,8 @@ import { useDocShell } from '../app/shell.ts';
 import { useDocs } from '../app/store.ts';
 import { type SyncStatus, onUnsavedWords } from '../sync/tab-sync.ts';
 import { droppedNotice } from '../saving/words.ts';
+import { offerKeptText } from '../saving/kept-offer.ts';
+import { onTakenText } from '../app/doc-client.ts';
 import { DocTitle } from '../topbar/DocTitle.tsx';
 import { Slot } from './Slot.tsx';
 
@@ -71,6 +73,8 @@ export function TopBar(): ReactNode {
       }),
     [],
   );
+
+  useEffect(() => onTakenText(offerKeptText), []);
 
   if (framed) return <span className="sr-only" role="status">{spoken}</span>;
   return (

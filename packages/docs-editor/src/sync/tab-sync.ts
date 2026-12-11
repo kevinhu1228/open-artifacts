@@ -80,6 +80,9 @@ export interface TabSyncOptions {
 
 const DENIALS_BEFORE_GIVING_UP = 3;
 
+/** How long the page remembers when it made what it wrote. */
+const MADE_KEPT_MS = 10 * 60_000;
+
 /** How long edits may wait for the server before the page says they aren't saved. */
 export const UNSAVED_AFTER_MS = 4000;
 
@@ -166,7 +169,7 @@ function idsOfOps(ops: readonly Json[]): string[] {
     if (ids && typeof ids === 'object' && !Array.isArray(ids) && typeof (ids as Json).from === 'string') {
       const start = splitId((ids as Json).from as string);
       const count = Number((ids as Json).count ?? 1);
-      if (start && Number.isInteger(count) && count > 0) for (let n = 0; n < Math.min(count, 64); n++) out.push(`${start.sess}.${start.n + n}`);
+      if (start && Number.isInteger(count) && count > 0) for (let n = 0; n < Math.min(count, 4096); n++) out.push(`${start.sess}.${start.n + n}`);
     } else if (Array.isArray(ids)) {
       for (const id of ids) if (typeof id === 'string') out.push(id);
     }
@@ -210,6 +213,8 @@ export class TabSync {
   private readonly opBase: string;
   private calls = 0;
   private localEdits = 0;
+  /** When this page made each character and block it wrote, for a while. */
+  private readonly madeAt = new Map<string, number>();
 
   get editCount(): number {
     return this.localEdits;
@@ -261,6 +266,12 @@ export class TabSync {
     this.events.suggestions?.(tab.suggestions);
     this.forgetOnline = listenOnline(() => this.tryNow());
     if (this.wal && !reader) void this.recover();
+  }
+
+  /** Whether this page made the character or block `id` within the last `ms`. */
+  madeWithin(id: string, ms: number): boolean {
+    const at = this.madeAt.get(id);
+    return at !== undefined && Date.now() - at <= ms;
   }
 
   /** The tab as the page shows it. */
@@ -417,6 +428,9 @@ export class TabSync {
   /** Queues ops the page made, kept in the log first. */
   private enqueue(ops: Json[], undo?: boolean): void {
     this.localEdits++;
+    const now = Date.now();
+    for (const [id, at] of this.madeAt) if (now - at > MADE_KEPT_MS) this.madeAt.delete(id);
+    for (const id of idsOfOps(ops)) this.madeAt.set(id, now);
     const seq = this.wal?.append(ops);
     this.queued.push({ ops, at: Date.now(), ...(seq !== undefined ? { seq } : {}), ...(undo ? { undo: true } : {}) });
   }

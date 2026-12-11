@@ -1071,6 +1071,36 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('an agent’s rewrite that drops words the person just typed offers them back, and Restore your text puts them in place', T, async () => {
+    const root = path.join(tmpDir('docs-kept'), 'kept');
+    const source = path.join(tmpDir('docs-kept-src'), 'kept.md');
+    fs.writeFileSync(source, '# Plan\n\nThe plan is set.\n\nAnother line.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const view = async () => (await ctx.cli.run(['read', root, tab, '--view'])).stdout;
+    const browser = await launch();
+    const toastText = `[...document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelectorAll('[data-toast]')].map(toast => toast.textContent).join('|')`;
+    try {
+      const page = await browser.load(url, { ready: textIn('Another line.'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'The plan is set.')`);
+      await page.press('End');
+      await page.type(' We start Monday.');
+      assert.ok(await until(async () => (await view()).includes('We start Monday.'), 10000), 'the typed words are saved');
+      const id = /<paragraph id='([^']+)'[^>]*>(?:(?!<\/paragraph>).)*The plan is set/s.exec(await view())?.[1];
+      assert.ok(id, 'the paragraph is found');
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'blocks', ids: [id] }, force: true, with: { as: 'markdown', from: { kind: 'blocks', content: 'The plan is set.' } } }] })]);
+      assert.ok(await page.waitFor(`(${toastText}).includes('Agent’s edit removed text you added')`, 10000), 'the page offers the words back');
+      assert.match(await page.evaluate(toastText), /“\u2068We start Monday\.\u2069”/);
+      await clickInEditor(page, `[...document.querySelectorAll('[data-toast] button')].find(button => button.textContent.trim() === 'Restore your text')`);
+      assert.ok(await page.waitFor(`(${toastText}).includes('Your text is restored')`, 5000), 'the page says the words are back');
+      assert.ok(await until(async () => /The plan is set\. We start Monday\./.test((await ctx.cli.run(['export', root, '--tab', tab])).stdout), 10000), 'the words are back after the agent’s sentence');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a pasted MP4 plays in the page and stays a video after a reload; a QuickTime movie is refused by name', T, async () => {
     const root = path.join(tmpDir('docs-video'), 'video');
     const source = path.join(tmpDir('docs-video-src'), 'video.md');

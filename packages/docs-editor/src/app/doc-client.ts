@@ -7,10 +7,25 @@ import { type DocCapability, isArtifactError } from '@openartifactsai/runtime';
 import type { DocCallAnswer, DocEnum, DocFile, DocFrame, DocMember, DocProject, DocSessionResponse } from '@openartifactsai/runtime/doc-api';
 import { TabBinding } from '../editor/binding.ts';
 import { type DocTransport, type ShadowCause, TabSync } from '../sync/tab-sync.ts';
+import { type OwnRun, type PutBack, ownRuns, putBackOps, takenRuns } from '../sync/kept-text.ts';
 import { learnNames } from './people.ts';
 import { getDocs, orderedTabs, setDocs, useDocs } from './store.ts';
 
 type Json = Record<string, unknown>;
+
+/** Hears words of the person's an agent's write took out, with what puts them back (null: the tab is still saving). */
+export type TakenListener = (runs: readonly OwnRun[], putBack: (runs: readonly OwnRun[]) => PutBack | null) => void;
+
+const takenListeners = new Set<TakenListener>();
+
+/** Hears words of the person's that an agent's write took out. */
+export function onTakenText(listener: TakenListener): () => void {
+  takenListeners.add(listener);
+  return () => takenListeners.delete(listener);
+}
+
+/** Words the person typed this recently are ones an agent's write may not have seen. */
+const JUST_TYPED_MS = 5 * 60_000;
 
 /** How long the page waits for its writes to land before it goes on without them (a comment naming typed words). */
 export const SETTLE_MS = 3_000;
@@ -32,6 +47,8 @@ export class DocClient {
   readonly doc: DocCapability;
   /** The writing session every tab's sync shares; renewed in place. */
   readonly writer: WriteSession;
+  /** Per tab, the person's words in blocks an agent's write named, until that write is read. */
+  private readonly watched = new Map<string, OwnRun[]>();
   private readonly opening = new Map<string, Promise<OpenTab>>();
   private readonly open = new Map<string, OpenTab>();
   private readonly shadowListeners = new Set<ShadowListener>();
@@ -137,6 +154,7 @@ export class DocClient {
         events: {
           shadow: (doc, cause) => {
             binding?.showShadow(doc);
+            if (cause === 'remote') this.checkTaken(id, doc);
             for (const listener of this.shadowListeners) listener(id, doc, cause);
           },
           status: status => {
@@ -162,9 +180,16 @@ export class DocClient {
 
   private heard(frame: DocFrame): void {
     switch (frame.kind) {
-      case 'tab':
-        this.open.get(frame.tab)?.sync.heard(frame);
+      case 'tab': {
+        const open = this.open.get(frame.tab);
+        // The person's own words in the blocks an agent's write names, to see once it is read whether it took them out.
+        if (open && frame.by === 'agent' && frame.blocks?.length) {
+          const runs = ownRuns(open.sync.shadow, frame.blocks, char => open.sync.madeWithin(char, JUST_TYPED_MS));
+          if (runs.length) this.watched.set(frame.tab, [...(this.watched.get(frame.tab) ?? []), ...runs]);
+        }
+        open?.sync.heard(frame);
         return;
+      }
       case 'project':
         this.setProject(frame.project);
         return;
@@ -174,6 +199,30 @@ export class DocClient {
       case 'stream':
         void this.reconnected();
         return;
+    }
+  }
+
+  /** After an agent's write is read: offers back the person's words it took out. */
+  private checkTaken(tab: string, doc: DocState): void {
+    const runs = this.watched.get(tab);
+    if (!runs) return;
+    this.watched.delete(tab);
+    const taken = takenRuns(runs, doc);
+    if (taken.length) for (const listener of takenListeners) listener(taken, chosen => this.putBack(tab, chosen));
+  }
+
+  /** Puts taken words back where they stood: null while the tab is still saving. */
+  private putBack(tab: string, runs: readonly OwnRun[]): PutBack | null {
+    const open = this.open.get(tab);
+    if (!open || !this.writable) return 'failed';
+    if ((getDocs().saving[tab] ?? 'saved') !== 'saved') return null;
+    const plan = putBackOps(runs, open.sync.shadow);
+    if ('outcome' in plan) return plan.outcome;
+    try {
+      open.sync.write(plan.ops);
+      return 'laid';
+    } catch {
+      return 'failed';
     }
   }
 
