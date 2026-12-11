@@ -9,12 +9,13 @@
  */
 
 import { ShapeFace } from '../elements/ShapeFace.tsx';
-import { memo, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { Lock } from 'lucide-react';
 import {
   NOTE_SHADOWS,
   TEXT_PROFILES,
   blockColorHex,
+  boardPages,
   boxShadowCss,
   chipColorOn,
   containerTitleScale,
@@ -40,11 +41,13 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { paperTextColor, textAlignOf } from '../export/look.ts';
 import { maybeSession } from '../services/session.ts';
+import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, useMeasures } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useSectionHover } from '../tools/hover.ts';
-import { editTextActionLabel, placeholderHintId, placeholderNeedsDescription } from './describe.ts';
+import { boardLinkPage } from './links.ts';
+import { describeLineMarks, editTextActionLabel, lineMarksHintId, placeholderHintId, placeholderNeedsDescription } from './describe.ts';
 import { useIsFeatured, useMeasureNode } from './hooks.ts';
 import { useSelection } from '../state/selection.ts';
 import { useItemProps } from './item.tsx';
@@ -58,10 +61,35 @@ import { useElementView } from './view-state.ts';
 /* ------------------------------------------------------------------------ */
 
 /** A sticky note: colored paper with rich text and, optionally, who last edited it. */
+/** The ids describing an item, joined (`undefined` when there are none). */
+function describedBy(...ids: (string | undefined)[]): { 'aria-describedby'?: string } {
+  const joined = ids.filter((id) => id !== undefined && id !== '').join(' ');
+  return joined === '' ? {} : { 'aria-describedby': joined };
+}
+
+/** Which words of a text are struck or underlined, said while it is not being typed in. */
+function useLineMarksHint(element: NoteElement | ShapeElement | TextElement, editing: boolean): { id?: string; node: ReactNode } {
+  const mentions = element.text.includes('[@');
+  // Each page's id and name, as one string, only while the text mentions a page.
+  const pageNames = useBoard((state) => (mentions ? JSON.stringify(boardPages(state.whole.content).map((page) => [page.id, page.name])) : '[]'));
+  const said = useMemo(() => {
+    if (editing) return undefined;
+    const names = new Map(JSON.parse(pageNames) as [string, string][]);
+    return describeLineMarks(element, (href) => {
+      const page = boardLinkPage(href);
+      return page === undefined ? undefined : names.get(page);
+    });
+  }, [editing, element, pageNames]);
+  if (said === undefined) return { node: null };
+  const id = lineMarksHintId(element.id);
+  return { id, node: <span id={id} hidden aria-label={said} /> };
+}
+
 export const NoteView = memo(function NoteView({ element }: { element: NoteElement }) {
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
+  const marks = useLineMarksHint(element, editing !== null);
   const font = paperFont(element.size);
   const ref = useMeasureNode<HTMLDivElement>(element.id, 'h', `${element.text}|${element.w}|${element.size ?? ''}|${editing !== null}|${element.author ?? ''}`);
   const fill = blockColorHex(element.color);
@@ -83,7 +111,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
     ...(element.author ? { paddingBottom: noteAuthorBottomPadding } : {}),
   };
   return (
-    <div {...item} className="wb-el wb-note" style={style}>
+    <div {...item} {...describedBy(item['aria-describedby'], marks.id)} className="wb-el wb-note" style={style}>
       <div ref={ref} className="wb-note-paper" style={paper}>
         {editing ? (
           <TextEditor
@@ -104,6 +132,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
           </div>
         ) : null}
       </div>
+      {marks.node}
     </div>
   );
 });
@@ -122,6 +151,7 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
+  const marks = useLineMarksHint(element, editing !== null);
   const font = paperFont(element.size);
   const { w, h } = element;
   const fill = shapeFillPaint(element);
@@ -140,6 +170,7 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
   return (
     <div
       {...item}
+      {...describedBy(item['aria-describedby'], marks.id)}
       className={element.hollow ? 'wb-el wb-shape wb-hollow' : 'wb-el wb-shape'}
       style={style}
       data-wb-cut={cut || undefined}
@@ -161,6 +192,7 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
           )}
         </div>
       </div>
+      {marks.node}
     </div>
   );
 });
@@ -174,6 +206,7 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
+  const marks = useLineMarksHint(element, editing !== null);
   const backdrop = useElementView((state) => state.backdrops.get(element.id));
   const font = paperFont(element.size);
   const hinted = showsTextPlaceholder(element);
@@ -191,7 +224,7 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
   };
   const className = `wb-el wb-text wb-text-${namedTextSize(element.size)}${element.wrap !== undefined ? ' wb-text-wrap' : ''}${hinted ? ' wb-text-hinted' : ''}`;
   return (
-    <div {...item} {...(hintId !== undefined ? { 'aria-describedby': hintId } : {})} ref={ref} className={className} style={style} data-wb-backdrop={backdrop !== undefined || undefined}>
+    <div {...item} {...describedBy(item['aria-describedby'], marks.id, hintId)} ref={ref} className={className} style={style} data-wb-backdrop={backdrop !== undefined || undefined}>
       {hinted ? (
         <div className="wb-text-hint" aria-hidden="true">
           {element.placeholder}
@@ -216,6 +249,7 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
           {element.placeholder}
         </span>
       ) : null}
+      {marks.node}
     </div>
   );
 });

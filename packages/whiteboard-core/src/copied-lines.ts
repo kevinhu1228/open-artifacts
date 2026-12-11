@@ -6,7 +6,7 @@
 
 import { omitAuthorshipFields, type BoardElement } from './schema.ts';
 import { TEXT_LINK_PATTERN, type InlineToken } from './text/inline-markdown.ts';
-import { DEFAULT_TEXT_PROFILE, linkTargetsInText, parseTextRows, textProfileForElement } from './text/markup.ts';
+import { DEFAULT_TEXT_PROFILE, linkTargetsInText, parseTextRows, readsLineMarks, textProfileForElement } from './text/markup.ts';
 import { tokenizeNoteInline } from './text/note-markdown.ts';
 import { dropArrowJoiners } from './text/text-arrows.ts';
 import { breakMarkdownLinkSyntax } from './text-limits.ts';
@@ -16,6 +16,9 @@ export interface CopiedRun {
   text: string;
   bold?: true;
   italic?: true;
+  /** Underlined words (links are left to show themselves as links). */
+  underline?: true;
+  strike?: true;
   /** Where the words link to. */
   href?: string;
 }
@@ -45,13 +48,13 @@ function copiedHref(href: string): string | undefined {
 export function copiedRun(token: InlineToken, breakLinks = true): CopiedRun {
   const words = dropArrowJoiners(token.text);
   const text = breakLinks ? breakMarkdownLinkSyntax(words) : words;
-  if (token.kind === 'link') {
-    const href = copiedHref(token.href);
-    return href === undefined ? { text } : { text, href };
-  }
+  const href = token.kind === 'link' ? copiedHref(token.href) : undefined;
   const run: CopiedRun = { text };
   if (token.kind === 'bold' || token.kind === 'bolditalic') run.bold = true;
   if (token.kind === 'italic' || token.kind === 'bolditalic') run.italic = true;
+  if (href !== undefined) run.href = href;
+  else if (token.under === true) run.underline = true;
+  if (token.struck === true) run.strike = true;
   return run;
 }
 
@@ -73,8 +76,9 @@ export function copiedLines(elements: readonly BoardElement[]): CopiedLine[] {
     const words = wordsOf(element);
     if (words.trim() === '') continue;
     const targets = linkTargetsInText(words);
-    for (const row of parseTextRows(words, textProfileForElement(element) ?? DEFAULT_TEXT_PROFILE).rows) {
-      const line: CopiedLine = { runs: tokenizeNoteInline(row.text, targets, true).map((token) => copiedRun(token)), level: row.kind === 'p' ? 0 : row.level };
+    const profile = textProfileForElement(element) ?? DEFAULT_TEXT_PROFILE;
+    for (const row of parseTextRows(words, profile).rows) {
+      const line: CopiedLine = { runs: tokenizeNoteInline(row.text, targets, true, readsLineMarks(profile)).map((token) => copiedRun(token)), level: row.kind === 'p' ? 0 : row.level };
       if (row.kind === 'ul') line.list = 'bullet';
       else if (row.kind === 'ol') Object.assign(line, { list: 'number', n: row.n });
       else if (element.type === 'container') line.heading = true;

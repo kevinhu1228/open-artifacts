@@ -76,6 +76,55 @@ function roundTrip(text: string, profile: TextProfile = TEXT_PROFILES.note): str
   return serializeEditorText(surface(text, profile), profile);
 }
 
+test('struck and underlined words survive a trip through the editor', () => {
+  for (const text of ['a ~~b~~ c', '<u>under</u> line', '~~<u>both</u>~~ and <u>one</u>', '~~**bold**~~ and <u>*it*</u>', '~~`code`~~ <u>[x](https://x.dev)</u>', '- ~~done~~\n- <u>next</u>'])
+    assert.equal(roundTrip(text), text, text);
+  assert.equal(roundTrip('**~~a~~**'), '~~**a**~~');
+  assert.equal(roundTrip('*<u>it</u>*'), '<u>*it*</u>');
+  assert.equal(roundTrip('~~a~~', TEXT_PROFILES.label), '~~a~~');
+});
+
+test('the editor draws struck words in <s> around <u>, and inside code and link chips', () => {
+  const [line] = buildEditorNodes(editorBlocks('~~<u>a</u>~~ [x](https://x.dev)', TEXT_PROFILES.note), make);
+  assert.equal(line?.childNodes[0]?.nodeName, 'S');
+  assert.equal(line?.childNodes[0]?.childNodes[0]?.nodeName, 'U');
+  const [chipLine] = buildEditorNodes(editorBlocks('<u>[x](https://x.dev)</u>', TEXT_PROFILES.note), make);
+  assert.equal(chipLine?.childNodes[0]?.nodeName, 'A');
+  assert.equal(chipLine?.childNodes[0]?.childNodes[0]?.nodeName, 'U');
+});
+
+test('underlines and strikes from pasted or browser-made markup are written as marks', () => {
+  const styled = (style: string, words: string): FakeNode => make.element('span', { style }, [make.text(words)]);
+  const root = el(
+    'div',
+    el('div', el('u', 'a'), ' ', el('strike', 'b'), ' ', el('del', 'c'), ' ', styled('text-decoration: underline', 'd'), ' ', styled('text-decoration: line-through', 'e')),
+    el('div', make.element('u', { style: 'font-weight: bold' }, [make.text('f')])),
+  );
+  assert.equal(serializeNoteMarkdown(root, { lineMarks: true }), '<u>a</u> ~~b~~ ~~c~~ <u>d</u> ~~e~~\n<u>**f**</u>');
+  assert.equal(serializeNoteMarkdown(root), 'a b c d e\n**f**');
+});
+
+test('a link\'s own underline style is not a mark, but an underline inside it is', () => {
+  const link = (child: FakeNode): FakeNode => make.element('a', { contenteditable: 'false', 'data-href': 'https://x.dev', style: 'text-decoration: underline' }, [child]);
+  assert.equal(serializeNoteMarkdown(el('div', el('div', link(make.text('x')))), { lineMarks: true }), '[x](https://x.dev)');
+  assert.equal(serializeNoteMarkdown(el('div', el('div', link(el('u', 'x')))), { lineMarks: true }), '<u>[x](https://x.dev)</u>');
+});
+
+test('a mark leaves the spaces at the ends of what it marks', () => {
+  assert.equal(serializeNoteMarkdown(el('div', el('div', 'a', el('u', ' b '), 'c')), { lineMarks: true }), 'a <u>b</u> c');
+  assert.equal(serializeNoteMarkdown(el('div', el('div', el('s', 'a'), el('s', ' '), el('s', 'b'))), { lineMarks: true }), '~~a b~~');
+});
+
+test('typed tildes and tags stay as typed, kept apart by joiners', () => {
+  const stored = serializeEditorText(el('div', el('div', 'see ~~this~~ and <u>that</u>')), TEXT_PROFILES.note);
+  assert.equal(stored, 'see ~J~this~J~ and <Ju>that<J/u>'.replaceAll('J', '\u200c'));
+  assert.equal(roundTrip(stored), stored);
+  assert.deepEqual(
+    editorBlocks(stored, TEXT_PROFILES.note).flatMap((block) => (block.kind === 'p' ? block.tokens : [])),
+    [{ kind: 'text', text: 'see ~~this~~ and <u>that</u>' }],
+  );
+});
+
 test('stored text survives a trip through the editor', () => {
   for (const text of [
     'plain words',

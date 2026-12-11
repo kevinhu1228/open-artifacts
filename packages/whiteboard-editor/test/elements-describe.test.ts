@@ -6,6 +6,7 @@ import {
   describeArrowEnd,
   describeElement,
   describeElementKind,
+  describeLineMarks,
   editTextActionLabel,
   flattenSpokenText,
   formatItemCount,
@@ -85,5 +86,21 @@ describe('texts showing a placeholder', () => {
     const spoken = describeElement({ ...text, text: '', size: 'body', placeholder: long }, byId);
     assert.match(spoken, /^Text, empty, hint “.{37}…”$/u);
     assert.equal(placeholderNeedsDescription(long), true);
+  });
+});
+
+describe('struck and underlined words', () => {
+  it('says which stretches are struck through and which underlined', () => {
+    assert.equal(describeLineMarks({ ...note, text: '~~old plan~~ and ~~draft~~, <u>today</u>' }), 'Struck through: “old plan, draft”. Underlined: “today”.');
+    assert.equal(describeLineMarks({ ...text, text: 'a <u>b</u>\n<u>c</u>' }), 'Underlined: “b, c”.');
+    assert.equal(describeLineMarks({ ...note, text: '~~gone~~' }), 'Struck through: “gone”.');    const mention = { ...note, text: '~~see [@Old name](https://example.com/p)~~' };
+    assert.equal(describeLineMarks(mention, (href) => (href === 'https://example.com/p' ? 'Roadmap' : undefined)), 'Struck through: “see @Roadmap”.');
+    assert.equal(describeLineMarks(mention), 'Struck through: “see @Old name”.');
+  });
+
+  it('says nothing for plain text, typed tildes or items without such text', () => {
+    assert.equal(describeLineMarks(note), undefined);
+    assert.equal(describeLineMarks({ ...note, text: 'a ~~ b' }), undefined);
+    assert.equal(describeLineMarks({ ...section, text: '~~Q3~~' }), undefined);
   });
 });

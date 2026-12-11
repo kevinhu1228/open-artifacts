@@ -197,25 +197,25 @@ export const MAX_STYLED_RUNS_IN_CELL = 100;
 /**
  * A table cell's words as copied: its lines (with their own list marks)
  * and their styles, or, when they cannot be carried that way (too many
- * styles, a link whose address cannot be handed on, a leading joiner,
- * Markdown link syntax in the words), the text as typed.
+ * styles, struck words, a link whose address cannot be handed on, a leading
+ * joiner, Markdown link syntax in the words), the text as typed.
  */
 export function copiedCell(markup: string): CopiedRun[] {
   const runs: CopiedRun[] = [];
-  let linksKept = true;
+  let carried = true;
   textLinesWithSpans(markup).forEach((line, index) => {
     const lead = (index > 0 ? '\n' : '') + (line.mark === '' ? '' : line.mark + ' ');
     if (lead !== '') runs.push({ text: lead });
     for (const token of line.spans) {
       const run = copiedRun(token, false);
-      if (token.kind === 'link' && run.href === undefined) linksKept = false;
+      if ((token.kind === 'link' && run.href === undefined) || run.strike === true) carried = false;
       runs.push(run);
     }
   });
   const text = runs.map((run) => run.text).join('');
-  const styled = runs.filter((run) => run.bold === true || run.italic === true || run.href !== undefined).length;
+  const styled = runs.filter((run) => run.bold === true || run.italic === true || run.underline === true || run.strike === true || run.href !== undefined).length;
   const safe = sanitizeClipboardTableCell(text);
-  if (linksKept && styled <= MAX_STYLED_RUNS_IN_CELL && !['\u200c', '\u200d'].includes(text.charAt(/^[\s"]*/.exec(text)?.[0].length ?? 0)) && breakMarkdownLinkSyntax(safe) === safe) return runs;
+  if (carried && styled <= MAX_STYLED_RUNS_IN_CELL && !['\u200c', '\u200d'].includes(text.charAt(/^[\s"]*/.exec(text)?.[0].length ?? 0)) && breakMarkdownLinkSyntax(safe) === safe) return runs;
   return [{ text: breakHiddenLinkSyntax(plainTextOfMarkup(markup)) }];
 }
 

@@ -3714,6 +3714,70 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  describe('struck and underlined words', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'), 'utf8'));
+    const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const openEditor = async (p, id) => {
+      const box = await rectOf(p, id);
+      await p.click(box.x + box.w / 2, box.y + box.h / 2);
+      assert.ok(await p.waitFor(`${selection} === '["${id}"]'`, 5000), `${id} is selected`);
+      await p.press('Enter');
+      assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'the text opens for typing');
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-line-marks');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        lined: { type: 'note', x: 0, y: 0, w: 200, h: 180, color: 'yellow', text: '~~old~~ plan <u>today</u>', tilt: 0 },
+        typed: { type: 'note', x: 300, y: 0, w: 200, h: 180, color: 'yellow', text: 'a', tilt: 0 },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Struck and underlined', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('shows and says struck and underlined words, and keeps them through an edit', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('lined'), 10000));
+        const lines = root => `[${root}.querySelector('s')?.textContent, ${root}.querySelector('u')?.textContent].join('|')`;
+        assert.equal(await p.evaluate(lines(byId('lined'))), 'old|today', 'the note draws the lines');
+        const said = `document.getElementById((${byId('lined')}.getAttribute('aria-describedby') ?? '').split(' ').find(id => id.endsWith('-lines')) ?? '')?.getAttribute('aria-label')`;
+        assert.equal(await p.evaluate(said), 'Struck through: “old”. Underlined: “today”.', 'the note says which words');
+        await openEditor(p, 'lined');
+        assert.equal(await p.evaluate(lines('document.activeElement')), 'old|today', 'the lines show while typing');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable !== true`, 5000));
+        assert.equal(stored('lined').text, '~~old~~ plan <u>today</u>', 'the text is kept as it was');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps typed tildes as typed', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('typed'), 10000));
+        await openEditor(p, 'typed');
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        await p.type('~~x~~');
+        await p.press('Escape');
+        assert.ok(await until(() => stored('typed').text.replaceAll('\u200c', '') === '~~x~~'), `stored: ${JSON.stringify(stored('typed').text)}`);
+        assert.ok(stored('typed').text.includes('\u200c'), 'the tildes are stored so they read back as typed');
+        assert.ok(await p.waitFor(`${byId('typed')}.textContent.includes('~~x~~') && !${byId('typed')}.querySelector('s')`, 5000), 'the note shows the tildes, nothing struck');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('keys of the board', () => {
     // ⌘0 goes to 100% and says the zoom; ⇧ with the wheel pans sideways; ⌘S is the board's; Delete pressed on the
     // selection bar hands focus back to the board; the pill's Undo or redo menu brings the item back; ⇧⌘. steps the text size.

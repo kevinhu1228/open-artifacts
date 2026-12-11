@@ -7,6 +7,8 @@
 
 import { sketchNotDrawnName, sketchNotDrawnWhy, sketchWordsText } from '../lib/screen-sketch.ts';
 import {
+  DEFAULT_TEXT_PROFILE,
+  LINE_MARKS,
   NOTE_COLORS,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_STYLES,
@@ -28,10 +30,12 @@ import {
   stickerLabel,
   tableColumnIds,
   tableRowIds,
+  textLinesWithSpans,
   textProfileForElement,
   textWithListPrefixes,
   timerRemainingMs,
   type ArrowEnd,
+  type LineMark,
   type BoardElement,
   type ElementId,
   type ElementMeasures,
@@ -65,11 +69,53 @@ export function flattenSpokenText(text: string, element?: BoardElement): string 
 
 /** Text quoted for speech (“…”, at most {@link SPOKEN_QUOTE_MAX} characters); `undefined` when empty. */
 export function quoteSpokenText(text: string, element?: BoardElement): string | undefined {
-  const flat = flattenSpokenText(text, element);
-  if (flat === '') return undefined;
-  const chars = [...flat];
-  const shown = chars.length > SPOKEN_QUOTE_MAX ? `${chars.slice(0, SPOKEN_QUOTE_MAX - 3).join('')}…` : flat;
-  return `“${shown}”`;
+  return quoteWords(flattenSpokenText(text, element));
+}
+
+/** Words in speech quotes, cut to `max` characters with "…"; `undefined` when there are none. */
+function quoteWords(words: string, max = SPOKEN_QUOTE_MAX): string | undefined {
+  if (words === '') return undefined;
+  const chars = [...words];
+  return `“${chars.length > max ? `${chars.slice(0, max - 3).join('')}…` : words}”`;
+}
+
+/** A span's words as said: a page mention with the page's current name. */
+function spokenSpanText(span: { kind: string; text: string; href?: string }, pageName?: (href: string) => string | undefined): string {
+  if (span.kind !== 'link' || !span.text.startsWith('@') || span.href === undefined) return span.text;
+  const name = pageName?.(span.href);
+  return name === undefined ? span.text : `@${name}`;
+}
+
+/** The DOM id of the node saying which words of a text are struck or underlined. */
+export function lineMarksHintId(id: ElementId): string {
+  return `wb-${id}-lines`;
+}
+
+/**
+ * Which words of a note's, shape's or free text's text are struck through
+ * and which underlined ("Struck through: “old plan”. Underlined: “today”."),
+ * for its description; `undefined` when none are. A page mention says the
+ * page's name as it is now (`pageName` looks it up from the link address).
+ */
+export function describeLineMarks(element: BoardElement, pageName?: (href: string) => string | undefined): string | undefined {
+  if (element.type !== 'note' && element.type !== 'shape' && element.type !== 'text') return undefined;
+  if (!element.text.includes('~~') && !element.text.includes('<u>')) return undefined;
+  const stretches: Record<LineMark, string[]> = { struck: [], under: [] };
+  for (const line of textLinesWithSpans(element.text, textProfileForElement(element) ?? DEFAULT_TEXT_PROFILE)) {
+    const running: Partial<Record<LineMark, string>> = {};
+    for (const span of [...line.spans, undefined])
+      for (const mark of LINE_MARKS) {
+        if (span?.[mark] === true) running[mark] = (running[mark] ?? '') + spokenSpanText(span, pageName);
+        else if (running[mark] !== undefined) {
+          stretches[mark].push(running[mark].trim());
+          delete running[mark];
+        }
+      }
+  }
+  const [struck, under] = LINE_MARKS.map((mark) => quoteWords(stretches[mark].filter((words) => words !== '').join(', '), 3 * SPOKEN_QUOTE_MAX));
+  if (struck !== undefined && under !== undefined) return `Struck through: ${struck}. Underlined: ${under}.`;
+  if (struck !== undefined) return `Struck through: ${struck}.`;
+  return under === undefined ? undefined : `Underlined: ${under}.`;
 }
 
 /** Whether a fill is one of the named palette colors (spoken by name). */

@@ -51,7 +51,7 @@ import {
 } from './schema.ts';
 import { defaultShapeSize } from './shape-paths.ts';
 import { TABLE_LIMITS, exceedsTableCellLimit, mergeTableEdit, parseTsvGrid, pinColumnWidths, tableFromGrid } from './table.ts';
-import { escapeInlineMarkdown } from './text/inline-markdown.ts';
+import { plainLineAsMarkup } from './text/markup.ts';
 import { truncateAuthorName } from './text-limits.ts';
 
 /* -------------------------------------------------------------------------- */
@@ -846,7 +846,7 @@ export function linkCardFromPaste(
 
 /** Pasted cells with Markdown markers escaped and capped like element text; `cut` when a cell was cut. */
 export function trimPastedTableCells(rows: readonly (readonly string[])[]): { lists: string[][]; cut: boolean } {
-  const cleaned = rows.map((row) => row.map((cell) => cell.split('\n').map(escapeInlineMarkdown).join('\n')));
+  const cleaned = rows.map((row) => row.map((cell) => cell.split('\n').map(plainLineAsMarkup).join('\n')));
   const cells = cleaned.map((row) => row.map(clampElementText));
   return { lists: cells, cut: cells.some((row, rowIndex) => row.some((cell, columnIndex) => cell !== cleaned[rowIndex]?.[columnIndex])) };
 }

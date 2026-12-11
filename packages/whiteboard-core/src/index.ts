@@ -73,6 +73,7 @@ export * from './drawn-svg/layer-edits.ts';
 export * from './drawn-svg/layer-place.ts';
 export * from './look-paint/index.ts';
 export * from './text/inline-markdown.ts';
+export * from './text/line-marks.ts';
 export * from './text/note-markdown.ts';
 export * from './text/text-arrows.ts';
 export * from './text/markup.ts';

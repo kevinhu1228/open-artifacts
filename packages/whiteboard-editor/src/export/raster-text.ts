@@ -173,7 +173,10 @@ export function drawRasterTextLines(ctx: TextCanvas, lines: readonly RasterLine[
       ctx.fillStyle = look.ink;
       // `textAlign` is `left` (not `start`), so right-to-left runs also start at the cursor.
       ctx.fillText(piece.text, cursor + piece.lead, baseline);
-      if (piece.kind === 'link') ctx.fillRect(cursor, baseline + 2, piece.w, Math.max(1, look.px / 10));
+      const stroke = Math.max(1, look.px / 10);
+      if (piece.kind === 'link' || piece.under === true) ctx.fillRect(cursor, baseline + 2, piece.w, stroke);
+      // Through the middle of lower-case letters.
+      if (piece.struck === true) ctx.fillRect(cursor, baseline - look.px * 0.3 - stroke / 2, piece.w, stroke);
       cursor += piece.w;
     }
   });

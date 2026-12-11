@@ -7,16 +7,17 @@
  * (React in the editor, plain text on the server) map tokens to output.
  */
 
+import { readLineMarks, type LineMarked } from './line-marks.ts';
 import { drawArrowsInLines, TEXT_RUN_SEPARATOR } from './text-arrows.ts';
 
 /** Plain or styled text. */
-export interface InlineTextToken {
+export interface InlineTextToken extends LineMarked {
   kind: 'text' | 'bold' | 'italic' | 'bolditalic' | 'code';
   text: string;
 }
 
 /** A link with its label and target. */
-export interface InlineLinkToken {
+export interface InlineLinkToken extends LineMarked {
   kind: 'link';
   text: string;
   href: string;
@@ -35,6 +36,8 @@ export interface InlineMarkdownOptions {
   linksTo?: ReadonlySet<string>;
   /** Draw typed arrows (`->` as `→`) in non-code tokens. */
   pretty?: boolean;
+  /** Read `~~struck~~` and `<u>underlined</u>` stretches ({@link readLineMarks}). */
+  lineMarks?: boolean;
 }
 
 /** A web link target that may become a link: `http(s)://` without spaces, `)` or `[`. */
@@ -202,11 +205,13 @@ export function tokenizeInlineMarkdown(input: string, options?: InlineMarkdownOp
       token.text = decodeMarkdownEscapes(token.text, token.kind === 'code');
       if (token.kind === 'link') token.href = decodeMarkdownEscapes(token.href);
     }
+  // Struck and underlined stretches are read once escapes are decoded, before arrows are drawn.
+  const lined = options?.lineMarks === true ? readLineMarks(merged) : merged;
   if (options?.pretty === true) {
-    const parts = drawArrowsInLines(merged.map((token) => (token.kind === 'code' ? '' : token.text)).join(TEXT_RUN_SEPARATOR), input).split(TEXT_RUN_SEPARATOR);
-    if (parts.length === merged.length) merged.forEach((token, at) => void (token.kind !== 'code' && (token.text = parts[at] ?? token.text)));
+    const parts = drawArrowsInLines(lined.map((token) => (token.kind === 'code' ? '' : token.text)).join(TEXT_RUN_SEPARATOR), input).split(TEXT_RUN_SEPARATOR);
+    if (parts.length === lined.length) lined.forEach((token, at) => void (token.kind !== 'code' && (token.text = parts[at] ?? token.text)));
   }
-  return merged;
+  return lined;
 }
 
 /** Splits text into plain text and code spans only (no emphasis or links). */
