@@ -178,8 +178,13 @@ export async function printDoc(): Promise<boolean> {
       toast.add({ title: COULDNT_PRINT, description: 'Save your pending changes before printing.' });
       return false;
     }
+    // The owner's export switch holds for the print page too, as for the PDF export it is.
+    await assertMayExport(session().downloads);
     if (await printInBrowser(choice, tab, false).catch(() => false)) return true;
     toast.add({ title: COULDNT_PRINT, description: PRINT_CANT });
+    return false;
+  } catch (error) {
+    toast.add({ title: COULDNT_PRINT, description: messageOf(error) ?? PRINT_CANT });
     return false;
   } finally {
     setTopBar({ exporting: null });

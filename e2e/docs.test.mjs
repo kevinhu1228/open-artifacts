@@ -3160,9 +3160,9 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
 
       // No bar under the top bar: the tabs card at the top left, the mode and the zoom at the top right.
       assert.ok(await page.waitFor(`${FOOT} && document.querySelector('[data-doc-page-card="tabs"] button[aria-label$=", tabs"]') && document.querySelector('[data-doc-page-card="view"] [data-testid="doc-zoom"]')?.textContent === '100%'`, 10000), 'the cards or the foot toolbar did not show');
-      // The top right card holds only the mode and the zoom; who is here shows in the Shell's bar, the viewer last.
+      // The top right card holds the mode, the zoom and Print; who is here shows in the Shell's bar, the viewer last.
       const viewCard = (await page.evaluateAll(`[...(document.querySelector('[data-doc-page-card="view"]')?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label'))`)).find(list => list?.length) ?? [];
-      assert.deepEqual(viewCard, ['Editing, mode', 'Zoom, 100%']);
+      assert.deepEqual(viewCard, ['Editing, mode', 'Zoom, 100%', 'Print']);
       assert.ok(await page.waitFor(`document.querySelector('[data-peers] [data-peer-self]')`, 10000), 'the Shell does not show the viewer');
       // A doc of one unnamed tab keeps only ☰ on its card; the name folds out on hover or focus.
       assert.equal((await page.evaluateAll(`document.querySelector('[data-doc-page-card="tabs"] [data-card-fold]')?.dataset.cardFold`)).find(Boolean), 'shut-at-rest');
@@ -3364,6 +3364,8 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
           return true;
         })()`)).includes(true);
       const pick = async (trigger, row) => {
+        // A menu still closing from the last pick would take this click as a second close.
+        await until(async () => (await menus()) === 0, 3000);
         await clickInEditor(page, trigger);
         assert.ok(await page.waitFor(`(${named(row)}) && (${named(row)}).getAttribute('aria-disabled') !== 'true'`, 5000), `${row} did not show`);
         await clickInEditor(page, named(row));
