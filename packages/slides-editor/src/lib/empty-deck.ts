@@ -36,3 +36,14 @@ export function emptyDeckMessage({ editable, agent }: EmptyDeckViewer): string {
   if (!editable) return `${lead} Slides will show here once they are added.`;
   return agent ? `${lead} Add one, or let ${agent} add some.` : `${lead} Add one to get started.`;
 }
+
+/** The line under "Start your deck". */
+/** The start screen's heading: an invitation when the agent can be asked, else a plain note. */
+export function startDeckHeading(agent: string | null): string {
+  return agent ? 'Start your deck' : 'Nothing here yet';
+}
+
+export function startDeckLine({ systems, agent }: { systems: number; agent: string | null }): string {
+  if (systems > 0) return 'Choose a design system to add your first slide.';
+  return agent ? 'Pick a first slide, or ask the agent.' : 'Choose a first slide.';
+}

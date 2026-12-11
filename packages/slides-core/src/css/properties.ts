@@ -639,7 +639,7 @@ export function parseDeclaration(name: string, raw: string, ctx: StyleContext): 
       if (!(text || container)) return notHere();
       return keyword(property, value, ['none', 'uppercase', 'lowercase', 'capitalize']);
     case 'white-space':
-      if (!text) return notHere();
+      if (!(text || ctx.element === 'cell')) return notHere();
       return keyword(property, value, ['normal', 'nowrap'], { pre: 'nowrap', 'pre-line': 'normal', 'pre-wrap': 'normal' });
     case 'text-decoration':
       if (!(text || ctx.element === 'span')) return notHere();

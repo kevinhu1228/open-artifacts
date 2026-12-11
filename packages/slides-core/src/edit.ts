@@ -700,6 +700,79 @@ export function resizeTable(table: TableNode, rows: number, cols: number): Table
   return next;
 }
 
+/** A row or column move in a table: which line, from where, to where. */
+export interface TableLineMove {
+  axis: 'row' | 'column';
+  from: number;
+  to: number;
+}
+
+/** The moves a cell menu offers. */
+export const TABLE_MOVES = ['up', 'down', 'left', 'right'] as const;
+export type TableMove = (typeof TABLE_MOVES)[number];
+
+/**
+ * Where moving the line of `cell` one step goes, or undefined when it cannot:
+ * past an edge, or a body row into the header row.
+ */
+export function tableLineMove(table: TableNode, cell: readonly [number, number], move: TableMove): TableLineMove | undefined {
+  const vertical = move === 'up' || move === 'down';
+  const from = vertical ? cell[0] : cell[1];
+  const to = from + (move === 'up' || move === 'left' ? -1 : 1);
+  const first = vertical && hasHeaderRow(table) ? 1 : 0;
+  const count = vertical ? table.rows.length : tableColumns(table);
+  if (Math.min(from, to) < first || to >= count) return undefined;
+  return { axis: vertical ? 'row' : 'column', from, to };
+}
+
+function moved<T>(items: readonly T[], from: number, to: number): T[] {
+  const out = items.slice();
+  const [item] = out.splice(from, 1);
+  if (item !== undefined) out.splice(to, 0, item);
+  return out;
+}
+
+/** Moves a row or a column from one place to another, its cells and their styles with it. */
+export function moveTableLine(table: TableNode, line: TableLineMove): TableNode {
+  if (line.from === line.to) return table;
+  if (line.axis === 'row') return { ...table, rows: moved(table.rows, line.from, line.to) };
+  return { ...table, rows: table.rows.map((row) => ({ ...row, cells: moved(row.cells, line.from, line.to) })) };
+}
+
+/** Where a line at `index` ends up after `line` moved. */
+export function indexAfterMove(index: number, line: TableLineMove): number {
+  if (index === line.from) return line.to;
+  if (line.from < index && index <= line.to) return index - 1;
+  if (line.to <= index && index < line.from) return index + 1;
+  return index;
+}
+
+/**
+ * The one-step moves that bring `lines` together at the edge `edge` (the edge
+ * before line `edge`), applied in order: the lines before it close up from
+ * below, the lines after it from above.
+ */
+export function gatherMoves(lines: readonly number[], edge: number): [number, number][] {
+  const sorted = [...lines].sort((a, b) => a - b);
+  const before = sorted.filter((line) => line < edge).reverse();
+  const after = sorted.filter((line) => line >= edge);
+  return [
+    ...before.map((line, i): [number, number] => [line, edge - 1 - i]),
+    ...after.map((line, i): [number, number] => [line, edge + i]),
+  ].filter(([from, to]) => from !== to);
+}
+
+/** Removes several rows or columns (at least one stays). */
+export function removeTableLines(table: TableNode, axis: 'row' | 'column', lines: readonly number[]): TableNode {
+  const gone = new Set(lines);
+  if (axis === 'row') {
+    const rows = table.rows.filter((_, i) => !gone.has(i));
+    return rows.length ? { ...table, rows } : table;
+  }
+  if (tableColumns(table) - [...gone].filter((c) => c < tableColumns(table)).length < 1) return table;
+  return { ...table, rows: table.rows.map((row) => ({ ...row, cells: row.cells.filter((_, i) => !gone.has(i)) })) };
+}
+
 /** Makes the first row a header row (`th`) or a body row (`td`). */
 export function setHeaderRow(table: TableNode, header: boolean): TableNode {
   const first = table.rows[0];
@@ -763,6 +836,67 @@ export function setImageSource(node: ImageNode, src: string | undefined, alt?: s
   return next;
 }
 
+/** Endings of picture and clip files. */
+const MEDIA_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'jfif', 'pjpg', 'pjpeg', 'pjp', 'gif', 'webp', 'avif', 'apng', 'svg', 'heic', 'heif', 'bmp', 'ico', 'tif', 'tiff', 'jxl', 'mp4', 'm4v', 'webm', 'mov']);
+const endsInMediaExtension = (text: string): boolean => {
+  const dot = text.lastIndexOf('.');
+  return dot >= 0 && MEDIA_EXTENSIONS.has(text.slice(dot + 1).toLowerCase());
+};
+/** What is left once tool words are gone: digits, spaces and date or time punctuation only. */
+const NUMBERING = new Set([...'0123456789()[].,:-']);
+const TOOL_WORDS = /\b(?:screen ?(?:shot|cast)(?: from)?|screen recording|whatsapp (?:image|video)|image|photo|untitled|copy|pxl|at|am|pm)\b|\b(?:img|dsc[fn]?|vid)(?=\d|\b)/g;
+
+/**
+ * An alt text that only names a file: one word ending in a picture or clip
+ * extension, or a camera or screenshot name made of tool words, dates and numbers.
+ */
+export function altIsFileName(alt: string): boolean {
+  const text = alt.trim();
+  if (!endsInMediaExtension(text)) return false;
+  if (!/\s/.test(text)) return true;
+  const words = text.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/_/g, ' ').replace(TOOL_WORDS, ' ');
+  return [...words].every((char) => NUMBERING.has(char) || char.trim() === '');
+}
+
+/** Nobody described the picture: no alt, or an alt that is only a file name. */
+export function isUndescribed(node: ImageNode): boolean {
+  return node.alt === undefined || altIsFileName(node.alt);
+}
+
+const isSvgData = (src: string | undefined): boolean => src?.slice(0, 18).toLowerCase() === 'data:image/svg+xml';
+
+/** Only a still picture can be decoration: not a clip, not an empty frame, not inline SVG. */
+export function canBeDecorative(node: ImageNode): boolean {
+  return Boolean(node.src) && !node.video && !isSvgData(node.src);
+}
+
+/** The picture is marked as decoration (and still can be). */
+export function isDecorative(node: ImageNode): boolean {
+  return node.decorative === true && node.alt === '' && canBeDecorative(node);
+}
+
+/** The alt text a person typed. Blank removes it; typing always unmarks decoration. */
+export function withTypedAlt(node: ImageNode, alt: string): ImageNode {
+  const { decorative: _decorative, alt: _alt, ...rest } = node;
+  if (alt.trim() || isSvgData(node.src)) return { ...rest, alt: alt.slice(0, LIMITS.alt) };
+  return rest;
+}
+
+/** Marks or unmarks decoration; unmarking puts back `alt`, the description it had before. */
+export function withDecorative(node: ImageNode, decorative: boolean, alt = ''): ImageNode {
+  return decorative ? { ...node, alt: '', decorative: true } : withTypedAlt(node, alt);
+}
+
+/**
+ * A new picture in the frame isn't described yet: the decoration mark goes,
+ * and so does an empty alt or one that only named the old file.
+ */
+export function forNewPicture(node: ImageNode): ImageNode {
+  const { decorative: _decorative, ...next } = node;
+  if (next.alt !== undefined && (next.alt === '' || altIsFileName(next.alt))) delete next.alt;
+  return next;
+}
+
 /** Sets or clears the crop. A zoom of 1 at the center is no crop. */
 export function setImageCrop(node: ImageNode, crop: Crop | undefined): ImageNode {
   const next: ImageNode = { ...node };
@@ -786,7 +920,10 @@ export function setVideo(node: ImageNode, patch: Partial<VideoSpec> | null): Ima
   const video: VideoSpec = { ...node.video, ...patch };
   for (const key of Object.keys(video) as (keyof VideoSpec)[]) if (video[key] === undefined) delete video[key];
   if (video.src === undefined && video.link === undefined) delete next.video;
-  else next.video = video;
+  else {
+    next.video = video;
+    delete next.decorative;
+  }
   return next;
 }
 

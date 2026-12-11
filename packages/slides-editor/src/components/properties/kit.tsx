@@ -38,17 +38,27 @@ export interface SectionProps {
   /** A collapsible section (closed unless `defaultOpen`), with a chevron at the end. */
   collapsible?: boolean;
   defaultOpen?: boolean;
+  /** What a closed collapsible section holds, at the end of its header ("5 styles"); screen readers hear it after the title. */
+  summary?: string;
 }
 
 /** A titled group of rows; sections after the first get a hairline on top. */
-export function Section({ title, children, actions, collapsible = false, defaultOpen = !collapsible }: SectionProps): ReactNode {
+export function Section({ title, children, actions, collapsible = false, defaultOpen = !collapsible, summary }: SectionProps): ReactNode {
   if (collapsible) {
     return (
       <Collapsible.Root defaultOpen={defaultOpen} className="border-t border-chrome-sep first:border-t-0">
         {/* The heading holds the button: inside a button, a heading is no longer one to screen readers. */}
         <h3 className="text-[13px] font-[520] text-chrome-fg">
           <Collapsible.Trigger className="group flex min-h-10 w-full items-center gap-1 py-2 pl-4 pr-3 text-left outline-none focus-visible:bg-chrome-hover">
-            <span className="min-w-0 flex-1 truncate">{title}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {title}
+              {summary ? <span className="sr-only">{`, ${summary}`}</span> : null}
+            </span>
+            {summary ? (
+              <span aria-hidden className="shrink-0 truncate text-[12px] font-normal text-chrome-muted group-data-[panel-open]:hidden">
+                {summary}
+              </span>
+            ) : null}
             <ChevronRight className="size-4 text-chrome-muted transition-transform group-data-[panel-open]:rotate-90" strokeWidth={1.5} />
           </Collapsible.Trigger>
         </h3>
@@ -277,6 +287,9 @@ export interface NumberInputProps {
   staysOnCommit?: boolean;
 }
 
+/** A key a number field takes as typed: digits, signs, separators and spaces. */
+const NUMBER_KEY = /^[0-9.,+\-\u2212\s\u00a0\u202f']$/;
+
 /** The decimal separator numbers are shown with here. */
 function decimalSeparator(): string {
   return new Intl.NumberFormat(undefined, NUMBER_FORMAT).formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.';
@@ -441,6 +454,9 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
           } else if (refusesMinus(bounds) && isMinusSign(event.key) && !event.ctrlKey && !event.metaKey) {
             event.preventDefault();
             if (!event.repeat) tell([{ reason: 'no-minus', limit: min ?? 0 }]);
+          } else if (!strict && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !NUMBER_KEY.test(event.key)) {
+            event.preventDefault();
+            if (!event.repeat) announce(`Character ignored. ${name ?? 'This field'} takes only numbers.`);
           } else if (arrow && settleForeign(field, event.key === 'ArrowUp' ? amount : -amount, true)) {
             event.preventDefault();
             event.preventBaseUIHandler();
@@ -652,18 +668,22 @@ export function SwitchInput({ checked, onChange, disabled, ...aria }: SwitchInpu
 export interface CheckboxInputProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
+  id?: string;
   'aria-label'?: string;
+  'aria-describedby'?: string;
   disabled?: boolean;
 }
 
 /** A 14px checkbox. */
-export function CheckboxInput({ checked, onChange, disabled, ...aria }: CheckboxInputProps): ReactNode {
+export function CheckboxInput({ checked, onChange, disabled, id, ...aria }: CheckboxInputProps): ReactNode {
   return (
     <button
       type="button"
       role="checkbox"
+      id={id}
       aria-checked={checked}
       aria-label={aria['aria-label']}
+      aria-describedby={aria['aria-describedby']}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(

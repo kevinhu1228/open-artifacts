@@ -16,7 +16,14 @@ import { useAgent } from './agent.ts';
 import { currentSlide, redo, undo } from './commands.ts';
 import { canComment, elementAnchor, parseAnchor, useComments } from './comments.ts';
 import { writingShortfall, type WritingProgress } from './creation.ts';
-import { exportBusy, runExport, type ExportRequest } from './exports.ts';
+import { ExportCancelled, exportBusy, runExport, type ExportRequest } from './exports.ts';
+import { printDeck, printRefusal } from './print.ts';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+
+export const EXPORTING = 'Exporting…';
+export const CANCEL_EXPORT = 'Cancel export';
+export const EXPORT_CANCELLED = 'Export cancelled';
 import { playableSlides } from './present.ts';
 import { startShow } from './show.ts';
 import { shellSaved } from './save-state.ts';
@@ -120,7 +127,20 @@ export function exportFormats(hasSlides: boolean, hasCurrent: boolean, running: 
     },
     { format: 'html', label: 'Web page (.html)', interactive: true, description: 'A self-contained page that presents the deck', disabled },
     { format: 'png', label: 'Current slide as image (.png)', disabled: disabled || !hasCurrent },
+    printFormat(disabled),
   ];
+}
+
+/** Print: the browser's print dialog, with the slides one to a page. */
+function printFormat(disabled: boolean): ChromeFormat {
+  const refusal = printRefusal();
+  return {
+    format: 'print',
+    label: 'Print…',
+    description: 'Open the print dialog, one slide to a page',
+    more: true,
+    ...(disabled || refusal !== null ? { disabled: true, ...(refusal !== null ? { disabledReason: refusal } : {}) } : {}),
+  };
 }
 
 /** The page actions offered. */
@@ -153,15 +173,34 @@ export async function startExport(request: ExportRequest, report?: ExportReporte
   }
   report?.('started');
   useExportUi.setState({ running: true });
+  // A toast stays while the export runs; closing it stops the export.
+  const stop = new AbortController();
+  let ended = false;
+  const progress = toast.add({
+    title: EXPORTING,
+    timeout: 0,
+    data: { closeLabel: CANCEL_EXPORT },
+    onClose: () => {
+      if (ended) return;
+      stop.abort();
+      announce(EXPORT_CANCELLED);
+    },
+  });
   try {
-    const result = await runExport(request, undefined, { writing: writing ?? undefined });
+    const result = await runExport(request, undefined, { writing: writing ?? undefined, signal: stop.signal });
     report?.('done');
     useExportUi.getState().setNotes(result.notes.length ? { name: result.name, notes: result.notes } : null);
   } catch (error) {
+    if (error instanceof ExportCancelled) {
+      report?.('declined', EXPORT_CANCELLED);
+      return;
+    }
     const reason = error instanceof Error ? error.message : String(error);
     report?.('failed', reason);
     useExportUi.getState().setNotes({ name: 'Download failed', notes: [reason] });
   } finally {
+    ended = true;
+    toast.close(progress);
     useExportUi.setState({ running: false });
   }
 }
@@ -194,7 +233,15 @@ export function requestExport(format: string, variant?: string, report?: ExportR
     case 'png': {
       const id = useView.getState().current;
       if (id) return void startExport({ format, slideId: id }, report);
+      break;
     }
+    case 'print':
+      report?.('started');
+      void printDeck().then(
+        (refusal) => (refusal === null ? report?.('done') : report?.('failed', refusal)),
+        (error: unknown) => report?.('failed', error instanceof Error ? error.message : String(error)),
+      );
+      return;
   }
   report?.('unsupported');
 }

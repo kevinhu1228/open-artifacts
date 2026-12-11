@@ -25,13 +25,21 @@ import { toReactStyle, withItemMargin } from '../render/css.ts';
 import { useTextFit } from '../render/fit.ts';
 import { RunsView, useRenderOptions } from '../render/SlideView.tsx';
 import { blocksToHtml, indentItems, itemsToHtml, readBlocks, readItems, readRuns, runsToHtml } from '../lib/richtext.ts';
-import { isComposingKey } from '@openartifactsai/ui';
-import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { isComposingKey, toast } from '@openartifactsai/ui';
 import { linkAround, linkMissed } from '../lib/editor-link.ts';
-import { isLinkKey } from '../lib/shortcut-keys.ts';
+import { isLinkKey, undoRedoKey } from '../lib/shortcut-keys.ts';
+import { escapeFirstWords } from '../lib/history-words.ts';
+import { cleanPaste, pasteNote } from '../lib/paste-clean.ts';
+import { takePlainAsked } from '../services/clipboard.ts';
+import { useDeck } from '../state/deck.ts';
+import { isStrikeKey, listKey, textAlignKey, textSizeKey } from '../lib/text-keys.ts';
+import { indentCaretLine } from '../lib/line-indent.ts';
+import { alignSelectionText, stepSelectionTextSize, toggleSelectionList } from '../services/text-commands.ts';
+import { shownFontSize } from './properties/resolve.ts';
+import { announce, isApplePlatform } from '@openartifactsai/editor-kit';
 import { useUi } from '../state/ui.ts';
 import { useView } from '../state/view.ts';
-import { changeSlide, leaveReentry, noteEditorMounted, reentryHistory, reentryKey } from '../services/commands.ts';
+import { changeSlide, leaveReentry, noteEditorMounted, reentryHistory, reentryKey, settleFreshTextBox } from '../services/commands.ts';
 import { isContextMenuKey } from '../lib/context-click.ts';
 
 /* -------------------------------------------------------------------------- */
@@ -137,7 +145,7 @@ export function editorSelectionCollapsed(): boolean {
 }
 
 /** Runs a formatting command on the editor's selection. */
-export function formatEditor(command: 'bold' | 'italic' | 'underline' | 'foreColor' | 'createLink' | 'unlink' | 'removeFormat', value?: string): void {
+export function formatEditor(command: 'bold' | 'italic' | 'underline' | 'strikeThrough' | 'foreColor' | 'createLink' | 'unlink' | 'removeFormat', value?: string): void {
   const el = activeEditor();
   if (!el) return;
   focusEditor();
@@ -359,7 +367,10 @@ function useEditable(
       timer.current = null;
       commit(slideId, path, el, cell, session.current);
     };
+    // Whether this cell has typing of its own to undo (the browser keeps it).
+    let typed = false;
     const onInput = (): void => {
+      typed = true;
       leaveReentry();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(flush, 400);
@@ -373,6 +384,15 @@ function useEditable(
         if (back !== 'drop') reentryHistory(back);
         return;
       }
+      // In a table cell with nothing typed yet, undo and redo would reach past the cell: say how to get there.
+      const history = cell && props.node.kind === 'table' && !typed && !isComposingKey(event) ? undoRedoKey(event) : null;
+      if (history) {
+        event.preventDefault();
+        event.stopPropagation();
+        const deck = useDeck.getState();
+        announce(escapeFirstWords(history, (history === 'undo' ? deck.undo : deck.redo).length > 0));
+        return;
+      }
       // The menu key in a table cell opens the cell's menu there; typing comes back to the cell after it.
       if (cell && props.node.kind === 'table' && isContextMenuKey(event) && !isComposingKey(event)) {
         event.preventDefault();
@@ -383,6 +403,49 @@ function useEditable(
         const box = el.getBoundingClientRect();
         el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: box.left + Math.min(box.width / 2, 24), clientY: box.bottom - 4 }));
         return;
+      }
+      if (!isComposingKey(event) && props.node.kind !== 'table') {
+        const apple = isApplePlatform();
+        const align = textAlignKey(event, apple);
+        const list = props.node.kind === 'text' || props.node.kind === 'list' ? listKey(event, apple) : null;
+        const size = textSizeKey(event, apple);
+        if (align || list || size || isStrikeKey(event, apple)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          if (!align && !list && !size) {
+            formatEditor('strikeThrough');
+            return;
+          }
+          flush();
+          const caret = editorCaretOffset();
+          if (align) alignSelectionText(align);
+          else if (list) toggleSelectionList(list);
+          else if (size) stepSelectionTextSize(size, shownFontSize);
+          setTimeout(() => {
+            if (active !== el) return;
+            if (caret === null) focusEditor();
+            else focusEditorAt(caret);
+          }, 0);
+          return;
+        }
+      }
+      // Tab goes to the card of the link the caret is in; elsewhere outside lists and tables, Tab and Shift+Tab indent the caret's line.
+      if (event.key === 'Tab' && !isComposingKey(event) && !event.altKey && !event.ctrlKey && !event.metaKey && props.node.kind !== 'list' && props.node.kind !== 'table') {
+        const list = window.getSelection()?.anchorNode?.parentElement?.closest('ul,ol');
+        const onLink = !event.shiftKey && !(list && el.contains(list)) && focusLinkCard();
+        if (onLink) {
+          event.preventDefault();
+          return;
+        }
+        if (!(list && el.contains(list))) {
+          event.preventDefault();
+          const before = el.textContent;
+          indentCaretLine(el, event.shiftKey);
+          announce(el.textContent === before ? 'This line has no indent. Escape ends the edit.' : event.shiftKey ? 'Indent removed' : 'Line indented');
+          onInput();
+          return;
+        }
       }
       if (event.key === 'Escape') {
         // Escape while composing dismisses the input method's candidates, nothing more.
@@ -404,14 +467,6 @@ function useEditable(
         event.preventDefault();
         document.execCommand('insertLineBreak');
         return;
-      }
-      // Tab goes to the card of the link the caret is in, where Tab does not already nest items or move between cells.
-      if (event.key === 'Tab' && !event.shiftKey && !isComposingKey(event) && props.node.kind !== 'list' && props.node.kind !== 'table') {
-        const list = window.getSelection()?.anchorNode?.parentElement?.closest('ul,ol');
-        if (!(list && el.contains(list)) && focusLinkCard()) {
-          event.preventDefault();
-          return;
-        }
       }
       if (event.key === 'Tab' && !isComposingKey(event) && (props.node.kind === 'list' || props.node.kind === 'textbox')) {
         // Tab / Shift+Tab nest list items (up to nine levels).
@@ -440,8 +495,13 @@ function useEditable(
       // Paste plain text only: formatting from elsewhere is not part of the subset.
       event.preventDefault();
       event.stopPropagation();
-      const text = event.clipboardData?.getData('text/plain') ?? '';
-      document.execCommand('insertText', false, text);
+      const data = event.clipboardData;
+      const before = { text: data?.getData('text/plain') ?? '', html: data?.getData('text/html') ?? '', files: Array.from(data?.files ?? []) };
+      const cleaned = cleanPaste(before, takePlainAsked());
+      const note = pasteNote(before, cleaned, true);
+      if (note) toast.add({ title: note });
+      if (cleaned === 'nothing') return;
+      document.execCommand('insertText', false, cleaned.text);
     };
     const onBlur = (event: FocusEvent): void => {
       const selection = window.getSelection();
@@ -461,6 +521,7 @@ function useEditable(
       el.removeEventListener('blur', onBlur);
       // The element may already be detached; its content is still readable.
       flush();
+      settleFreshTextBox(slideId, path, typed);
       if (active === el) active = null;
       savedRange = null;
     };

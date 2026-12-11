@@ -25,6 +25,7 @@ import { ORIGINAL_LOOK, readThemeMemory } from '../services/theme/restyle.ts';
 import { ROLE_LABELS } from '../services/theme/system.ts';
 import { applyCurrentLookToAll, applyLook, familyChoices, lookOptions, lookTitle, readThemeState, setDeckFamily, type LookOption } from '../services/theme/theme.ts';
 import { Button, Note, Row, Section, SelectInput } from './properties/kit.tsx';
+import { TextStyles } from './TextStyles.tsx';
 
 /** A strip of colour chips. */
 function Swatches({ colors, className }: { colors: readonly string[]; className?: string }): ReactNode {
@@ -217,6 +218,7 @@ export function ThemePanel(): ReactNode {
         </Row>
         <Note>A presentation carries up to four typefaces; changing a font is one undo step.</Note>
       </Section>
+      <TextStyles entries={entries} faces={index.faces} disabled={disabled} />
       {analysis.slots.length ? (
         <Section title="Palette" collapsible>
           <div className="flex flex-col gap-0.5 px-4">

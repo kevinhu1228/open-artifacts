@@ -45,7 +45,7 @@ packages/daemon (local open-artifacts daemon, one per machine)
 | Sheets | `packages/sheets-core`, `packages/sheets-editor` |
 | Data | `packages/data-core`, `packages/data-editor` |
 | Docs | `packages/docs-core`, `packages/docs-editor` |
-| Motion | `packages/motion-core`, `packages/motion-stage`, `packages/motion-audio`, `packages/motion-export`, `packages/motion-editor` (`motion-core`'s `./film-store` entry, the store's names, shapes, limits and split, is what the daemon reads a film's source ZIP with) |
+| Motion | `packages/motion-core`, `packages/motion-stage`, `packages/motion-audio`, `packages/motion-export`, `packages/motion-editor` (`motion-core`'s `./film-store` entry, the store's names, shapes, limits and split, is what the daemon reads a film's source ZIP with; its `./ink` entry, how a drawing on a comment is read into marks, is shared with `slides-editor`) |
 
 ### Shared UI, canvas, export & WASM
 

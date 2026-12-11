@@ -21,6 +21,7 @@ import { COPIED_HEAD, openPopup, popupRoot } from '../../services/popups.ts';
 import { resetClock, toggleClock } from '../../lib/present-controls.ts';
 import { SlideView, type RenderOptions } from '../../render/SlideView.tsx';
 import { NotesEditor } from '../NotesPane.tsx';
+import { NotesSizeControl, useNotesSize } from './NotesSize.tsx';
 import type { ShowPosition } from './Presenter.tsx';
 
 /** The show's clock: running since `startedAt`, frozen at `pausedAt` while paused. */
@@ -123,12 +124,14 @@ export function SpeakerWindow({ popup, onClosed, ...props }: SpeakerWindowProps)
   return createPortal(<SpeakerView popup={popup} {...props} />, container);
 }
 
+const NOTES_BASE_PX = 18;
+
 function SpeakerView({ popup, position, index, count, steps, nextId, clock, onClock, onNext, onPrevious }: Omit<SpeakerWindowProps, 'onClosed'>): ReactNode {
   const slide = useDeck((s) => s.slides[position.id]?.slide);
   const nextSlide = useDeck((s) => (nextId ? s.slides[nextId]?.slide : undefined));
   const [now, setNow] = useState(Date.now());
   const [width, setWidth] = useState(popup.innerWidth);
-  const [notesSize, setNotesSize] = useState(20);
+  const [notesSize, setNotesSize] = useNotesSize();
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 500);
@@ -174,15 +177,10 @@ function SpeakerView({ popup, position, index, count, steps, nextId, clock, onCl
           <div className="flex min-h-0 flex-1 flex-col rounded-md border border-line bg-surface">
             <div className="flex items-center gap-1 border-b border-line px-3 py-1 text-xs text-fg-muted">
               <span className="flex-1">Speaker notes</span>
-              <Button size="sm" variant="ghost" aria-label="Smaller notes" onClick={() => setNotesSize((n) => Math.max(12, n - 2))}>
-                A−
-              </Button>
-              <Button size="sm" variant="ghost" aria-label="Larger notes" onClick={() => setNotesSize((n) => Math.min(48, n + 2))}>
-                A+
-              </Button>
+              <NotesSizeControl size={notesSize} onSize={setNotesSize} />
             </div>
-            <div className="min-h-0 flex-1" style={{ fontSize: notesSize }}>
-              <NotesEditor key={position.id} slideId={position.id} className="h-full w-full resize-none bg-transparent px-3 py-2 leading-relaxed text-fg outline-none placeholder:text-fg-subtle [font-size:inherit]" />
+            <div className="min-h-0 flex-1" style={{ fontSize: NOTES_BASE_PX * notesSize }}>
+              <NotesEditor key={position.id} slideId={position.id} label="Speaker notes" className="h-full w-full resize-none bg-transparent px-3 py-2 leading-relaxed text-fg outline-none placeholder:text-fg-subtle [font-size:inherit]" />
             </div>
           </div>
         </div>

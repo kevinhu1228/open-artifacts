@@ -34,7 +34,7 @@ export const NOTE_MESSAGES = {
   borderDouble: 'Double borders became single lines',
   borderSides: 'Borders that differ from side to side became separate lines',
   blend: 'Blend modes were left out (PowerPoint has no equivalent)',
-  filter: 'Blur and color filters on boxes were left out',
+  filter: 'A color or blur effect couldn\u2019t be exported, so part of the slide looks different',
   fontsLinked: 'Fonts load from Google Fonts when the file is opened online',
   fontsMissing: 'Some fonts could not be included, so a fallback font shows instead',
   fontsNotEmbedded: 'Fonts are not embedded: PowerPoint uses installed fonts or substitutes',
@@ -45,6 +45,12 @@ export const NOTE_MESSAGES = {
 export type NoteKind = keyof typeof NOTE_MESSAGES;
 
 /** Kinds of note about font families (PowerPoint font embedding), with their message. */
+/** Notes said as a count instead of a list of slides: skipped slides, and videos (each one counted). */
+const COUNTED_NOTES: Partial<Record<NoteKind, (count: number) => string>> = {
+  hidden: (n) => (n === 1 ? '1 skipped slide was left out of this file.' : `${n} skipped slides were left out of this file.`),
+  video: (n) => (n === 1 ? '1 video is saved as a picture.' : `${n} videos are saved as pictures.`),
+};
+
 export const FAMILY_NOTE_MESSAGES = {
   fontLicence: 'Not embedded because their licenses do not allow it, so a substitute shows where they are not installed',
   fontVariable: 'Not embedded because they are only published as variable fonts, which PowerPoint cannot embed',
@@ -113,6 +119,11 @@ export class ExportNotes {
     for (const kind of Object.keys(NOTE_MESSAGES) as NoteKind[]) {
       const slides = this.kinds.get(kind);
       if (!slides) continue;
+      const counted = COUNTED_NOTES[kind];
+      if (counted) {
+        out.push(counted(kind === 'video' ? slides.length : new Set(slides).size));
+        continue;
+      }
       const unique = [...new Set(slides)];
       const where = unique.length === 0 ? '' : ` (${unique.length === 1 ? 'slide' : 'slides'} ${slideList(unique)})`;
       out.push(`${NOTE_MESSAGES[kind]}${where}.`);

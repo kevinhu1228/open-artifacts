@@ -9,7 +9,7 @@ import { shortcutLetter, type ShortcutKeyLike } from '@openartifactsai/ui/keys';
 import { layerMoveKey } from './shortcut-keys.ts';
 
 export const LOCKED_REFUSAL = 'Locked. Unlock to make changes';
-export const ALL_LOCKED_REFUSAL = 'Every element on this slide is locked';
+export const ALL_LOCKED_REFUSAL = 'Everything on this slide is locked';
 export const GENERATED_REFUSAL = "Content added by the slide's styles can't be locked";
 
 /**

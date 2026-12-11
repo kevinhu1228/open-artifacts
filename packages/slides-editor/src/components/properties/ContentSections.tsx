@@ -3,16 +3,20 @@
  * embed, connector, line and icon.
  */
 
-import type { ReactNode } from 'react';
-import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, Ban, Minus, Upload } from 'lucide-react';
+import { useId, useLayoutEffect, type ReactNode } from 'react';
+import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, Ban, Download, Minus, Upload } from 'lucide-react';
 import {
   CORNERS,
   ICON_NAMES,
   LIMITS,
   VIDEO_PROVIDER_LABELS,
+  canBeDecorative,
   formatBorder,
   hasHeaderRow,
+  isDecorative,
+  isUndescribed,
   parseBorder,
+  pathKey,
   resizeTable,
   rgbaToHex,
   setHeaderRow,
@@ -23,6 +27,8 @@ import {
   tableColumns,
   updateNodeAt,
   videoKeepsStart,
+  withDecorative,
+  withTypedAlt,
   type ConnectorNode,
   type Corner,
   type HeadKind,
@@ -41,7 +47,8 @@ import { CheckboxInput, IconButton, Note, NumberInput, Row, Section, Segmented, 
 import { ICON_GLYPHS } from '../../render/icons.tsx';
 import { useUi } from '../../state/ui.ts';
 import { changeCurrent, updateSelection } from '../../services/commands.ts';
-import { pickFiles, posterFromClip, posterFromSite, replaceImage, replacePoster } from '../../services/assets.ts';
+import { downloadMedia, pickFiles, posterFromClip, posterFromSite, replaceImage, replacePoster } from '../../services/assets.ts';
+import { downloadWords, mediaDownload } from '../../lib/media-download.ts';
 import { resolveSrc } from '../../services/session.ts';
 import { colorsAt, commitCss, contrastFor, sharedStyle, targetLocked, type Target } from './shared.tsx';
 
@@ -65,7 +72,9 @@ function hasMedia(node: ImageNode): boolean {
 
 /** Removes the picture and any clip, leaving an empty frame. */
 function clearMedia(node: ImageNode): ImageNode {
-  return setImageSource(setVideo(node, null), undefined);
+  const { decorative: _decorative, ...cleared } = setImageSource(setVideo(node, null), undefined);
+  if (isUndescribed(cleared)) cleared.alt = '';
+  return cleared;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -74,7 +83,7 @@ function clearMedia(node: ImageNode): ImageNode {
 
 interface MediaSourceRowProps {
   label: string;
-  /** What the field says: the picture's name, "Mixed", or "Add image…" when empty. */
+  /** What the field says: the picture's name, "Mixed", or "Add image" when empty. */
   text: string;
   /** A thumbnail of the picture (not for clips). */
   thumb?: string;
@@ -116,7 +125,7 @@ function MediaSourceRow({ label, text, thumb, empty = false, reason, tip, onPres
         <span className="min-w-0 flex-1 truncate">{text}</span>
       </button>
       {empty ? (
-        <IconButton label="Upload image…" icon={<Upload className="size-3.5" />} disabled={disabled} reason={reason} onClick={onPress} />
+        <IconButton label="Upload image" icon={<Upload className="size-3.5" />} disabled={disabled} reason={reason} onClick={onPress} />
       ) : onRemove ? (
         <IconButton label={removeLabel ?? 'Remove'} icon={<Minus className="size-3.5" />} onClick={onRemove} />
       ) : null}
@@ -159,8 +168,6 @@ export function ImageSection({ target }: { target: Target }): ReactNode {
   const isSvg = images.some((n) => /\.svg($|\?)/i.test(n.src ?? ''));
   const fits = images.map((n) => (n.style['object-fit'] === 'contain' ? 'contain' : 'cover'));
   const fit = fits.every((f) => f === fits[0]) ? fits[0]! : null;
-  const alts = images.map((n) => n.alt ?? '');
-  const sameAlt = alts.every((a) => a === alts[0]);
 
   const pick = (accept: string, then: (file: File) => void): void => {
     void pickFiles(accept, false).then((files) => {
@@ -169,18 +176,24 @@ export function ImageSection({ target }: { target: Target }): ReactNode {
   };
   const onPress = (): void => {
     if (video?.link) useUi.getState().open('videoLink');
-    else pick(video ? `${VIDEO_ACCEPT},${IMAGE_ACCEPT}` : IMAGE_ACCEPT, (file) => void replaceImage(path, file));
+    else if (video) pick(VIDEO_ACCEPT, (file) => void replaceImage(path, file, 'video'));
+    else pick(IMAGE_ACCEPT, (file) => void replaceImage(path, file));
   };
 
+  const download = single ? mediaDownload(node) : undefined;
+
   return (
-    <Section title={video ? 'Video' : 'Image'}>
+    <Section
+      title={video ? 'Video' : 'Image'}
+      actions={download ? <IconButton data-download label={downloadWords(download.kind)} icon={<Download />} onClick={() => void downloadMedia(download)} /> : undefined}
+    >
       <MediaSourceRow
         label={video ? 'Video' : 'Image'}
-        text={!single ? 'Mixed' : empty ? 'Add image…' : mediaName(node)}
+        text={!single ? 'Mixed' : empty ? 'Add image' : mediaName(node)}
         thumb={video || !node.src ? undefined : resolveSrc(node.src)}
         empty={empty}
         reason={single ? undefined : 'Select one image to replace it'}
-        tip={video?.link ? 'Change video link' : video ? 'Replace the video…' : 'Replace the image…'}
+        tip={video?.link ? 'Change video link' : video ? 'Replace the video' : 'Replace the image'}
         onPress={onPress}
         removeLabel={video ? 'Remove video' : 'Remove image'}
         onRemove={() => updateImages(video ? 'Remove video' : 'Remove image', clearMedia)}
@@ -200,20 +213,68 @@ export function ImageSection({ target }: { target: Target }): ReactNode {
         </Row>
       )}
       {video ? <PlaybackRows path={path} video={video} /> : null}
-      <Row label="Alt text">
-        <TextInput
-          aria-label="Alt text"
-          className="min-w-0 flex-1"
-          maxLength={LIMITS.alt}
-          value={sameAlt ? alts[0]! : ''}
-          placeholder={sameAlt ? '' : 'Mixed'}
-          onChange={(event) => {
-            const alt = event.target.value;
-            updateImages('Alt text', (n) => setImageSource(n, n.src, alt), 'alt-text');
-          }}
-        />
-      </Row>
+      <AltTextRows node={node} path={path} single={single} />
     </Section>
+  );
+}
+
+/** What each picture said before it was marked as decoration, so unchecking puts it back. */
+const altBeforeDecoration = new Map<string, string>();
+
+/** The alt text field and, for a still picture, the Decorative checkbox. */
+function AltTextRows({ node, path, single }: { node: ImageNode; path: NodePath; single: boolean }): ReactNode {
+  const decorable = single && canBeDecorative(node);
+  const decorative = decorable && isDecorative(node);
+  const memoryKey = `${pathKey(path)}|${node.src ?? ''}`;
+  useLayoutEffect(() => {
+    if (decorable && !decorative) altBeforeDecoration.set(memoryKey, node.alt ?? '');
+  });
+  const remembered = altBeforeDecoration.get(memoryKey) ?? '';
+  const hintId = useId();
+  const boxId = useId();
+  const quiet = 'm-0 min-w-0 flex-1 self-center text-[11px] leading-[15px] text-chrome-muted';
+  return (
+    <>
+      <Row label="Alt text">
+        {!single ? (
+          <p className={quiet}>Select one image to edit its alt text</p>
+        ) : decorative ? (
+          <p className={quiet}>
+            {remembered ? <span className="block truncate">{remembered}</span> : null}
+            <span id={hintId}>Uncheck Decorative to edit</span>
+          </p>
+        ) : (
+          <TextInput
+            aria-label="Alt text"
+            className="min-w-0 flex-1"
+            maxLength={LIMITS.alt}
+            value={node.alt ?? ''}
+            onChange={(event) => {
+              const alt = event.target.value;
+              updateImage(path, 'Alt text', (n) => withTypedAlt(n, alt), 'alt-text');
+            }}
+          />
+        )}
+      </Row>
+      {decorable ? (
+        <Row label="">
+          <div className="flex min-w-0 items-start gap-2 py-1">
+            <span className="pt-px">
+              <CheckboxInput
+                id={boxId}
+                checked={decorative}
+                aria-describedby={decorative ? hintId : undefined}
+                onChange={(on) => updateImage(path, 'Alt text', (n) => withDecorative(n, on, remembered))}
+              />
+            </span>
+            <label htmlFor={boxId} className="min-w-0 cursor-default select-none">
+              <span className="block text-[12px] leading-[15px] text-chrome-fg">Decorative</span>
+              <span className="block text-[11px] leading-[15px] text-chrome-muted">Screen readers skip this image.</span>
+            </label>
+          </div>
+        </Row>
+      ) : null}
+    </>
   );
 }
 

@@ -212,14 +212,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 **Slides: an empty deck** (`slides.test.mjs`, a deck of its own with an empty `order`, Chrome only)
 
-- The empty state is one line ("This presentation has no slides yet. Add one…") centred on the whole stage, within 2px; the top-left Add slide / View card is not shown, so its Add slide is the only one. Before, the empty state hugged the stage's left edge under that card.
-- Its Add slide opens the "New slide" layout picker with Blank focused, and `deck.json` still has no slides; picking Title adds one slide to the rail and saves it with the Title layout's text. Before, Add slide added a blank slide at once.
+- The start is a heading and one line ("Start your deck" or "Nothing here yet", then "Choose a first slide." or "Pick a first slide, or ask the agent.") centred on the whole stage, within 2px, then a group of cards named by that line: Title, Bullets, Image + caption and Blank, each card's preview hidden from screen readers so it reads as its name. There is no top-left Add slide or View card, and `deck.json` still has no slides.
+- The Title card adds one slide to the rail and saves it with the Title layout's text. Under that only slide, the Change layout strip offers Title, Title + body, Bullets, Two columns, Image + caption and Blank with Title current; Bullets swaps the slide for that layout.
 
 **Slides: where the controls sit** (`slides.test.mjs`, the two-slide inline-style deck, Chrome only)
 
 - The rail is a panel of its own (a background other than the stage's and a right edge), headed by a bare "+" Add slide at its start and View at its end; that Add slide opens the layout picker and is the only one on the page.
-- The top-right card (with a shadow, within 16px of the stage's top and right edges) holds Present, Properties and the zoom in that order; there is no pager. The zoom menu opens downward.
-- Video is a button of its own beside Image or video: its menu has Upload video… and Embed a video link…, which opens the video link dialog. On a deck without slides the waiting insert tools are Text, Image or video, Video, Table and Shapes.
+- The top-right card (with a shadow, within 16px of the stage's top and right edges) holds Download, Present, Properties, the pager (Previous slide, "n / N", Next slide) and the zoom in that order; on the first slide the back arrow stays, greyed. The zoom menu opens downward.
+- Media has a menu: Image and Video from this computer, and Embed a video link…, which opens the video link dialog. On a deck without slides the waiting insert tools are Text, Media, Table and Shapes.
 
 **Slides: who else is here** (`slides.test.mjs`, the two-slide inline-style deck in two tabs, Chrome only)
 
@@ -235,6 +235,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - In the editor a round play sign covers the clip on the stage, and a larger one each video in the rail.
 - Presenting the clip: it starts with its slide, with no play button over it; moving over it shows the bar at its bottom-left with Restart, Pause and Unmute. A click on the clip pauses it without turning the slide and brings up the play button, which plays it again; Unmute turns the sound on.
+- Presenting a clip marked `data-video-start="click"`: its picture and play button stay up; the forward step (→) starts the clip and keeps the slide, and the next step turns to the next slide. Before, the forward step went past the waiting clip.
 - Presenting the YouTube video: its still and a play button show and no player loads until the button is pressed; then one player frame loads in the presentation with `autoplay=1` and `referrerpolicy="strict-origin-when-cross-origin"` (YouTube refuses an embed with no Referer), and the slide stays. The frame is emptied as it is added, so the test needs no network.
 
 **Slides: page numbers of slides that arrive** (`slides.test.mjs`, a source deck of its own, Chrome only)

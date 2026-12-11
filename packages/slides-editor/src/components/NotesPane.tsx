@@ -7,7 +7,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { LIMITS, setNotes } from '@openartifactsai/slides-core';
-import { isComposingKey } from '@openartifactsai/ui';
+import { isComposingKey, toast } from '@openartifactsai/ui';
+import { slideTitle } from '@openartifactsai/slides-core';
+import { notesCutWords, notesFieldName } from '../lib/notes-size.ts';
 import { useDeck } from '../state/deck.ts';
 import { changeSlide, editableEntry } from '../services/commands.ts';
 
@@ -18,11 +20,19 @@ export interface NotesEditorProps {
   autoFocus?: boolean;
   /** Grow with the text instead of filling the parent's height. */
   autoGrow?: boolean;
+  /** The field's name; by default "Speaker notes for slide n: title". */
+  label?: string;
 }
 
 /** The notes editor of one slide. */
-export function NotesEditor({ slideId, className, autoFocus, autoGrow = false }: NotesEditorProps): ReactNode {
+export function NotesEditor({ slideId, className, autoFocus, autoGrow = false, label }: NotesEditorProps): ReactNode {
   const notes = useDeck((s) => s.slides[slideId]?.slide.notes ?? '');
+  const name = useDeck((s) => {
+    const slide = s.slides[slideId]?.slide;
+    return label ?? notesFieldName(s.index.order.indexOf(slideId), slide ? slideTitle(slide) : undefined);
+  });
+  // Said once per toast: a held key past the limit does not stack them.
+  const told = useRef(false);
   const editable = useDeck((s) => !s.readOnly) && editableEntry(slideId) !== null;
   // A local draft keeps the caret steady while saves and remote merges land.
   const [draft, setDraft] = useState(notes);
@@ -49,12 +59,12 @@ export function NotesEditor({ slideId, className, autoFocus, autoGrow = false }:
   return (
     <textarea
       ref={ref}
+      data-speaker-notes=""
       rows={autoGrow ? 1 : undefined}
-      aria-label="Speaker notes"
+      aria-label={name}
       autoFocus={autoFocus}
       readOnly={!editable}
       value={draft}
-      maxLength={LIMITS.notes}
       placeholder={editable ? 'Speaker notes. Never shown on the slide.' : 'No speaker notes on this slide.'}
       className={className ?? 'h-full w-full resize-none bg-transparent px-4 py-2 text-[13px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle'}
       onFocus={() => {
@@ -65,7 +75,12 @@ export function NotesEditor({ slideId, className, autoFocus, autoGrow = false }:
         setDraft(useDeck.getState().slides[slideId]?.slide.notes ?? '');
       }}
       onChange={(event) => {
-        const text = event.target.value.slice(0, LIMITS.notes);
+        const typed = event.target.value;
+        const text = typed.slice(0, LIMITS.notes);
+        if (typed.length > LIMITS.notes && !told.current) {
+          told.current = true;
+          toast.add({ title: notesCutWords(LIMITS.notes), onClose: () => void (told.current = false) });
+        }
         setDraft(text);
         changeSlide(slideId, 'Edit notes', (slide) => (slide.notes === text ? null : setNotes(slide, text)), { coalesce: `notes:${slideId}` });
       }}

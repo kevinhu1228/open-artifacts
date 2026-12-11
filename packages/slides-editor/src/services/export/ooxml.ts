@@ -105,6 +105,8 @@ export interface Paragraph {
   hanging?: number;
   /** Nesting level of a list item (0–8). */
   level?: number;
+  /** Right to left: the margin and the bullet sit on the right. */
+  rtl?: true;
   /** Size of an empty paragraph's line, px. */
   endSize: number;
   endFont?: string;
@@ -438,6 +440,7 @@ function paragraphXml(paragraph: Paragraph, rels: Rels): string {
     if (paragraph.bullet) attrs.push(`indent="${-emu(paragraph.hanging ?? paragraph.marginLeft)}"`);
   }
   if (paragraph.level) attrs.push(`lvl="${Math.min(8, paragraph.level)}"`);
+  if (paragraph.rtl) attrs.push('rtl="1"');
   let props = '';
   if (paragraph.lineHeight) props += `<a:lnSpc><a:spcPts val="${Math.round(paragraph.lineHeight * SZ_PER_PX)}"/></a:lnSpc>`;
   if (paragraph.spaceBefore) props += `<a:spcBef><a:spcPts val="${Math.round(paragraph.spaceBefore * SZ_PER_PX)}"/></a:spcBef>`;

@@ -33,6 +33,13 @@ export function stageElement(path: NodePath): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-open-artifacts-stage] [data-open-artifacts-path="${pathKey(path)}"]`);
 }
 
+/** The font size the node at `path` shows on the stage, in px. */
+export function shownFontSize(path: NodePath): number | null {
+  const el = stageElement(path);
+  const size = el ? Number.parseFloat(getComputedStyle(el).fontSize) : Number.NaN;
+  return Number.isFinite(size) ? size : null;
+}
+
 const round = (n: number, places: number): number => Math.round(n * 10 ** places) / 10 ** places;
 
 function read(el: HTMLElement): ResolvedText {

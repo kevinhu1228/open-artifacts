@@ -372,8 +372,8 @@ describe('export notes', () => {
     notes.text('Something else.');
     notes.text('Something else.');
     assert.deepEqual(notes.list(), [
-      'Hidden slides were left out (slide 2).',
-      'Videos became their poster pictures (slides 3 and 7).',
+      '1 skipped slide was left out of this file.',
+      '2 videos are saved as pictures.',
       'Fonts are not embedded: PowerPoint uses installed fonts or substitutes.',
       'Something else.',
     ]);

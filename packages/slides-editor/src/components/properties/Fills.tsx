@@ -71,7 +71,7 @@ export function ImageFillEditor({ image, onImage }: { image: Background['image']
         <span className="w-12 shrink-0 text-[12px] text-chrome-muted">Image</span>
         {image ? <span className="size-6 shrink-0 rounded-[4px] bg-cover bg-center shadow-[inset_0_0_0_1px_rgb(0_0_0/0.1)]" style={{ backgroundImage: `url("${image.url}")` }} /> : null}
         <Button size="sm" className="min-w-0 flex-1" disabled={busy} onClick={choose}>
-          {busy ? 'Uploading…' : image ? 'Replace…' : 'Choose image…'}
+          {busy ? 'Uploading…' : image ? 'Replace' : 'Choose image'}
         </Button>
       </div>
       <div className="flex min-h-7 items-center gap-2">

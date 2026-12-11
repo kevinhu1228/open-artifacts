@@ -9,6 +9,7 @@ export * from './limits.ts';
 export * from './model.ts';
 export * from './icons.ts';
 export * from './text.ts';
+export * from './language.ts';
 export * from './video.ts';
 export * from './css/color.ts';
 export * from './css/values.ts';

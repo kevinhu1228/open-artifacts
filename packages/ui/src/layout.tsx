@@ -293,9 +293,17 @@ function closeAfterAction(id: string, event: MouseEvent<HTMLButtonElement>, retu
 
 type ToastItem = ReturnType<typeof Toast.useToastManager>['toasts'][number];
 
+/** The words of a toast's close button: `data.closeLabel` when closing it does more than dismiss it. */
+function closeLabel(item: ToastItem): string {
+  const data: unknown = item.data;
+  const label = typeof data === 'object' && data !== null && 'closeLabel' in data ? data.closeLabel : undefined;
+  return typeof label === 'string' && label !== '' ? label : 'Dismiss';
+}
+
 /** One toast; said late when it shows up while the focus is moving (see {@link sayToastWhenFocusSettles}). */
 function ToastCard({ item, returnTo }: { item: ToastItem; returnTo: () => HTMLElement | null }) {
   const card = useRef<HTMLDivElement>(null);
+  const close = closeLabel(item);
   useLayoutEffect(() => {
     const element = card.current;
     const body = element?.querySelector<HTMLElement>('[data-toast-body]');
@@ -320,7 +328,7 @@ function ToastCard({ item, returnTo }: { item: ToastItem; returnTo: () => HTMLEl
           />
         ) : null}
       </ToastBody>
-      <Toast.Close aria-label="Dismiss" onKeyDown={guardToastClose} className="rounded p-0.5 text-fg-muted hover:bg-hover">
+      <Toast.Close aria-label={close} title={close === 'Dismiss' ? undefined : close} onKeyDown={guardToastClose} className="rounded p-0.5 text-fg-muted hover:bg-hover">
         <X className="size-3.5" />
       </Toast.Close>
     </Toast.Root>

@@ -18,6 +18,7 @@ import { useArriving } from '../Creation.tsx';
 import { startSectionDrag } from './sectionDrag.ts';
 import { PeerDots } from '../Rail.tsx';
 import { SlideActions, SlideMenuItems } from '../SlideMenu.tsx';
+import { OthersCursorsRow } from '../Presence.tsx';
 import { SlideThumb } from '../SlideThumb.tsx';
 
 /** Props of {@link SlideTile}. */
@@ -57,7 +58,12 @@ export const SlideTile = memo(function SlideTile({ id, index, comments, peers, d
   const title = slideTitle(entry.slide);
   return (
     <ContextMenu
-      menu={<SlideMenuItems ids={useView.getState().slideSelection.includes(id) ? targetSlides() : [id]} />}
+      menu={
+        <>
+          <SlideMenuItems ids={useView.getState().slideSelection.includes(id) ? targetSlides() : [id]} />
+          <OthersCursorsRow />
+        </>
+      }
       onOpen={() => {
         if (!useView.getState().slideSelection.includes(id)) useView.getState().showSlide(id);
       }}

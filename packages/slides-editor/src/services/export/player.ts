@@ -191,6 +191,17 @@ export const PLAYER_SCRIPT = String.raw`
     });
   }
 
+  /** Plays the slide's first clip still waiting for a click (the focused one first); false when none waits. */
+  function playWaiting() {
+    var waiting = Array.prototype.filter.call(frames[index].querySelectorAll('.open-artifacts-play'), function (button) {
+      return !button.hidden && (!button.checkVisibility || button.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    });
+    if (!waiting.length) return false;
+    var focused = waiting.filter(function (button) { return button === document.activeElement; })[0];
+    startClip((focused || waiting[0]).closest('[data-open-artifacts-media]'));
+    return true;
+  }
+
   each(document.querySelectorAll('.open-artifacts-play'), function (button) {
     button.addEventListener('click', function (event) {
       event.stopPropagation();
@@ -304,6 +315,8 @@ export const PLAYER_SCRIPT = String.raw`
   function next() {
     if (portrait.matches) { go(index + 1, 1, true); return; }
     finish();
+    // A step forward first starts a clip that waits for a click.
+    if (playWaiting()) return;
     var steps = plan.slides[index].steps;
     if (done < steps.length) {
       clearTimeout(autoTimer);

@@ -6,17 +6,33 @@
  * capture surface turns clicks and drags into slide-coordinate anchors.
  */
 
-import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { isAncestorPath, nodeAt, samePath, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Slide } from '@openartifactsai/slides-core';
-import { CommentCapture, CommentPins as SharedPins } from '@openartifactsai/editor-kit/react';
+import { CommentCapture, CommentPins as SharedPins, type CommentInk } from '@openartifactsai/editor-kit/react';
 import type { Box, PinPlace, Point } from '@openartifactsai/editor-kit';
 import { useAgent } from '../../services/agent.ts';
+import { useCommentPins } from '../../state/comment-pins.ts';
 import { anchorOf, anchorPath, elementAnchor, slidesComments, useComments, type AnchorPart, type SlideAnchor } from '../../services/comments.ts';
 import { partFromMarks } from '../../lib/comment-anchor.ts';
 import { elementOf, measure } from '../stage/geometry.ts';
 import { hitPath, pickAt, type StageContext } from '../stage/gestures.ts';
 import { useStageGesture } from '../stage/store.ts';
 import { CommentTargets } from './CommentTargets.tsx';
+import { InkDrawing } from './InkDrawing.tsx';
+import { addInkStroke, inkNothing, inkPressed, setInkStage, startCommentInk } from '../../services/ink.ts';
+import { selectableElements } from '../../services/commands.ts';
+import { nodeLabel } from '@openartifactsai/slides-core';
+
+/** A drag with a mouse or pen draws a mark; with Alt held (or a finger) it draws an area. */
+const SLIDE_INK: CommentInk = {
+  draws: (event) => event.pointerType !== 'touch' && !event.altKey,
+  stroke: addInkStroke,
+  pressed: inkPressed,
+  nothing: inkNothing,
+};
+
+/** Element names a drawing's words use, as long as a comment label's. */
+const INK_NAME_CHARS = 40;
 
 /** Where an anchor's pin goes, in slide coordinates. */
 function pinPoint(ctx: StageContext, slide: Slide, anchor: SlideAnchor): Point {
@@ -53,7 +69,12 @@ function stageRoom(ctx: StageContext): { width: number; height: number } {
 
 /** Pins, the active card and the composer for the slide on stage. */
 export function CommentPins({ ctx, slide }: { ctx: StageContext; slide: Slide }): ReactNode {
-  const threads = useComments((s) => s.threads);
+  // Hidden pins stay hidden outside comment mode; the active thread and drafts still show.
+  const pinsHidden = useCommentPins((s) => s.hidden);
+  const on = useComments((s) => s.on);
+  const active = useComments((s) => s.active);
+  const allThreads = useComments((s) => s.threads);
+  const threads = useMemo(() => (pinsHidden && !on ? allThreads.filter((thread) => thread.id === active) : allThreads), [pinsHidden, on, active, allThreads]);
   const draft = useComments((s) => s.draft);
   const parked = useComments((s) => s.parked);
   const tick = useStageGesture((s) => s.layoutTick);
@@ -101,6 +122,22 @@ export function CommentPins({ ctx, slide }: { ctx: StageContext; slide: Slide })
   );
   const camera = useMemo(() => ({ x: 0, y: 0, zoom: ctx.scale }), [ctx.scale]);
 
+  // Drawings are read against this slide's elements, measured when the comment opens.
+  useEffect(() => {
+    setInkStage({
+      slideId: ctx.slideId,
+      scale: ctx.scale,
+      targets: () =>
+        selectableElements(slide).flatMap((path) => {
+          const node = nodeAt(slide, path);
+          const el = node ? elementOf(ctx.root, path) : null;
+          return node && el ? [{ id: nodeLabel(node, INK_NAME_CHARS), rect: measure(ctx.root, el, ctx.scale) }] : [];
+        }),
+    });
+    return () => setInkStage(null);
+  }, [ctx, slide]);
+  useEffect(() => startCommentInk(), []);
+
   const areaAnchor = (from: Point, to: Point): SlideAnchor => {
     const clamp = (value: number, limit: number): number => Math.max(0, Math.min(limit, value));
     const x = clamp(Math.min(from.x, to.x), SLIDE_WIDTH);
@@ -122,8 +159,9 @@ export function CommentPins({ ctx, slide }: { ctx: StageContext; slide: Slide })
   return (
     <div data-open-artifacts-comment-ui className="contents">
       <div className="pointer-events-auto contents">
-        <CommentCapture comments={slidesComments} enabled panning={panning} camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} />
+        <CommentCapture comments={slidesComments} enabled panning={panning} camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} ink={SLIDE_INK} />
       </div>
+      <InkDrawing scale={ctx.scale} />
       <CommentTargets ctx={ctx} slide={slide} />
       <SharedPins<SlideAnchor>
         comments={slidesComments}

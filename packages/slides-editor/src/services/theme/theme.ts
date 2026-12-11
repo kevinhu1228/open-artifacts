@@ -323,6 +323,19 @@ export function applyLook(id: string): boolean {
   return true;
 }
 
+/** A slide made fresh from a layout, in the deck's current look (its colours and typefaces). */
+export function inCurrentLook(id: string, slide: Slide): Slide {
+  const state = useDeck.getState();
+  const memory = readThemeMemory(state.index);
+  const current = memory?.recent[0];
+  if (!memory || !current) return slide;
+  const looks = [current, ...memory.recent.slice(1), memory.original];
+  const fonts = { ...(current.heading !== undefined ? { heading: current.heading } : {}), ...(current.body !== undefined ? { body: current.body } : {}) };
+  const plan = planFonts(analyzeDeck([slide]), fonts, state.index.faces, useDesignSystems.getState().systems);
+  const result = restyle([{ id, slide }], { from: looks, to: current.colors, ...(memory.original.on ? { on: memory.original.on } : {}) }, plan);
+  return result.slides[id] ?? slide;
+}
+
 /** Brings slides still wearing an earlier look's colours to the current look (one undo step). */
 export function applyCurrentLookToAll(): void {
   const state = useDeck.getState();

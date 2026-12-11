@@ -22,7 +22,7 @@
  * selected text.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import {
   AlignCenter,
@@ -30,12 +30,16 @@ import {
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignHorizontalDistributeCenter,
   AlignJustify,
   AlignLeft,
   AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
+  AlignVerticalDistributeCenter,
+  ArrowUpRight,
   Bold,
+  Check,
   ChevronDown,
   Ellipsis,
   Italic,
@@ -43,22 +47,29 @@ import {
   List,
   ListOrdered,
   PanelRight,
+  Strikethrough,
   Underline,
   Unlink,
 } from 'lucide-react';
-import { LIMITS, isSafeHref, isTextual, nodeHasMark, nodeUniformLink, resizeTable, setListKind, setNodeMark, tableColumns, toggleNodeMark, type NodePath, type SlideNode, type TableNode } from '@openartifactsai/slides-core';
-import { Popover, cn, isComposingKey } from '@openartifactsai/ui';
+import { LIMITS, isTextual, nodeAt, nodeHasMark, nodeUniformLink, resizeTable, setListKind, setNodeMark, tableColumns, toggleNodeMark, type NodePath, type SlideNode, type TableNode } from '@openartifactsai/slides-core';
+import { Popover, cn, isComposingKey, toast } from '@openartifactsai/ui';
 import { useSelectedNodes } from '../state/selection.ts';
 import { useUi } from '../state/ui.ts';
 import { useView } from '../state/view.ts';
-import { ALIGN_KEYS, alignRefusal, alignSelection, canChange, patchSelectionStyle, selectionLockRefusal, updateSelection, type AlignEdge } from '../services/commands.ts';
+import { ALIGN_KEYS, DISTRIBUTE_WORDS, alignRefusal, alignSelection, canChange, currentSlide, distributeSelection, patchSelectionStyle, selectionLockRefusal, updateSelection, type AlignEdge } from '../services/commands.ts';
 import { placeFloatingAcross, placeFloatingToolbar, stripMiddle, type StripSpot } from '../lib/floating.ts';
 import { isLinkKey } from '../lib/shortcut-keys.ts';
+import { linkWords, normalizeLinkAddress } from '../lib/link-address.ts';
 import { linkPromptBox } from '../lib/link-prompt.ts';
 import { activeEditor, editorHasMark, editorSelectionCollapsed, editorSelectionHref, editorSelectionInLink, editorSelectionRange, editorCaretOffset, focusEditor, focusEditorAt, formatEditor, linkEditorSelection } from './TextEditor.tsx';
 import { useStageGesture } from './stage/store.ts';
 import { ScaleStrip } from './ScaleStrip.tsx';
 import { useScale } from '../services/scale.ts';
+import { toggleSelectionStrike } from '../services/text-commands.ts';
+import { FONT_SIZE_RANGE, sizesMatching } from '../lib/text-keys.ts';
+import { shownFontSize } from './properties/resolve.ts';
+import { pxOf } from './properties/shared.tsx';
+import { announce } from '@openartifactsai/editor-kit';
 import { hasOpenOverlay } from '../lib/open-overlay.ts';
 import { ColorPanel, useColorGroups } from './properties/ColorField.tsx';
 import { Button, NumberInput, TextInput } from './properties/kit.tsx';
@@ -66,7 +77,7 @@ import { updateTable } from './properties/ContentSections.tsx';
 import { useTextStyleMenu } from './properties/shared.tsx';
 import { CHROME_CARD, CHROME_INSET } from './StageChrome.tsx';
 import { isApplePlatform } from '@openartifactsai/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, useFolded, type FoldBand } from '@openartifactsai/editor-kit/react';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, useFolded, type FoldBand } from '@openartifactsai/editor-kit/react';
 
 /** Height of the strip, px. */
 const STRIP_HEIGHT = 40;
@@ -124,6 +135,52 @@ function refocusEditor(offset: number | null = null): void {
     if (offset === null) focusEditor();
     else focusEditorAt(offset);
   }, 0);
+}
+
+/** The Custom size submenu of the text style menu: a size typed, or picked from the list it narrows. */
+function TypeASize({ current, onPick }: { current: number | null; onPick: (size: number) => void }): ReactNode {
+  const [typed, setTyped] = useState('');
+  const { min, max } = FONT_SIZE_RANGE;
+  const matches = sizesMatching(typed, [current ?? undefined], min, max);
+  const outOfRange = `Enter a whole number from ${new Intl.NumberFormat().format(min)} to ${new Intl.NumberFormat().format(max)}.`;
+  const said = typed.trim() === '' ? null : matches[0] === undefined ? outOfRange : new Intl.NumberFormat().format(matches[0]);
+  useEffect(() => {
+    if (said !== null) announce(said);
+  }, [said]);
+  return (
+    <div className="flex flex-col">
+      <div className="px-1 pb-1">
+        <TextInput
+          aria-label="Type a size"
+          placeholder="Type a size"
+          inputMode="numeric"
+          value={typed}
+          onChange={(event) => setTyped(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && matches[0] !== undefined) {
+              event.preventDefault();
+              onPick(matches[0]);
+            }
+            if (event.key !== 'Escape' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Tab') event.stopPropagation();
+          }}
+        />
+      </div>
+      <div role="group" aria-label="Type a size" className="max-h-60 overflow-y-auto">
+        {matches.length === 0 ? <p className="px-2.5 py-1 text-[12px] text-chrome-muted">{outOfRange}</p> : null}
+        {matches.map((n) => (
+          <ChromeMenuItem key={n} checked={n === current} onSelect={() => onPick(n)}>
+            <span className="tabular-nums">{new Intl.NumberFormat().format(n)}</span>
+          </ChromeMenuItem>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A line menu row's name: "— mixed" when only some of the selection has the line. */
+function lineLabel(name: string, on: readonly boolean[]): string {
+  const base = name.replace(/ \(whole text box\)$/, '');
+  return on.some(Boolean) && !on.every(Boolean) ? `${base} — mixed` : name;
 }
 
 /** Buttons of the strip must not take the focus (and the selection) from the text. */
@@ -366,6 +423,8 @@ function Strip({ nodes, fold }: { nodes: SlideNode[]; fold: StripFold }): ReactN
   const single = nodes.length === 1 ? nodes[0]! : null;
   const textNode = single?.kind === 'text' ? single : null;
   const styleMenu = useTextStyleMenu(textNode);
+  const textPath = useView((s) => (s.selection.length === 1 ? s.selection[0]! : null));
+  const textSize = textNode ? (pxOf(textNode.style['font-size']) ?? (textPath ? shownFontSize(textPath) : null)) : null;
   const first = nodes[0]!;
   const align = (first.style['text-align'] ?? 'left') as Align;
   const alignSame = nodes.every((n) => (n.style['text-align'] ?? 'left') === align);
@@ -378,6 +437,11 @@ function Strip({ nodes, fold }: { nodes: SlideNode[]; fold: StripFold }): ReactN
   };
   const markOn = (key: 'b' | 'i' | 'u'): boolean =>
     editing && activeEditor() ? editorHasMark(key === 'b' ? 'bold' : key === 'i' ? 'italic' : 'underline') : nodes.every((n) => nodeHasMark(n, key));
+  const struck = nodes.map((n) => /line-through/.test(n.style['text-decoration'] ?? ''));
+  const strike = (): void => {
+    if (editing && activeEditor()) formatEditor('strikeThrough');
+    else toggleSelectionStrike();
+  };
   const setList = (kind: 'ul' | 'ol' | null): void => {
     const caret = editing ? editorCaretOffset() : null;
     updateSelection('List', (node) => (node.kind === 'text' || node.kind === 'list' ? setListKind(node, kind) : node));
@@ -410,6 +474,24 @@ function Strip({ nodes, fold }: { nodes: SlideNode[]; fold: StripFold }): ReactN
                 {option.label}
               </ChromeMenuItem>
             ))}
+            <ChromeMenuSeparator />
+            <ChromeSubmenu
+              label={
+                <span className="flex items-baseline gap-1.5">
+                  <span>Custom</span>
+                  {textSize !== null ? <span className="text-[11px] tabular-nums text-chrome-muted">{new Intl.NumberFormat().format(textSize)} px</span> : null}
+                </span>
+              }
+              className="w-40"
+            >
+              <TypeASize
+                current={textSize}
+                onPick={(n) => {
+                  patchSelectionStyle('Font size', { 'font-size': `${n}px` });
+                  refocusEditor();
+                }}
+              />
+            </ChromeSubmenu>
           </ChromeMenu>
           </FoldGroup>
           <FoldDivider />
@@ -432,6 +514,21 @@ function Strip({ nodes, fold }: { nodes: SlideNode[]; fold: StripFold }): ReactN
           <Underline {...ICON} />
         </ChromeButton>
       </Tip>
+      <ChromeMenu
+        tip={{ label: 'Underline or strikethrough' }}
+        trigger={
+          <ChromeButton aria-label="Underline or strikethrough" className="-ml-0.5 w-3 min-w-0 px-0">
+            <ChevronDown className="size-3 text-chrome-muted" strokeWidth={1.5} />
+          </ChromeButton>
+        }
+      >
+        <ChromeMenuItem icon={<Underline className="size-4" />} checked={markOn('u')} keys={{ mod: true, key: 'U' }} onSelect={() => { mark('u'); refocusEditor(); }}>
+          {lineLabel('Underline', nodes.map((n) => nodeHasMark(n, 'u')))}
+        </ChromeMenuItem>
+        <ChromeMenuItem icon={<Strikethrough className="size-4" />} checked={struck.every(Boolean)} keys={{ mod: true, shift: true, key: 'X' }} onSelect={() => { strike(); refocusEditor(); }}>
+          {editing && activeEditor() ? 'Strikethrough' : lineLabel('Strikethrough (whole text box)', struck)}
+        </ChromeMenuItem>
+      </ChromeMenu>
       <LinkButton node={single} />
       </FoldGroup>
       <FoldDivider />
@@ -586,6 +683,17 @@ function AlignItems({ nodes }: { nodes: SlideNode[] }): ReactNode {
           </ChromeMenuItem>
         )),
       ])}
+      {nodes.length > 2 ? (
+        <>
+          <ChromeMenuSeparator />
+          <ChromeMenuItem icon={<AlignHorizontalDistributeCenter className="size-4" />} onSelect={() => distributeSelection('x')}>
+            {DISTRIBUTE_WORDS.x.name}
+          </ChromeMenuItem>
+          <ChromeMenuItem icon={<AlignVerticalDistributeCenter className="size-4" />} onSelect={() => distributeSelection('y')}>
+            {DISTRIBUTE_WORDS.y.name}
+          </ChromeMenuItem>
+        </>
+      ) : null}
     </ChromeMenu>
   );
 }
@@ -636,55 +744,116 @@ function TextColor({ value }: { value: string | null }): ReactNode {
 /** Link buttons on screen: while one is, ⌘K opens its field rather than the one of {@link LinkPrompt}. */
 let linkButtonsShown = 0;
 
+/** How the link field closed: saved, cancelled, or neither (a press elsewhere), which loses what was typed. */
+type LinkFieldEnd = 'saved' | 'cancelled';
+
 /**
- * The link field: the address, then Remove (when there is a link) and Apply.
- * It links the text selected while typing, or else the whole selected
+ * The link field: the address, then Open, Remove (when there is a link) and
+ * Save. It links the text selected while typing, or else the whole selected
  * elements, and calls `onDone` once it has.
  */
-function LinkFields({ node, onDone }: { node: SlideNode | null; onDone: () => void }): ReactNode {
+function LinkFields({ node, onDone, draft }: { node: SlideNode | null; onDone: (end: LinkFieldEnd) => void; draft: RefObject<string | null> }): ReactNode {
   const [current] = useState(() => editorSelectionHref() ?? (node ? nodeUniformLink(node) : undefined));
+  const [before] = useState(() => (node ? JSON.stringify(node) : null));
   const [url, setUrl] = useState(current ?? '');
-  const valid = isSafeHref(url.trim());
-  const apply = (): void => {
-    const href = url.trim();
-    if (!isSafeHref(href)) return;
-    if (onSelectedText() || editorSelectionInLink()) linkEditorSelection(href);
-    else updateSelection('Link', (n) => setNodeMark(n, 'href', href));
-    onDone();
+  const [problem, setProblem] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement | null>(null);
+  const hintId = useId();
+  const typed = url.trim();
+  const address = normalizeLinkAddress(url);
+  useEffect(() => {
+    input.current?.select();
+    if (input.current) input.current.scrollLeft = 0;
+  }, []);
+  const save = (): void => {
+    if (typed === (current ?? '') && typed !== '') return onDone('cancelled');
+    if (!address) {
+      setProblem(linkWords.invalid);
+      announce(linkWords.invalid);
+      return;
+    }
+    if (onSelectedText() || editorSelectionInLink()) linkEditorSelection(address);
+    else {
+      if (changedMeanwhile()) return;
+      updateSelection('Link', (n) => setNodeMark(n, 'href', address));
+    }
+    onDone('saved');
+  };
+  /** The selected element changed since the field opened: its link is left alone, the address stays to copy. */
+  const changedMeanwhile = (): boolean => {
+    const slide = currentSlide();
+    const paths = useView.getState().selection;
+    const now = slide && paths.length === 1 ? nodeAt(slide, paths[0]!) : undefined;
+    if (before === null || JSON.stringify(now) === before) return false;
+    toast.add({ title: linkWords.changed });
+    return true;
   };
   const remove = (): void => {
     if (activeEditor()) formatEditor('unlink');
+    else if (changedMeanwhile()) return;
     else updateSelection('Remove link', (n) => setNodeMark(n, 'href', undefined));
-    onDone();
+    onDone('saved');
   };
+  const openOff = address ? null : typed ? linkWords.invalid : linkWords.openOff;
+  draft.current = typed !== (current ?? '') && typed !== '' ? typed : null;
   return (
-    <div data-open-artifacts-format-bar className="flex w-72 flex-col gap-2">
-      <TextInput
-        autoFocus
-        aria-label="Link address"
-        placeholder="https://"
-        value={url}
-        onChange={(event) => setUrl(event.target.value)}
-        onKeyDown={(event) => {
-          if (isLinkKey(event, isApplePlatform())) event.preventDefault();
-          if (isComposingKey(event.nativeEvent)) return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            apply();
-          }
-        }}
-      />
-      {url.trim() && !valid ? <p className="text-[12px] text-danger">Links must start with http:// or https://</p> : null}
-      <div className="flex justify-end gap-1">
+    <div data-open-artifacts-format-bar className="flex w-80 flex-col gap-1">
+      <div className="flex items-center gap-1">
+        <Link2 aria-hidden className={cn('size-4 shrink-0', problem ? 'text-danger' : 'text-fg-muted')} strokeWidth={1.75} />
+        <TextInput
+          ref={input}
+          autoFocus
+          aria-label={linkWords.field}
+          placeholder={linkWords.placeholder}
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? hintId : undefined}
+          value={url}
+          onChange={(event) => {
+            setProblem(null);
+            setUrl(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (isLinkKey(event, isApplePlatform())) event.preventDefault();
+            if (isComposingKey(event.nativeEvent)) return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              onDone('cancelled');
+            } else if (event.key === 'Enter') {
+              event.preventDefault();
+              if (!event.repeat) save();
+            }
+          }}
+        />
+        <ChromeButton
+          square
+          aria-label={linkWords.open}
+          title={openOff ?? linkWords.open}
+          disabled={openOff !== null}
+          onClick={() => {
+            if (address) window.open(address, '_blank', 'noopener,noreferrer');
+          }}
+        >
+          <ArrowUpRight {...ICON} />
+        </ChromeButton>
         {current ? (
-          <Button size="sm" variant="ghost" icon={<Unlink className="size-3.5" />} onClick={remove}>
-            Remove
-          </Button>
+          <ChromeButton square aria-label={linkWords.remove} title={linkWords.removeTip} onClick={remove}>
+            <Unlink {...ICON} />
+          </ChromeButton>
         ) : null}
-        <Button size="sm" variant="primary" disabled={!valid} onClick={apply}>
-          Apply
-        </Button>
+        <ChromeButton square aria-label={linkWords.save} title={`${linkWords.save} (Enter)`} disabled={problem !== null || typed === ''} onClick={save}>
+          <Check {...ICON} />
+        </ChromeButton>
       </div>
+      {problem ? (
+        <p id={hintId} role="alert" className="ms-6 text-[12px] text-danger">
+          {problem}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -693,7 +862,10 @@ function LinkFields({ node, onDone }: { node: SlideNode | null; onDone: () => vo
 function LinkButton({ node }: { node: SlideNode | null }): ReactNode {
   const [open, setOpen] = useState(false);
   const current = editorSelectionHref() ?? (node ? nodeUniformLink(node) : undefined);
+  const typing = Boolean(activeEditor());
   const requests = useUi((s) => s.linkRequests);
+  const draft = useRef<string | null>(null);
+  const ended = useRef<LinkFieldEnd | null>(null);
   // Only a request made while the button is shown opens it: one made while the strip was hidden is not kept for later.
   const seen = useRef(requests);
   useEffect(() => {
@@ -707,22 +879,47 @@ function LinkButton({ node }: { node: SlideNode | null }): ReactNode {
     seen.current = requests;
     setOpen(true);
   }, [requests]);
+  const close = (end: LinkFieldEnd | null): void => {
+    if (end === null && draft.current !== null) announce(linkWords.unsaved);
+    draft.current = null;
+    ended.current = end;
+    setOpen(false);
+  };
+  const tip = linkWords.button(typing, current);
   return (
     <Popover
       open={open}
       side="bottom"
       align="start"
       onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) refocusEditor();
+        if (next && !typing && current !== undefined) {
+          // A selected element's link button takes its link off.
+          updateSelection('Remove link', (n) => setNodeMark(n, 'href', undefined));
+          return;
+        }
+        if (next) {
+          ended.current = null;
+          setOpen(true);
+          return;
+        }
+        close(ended.current);
+        refocusEditor();
       }}
       trigger={
-        <ChromeButton square aria-label="Link" title={`Link (${MOD}K)`} pressed={Boolean(current)} data-fold-keep="">
+        <ChromeButton square aria-label="Link" title={`${tip} (${MOD}K)`} pressed={Boolean(current)} data-fold-keep="">
           <Link2 {...ICON} />
         </ChromeButton>
       }
     >
-      <LinkFields node={node} onDone={() => setOpen(false)} />
+      <LinkFields
+        node={node}
+        draft={draft}
+        onDone={(end) => {
+          ended.current = end;
+          close(end);
+          refocusEditor();
+        }}
+      />
     </Popover>
   );
 }
@@ -738,6 +935,7 @@ function LinkPrompt(): ReactNode {
   const { nodes } = useSelectedNodes();
   const seen = useRef(requests);
   const [range, setRange] = useState<Range | null>(null);
+  const promptDraft = useRef<string | null>(null);
   useEffect(() => {
     if (requests === seen.current) return;
     seen.current = requests;
@@ -764,6 +962,8 @@ function LinkPrompt(): ReactNode {
       open
       onOpenChange={(next) => {
         if (next) return;
+        if (promptDraft.current !== null) announce(linkWords.unsaved);
+        promptDraft.current = null;
         close();
         refocusEditor();
       }}
@@ -771,7 +971,15 @@ function LinkPrompt(): ReactNode {
       <BasePopover.Portal>
         <BasePopover.Positioner anchor={anchor} side="top" align="start" sideOffset={8} collisionPadding={8} className="z-[1000]">
           <BasePopover.Popup aria-label="Link" finalFocus={false} className={cn(POPUP_LOOK, 'p-3')}>
-            <LinkFields node={nodes.length === 1 ? nodes[0]! : null} onDone={close} />
+            <LinkFields
+              node={nodes.length === 1 ? nodes[0]! : null}
+              draft={promptDraft}
+              onDone={() => {
+                promptDraft.current = null;
+                close();
+                refocusEditor();
+              }}
+            />
           </BasePopover.Popup>
         </BasePopover.Positioner>
       </BasePopover.Portal>

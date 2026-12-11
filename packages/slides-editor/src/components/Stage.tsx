@@ -18,19 +18,22 @@ import { installRightDragPan, isApplePlatform } from '@openartifactsai/editor-ki
 import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { SlideView, useElementSize, type RenderOptions } from '../render/SlideView.tsx';
 import { useDeck } from '../state/deck.ts';
-import { stageScale, useView } from '../state/view.ts';
+import { maxStageScale, stageScale, useView } from '../state/view.ts';
 import { isPlaceable, pickFiles, placeFiles, replaceImage } from '../services/assets.ts';
 import { setClipboardRegion } from '../services/clipboard.ts';
 import { canChange, editableEntry, refuse } from '../services/commands.ts';
 import { allLocked, LOCKED_REFUSAL, settledSelection } from '../lib/locks.ts';
 import { isMacControlClick } from '../lib/context-click.ts';
-import { caretRoom, insetBox, overlaps, REVEAL_FOCUS_EVENT, revealOffset, ZOOM_STEP_EVENT, type Box } from '../lib/reveal.ts';
+import { caretRoom, insetBox, overlaps, REVEAL_FOCUS_EVENT, revealOffset, scaleToShow, unionBox, ZOOM_SELECTION_EVENT, ZOOM_STEP_EVENT, type Box } from '../lib/reveal.ts';
 import { useComments } from '../services/comments.ts';
 import { highlightMatches, useFind } from '../services/find.ts';
 import { resolveSrc } from '../services/session.ts';
 import { ContextMenu } from './ContextMenu.tsx';
 import { NotesEditor } from './NotesPane.tsx';
 import { CHROME_BOTTOM, CHROME_TOP } from './StageChrome.tsx';
+import { sendCursor } from '../services/cursors.ts';
+import { StageCursors } from './Presence.tsx';
+import { CHANGE_LAYOUT_ROOM, ChangeLayout, useChangeLayoutShown } from './ChangeLayout.tsx';
 import { CommentPins } from './comments/CommentPins.tsx';
 import { activeEditor, setPendingCaret, TextEditor } from './TextEditor.tsx';
 import { toSlidePoint } from './stage/geometry.ts';
@@ -72,6 +75,7 @@ export function Stage(): ReactNode {
   const tool = useView((s) => s.tool);
   const commentsOn = useComments((s) => s.on);
   const showNotes = useView((s) => s.showNotes);
+  const layoutStrip = useChangeLayoutShown(useView((s) => s.current));
   const pan = useStageGesture((s) => (s.panning ? 'drag' : s.spaceHeld ? 'ready' : undefined));
   const scroller = useRef<HTMLDivElement>(null);
   // The stage once it is on the page (it is a blank until the slide loads), for the listeners that need it.
@@ -89,9 +93,9 @@ export function Stage(): ReactNode {
   const deckSize = useDeck((s) => s.index.size);
   useEffect(() => {
     if (!size || size.w <= 0 || size.h <= 0) return;
-    const high = size.h - TOP - BOTTOM - (showNotes ? NOTES_ROOM : 0);
+    const high = size.h - TOP - BOTTOM - (showNotes ? NOTES_ROOM : layoutStrip ? CHANGE_LAYOUT_ROOM : 0);
     useView.getState().setFitScale(Math.max(0.05, Math.min((size.w - SIDE * 2) / SLIDE_WIDTH, high / SLIDE_HEIGHT)));
-  }, [size, showNotes, deckSize]);
+  }, [size, showNotes, layoutStrip, deckSize]);
 
   // The slide's root element (gestures and the overlay measure inside it).
   useLayoutEffect(() => {
@@ -358,9 +362,18 @@ export function Stage(): ReactNode {
       >
         <div
           className="flex min-h-full min-w-full flex-col items-center justify-center"
-          style={{ paddingTop: TOP, paddingBottom: BOTTOM + (showNotes ? NOTES_ROOM : 0), paddingLeft: SIDE, paddingRight: SIDE, width: 'max-content', height: 'max-content' }}
+          style={{ paddingTop: TOP, paddingBottom: BOTTOM + (showNotes ? NOTES_ROOM : layoutStrip ? CHANGE_LAYOUT_ROOM : 0), paddingLeft: SIDE, paddingRight: SIDE, width: 'max-content', height: 'max-content' }}
         >
-          <div className="relative shrink-0 shadow-slide" style={{ width, height, borderRadius: corner }}>
+          <div
+            className="relative shrink-0 shadow-slide"
+            style={{ width, height, borderRadius: corner }}
+            onPointerMove={(event) => {
+              if (event.pointerType !== 'mouse') return;
+              const box = event.currentTarget.getBoundingClientRect();
+              sendCursor({ slideId: slide.id, on: 'stage', x: (event.clientX - box.left) / Math.max(1, box.width), y: (event.clientY - box.top) / Math.max(1, box.height) });
+            }}
+            onPointerLeave={() => sendCursor(null)}
+          >
             <div className="absolute left-0 top-0 origin-top-left" style={{ width: SLIDE_WIDTH, height: SLIDE_HEIGHT, transform: `scale(${scale})` }}>
               <SlideView slide={slide} options={options} rootRef={rootRef} style={{ borderRadius: corner / scale }} />
             </div>
@@ -368,6 +381,12 @@ export function Stage(): ReactNode {
               <Overlay ctx={ctx} slide={slide}>
                 <CommentPins ctx={ctx} slide={slide} />
               </Overlay>
+            ) : null}
+            <StageCursors id={slide.id} />
+            {!showNotes && layoutStrip ? (
+              <div className="absolute left-1/2 top-full -translate-x-1/2">
+                <ChangeLayout slideId={slide.id} />
+              </div>
             ) : null}
             {slide.hidden ? (
               <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-full bg-chrome/90 px-2 py-0.5 text-[11px] text-chrome-secondary shadow-chrome">
@@ -430,6 +449,45 @@ function focusBox(root: HTMLElement | null): { box: Box; caret: boolean } | null
   return element ? { box: element.getBoundingClientRect(), caret: false } : null;
 }
 
+/** The screen box around the selected elements, or null. */
+function selectionBox(root: HTMLElement | null): Box | null {
+  if (!root) return null;
+  const boxes = useView
+    .getState()
+    .selection.map((path) => root.querySelector(`[data-open-artifacts-path="${pathKey(path)}"]`)?.getBoundingClientRect())
+    .filter((box): box is DOMRect => box !== undefined);
+  return unionBox(boxes);
+}
+
+/**
+ * Zooms so the selection fills the stage, centred; back to fitting the slide
+ * when the selection needs no more than that.
+ */
+function zoomToSelection(scroller: HTMLElement | null, root: HTMLElement | null): void {
+  const box = selectionBox(root);
+  if (!scroller || !box) return;
+  const view = useView.getState();
+  const fit = view.fitScale;
+  const next = scaleToShow(uncoveredStage(scroller), box, stageScale(view), fit, maxStageScale(fit));
+  if (next <= fit + 1e-4) {
+    view.setZoom('fit');
+    return;
+  }
+  view.setZoom(next);
+  // Centre the selection once the stage has laid out at the new scale.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const shown = selectionBox(root);
+      if (!shown) return;
+      const area = uncoveredStage(scroller);
+      scroller.scrollBy({
+        left: (shown.left + shown.right) / 2 - (area.left + area.right) / 2,
+        top: (shown.top + shown.bottom) / 2 - (area.top + area.bottom) / 2,
+      });
+    }),
+  );
+}
+
 /** Scrolls the stage as little as it takes for the focus to show (the caret keeping clear of the edges). */
 function revealFocusIn(scroller: HTMLElement | null, root: HTMLElement | null): void {
   const target = scroller ? focusBox(root) : null;
@@ -479,6 +537,7 @@ function useKeepFocusInView(scroller: RefObject<HTMLElement | null>, rootRef: Re
     const { signal } = wiring;
     window.addEventListener(REVEAL_FOCUS_EVENT, reveal, { signal });
     window.addEventListener(ZOOM_STEP_EVENT, onZoomStep, { signal });
+    window.addEventListener(ZOOM_SELECTION_EVENT, () => zoomToSelection(scroller.current, rootRef.current), { signal });
     document.addEventListener('selectionchange', onSelectionChange, { signal });
     for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, onUp, { signal, capture: true });
     window.addEventListener('pointerdown', onDown, { signal, capture: true });

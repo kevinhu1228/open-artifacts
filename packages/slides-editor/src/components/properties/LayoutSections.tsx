@@ -588,7 +588,7 @@ function StackRows({ target, style }: { target: Target; style: StyleMap }): Reac
           onChange={(dir) => patchTarget(target, 'Direction', dir === 'h' ? { 'flex-direction': 'row' } : { 'flex-direction': undefined, 'flex-wrap': undefined })}
         />
         <IconButton
-          label={wrap ? 'Children wrap onto more rows — click for one row' : 'Wrap children onto more rows'}
+          label={wrap ? 'Wraps onto new lines' : 'No wrap'}
           icon={<CornerDownLeft strokeWidth={1.5} />}
           active={wrap}
           disabled={!row}
@@ -605,7 +605,7 @@ function StackRows({ target, style }: { target: Target; style: StyleMap }): Reac
           <Segmented<Edge> aria-label="Align" vertical={!row} className={row ? 'min-w-0 flex-1' : undefined} value={align} options={edges('align', 'Align')} onChange={(edge) => commitCss(target, 'align-items', edge, 'Align')} />
         </div>
         <IconButton
-          label={distributed ? 'Distribute: space between — click to pack' : 'Distribute (space between); needs main-axis room to show'}
+          label={distributed ? 'Distribute: space between — click to pack' : 'Distribute (space between)'}
           icon={<DistributeIcon strokeWidth={1.5} />}
           active={distributed}
           onClick={() => commitCss(target, 'justify-content', distributed ? '' : 'space-between', 'Distribute')}

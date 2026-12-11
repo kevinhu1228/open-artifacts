@@ -6,6 +6,7 @@
  */
 
 import { slideList } from './notes.ts';
+import { ALL_SLIDES_ARRIVED, partialDownloadWords } from '../../lib/arrival-words.ts';
 
 /** One reason the download will miss slides. */
 export interface WarningPart {
@@ -20,8 +21,8 @@ export interface WarningPart {
 
 /** What the warning is built from. */
 export interface WarningFacts {
-  /** Slides written and planned, while the agent is still writing the deck. */
-  writing: { written: number; planned: number } | null;
+  /** Slides written and planned, while slides of the outline have not arrived (`adding`: the agent is still writing). */
+  writing: { written: number; planned: number; adding?: boolean } | null;
   /** Numbers (in the deck) of the slides with errors. */
   held: readonly number[];
 }
@@ -30,12 +31,13 @@ export interface WarningFacts {
 export function exportWarning(facts: WarningFacts): WarningPart[] {
   const parts: WarningPart[] = [];
   if (facts.writing) {
-    const { written, planned } = facts.writing;
+    const { written, planned, adding = true } = facts.writing;
+    const lead = adding ? 'The agent is still adding slides.' : 'Some slides haven’t been added.';
     parts.push({
       kind: 'writing',
-      line: `Only ${written} of ${planned} slides are written so far. The download will have just those.`,
-      say: 'The deck is still being written.',
-      cleared: 'Every slide is written now.',
+      line: `${lead} ${partialDownloadWords(written, planned, adding).message}`,
+      say: lead,
+      cleared: ALL_SLIDES_ARRIVED,
     });
   }
   const held = [...new Set(facts.held)].sort((a, b) => a - b);

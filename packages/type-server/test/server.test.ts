@@ -281,7 +281,8 @@ describe('type server', () => {
     assert.equal(res.status, 200, 'over the 25 MB other types take');
     assert.equal(uploadLimitOf('design', false), 200 * 1024 * 1024);
     assert.equal(uploadLimitOf('design', true), 25 * 1024 * 1024, 'a cloud host keeps its own limit');
-    assert.equal(uploadLimitOf('slides', false), 25 * 1024 * 1024);
+    assert.equal(uploadLimitOf('slides', false), 32 * 1024 * 1024);
+    assert.equal(uploadLimitOf('slides', true), 25 * 1024 * 1024);
     assert.equal(uploadLimitOf('whiteboard', false), 32 * 1024 * 1024);
     assert.equal(uploadLimitOf('whiteboard', true), 25 * 1024 * 1024);
   });

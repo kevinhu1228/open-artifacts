@@ -16,6 +16,7 @@ import { useDeck } from '../../state/deck.ts';
 import { useElementSize } from '../../render/SlideView.tsx';
 import { EXIT_LABEL, resetClock, speakerRows, toggleClock } from '../../lib/present-controls.ts';
 import { NotesEditor } from '../NotesPane.tsx';
+import { NotesSizeControl, useNotesSize } from './NotesSize.tsx';
 import { Preview, formatElapsed, type ShowClock } from './SpeakerWindow.tsx';
 import type { ShowPosition } from './Presenter.tsx';
 
@@ -58,6 +59,7 @@ function Neighbour({ slide, label, width, thumb }: { slide: Slide | undefined; l
 /** The in-page speaker view of a show playing in another window. */
 export function SpeakerPage({ position, index, count, steps, previousId, nextId, notes, clock, onClock, onNext, onPrevious, onExit }: SpeakerPageProps): ReactNode {
   const slide = useDeck((s) => s.slides[position.id]?.slide);
+  const [notesSize, setNotesSize] = useNotesSize();
   const previousSlide = useDeck((s) => (previousId ? s.slides[previousId]?.slide : undefined));
   const nextSlide = useDeck((s) => (nextId ? s.slides[nextId]?.slide : undefined));
   const root = useRef<HTMLDivElement>(null);
@@ -141,12 +143,18 @@ export function SpeakerPage({ position, index, count, steps, previousId, nextId,
         </div>
         {notes ? (
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="px-4 pt-3 text-[11px] uppercase tracking-wide text-white/50">Speaker notes</div>
-            <NotesEditor
-              key={position.id}
-              slideId={position.id}
-              className="h-full w-full resize-none bg-transparent px-4 py-2 text-[clamp(0.9375rem,1.6vw,1.375rem)] leading-relaxed text-white outline-none placeholder:text-white/40"
-            />
+            <div className="flex items-center gap-2 px-4 pt-3 text-[11px] uppercase tracking-wide text-white/50">
+              <span className="flex-1">Speaker notes</span>
+              <NotesSizeControl size={notesSize} onSize={setNotesSize} />
+            </div>
+            <div className="min-h-0 flex-1" style={{ fontSize: `calc(clamp(0.9375rem,1.6vw,1.375rem) * ${notesSize})` }}>
+              <NotesEditor
+                key={position.id}
+                slideId={position.id}
+                label="Speaker notes"
+                className="h-full w-full resize-none bg-transparent px-4 py-2 leading-relaxed text-white outline-none placeholder:text-white/40 [font-size:inherit]"
+              />
+            </div>
           </div>
         ) : null}
       </div>

@@ -13,24 +13,33 @@ import { cn } from '@openartifactsai/ui';
 import { useDeck } from '../state/deck.ts';
 import { useAgent } from '../services/agent.ts';
 import { usePlanned, useCreation } from '../services/creation.ts';
-import { CREATION_TIMING, nextTipDelay, tipIndexAt, tipText } from '../services/creation-plan.ts';
+import { announce } from '@openartifactsai/editor-kit';
+import { CREATION_TIMING, CREATION_TIPS, WORKING_LATE, workingLine, workingText, type WorkingLine } from '../services/creation-plan.ts';
 
-/** The tip shown now, rotating while `enabled`. */
+/** The writing session whose lateness was said, so it is said once. */
+let saidLate = -1;
+
+/** The status line shown now, changing while `enabled`. */
 function useTip(startedAt: number, enabled: boolean): string {
   const agent = useAgent((s) => s.status.name);
-  const [index, setIndex] = useState(-1);
+  const [line, setLine] = useState<WorkingLine>('label');
   useEffect(() => {
     if (!enabled) return;
-    let timer: ReturnType<typeof setTimeout>;
+    const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = (): void => {
-      const elapsed = Date.now() - startedAt;
-      setIndex(tipIndexAt(elapsed));
-      timer = setTimeout(tick, nextTipDelay(elapsed));
+      const now = workingLine(Date.now() - startedAt, still ? 0 : CREATION_TIPS.length);
+      setLine(now.line);
+      if (now.line === 'late' && saidLate !== startedAt) {
+        saidLate = startedAt;
+        announce(WORKING_LATE);
+      }
+      if (Number.isFinite(now.forMs)) timer = setTimeout(tick, Math.max(50, now.forMs));
     };
     tick();
     return () => clearTimeout(timer);
   }, [startedAt, enabled]);
-  return tipText(index, agent);
+  return workingText(line, agent);
 }
 
 /** The agent's cursor parked on the cell being written. */

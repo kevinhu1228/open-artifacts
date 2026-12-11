@@ -29,6 +29,7 @@ import {
   pathKey,
   videoEmbedUrl,
   videoThumbnailUrl,
+  WORDS_LOOK_PROPERTIES,
   type BuildSpec,
   type ConnectorNode,
   type IconNode,
@@ -45,6 +46,7 @@ import {
   type TextBoxNode,
   type TextNode,
   type EmbedNode,
+  type WordsLook,
 } from '@openartifactsai/slides-core';
 import { ImageIcon, Video } from 'lucide-react';
 import { ClipPlayButton, ClipPlayer, ClipSign } from './clip.tsx';
@@ -271,6 +273,7 @@ export function RunsView({ runs, linkable }: { runs: readonly Run[]; linkable: b
     const lines = run.text.split('\n');
     let content: ReactNode = lines.flatMap((line, j) => (j === 0 ? [line] : [<br key={`br${j}`} />, line]));
     const marks = run.marks;
+    if (marks?.look) content = <span data-words="" style={wordsStyle(marks.look)}>{content}</span>;
     if (marks?.color || marks?.regular) content = <span style={{ color: marks.color, fontWeight: marks.regular && !marks.b ? 400 : undefined }}>{content}</span>;
     if (marks?.u) content = <u>{content}</u>;
     if (marks?.i) content = <i>{content}</i>;
@@ -296,6 +299,16 @@ export function RunsView({ runs, linkable }: { runs: readonly Run[]; linkable: b
   return out;
 }
 
+/** The React style of a `<span data-words>`'s look. */
+function wordsStyle(look: WordsLook): CSSProperties {
+  const style: Record<string, string> = {};
+  for (const property of WORDS_LOOK_PROPERTIES) {
+    const value = look[property];
+    if (value) style[property.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
+  }
+  return style;
+}
+
 function RunFragment({ children }: { children: ReactNode }): ReactNode {
   return children;
 }
@@ -317,7 +330,7 @@ function TextView({ node, path }: NodeProps<TextNode>): ReactNode {
   const style = toReactStyle(node.style, { resolveUrl: options.resolveSrc });
   if (node.fit === 'grow') style.flexShrink = 0;
   return (
-    <Tag ref={ref as RefObject<HTMLHeadingElement>} {...frameOf(node, path, 'open-artifacts-text', options.builds?.get(path[0]!))} style={style}>
+    <Tag ref={ref as RefObject<HTMLHeadingElement>} {...frameOf(node, path, 'open-artifacts-text', options.builds?.get(path[0]!))} lang={node.lang} dir={node.dir} style={style}>
       <RunsView runs={node.runs} linkable={linksLive(options)} />
     </Tag>
   );
@@ -331,7 +344,7 @@ function ListView({ node, path, inBox }: NodeProps<ListNode> & { inBox?: boolean
   const style = withItemMargin(toReactStyle(node.style, { resolveUrl: options.resolveSrc }), node.itemMargin);
   if (node.fit === 'grow') style.flexShrink = 0;
   return (
-    <Tag ref={ref as RefObject<never>} {...frameOf(node, path, 'open-artifacts-list', options.builds?.get(path[0]!))} style={style} start={node.start} reversed={node.reversed}>
+    <Tag ref={ref as RefObject<never>} {...frameOf(node, path, 'open-artifacts-list', options.builds?.get(path[0]!))} lang={node.lang} style={style} start={node.start} reversed={node.reversed}>
       {listLevel(node.items, 0, 0, Tag, linksLive(options), node.levels).nodes}
     </Tag>
   );
@@ -393,7 +406,7 @@ function TextBoxView({ node, path }: NodeProps<TextBoxNode>): ReactNode {
     return first;
   });
   return (
-    <div ref={ref} {...frameOf(node, path, 'open-artifacts-textbox', options.builds?.get(path[0]!))} style={style}>
+    <div ref={ref} {...frameOf(node, path, 'open-artifacts-textbox', options.builds?.get(path[0]!))} lang={node.lang} dir={node.dir} style={style}>
       {node.blocks.map((block, i) => {
         const blockStyle = toReactStyle(block.style);
         if (block.kind === 'text') {
@@ -515,6 +528,7 @@ function ClipView({ node, clipKey, poster }: { node: ImageNode; clipKey: string;
         {still ? <img src={still} alt="" style={pictureStyle(node)} /> : null}
         {waiting ? (
           <ClipPlayButton
+            waiting
             onPlay={() => {
               setClicked(true);
               options.onStartClip?.(clipKey);
@@ -794,7 +808,7 @@ export const SlideView = memo(function SlideView({ slide, options = DEFAULT_OPTI
   return (
     <OptionsContext.Provider value={options}>
       <ClipCapacityContext.Provider value={capacity}>
-        <div ref={rootRef} className={[SLIDE_CLASS, className].filter(Boolean).join(' ')} data-open-artifacts-slide={slide.id} data-open-artifacts-mode={options.mode} style={{ ...sectionStyle, ...style }}>
+        <div ref={rootRef} className={[SLIDE_CLASS, className].filter(Boolean).join(' ')} data-open-artifacts-slide={slide.id} data-open-artifacts-mode={options.mode} lang={slide.lang} dir={slide.dir} style={{ ...sectionStyle, ...style }}>
           {layers}
         </div>
       </ClipCapacityContext.Provider>

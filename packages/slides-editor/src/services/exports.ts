@@ -64,7 +64,7 @@ export function exportBusy(): boolean {
 
 /** The note of an export made while the agent was still writing the deck. */
 export function writingNote(written: number, planned: number): string {
-  return `The deck was still being written: only ${written} of ${planned} planned slides were included.`;
+  return `The agent is still adding slides (${written} of ${planned} so far); exporting only ${written === 1 ? 'that one' : `those ${written}`}.`;
 }
 
 /** The deck's title for file names and documents. */
@@ -136,7 +136,22 @@ async function render(request: ExportRequest, job: ExportJob, at: StepTry): Prom
  * done. Rejects with a readable error (nothing to export, a file too large,
  * the host refusing it, another export running).
  */
-export async function runExport(request: ExportRequest, progress?: (done: number, total: number) => void, options: { writing?: { written: number; planned: number } } = {}): Promise<ExportResult> {
+/** An export the person stopped. */
+export class ExportCancelled extends Error {
+  constructor() {
+    super('Export cancelled');
+    this.name = 'ExportCancelled';
+  }
+}
+
+export async function runExport(
+  request: ExportRequest,
+  progress?: (done: number, total: number) => void,
+  options: { writing?: { written: number; planned: number }; signal?: AbortSignal } = {},
+): Promise<ExportResult> {
+  const stopped = (): void => {
+    if (options.signal?.aborted) throw new ExportCancelled();
+  };
   const current = maybeSession();
   if (!current || !mayExportHere(current.viewer.role, current.downloads)) throw new Error('Only the owner can download the deck.');
   if (busy) throw new Error('Another export is still running.');
@@ -186,13 +201,18 @@ export async function runExport(request: ExportRequest, progress?: (done: number
         capture,
         notes,
         begin: (number) => {
+          stopped();
           current = number;
         },
-        progress: (done) => progress?.(Math.min(done, total), total),
+        progress: (done) => {
+          stopped();
+          progress?.(Math.min(done, total), total);
+        },
       };
       return render(request, job, at);
     };
     const blob = plan ? await fitWithinLimit(plan.ladder, plan.start, attempt, freshNotes) : await attempt({ step: null, canStepDown: false, steppedDown: false });
+    stopped();
     const name = request.format === 'png' ? slideFileName(title, slides[0]!.number, 'png') : exportFileName(title, request.format);
     const saved = await saveExport(name, blob, maybeSession()?.downloads ?? null);
     return { name, notes: notes.list(), savedTo: saved.savedTo };

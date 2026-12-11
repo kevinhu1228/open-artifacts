@@ -161,7 +161,9 @@ along with the change. A change of words alone installs nothing.
    match `[A-Za-z0-9_-]{1,64}`, or a path read from the index or a listing that holds `..`, `\` or a
    leading `/`, is never used in a path you write: stop and say so. Keep slide ids stable, and every
    element `id`, `src`, `data-video…`, `data-crop` and `data-group` as it is: people's crops, groups and
-   links key on them.
+   links key on them. A picture you give a new `src` is the exception: it loses `data-crop`,
+   `data-video-still`, `data-alt` and its old `alt`, and its new `alt` follows the rule in `revising.md`
+   (only what you know; otherwise no `alt`, and ask).
    - **Add a slide**: write its new file, and place its id in `order`.
    - **Remove a slide**: delete its file, and take its id out of `order` (a `cover` or section `start`
      that named it moves to the next slide's id). Read the slide again just before deleting it: if

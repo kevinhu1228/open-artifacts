@@ -22,9 +22,10 @@ import {
   Type,
   Ungroup,
 } from 'lucide-react';
-import { isTextual, nodeAt, rotationOf, samePath, type NodePath, type TableNode } from '@openartifactsai/slides-core';
-import { MenuItem, MenuSeparator, toast } from '@openartifactsai/ui';
+import { hasHeaderRow, isTextual, nodeAt, rotationOf, samePath, TABLE_MOVES, tableLineMove, type NodePath, type TableNode } from '@openartifactsai/slides-core';
+import { MenuCheckboxItem, MenuItem, MenuSeparator, MenuSubmenu, toast } from '@openartifactsai/ui';
 import { useView } from '../../state/view.ts';
+import { OthersCursorsRow } from '../Presence.tsx';
 import { tableTarget, type TableTarget } from '../../lib/table-target.ts';
 import type { TableChange } from '../../lib/cell-reentry.ts';
 import type { MenuCloseReason } from '../ContextMenu.tsx';
@@ -43,6 +44,7 @@ import {
   groupSelection,
   pasteStyle,
   reorderSelection,
+  reorderWouldMove,
   selectAll,
   selectAllBlocked,
   selectedPaths,
@@ -50,10 +52,14 @@ import {
   toggleSelectionLock,
   ungroupSelection,
   editTable,
+  moveTableLines,
   reenterCell,
+  setTableHeader,
   tableAddRefusal,
   tableRemoveRefusal,
 } from '../../services/commands.ts';
+import { lineWords } from '../../lib/table-lines.ts';
+import { announce } from '@openartifactsai/editor-kit';
 import { SlideMenuItems } from '../SlideMenu.tsx';
 import { useStageGesture } from './store.ts';
 import { startScale } from '../../services/scale.ts';
@@ -92,6 +98,7 @@ export function stageMenuFocus(reason: MenuCloseReason): HTMLElement | null | un
 export function StageMenuItems(): ReactNode {
   // Opened while typing, Cut, Copy and Duplicate leave their keys to the text.
   const [typingAtOpen] = useState(() => useView.getState().textEdit !== null);
+  const [cellAtOpen] = useState(() => useView.getState().textEdit?.cell ?? null);
   const view = useView.getState();
   const slide = currentSlide();
   const editable = editableEntry(view.current) !== null;
@@ -116,6 +123,11 @@ export function StageMenuItems(): ReactNode {
           </MenuItem>
         ) : null}
         <MenuSeparator />
+        <MenuItem keys={{ mod: true, key: '0' }} onSelect={() => useView.getState().setZoom('fit')}>
+          Fit the slide
+        </MenuItem>
+        <OthersCursorsRow />
+        <MenuSeparator />
         <SlideMenuItems ids={[view.current]} />
       </>
     );
@@ -129,6 +141,7 @@ export function StageMenuItems(): ReactNode {
   const lockedGroup = selectionLockRefusal('ungroup');
   const lockRow = lockMenuRow(slide, paths);
   const why = (reason: string | null) => ({ disabled: reason !== null, title: reason ?? undefined });
+  const lockedTable = locked !== null;
   return (
     <>
       {editable ? (
@@ -155,9 +168,13 @@ export function StageMenuItems(): ReactNode {
           >
             {lockRow.label}
           </MenuItem>
-          <MenuItem icon={<Trash2 className="size-4" />} keys={{ key: 'Backspace' }} danger {...why(locked)} onSelect={deleteSelection}>
-            Delete
-          </MenuItem>
+          {cellAtOpen && node?.kind === 'table' && single && !lockedTable ? (
+            <TableDeleteMenu table={node} path={single} cell={cellAtOpen} />
+          ) : (
+            <MenuItem icon={<Trash2 className="size-4" />} keys={{ key: 'Backspace' }} danger {...why(locked)} onSelect={deleteSelection}>
+              Delete
+            </MenuItem>
+          )}
           <MenuSeparator />
           {node && isTextual(node) ? (
             <MenuItem icon={<Type className="size-4" />} keys={{ key: 'Enter' }} onSelect={enterSelection}>
@@ -185,11 +202,11 @@ export function StageMenuItems(): ReactNode {
                 });
               }}
             >
-              Replace picture…
+              Replace image
             </MenuItem>
           ) : null}
           {node?.kind === 'table' && single ? <TableMenuItems table={node} path={single} /> : null}
-          <MenuItem icon={<BringToFront className="size-4" />} keys={{ key: ']' }} {...why(locked)} onSelect={() => reorderSelection('front')}>
+          <MenuItem icon={<BringToFront className="size-4" />} keys={{ key: ']' }} {...why(locked ?? (reorderWouldMove('front') ? null : 'Already at the front'))} onSelect={() => reorderSelection('front')}>
             Bring to front
           </MenuItem>
           <MenuItem keys={{ mod: true, key: ']' }} {...why(locked)} onSelect={() => reorderSelection('forward')}>
@@ -198,7 +215,7 @@ export function StageMenuItems(): ReactNode {
           <MenuItem keys={{ mod: true, key: '[' }} {...why(locked)} onSelect={() => reorderSelection('backward')}>
             Send backward
           </MenuItem>
-          <MenuItem icon={<SendToBack className="size-4" />} keys={{ key: '[' }} {...why(locked)} onSelect={() => reorderSelection('back')}>
+          <MenuItem icon={<SendToBack className="size-4" />} keys={{ key: '[' }} {...why(locked ?? (reorderWouldMove('back') ? null : 'Already at the back'))} onSelect={() => reorderSelection('back')}>
             Send to back
           </MenuItem>
           <MenuSeparator />
@@ -262,30 +279,66 @@ function TableMenuItems({ table, path }: { table: TableNode; path: NodePath }): 
   };
   const addRow = tableAddRefusal(table, 'row');
   const addColumn = tableAddRefusal(table, 'column');
+  const header = hasHeaderRow(table);
+  const moves = cell
+    ? TABLE_MOVES.flatMap((move) => {
+        const line = tableLineMove(table, cell, move);
+        return line ? [{ move, line }] : [];
+      })
+    : [];
   const removeRow = tableRemoveRefusal(table, 'row');
   const removeColumn = tableRemoveRefusal(table, 'column');
   return (
     <>
       {cell ? (
         <>
-          <MenuItem disabled={addRow !== null} onSelect={() => change('addRow', cell[0])}>
-            Insert row above
-          </MenuItem>
-          <MenuItem disabled={addRow !== null} onSelect={() => change('addRow', cell[0] + 1)}>
-            Insert row below
-          </MenuItem>
-          <MenuItem disabled={addColumn !== null} onSelect={() => change('addColumn', cell[1])}>
-            Insert column left
-          </MenuItem>
-          <MenuItem disabled={addColumn !== null} onSelect={() => change('addColumn', cell[1] + 1)}>
-            Insert column right
-          </MenuItem>
-          <MenuItem disabled={removeRow !== null} onSelect={() => change('removeRow', cell[0])}>
-            Delete row
-          </MenuItem>
-          <MenuItem disabled={removeColumn !== null} onSelect={() => change('removeColumn', cell[1])}>
-            Delete column
-          </MenuItem>
+          <MenuSubmenu label="Insert">
+            {header && cell[0] === 0 ? null : (
+              <MenuItem disabled={addRow !== null} title={addRow ?? undefined} onSelect={() => change('addRow', cell[0])}>
+                Row above
+              </MenuItem>
+            )}
+            <MenuItem disabled={addRow !== null} title={addRow ?? undefined} onSelect={() => change('addRow', cell[0] + 1)}>
+              Row below
+            </MenuItem>
+            <MenuItem disabled={addColumn !== null} title={addColumn ?? undefined} onSelect={() => change('addColumn', cell[1])}>
+              Column left
+            </MenuItem>
+            <MenuItem disabled={addColumn !== null} title={addColumn ?? undefined} onSelect={() => change('addColumn', cell[1] + 1)}>
+              Column right
+            </MenuItem>
+          </MenuSubmenu>
+          {moves.length ? (
+            <MenuSubmenu label={lineWords.move}>
+              {moves.map(({ move, line }) => (
+                <MenuItem
+                  key={move}
+                  onSelect={() => {
+                    if (keyboardCellMenu?.target === opened) keyboardCellMenu.rowChosen = true;
+                    const row = line.axis === 'row';
+                    moveTableLines(opened.path, line.axis, [line.from], line.to > line.from ? line.to + 1 : line.to, () => announce(lineWords.moved(row)));
+                  }}
+                >
+                  {lineWords.moveTo[move]}
+                </MenuItem>
+              ))}
+            </MenuSubmenu>
+          ) : null}
+          {cell[0] === 0 ? (
+            <>
+              <MenuSeparator />
+              <MenuCheckboxItem
+                checked={header}
+                closeOnClick
+                onCheckedChange={(on) => {
+                  if (keyboardCellMenu?.target === opened) keyboardCellMenu.rowChosen = true;
+                  setTableHeader(opened.path, on, () => announce(lineWords.headerNow(on)));
+                }}
+              >
+                {lineWords.header}
+              </MenuCheckboxItem>
+            </>
+          ) : null}
         </>
       ) : (
         <>
@@ -305,5 +358,37 @@ function TableMenuItems({ table, path }: { table: TableNode; path: NodePath }): 
       )}
       <MenuSeparator />
     </>
+  );
+}
+
+/** Delete in a cell's menu: the cell's row, its column, or the whole table; just the table when it has one row and one column. */
+function TableDeleteMenu({ table, path, cell }: { table: TableNode; path: NodePath; cell: readonly [number, number] }): ReactNode {
+  const [opened] = useState(() => tableTarget(useView.getState().current ?? '', path, table, cell));
+  const removeRow = tableRemoveRefusal(table, 'row');
+  const removeColumn = tableRemoveRefusal(table, 'column');
+  const tableItem = (label: string) => (
+    <MenuItem icon={<Trash2 className="size-4" />} keys={{ key: 'Backspace' }} danger onSelect={deleteSelection}>
+      {label}
+    </MenuItem>
+  );
+  if (removeRow !== null && removeColumn !== null) return tableItem('Delete table');
+  const remove = (axis: 'row' | 'column'): void => {
+    if (keyboardCellMenu?.target === opened) keyboardCellMenu.rowChosen = true;
+    editTable(opened.path, axis === 'row' ? 'removeRow' : 'removeColumn', axis === 'row' ? cell[0] : cell[1], opened);
+  };
+  return (
+    <MenuSubmenu label="Delete" icon={<Trash2 className="size-4" />}>
+      {removeRow === null ? (
+        <MenuItem danger onSelect={() => remove('row')}>
+          Row
+        </MenuItem>
+      ) : null}
+      {removeColumn === null ? (
+        <MenuItem danger onSelect={() => remove('column')}>
+          Column
+        </MenuItem>
+      ) : null}
+      {tableItem(lineWords.table)}
+    </MenuSubmenu>
   );
 }

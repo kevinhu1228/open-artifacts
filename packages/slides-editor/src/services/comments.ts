@@ -24,6 +24,7 @@ import { deckOrder, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 import { useAgent } from './agent.ts';
 import { maybeSession } from './session.ts';
+import { inkDetail } from './ink.ts';
 import { anchoredPath, anchorLocation, describeAnchor, makeAnchor, readAnchor, type AnchorPart, type SlideAnchor } from '../lib/comment-anchor.ts';
 
 export type { AnchorPart, SlideAnchor } from '../lib/comment-anchor.ts';
@@ -39,6 +40,8 @@ export const slidesComments = createComments<SlideAnchor>({
   parse: parseAnchor,
   serialize: (anchor) => JSON.stringify(anchor),
   label: (anchor) => anchorLabel(anchor),
+  // A drawn comment tells the agent what its marks are.
+  detail: (anchor) => inkDetail(anchor),
   location: (anchor) => locationOf(anchor),
   reveal: (anchor) => revealAnchor(anchor),
   canComment: commenter,

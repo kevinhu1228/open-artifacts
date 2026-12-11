@@ -61,7 +61,7 @@ function Pager({ index, count, title, go }: { index: number; count: number; titl
 
   const button = '!size-10';
   return (
-    <nav aria-label="Slides" className="flex h-12 shrink-0 items-center justify-center gap-2 border-t border-chrome-sep bg-chrome text-chrome-fg">
+    <nav aria-label="Slide navigation" className="flex h-12 shrink-0 items-center justify-center gap-2 border-t border-chrome-sep bg-chrome text-chrome-fg">
       <IconButton
         label="Previous slide"
         noTooltip

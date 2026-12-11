@@ -36,17 +36,22 @@ import { Banners, useRecoveryOffer } from './components/Banners.tsx';
 import { CrashCard } from './components/CrashCard.tsx';
 import { CreationAnnouncer, CreationStatus, CreationView } from './components/Creation.tsx';
 import { Dialogs } from './components/Dialogs.tsx';
+import { StartDeck } from './components/StartDeck.tsx';
 import { FindBar } from './components/FindBar.tsx';
 import { Rail } from './components/Rail.tsx';
 import { Stage } from './components/Stage.tsx';
 import { StageChrome } from './components/StageChrome.tsx';
 import { Announcer, TipGroup } from '@openartifactsai/editor-kit/react';
-import { guardFileDrops } from '@openartifactsai/editor-kit';
+import { announce, guardFileDrops } from '@openartifactsai/editor-kit';
 import { COMMENTS_ROOM, CommentList } from './components/comments/CommentList.tsx';
 import { PropertiesPanel } from './components/properties/PropertiesPanel.tsx';
 import { Presenter } from './components/present/Presenter.tsx';
 import { CanvasView } from './components/views/CanvasView.tsx';
 import { GridView } from './components/views/GridView.tsx';
+import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
+
+/** Said when the slide on stage was removed elsewhere. */
+const SLIDE_REMOVED = 'The slide you were on was removed.';
 
 /** Connects, loads the deck and picks the first slide. Runs once. */
 async function boot(): Promise<void> {
@@ -95,6 +100,7 @@ function EmptyDeck(): ReactNode {
   const writing = useCreation((s) => s.writing);
   // The agent is writing this deck: its outline as skeleton cells.
   if (writing) return <CreationView />;
+  if (editable) return <StartDeck agent={agent.available ? agent.name : null} />;
   return (
     <div data-open-artifacts-empty-deck="" className="flex min-w-0 flex-1 flex-col overflow-y-auto text-center">
       <div className="m-auto flex flex-col items-center gap-3 p-6">
@@ -157,17 +163,21 @@ export function App(): ReactNode {
     if (status === 'ready') syncDeckFonts(faces, resolveSrc);
   }, [status, faces]);
 
-  // The slide on stage left the deck (deleted here or elsewhere): show its neighbour.
+  // The slide on stage left the deck (deleted here or elsewhere): show its neighbour. A delete here
+  // moves off the slide first, so one still on stage was removed elsewhere, and that is said.
   const lastIndex = useRef(0);
+  const settledOn = useRef<string | null>(null);
   useEffect(() => {
     if (status !== 'ready') return;
     const at = current ? order.indexOf(current) : -1;
     if (at >= 0) {
       lastIndex.current = at;
+      settledOn.current = current;
       return;
     }
     const next = order[Math.min(lastIndex.current, order.length - 1)] ?? null;
     if (next !== current) useView.getState().showSlide(next);
+    if (current !== null && current === settledOn.current && next !== null) announce(SLIDE_REMOVED);
   }, [status, order, current]);
 
   if (status === 'loading') {
@@ -215,6 +225,7 @@ export function App(): ReactNode {
           {commentsOpen ? <div data-open-artifacts-comments-room="" aria-hidden className="shrink-0" style={{ width: COMMENTS_ROOM }} /> : null}
           <CommentList />
           <Dialogs />
+          <VideoShrinkNotice />
           <HistoryDialog />
           <Presenter />
         </div>

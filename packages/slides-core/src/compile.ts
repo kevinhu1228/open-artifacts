@@ -73,9 +73,13 @@ import {
   type TextBlock,
   type TextBoxNode,
   type TextNode,
+  type TextDirection,
   type TextTag,
   type VideoSpec,
+  type WordsLook,
+  WORDS_LOOK_PROPERTIES,
 } from './model.ts';
+import { badLanguageMessage, canonicalLanguageTag, LANG_PLACE_MESSAGE, textDirection } from './language.ts';
 import { countMarks, isSafeHref, normalizeRuns, runsLength } from './text.ts';
 import { normalizeVideoLink, normalizeVideoStart } from './video.ts';
 
@@ -146,6 +150,10 @@ interface Place {
   background: Rgba | null;
   /** Inherited font size (px) for estimates. */
   fontSize: number;
+  /** The language the text here inherits (the slide's, or a `<div lang>` around it). */
+  lang?: string;
+  /** The direction the text here inherits. */
+  dir: TextDirection;
 }
 
 /** Line/column lookup for source offsets. */
@@ -212,6 +220,9 @@ class SlideCompiler {
   private builds = 0;
   private readonly ids = new Set<string>();
   private label = 'slide: ';
+  /** The slide's own language and direction: text stores its own only where it differs. */
+  private slideLang: string | undefined;
+  private slideDir: TextDirection = 'ltr';
   /** Pinned text boxes with a known rect, for the overlap lint. */
   private readonly pinnedText: Array<{ rect: [number, number, number, number]; at: HtmlElement }> = [];
 
@@ -348,6 +359,18 @@ class SlideCompiler {
         case 'data-locked':
           if (!this.options.source) this.note('<section> data-locked= is ignored: lock the elements on the slide', el);
           break;
+        case 'lang': {
+          const lang = canonicalLanguageTag(value);
+          if (lang) slide.lang = lang;
+          else this.warn(badLanguageMessage(value ?? ''), el);
+          break;
+        }
+        case 'dir': {
+          const dir = textDirection(value);
+          if (dir === 'rtl') slide.dir = 'rtl';
+          else if (dir === undefined) this.warn(`dir="${(value ?? '').slice(0, 24)}" — rtl | ltr — dropped`, el);
+          break;
+        }
         default:
           this.attribute(name, el, '<section>');
       }
@@ -359,7 +382,11 @@ class SlideCompiler {
       gridChild: false,
     });
     slide.style = style;
+    this.slideLang = slide.lang;
+    this.slideDir = slide.dir ?? 'ltr';
     const place: Place = {
+      lang: slide.lang,
+      dir: this.slideDir,
       section: true,
       parentDisplay: displayOf(style),
       depth: 0,
@@ -429,9 +456,41 @@ class SlideCompiler {
     if (name === 'data-locked') return;
     if (this.options.source && (name === SOURCE_MARK || name.startsWith('data-') || name.startsWith('aria-') || name === 'role')) return;
     if (name.startsWith('on')) this.warn(`${tag} ${name}= — event handlers never run here; dropped`, el);
-    else if (name === 'class' || name.startsWith('data-') || name.startsWith('aria-') || name === 'role' || name === 'title' || name === 'lang' || name === 'dir') {
+    else if (name === 'lang') {
+      const lang = attrMap(el).get('lang') ?? '';
+      this.warn(canonicalLanguageTag(lang) ? LANG_PLACE_MESSAGE : badLanguageMessage(lang), el);
+    } else if (name === 'class' || name.startsWith('data-') || name.startsWith('aria-') || name === 'role' || name === 'title' || name === 'lang' || name === 'dir') {
       this.note(`${tag} ${name}= is ignored`, el);
     } else this.unsupported(`${tag} ${name}= is not in the subset; dropped`, el);
+  }
+
+  /**
+   * The language (and, when `takesDir`, the direction) a text element sets or
+   * inherits; kept on the node only where it differs from the slide's.
+   */
+  private language(node: { lang?: string; dir?: TextDirection }, el: HtmlElement, attrs: Map<string, string | null>, place: Place, takesDir: boolean): void {
+    const inherited = this.inheritLanguage(el, attrs, place);
+    if (inherited.lang !== undefined && inherited.lang !== this.slideLang) node.lang = inherited.lang;
+    if (takesDir && inherited.dir !== this.slideDir) node.dir = inherited.dir;
+  }
+
+  /** The language and direction an element sets on the text inside it, or passes on from `place`. */
+  private inheritLanguage(el: HtmlElement, attrs: Map<string, string | null>, place: Place): { lang?: string; dir: TextDirection } {
+    let lang = place.lang;
+    let dir = place.dir;
+    if (attrs.has('lang')) {
+      const value = attrs.get('lang');
+      const own = canonicalLanguageTag(value);
+      if (own) lang = own;
+      else this.warn(badLanguageMessage(value ?? ''), el);
+    }
+    if (attrs.has('dir')) {
+      const value = attrs.get('dir');
+      const own = textDirection(value);
+      if (own) dir = own;
+      else this.warn(`dir="${(value ?? '').slice(0, 24)}" — rtl | ltr — dropped`, el);
+    }
+    return lang === undefined ? { dir } : { lang, dir };
   }
 
   /* ------------------------------------------------------------------------ */
@@ -685,7 +744,8 @@ class SlideCompiler {
       for (const name of attrs.keys()) if (name !== 'style') this.attribute(name, el, describe(el));
     } else {
       node.style = this.style(el, attrs.get('style') ?? '', { element: 'text', pinned, ...this.placeContext(place, pinned) });
-      this.common(node, el, attrs, place, [], pinned);
+      this.common(node, el, attrs, place, ['lang', 'dir'], pinned);
+      this.language(node, el, attrs, place, true);
     }
     node.runs = trimRuns(this.inline(el.children, {}, el));
     this.textLimits(node.runs, el);
@@ -705,7 +765,8 @@ class SlideCompiler {
     } else {
       node.style = this.style(el, attrs.get('style') ?? '', { element: 'list', pinned, ...this.placeContext(place, pinned) });
       this.numbering(node, el, attrs);
-      this.common(node, el, attrs, place, ['start', 'reversed'], pinned);
+      this.common(node, el, attrs, place, ['start', 'reversed', 'lang'], pinned);
+      this.language(node, el, attrs, place, false);
     }
     const looks = new Map<number, Set<string>>();
     const margins: Array<{ read: ItemMarginRead; el: HtmlElement }> = [];
@@ -835,7 +896,8 @@ class SlideCompiler {
     const pinned = this.rawPinned(attrs);
     const node: TextBoxNode = { kind: 'textbox', style: {}, blocks: [] };
     node.style = this.style(el, attrs.get('style') ?? '', { element: 'textbox', pinned, ...this.placeContext(place, pinned) });
-    this.common(node, el, attrs, place, ['data-text'], pinned);
+    this.common(node, el, attrs, place, ['data-text', 'lang', 'dir'], pinned);
+    this.language(node, el, attrs, place, true);
     const indent = (attrs.get('data-text') ?? '').trim();
     if (indent) {
       if (/^\d+$/.test(indent) && Number(indent) <= 256) node.indent = Number(indent);
@@ -905,7 +967,8 @@ class SlideCompiler {
           break;
         }
         case 'span':
-          this.spanMarks(node, attrs.get('style') ?? '', next);
+          if (attrs.has('data-words')) this.wordsMarks(node, attrs.get('style') ?? '', next);
+          else this.spanMarks(node, attrs.get('style') ?? '', next);
           break;
         default:
           if (SOFT_INLINE_TAGS.has(tag)) {
@@ -919,7 +982,7 @@ class SlideCompiler {
           }
       }
       for (const [name] of attrs) {
-        if (name === 'style' && tag === 'span') continue;
+        if ((name === 'style' || name === 'data-words') && tag === 'span') continue;
         if (name === 'href' && tag === 'a') continue;
         if (name === 'target' || name === 'rel') continue;
         if (name === 'style') this.unsupported(`<${tag} style> — only <span> takes a style (color); dropped`, node);
@@ -963,6 +1026,39 @@ class SlideCompiler {
         }
       }
     }
+  }
+
+  /**
+   * A `<span data-words style>`: type a person set on these words. The face,
+   * size, weight, slant, spacing and case go into the run's look; colour and
+   * underline stay marks.
+   */
+  private wordsMarks(el: HtmlElement, text: string, marks: Marks): void {
+    const ctx: StyleContext = { element: 'text', pinned: false, flowChild: false, gridChild: false, faces: this.faces };
+    const look: WordsLook = { ...marks.look };
+    for (const [name, value] of splitDeclarations(text)) {
+      if (name === 'text-decoration-line') {
+        const line = value.trim().toLowerCase();
+        if (line === 'line-through') look['text-decoration-line'] = 'line-through';
+        else if (line === 'underline') marks.u = true;
+        else if (line !== 'none') this.unsupported(`<span data-words> text-decoration-line: ${value} — only underline or line-through; dropped`, el);
+        continue;
+      }
+      const result = parseDeclaration(name, value, ctx);
+      if (!result.ok) {
+        if (!result.noop) this.unsupported(`<span data-words> ${result.reason}; dropped`, el);
+        continue;
+      }
+      for (const [property, v] of result.set) {
+        if (property === 'color') marks.color = v;
+        else if (property === 'text-decoration') {
+          if (v.startsWith('underline')) marks.u = true;
+          else if (v.startsWith('line-through')) look['text-decoration-line'] = 'line-through';
+        } else if ((WORDS_LOOK_PROPERTIES as readonly string[]).includes(property)) look[property as keyof WordsLook] = v;
+        else this.unsupported(`<span data-words> ${property} — the words keep their face, size, weight, slant, spacing and case only; dropped`, el);
+      }
+    }
+    if (Object.keys(look).length) marks.look = look;
   }
 
   /** Lints of a text block. */
@@ -1012,8 +1108,9 @@ class SlideCompiler {
     const pinned = this.rawPinned(attrs);
     const node: BoxNode = { kind: 'box', style: {}, children: [] };
     node.style = this.style(el, attrs.get('style') ?? '', { element: 'div', pinned, ...this.placeContext(place, pinned) });
-    this.common(node, el, attrs, place, ['data-group'], pinned);
+    this.common(node, el, attrs, place, ['data-group', 'lang', 'dir'], pinned);
     if (attrs.has('data-group')) node.group = true;
+    const language = this.inheritLanguage(el, attrs, place);
     const depth = place.depth + 1;
     if (depth > LIMITS.divDepth) {
       this.error(`<div> nested ${depth} deep — at most ${LIMITS.divDepth} levels`, el);
@@ -1026,6 +1123,7 @@ class SlideCompiler {
       color: rgba(node.style.color) ?? place.color,
       background: solidBackground(node.style) ?? place.background,
       fontSize: readPx(node.style['font-size']) ?? place.fontSize,
+      ...language,
     };
     node.children = this.children(el.children, inner);
     const pinnedChildren = node.children.filter(isPinned).length;
@@ -1068,7 +1166,7 @@ class SlideCompiler {
     const isVideo = el.tag === 'video';
     const node: ImageNode = { kind: 'image', style: {} };
     node.style = this.style(el, attrs.get('style') ?? '', { element: 'img', pinned, ...this.placeContext(place, pinned) });
-    const handled = ['src', 'alt', 'data-crop', 'poster', 'aria-label', 'data-video', 'data-video-at', 'data-video-start', 'data-video-delay', 'data-video-sound', 'data-video-loop', 'data-video-still', 'autoplay', 'loop', 'muted', 'playsinline', 'controls', 'width', 'height', ...VIDEO_PROVIDERS.map((p) => `data-video-${p}`)];
+    const handled = ['src', 'alt', 'data-alt', 'data-crop', 'poster', 'aria-label', 'data-video', 'data-video-at', 'data-video-start', 'data-video-delay', 'data-video-sound', 'data-video-loop', 'data-video-still', 'autoplay', 'loop', 'muted', 'playsinline', 'controls', 'width', 'height', ...VIDEO_PROVIDERS.map((p) => `data-video-${p}`)];
     this.common(node, el, attrs, place, handled, pinned);
     if (isVideo) this.note('<video> is saved as <img data-video>', el);
     const still = isVideo ? attrs.get('poster') : attrs.get('src');
@@ -1078,6 +1176,9 @@ class SlideCompiler {
       const text = alt.replace(/\s+/g, ' ').trim();
       if (text.length > LIMITS.alt) this.warn(`alt is over ${LIMITS.alt} characters; cut`, el);
       node.alt = text.slice(0, LIMITS.alt);
+      if (!isVideo && node.alt === '' && (attrs.get('data-alt') ?? '').trim().toLowerCase() === 'decorative') node.decorative = true;
+    } else {
+      this.warn(isVideo ? '<video> without aria-label — add a short description (aria-label="")' : '<img> without alt — add a short description (alt="")', el);
     }
     const crop = attrs.get('data-crop');
     if (crop) {

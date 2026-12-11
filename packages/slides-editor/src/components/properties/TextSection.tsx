@@ -26,6 +26,7 @@ import {
 import { cn } from '@openartifactsai/ui';
 import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { useDeck } from '../../state/deck.ts';
+import { useDesignSystems } from '../../services/design-systems.ts';
 import { updateSelection } from '../../services/commands.ts';
 import {
   faceStack,
@@ -48,6 +49,7 @@ import { GradientEditor } from './GradientEditor.tsx';
 import { LetterSpacingIcon, LineHeightIcon, TypeScaleIcon } from './icons.tsx';
 import { FIELD, IconButton, NumberInput, Row, Section, Segmented, SelectInput, TextInput, type Option } from './kit.tsx';
 import { useResolvedText, type ResolvedText } from './resolve.ts';
+import { sizeChoices } from '../../lib/text-keys.ts';
 import { canCarryFace, commitCss, commitFontFamily, contrastFor, FACE_LIMIT_REASON, patchTarget, pxOf, sharedStyle, useTextStyleMenu, type Target } from './shared.tsx';
 
 const ALIGNS = [
@@ -100,6 +102,7 @@ export function TextSection({ target }: { target: Target }): ReactNode {
   if (!isSlide && !target.nodes.every(hasText)) return null;
 
   const size = sharedStyle(target, 'font-size');
+  const shownSize = size.mixed ? null : (pxOf(size.value) ?? resolved?.size ?? null);
   const lineHeight = sharedStyle(target, 'line-height');
   const spacing = sharedStyle(target, 'letter-spacing');
   const transform = sharedStyle(target, 'text-transform');
@@ -176,6 +179,20 @@ export function TextSection({ target }: { target: Target }): ReactNode {
           inherited={!size.mixed}
           onCommit={(v) => commitCss(target, 'font-size', v === null ? '' : `${v}px`, 'Font size')}
         />
+        <ChromeMenu
+          tip={{ label: 'Common sizes' }}
+          trigger={
+            <button type="button" tabIndex={-1} aria-label="Common sizes" className="flex h-7 w-5 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-chrome-hover">
+              <ChevronDown className="size-4" strokeWidth={1.5} />
+            </button>
+          }
+        >
+          {sizeChoices([shownSize ?? undefined], 8, 400).map((n) => (
+            <ChromeMenuItem key={n} checked={n === shownSize} onSelect={() => n !== shownSize && commitCss(target, 'font-size', `${n}px`, 'Font size')}>
+              <span className="tabular-nums">{new Intl.NumberFormat().format(n)}</span>
+            </ChromeMenuItem>
+          ))}
+        </ChromeMenu>
       </Row>
       <Row
         label="Spacing"
@@ -288,7 +305,14 @@ interface FontChoice {
   /** The label's own font. */
   preview?: string;
   disabled?: boolean;
+  /** Why it cannot be picked, when that is not the deck's face limit. */
+  reason?: string;
+  /** The heading it is listed under. */
+  group?: string;
 }
+
+/** Why a design system's font is not offered: the deck has no copy of it. */
+const NOT_IN_DECK = 'This font isn’t in the presentation yet. Ask the agent to add it.';
 
 /** The menu key of a stored `font-family`. */
 function choiceKey(value: string | undefined): string {
@@ -303,6 +327,7 @@ function choiceKey(value: string | undefined): string {
 /** The Font row: a searchable menu of the deck's faces, the generic families and the catalog. */
 function FontRow({ target, resolved, isSlide }: { target: Target; resolved: ResolvedText | null; isSlide: boolean }): ReactNode {
   const deckFaces = useDeck((s) => s.index.faces);
+  const systems = useDesignSystems((s) => s.systems);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const shared = sharedStyle(target, 'font-family');
@@ -313,11 +338,31 @@ function FontRow({ target, resolved, isSlide }: { target: Target; resolved: Reso
     const carried = Object.values(deckFaces).map((f) => f.family);
     const carriedLower = new Set(carried.map((f) => f.toLowerCase()));
     const out: FontChoice[] = [{ key: '', label: isSlide ? 'System font' : 'Style default', css: '' }];
-    for (const family of carried) out.push({ key: `face:${family.toLowerCase()}`, label: family, css: faceStack(family), preview: faceStack(family) });
+    const here = 'In this presentation';
+    for (const family of carried) out.push({ key: `face:${family.toLowerCase()}`, label: family, css: faceStack(family), preview: faceStack(family), group: here });
     const own = shared.mixed ? null : firstFamily(shared.value);
-    const known = (name: string): boolean =>
-      carriedLower.has(name.toLowerCase()) || GENERIC_CHOICES.some((c) => c.key === name.toLowerCase()) || Boolean(googleFont(name)) || WEB_SAFE_FONTS.some((f) => f.family.toLowerCase() === name.toLowerCase());
-    if (own && !known(own)) out.push({ key: `face:${own.toLowerCase()}`, label: own, css: shared.value!, preview: shared.value });
+    const inCatalog = (name: string): boolean => Boolean(googleFont(name)) || WEB_SAFE_FONTS.some((f) => f.family.toLowerCase() === name.toLowerCase());
+    const known = (name: string): boolean => carriedLower.has(name.toLowerCase()) || GENERIC_CHOICES.some((c) => c.key === name.toLowerCase()) || inCatalog(name);
+    if (own && !known(own)) out.push({ key: `face:${own.toLowerCase()}`, label: own, css: shared.value!, preview: shared.value, group: here });
+    for (const system of systems) {
+      const families = [system.look.heading?.family, system.look.body?.family, ...system.styles.map((style) => firstFamily(style.declarations['font-family']))]
+        .filter((family): family is string => Boolean(family))
+        .filter((family, i, all) => all.findIndex((f) => f.toLowerCase() === family.toLowerCase()) === i);
+      for (const family of families) {
+        const google = Boolean(googleFont(family)) && !carriedLower.has(family.toLowerCase());
+        const offered = carriedLower.has(family.toLowerCase()) || inCatalog(family);
+        out.push({
+          key: `face:${family.toLowerCase()}`,
+          label: family,
+          css: faceStack(family),
+          preview: faceStack(family),
+          group: system.title,
+          google,
+          disabled: !offered || (google && !room),
+          reason: offered ? undefined : NOT_IN_DECK,
+        });
+      }
+    }
     for (const generic of GENERIC_CHOICES) out.push({ key: generic.key, label: generic.label, css: generic.css, preview: generic.css });
     const catalog = [...WEB_SAFE_FONTS.map((f) => ({ family: f.family, google: false })), ...GOOGLE_FONTS.map((f) => ({ family: f.family, google: true }))]
       .filter((f) => !carriedLower.has(f.family.toLowerCase()))
@@ -326,7 +371,7 @@ function FontRow({ target, resolved, isSlide }: { target: Target; resolved: Reso
       out.push({ key: `face:${font.family.toLowerCase()}`, label: font.family, css: faceStack(font.family), preview: faceStack(font.family), google: font.google, disabled: font.google && !room });
     }
     return out;
-  }, [deckFaces, shared.value, shared.mixed, isSlide, room]);
+  }, [deckFaces, shared.value, shared.mixed, isSlide, room, systems]);
 
   const q = query.trim().toLowerCase();
   const shown = q ? choices.filter((c) => c.label.toLowerCase().includes(q)) : choices;
@@ -367,14 +412,19 @@ function FontRow({ target, resolved, isSlide }: { target: Target; resolved: Reso
                 <TextInput autoFocus aria-label="Search fonts" placeholder="Search fonts" value={query} onChange={(event) => setQuery(event.target.value)} />
               </div>
               <div role="listbox" aria-label="Fonts" className="max-h-80 overflow-y-auto p-1.5 pt-1">
-                {shown.map((choice) => (
+                {shown.map((choice, i) => [
+                  choice.group && choice.group !== shown[i - 1]?.group ? (
+                    <div key={`group:${choice.group}`} role="presentation" className="px-2 pb-1 pt-2 text-[11px] font-[520] text-chrome-muted">
+                      {choice.group}
+                    </div>
+                  ) : null,
                   <button
-                    key={choice.key || 'default'}
+                    key={`${choice.group ?? ''}:${choice.key || 'default'}`}
                     type="button"
                     role="option"
                     aria-selected={choice.key === current}
                     disabled={choice.disabled}
-                    title={choice.disabled ? FACE_LIMIT_REASON : undefined}
+                    title={choice.disabled ? (choice.reason ?? FACE_LIMIT_REASON) : undefined}
                     onClick={() => choose(choice)}
                     className="flex h-7 w-full cursor-default items-center gap-2 rounded-[8px] pl-2 pr-2.5 text-left text-[13px] outline-none hover:bg-chrome-hover focus-visible:bg-chrome-hover disabled:opacity-40"
                   >
@@ -382,8 +432,8 @@ function FontRow({ target, resolved, isSlide }: { target: Target; resolved: Reso
                     <span className="min-w-0 flex-1 truncate" style={choice.preview ? { fontFamily: choice.preview } : undefined}>
                       {choice.label}
                     </span>
-                  </button>
-                ))}
+                  </button>,
+                ])}
                 {shown.length === 0 ? <p className="px-2 py-2 text-[12px] text-chrome-muted">No matches</p> : null}
               </div>
             </BasePopover.Popup>

@@ -42,6 +42,7 @@ and stop its server before running the generator again. The generator replaces t
 node test-artifacts/whiteboard/elements.gen.mjs     # or: node test-artifacts/open.mjs whiteboard/elements --reset
 node test-artifacts/sheets/sales.gen.mjs            # or: node test-artifacts/open.mjs sheets/sales --reset
 node test-artifacts/slides/locks.gen.mjs
+node test-artifacts/slides/language.gen.mjs
 ```
 
 `git checkout -- test-artifacts/<path>` works too. After changing a script, run it and commit the result with it.
@@ -61,6 +62,7 @@ stays out of git.
 | `motion/entrances` | A twelve-second, five-scene film in the current format (`"prompt":"2"`): a plan and its runner in `shared.js`, `shared-1-kit.js` and `shared-2-scenery.js`, each scene coming on in a different way (cut, fade, push, a 0.8 s wipe, a 1 s iris) and a score of one `S.scene` per scene on the band's tracks. Use it to watch the entrances play, pull stills in the middle of one, and export. |
 | `sheets/sales` | A three-row sales table with a total of 240 and a Summary tab that reads the total. Edit an amount to test recalculation, filter by region, or select `Sales!A1:B4` to insert a chart. |
 | `slides/locks` | Locked and unlocked elements on one slide: unlocked text, a locked text box, a locked drawing, a locked shape under an unlocked one, and a 2×2 table; a second slide to page to. Try ⇧⌘L and the menu's Lock, deleting, dragging or selecting all with something locked, ⌘] and ⌥⌘], the table cell menu, and the Opacity field and slider. |
+| `slides/language` | A right-to-left Arabic slide with an English paragraph, a list and a word set in its own face, a French slide with an English box, and three pictures: one described, one marked decorative, one whose alt is only a file name. Try typing in the right-to-left heading, the Alt text row and its Decorative box, replacing a picture, and the PowerPoint and HTML downloads. |
 | `whiteboard/elements` | One of every element kind, style and option: the twelve shapes, hollow and stroked shapes, left-aligned text, notes and a sticker, arrows (labelled, dashed, two-headed, dot end, no head, with bends, free end), text in every size with wrapping and a placeholder, pen strokes, a table with fills and heat colours, an HTML embed you can vote in, link cards, a timer, pictures (linked and cropped), an SVG drawing in each of the seven styles and two screen sketches |
 | `whiteboard/pages` | A board split into pages: Overview with a section and arrows, Details, Ideas with people's notes, Later nested under Ideas, and a deleted page that stays hidden |
 | `motion/titles` | A nine-second, three-scene film (`titles.gen.mjs`) with two titles a person wrote in `hand-titles.json` (one over the whole first scene, one on a plate for part of the second) and a `base.css` naming five colors with a part and three without. Use it to try Add title, moving titles on the picture and in their timeline row, start and end times, and the Theme tab's Colors rows, More colors and the Edited palette card. |

@@ -7,6 +7,7 @@
 
 import {
   cleanMarks,
+  cleanWordsLook,
   countMarks,
   isSafeHref,
   LIMITS,
@@ -15,11 +16,14 @@ import {
   parseColor,
   runsLength,
   sliceRuns,
+  WORDS_LOOK_PROPERTIES,
   type ListNode,
   type Marks,
   type Run,
   type TextBlock,
   type TextNode,
+  type WordsLook,
+  type WordsLookProperty,
 } from '@openartifactsai/slides-core';
 
 const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -33,6 +37,7 @@ export function runsToHtml(runs: readonly Run[]): string {
     if (m?.u) inner = `<u>${inner}</u>`;
     if (m?.i) inner = `<i>${inner}</i>`;
     if (m?.b) inner = `<b>${inner}</b>`;
+    if (m?.look) inner = wordsSpan(m.look, inner);
     const span = [m?.color ? `color:${escape(m.color)}` : '', m?.regular && !m.b ? 'font-weight:400' : ''].filter(Boolean);
     if (span.length) inner = `<span style="${span.join(';')}">${inner}</span>`;
     if (m?.href) inner = `<a href="${escape(m.href)}">${inner}</a>`;
@@ -41,6 +46,31 @@ export function runsToHtml(runs: readonly Run[]): string {
   // A trailing break needs a second one to show the empty line.
   if (runs.length && runs[runs.length - 1]!.text.endsWith('\n')) html += '<br>';
   return html || '<br>';
+}
+
+/** `<span data-words>` around `inner`: the look is shown by its style and kept whole in the attribute. */
+function wordsSpan(look: WordsLook, inner: string): string {
+  const style = WORDS_LOOK_PROPERTIES.filter((property) => look[property]).map((property) => `${property}:${look[property]}`).join(';');
+  return `<span data-words="${escape(JSON.stringify(look))}" style="${escape(style)}">${inner}</span>`;
+}
+
+/** The look a `<span data-words>` in the editable text gives its words. */
+function wordsLookOf(el: HTMLElement): WordsLook | undefined {
+  const kept = el.getAttribute('data-words');
+  if (kept) {
+    try {
+      const look = cleanWordsLook(JSON.parse(kept) as WordsLook);
+      if (look) return look;
+    } catch {
+      // Fall back to the style.
+    }
+  }
+  const look: WordsLook = {};
+  for (const property of WORDS_LOOK_PROPERTIES) {
+    const value = el.style.getPropertyValue(property).trim();
+    if (value) look[property] = value;
+  }
+  return cleanWordsLook(look);
 }
 
 /** HTML of the items of a list. */
@@ -93,15 +123,30 @@ const BLOCK_TAGS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI'
 /** The marks an element adds. */
 function marksOf(el: HTMLElement, marks: Marks): Marks {
   const next: Marks = { ...marks };
+  if (el.tagName === 'SPAN' && el.hasAttribute('data-words')) {
+    const look = wordsLookOf(el);
+    if (look) next.look = { ...next.look, ...look };
+    const color = el.style.color ? parseColor(el.style.color) : undefined;
+    if (color) next.color = color;
+    if (/underline/.test(el.style.textDecorationLine || '')) next.u = true;
+    return next;
+  }
   switch (el.tagName) {
+    case 'S':
+    case 'STRIKE':
+    case 'DEL':
+      next.look = { ...next.look, 'text-decoration-line': 'line-through' };
+      break;
     case 'B':
     case 'STRONG':
       next.b = true;
       delete next.regular;
+      if (next.look) next.look = withoutLook(next.look, 'font-weight');
       break;
     case 'I':
     case 'EM':
       next.i = true;
+      if (next.look) next.look = withoutLook(next.look, 'font-style');
       break;
     case 'U':
       next.u = true;
@@ -133,9 +178,18 @@ function marksOf(el: HTMLElement, marks: Marks): Marks {
     } else if (weight && Number(weight) < 600) delete next.b;
     if (style.fontStyle === 'italic') next.i = true;
     else if (style.fontStyle === 'normal') delete next.i;
-    if (/underline/.test(style.textDecoration || style.textDecorationLine || '')) next.u = true;
+    const decoration = style.textDecoration || style.textDecorationLine || '';
+    if (/underline/.test(decoration)) next.u = true;
+    if (/line-through/.test(decoration)) next.look = { ...next.look, 'text-decoration-line': 'line-through' };
   }
   return next;
+}
+
+/** A look without one property, or `undefined` when nothing is left. */
+function withoutLook(look: WordsLook, property: WordsLookProperty): WordsLook | undefined {
+  const rest = { ...look };
+  delete rest[property];
+  return cleanWordsLook(rest);
 }
 
 /** Reads the runs of an element; nested blocks become line breaks. */

@@ -144,7 +144,11 @@ export interface LoadInput {
 }
 
 /** Result of an undo / redo request. */
-export type UndoOutcome = { done: true; focus?: string } | { done: false; warning?: string };
+/**
+ * What an undo or redo did. `spared`: numbers of the slides it left alone
+ * because they were edited elsewhere since.
+ */
+export type UndoOutcome = { done: true; focus?: string; spared: number[] } | { done: false; spared: number[] };
 
 interface DeckState {
   status: 'loading' | 'ready' | 'error';
@@ -166,8 +170,6 @@ interface DeckState {
   trash: Record<string, SlideEntry>;
   undo: HistoryStep[];
   redo: HistoryStep[];
-  /** An undo that was warned about (a second request performs it). */
-  undoWarned: HistoryStep | null;
   /** Hand edits made in this tab. */
   edits: number;
   kept: KeptSlide[];
@@ -373,8 +375,6 @@ function numbered(state: DeckState, partial: Partial<DeckState>): Partial<DeckSt
   };
   out.undo = follow(partial.undo ?? state.undo);
   out.redo = follow(partial.redo ?? state.redo);
-  const warned = partial.undoWarned !== undefined ? partial.undoWarned : state.undoWarned;
-  if (warned && steps.has(warned)) out.undoWarned = steps.get(warned)!;
   const kept = partial.kept ?? state.kept;
   if (kept.some((item) => replaced.has(item.slide))) out.kept = kept.map((item) => (replaced.has(item.slide) ? { ...item, slide: replaced.get(item.slide)! } : item));
   return out;
@@ -562,7 +562,6 @@ export const useDeck = create<DeckState>()(keepingPageNumbers((set, get) => ({
   trash: {},
   undo: [],
   redo: [],
-  undoWarned: null,
   edits: 0,
   kept: [],
   save: 'saved',
@@ -648,7 +647,7 @@ export const useDeck = create<DeckState>()(keepingPageNumbers((set, get) => ({
       undo = [...undo, step].slice(-LIMITS.undo);
     }
     // The redo steps end here, and the oldest undo step may: so do the deleted slides only they could bring back.
-    set({ slides, trash: heldTrash(trash, undo), index, undo, redo: [], undoWarned: null, edits: state.edits + 1, revision: state.revision + 1 });
+    set({ slides, trash: heldTrash(trash, undo), index, undo, redo: [], edits: state.edits + 1, revision: state.revision + 1 });
   },
 
   undoStep() {
@@ -879,35 +878,34 @@ function takeRemoteSlide(get: () => DeckState, set: (partial: Partial<DeckState>
   return 'conflict';
 }
 
-/** Undo or redo one step, warning first when someone else changed what it touches. */
+/**
+ * Undo or redo one step. Slides edited elsewhere since the step are left as
+ * they are; a step left with nothing to change leaves the history.
+ */
 function travel(get: () => DeckState, set: (partial: Partial<DeckState>) => void, direction: 'undo' | 'redo'): UndoOutcome {
   const state = get();
-  if (state.readOnly) return { done: false };
+  if (state.readOnly) return { done: false, spared: [] };
   const stack = direction === 'undo' ? state.undo : state.redo;
   const step = stack[stack.length - 1];
-  if (!step) return { done: false };
+  if (!step) return { done: false, spared: [] };
   const expect = (side: { before: Slide | null; after: Slide | null }): Slide | null => (direction === 'undo' ? side.after : side.before);
   const target = (side: { before: Slide | null; after: Slide | null }): Slide | null => (direction === 'undo' ? side.before : side.after);
 
-  // Changed elsewhere since this step?
-  const changedSlides = Object.entries(step.slides).filter(([id, side]) => (state.slides[id]?.slide ?? null) !== expect(side) || state.slides[id]?.held);
-  const orderChanged = step.index !== undefined && state.index !== (direction === 'undo' ? step.index.after : step.index.before);
-  if ((changedSlides.length || orderChanged) && state.undoWarned !== step) {
-    set({ undoWarned: step });
-    const what = orderChanged ? 'Someone else reordered or changed the deck since this edit.' : 'Someone else changed this slide since this edit.';
-    return { done: false, warning: `${what} ${direction === 'undo' ? 'Undo' : 'Redo'} again to apply it anyway.` };
-  }
-
+  const elsewhere = new Set(Object.entries(step.slides).filter(([id, side]) => (state.slides[id]?.slide ?? null) !== expect(side) || state.slides[id]?.held).map(([id]) => id));
+  const spared = [...elsewhere].map((id) => state.index.order.indexOf(id) + 1).filter((n) => n > 0).sort((a, b) => a - b);
   const slides: Record<string, Slide | null> = {};
-  for (const [id, side] of Object.entries(step.slides)) {
-    if (state.slides[id]?.held) continue;
-    slides[id] = target(side);
-  }
+  for (const [id, side] of Object.entries(step.slides)) if (!elsewhere.has(id)) slides[id] = target(side);
+  const orderChanged = step.index !== undefined && state.index !== (direction === 'undo' ? step.index.after : step.index.before);
   let index: DeckIndex | undefined;
   if (step.index) {
     const wanted = direction === 'undo' ? step.index.before : step.index.after;
     // Keep their other index changes: replay only this step's change onto the current index.
     index = orderChanged ? mergeDeckIndex(direction === 'undo' ? step.index.after : step.index.before, state.index, wanted) : wanted;
+  }
+  if (Object.keys(slides).length === 0 && (index === undefined || index === state.index)) {
+    // Nothing left to change: the step is forgotten.
+    set(direction === 'undo' ? { undo: state.undo.slice(0, -1) } : { redo: state.redo.slice(0, -1) });
+    return { done: false, spared };
   }
   // Apply without recording a new step.
   const nextSlides = { ...state.slides };
@@ -927,8 +925,8 @@ function travel(get: () => DeckState, set: (partial: Partial<DeckState>) => void
   }
   const undo = direction === 'undo' ? state.undo.slice(0, -1) : [...state.undo, step];
   const redo = direction === 'undo' ? [...state.redo, step] : state.redo.slice(0, -1);
-  set({ slides: nextSlides, trash, index: index ?? state.index, undo, redo, undoWarned: null, edits: state.edits + 1, revision: state.revision + 1 });
-  return { done: true, focus: step.focus ?? Object.keys(step.slides)[0] };
+  set({ slides: nextSlides, trash, index: index ?? state.index, undo, redo, edits: state.edits + 1, revision: state.revision + 1 });
+  return { done: true, focus: step.focus ?? Object.keys(slides)[0], spared };
 }
 
 /** The serialized index (what a save writes). */

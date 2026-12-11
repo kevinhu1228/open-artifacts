@@ -33,9 +33,13 @@ import {
   lockToggle,
   countSlideCells,
   insertTableColumn,
+  gatherMoves,
   insertTableRow,
+  moveTableLine,
+  removeTableLines,
   removeTableColumn,
   removeTableRow,
+  setHeaderRow,
   tableColumns,
   makeLayout,
   moveIdsToIndex,
@@ -48,6 +52,7 @@ import {
   newTable,
   newTextBox,
   nodeAt,
+  nodeText,
   patchNodeStyle,
   pinNode,
   pinnedRectOf,
@@ -85,6 +90,8 @@ import {
   type ZMove,
 } from '@openartifactsai/slides-core';
 import { announce } from '@openartifactsai/editor-kit';
+import { objectName, selectedObjectsWords, type ObjectPlace } from '../lib/object-names.ts';
+import { sparedSlidesWords } from '../lib/history-words.ts';
 import { isComposingKey, toast } from '@openartifactsai/ui';
 import { targetTable, type TableTarget } from '../lib/table-target.ts';
 import { cellAfterChange, clampCell, type TableChange } from '../lib/cell-reentry.ts';
@@ -132,6 +139,35 @@ export function changeSlide(id: string, label: string, fn: (slide: Slide) => Sli
   const next = fn(entry.slide);
   if (!next || next === entry.slide) return false;
   useDeck.getState().apply(label, { slides: { [id]: next } }, { ...options, focus: id });
+  return true;
+}
+
+/** Said when some of several slides could not take a change. */
+export const SOME_SLIDES_HELD = 'Some slides weren’t changed because their saved content needs fixing. Open one to see what to do.';
+
+/**
+ * Changes several slides as one undo step. Slides whose saved content needs
+ * fixing are left as they are, and that is said.
+ */
+export function changeSlides(ids: readonly string[], label: string, fn: (slide: Slide) => Slide | null, options: { coalesce?: string } = {}): boolean {
+  if (!canChange()) return false;
+  const state = useDeck.getState();
+  const changed: Record<string, Slide> = {};
+  let held = 0;
+  for (const id of ids) {
+    const entry = state.slides[id];
+    if (!entry) continue;
+    if (entry.held || entry.conflict) {
+      held += 1;
+      continue;
+    }
+    const next = fn(entry.slide);
+    if (next && next !== entry.slide) changed[id] = next;
+  }
+  if (held > 0) toast.add({ title: SOME_SLIDES_HELD });
+  if (Object.keys(changed).length === 0) return false;
+  const focus = useView.getState().current ?? Object.keys(changed)[0]!;
+  state.apply(label, { slides: changed }, { ...options, focus });
   return true;
 }
 
@@ -455,7 +491,9 @@ function selectAllCandidates(slide: Slide): NodePath[] {
 export function selectAllBlocked(): string | null {
   const slide = currentSlide();
   if (!slide) return null;
-  return selectAllRefusal(slide, selectAllCandidates(slide), editableEntry(useView.getState().current) !== null);
+  const candidates = selectAllCandidates(slide);
+  if (!candidates.length) return 'Nothing on this slide can be selected';
+  return selectAllRefusal(slide, candidates, editableEntry(useView.getState().current) !== null);
 }
 
 /** Selects every element of the current slide (inside the entered group, if any); while editing, not the locked ones. */
@@ -470,7 +508,9 @@ export function selectAll(): void {
     refuse(refusal);
     return;
   }
-  view.select(sweepTargets(slide, candidates, editable));
+  const picked = sweepTargets(slide, candidates, editable);
+  view.select(picked);
+  if (picked.length) announce(picked.length === 1 ? 'One object selected' : `${picked.length} objects selected`);
 }
 
 /** Tab / Shift+Tab: the next or previous element. */
@@ -484,6 +524,29 @@ export function cycleSelection(delta: 1 | -1): void {
   const at = current ? all.findIndex((p) => samePath(p, current)) : -1;
   const next = all[(at + delta + all.length) % all.length]!;
   view.select([next]);
+  announceObject(slide, next);
+}
+
+/** The objects at the level of `path`: the slide's, or those of the group it is in. */
+function objectPlace(slide: Slide, path: NodePath): ObjectPlace | null {
+  let group: NodePath = [];
+  for (let depth = path.length - 1; depth > 0; depth -= 1) {
+    const parent = nodeAt(slide, path.slice(0, depth));
+    if (parent?.kind === 'box' && parent.group) {
+      group = path.slice(0, depth);
+      break;
+    }
+  }
+  const level = selectableElements(slide, group).filter((p) => p.length > group.length);
+  const index = level.findIndex((p) => samePath(p, path));
+  return index < 0 ? null : { index, count: level.length };
+}
+
+/** Says the name of the object at `path` (with how many are selected, when several are). */
+export function announceObject(slide: Slide, path: NodePath, selected = 1): void {
+  const node = nodeAt(slide, path);
+  if (!node) return;
+  announce(selectedObjectsWords(selected, objectName(node, objectPlace(slide, path), isLocked(slide, path))));
 }
 
 /** Enter: into a group (its first child) or into the text of a text element. */
@@ -496,6 +559,7 @@ export function enterSelection(): void {
   if (!node) return;
   if (node.kind === 'box' && node.children.length) {
     view.select([[...path, 0]]);
+    announceObject(slide, [...path, 0]);
     return;
   }
   if ((node.kind === 'text' || node.kind === 'list' || node.kind === 'textbox') && editableEntry(view.current)) {
@@ -516,7 +580,10 @@ export function exitSelection(): void {
   }
   const path = view.selection[0];
   if (!path) return;
-  view.select(path.length > 1 ? [path.slice(0, -1)] : []);
+  const parent = path.length > 1 ? path.slice(0, -1) : null;
+  view.select(parent ? [parent] : []);
+  const slide = currentSlide();
+  if (slide && parent) announceObject(slide, parent);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -688,6 +755,17 @@ export function nudgeSelection(dx: number, dy: number): void {
   );
 }
 
+/** Whether `move` would change the order of the selection on the current slide. */
+export function reorderWouldMove(move: ZMove): boolean {
+  const slide = currentSlide();
+  const paths = slide ? unlockedFor(topmost(selectedPaths())) : undefined;
+  if (!slide || !paths?.length) return false;
+  const ordered = move === 'front' || move === 'backward' ? paths : [...paths].reverse();
+  let s = slide;
+  for (const path of ordered) s = reorderNode(s, path, move).slide;
+  return s !== slide && JSON.stringify(s.children) !== JSON.stringify(slide.children);
+}
+
 /** Z-order: `]` to front, `[` to back (and one step with the modifier); the outcome is read out. */
 export function reorderSelection(move: ZMove): void {
   const paths = unlockedFor(topmost(selectedPaths()));
@@ -799,19 +877,75 @@ export function alignRefusal(nodes: readonly SlideNode[]): string | undefined {
 }
 
 /** Aligns pinned selected elements to the slide or to each other. */
-export function alignSelection(edge: AlignEdge): void {
+/** What aligning to each edge is called, and what is said once it is done. */
+export const ALIGN_WORDS: Record<AlignEdge, { name: string; said: string }> = {
+  left: { name: 'Align left', said: 'Aligned left' },
+  center: { name: 'Align horizontal centers', said: 'Aligned horizontal centers' },
+  right: { name: 'Align right', said: 'Aligned right' },
+  top: { name: 'Align top', said: 'Aligned top' },
+  middle: { name: 'Align vertical centers', said: 'Aligned vertical centers' },
+  bottom: { name: 'Align bottom', said: 'Aligned bottom' },
+};
+
+/** What spacing evenly along an axis is called, and what is said once it is done. */
+export const DISTRIBUTE_WORDS = {
+  x: { name: 'Distribute horizontally', said: 'Distributed horizontally' },
+  y: { name: 'Distribute vertically', said: 'Distributed vertically' },
+} as const;
+
+/** The selected unlocked elements and their pinned boxes, or null after saying why they can't be moved. */
+function pinnedSelection(): { paths: NodePath[]; rects: Rect[] } | null {
   const slide = currentSlide();
   const paths = unlockedFor(topmost(selectedPaths()));
-  if (!slide || !paths?.length) return;
+  if (!slide || !paths?.length) return null;
   const rects = paths.map((p) => {
     const node = nodeAt(slide, p);
     return node ? pinnedRectOf(node) : null;
   });
   if (rects.some((r) => !r)) {
     toast.add({ title: 'Only pinned elements can be aligned' });
-    return;
+    return null;
   }
-  const list = rects as Rect[];
+  return { paths, rects: rects as Rect[] };
+}
+
+/**
+ * Spaces three or more selected elements evenly along `axis`: the first and
+ * last stay, the ones between get equal gaps, in the order they stand.
+ */
+export function distributeSelection(axis: 'x' | 'y'): void {
+  const picked = pinnedSelection();
+  if (!picked || picked.paths.length < 3) return;
+  const { paths, rects } = picked;
+  const start = (r: Rect): number => (axis === 'x' ? r.x : r.y);
+  const size = (r: Rect): number => (axis === 'x' ? r.w : r.h);
+  const order = rects.map((_, i) => i).sort((a, b) => start(rects[a]!) - start(rects[b]!));
+  const first = rects[order[0]!]!;
+  const last = rects[order[order.length - 1]!]!;
+  const room = start(last) + size(last) - start(first) - order.reduce((sum, i) => sum + size(rects[i]!), 0);
+  const gap = room / (order.length - 1);
+  let at = start(first);
+  const placed = new Map<number, number>();
+  for (const i of order) {
+    placed.set(i, at);
+    at += size(rects[i]!) + gap;
+  }
+  const done = changeCurrent('Distribute', (s) => {
+    let next = s;
+    paths.forEach((path, i) => {
+      const r = rects[i]!;
+      const value = round2(placed.get(i)!);
+      next = updateNodeAt(next, path, (node) => pinNode(node, axis === 'x' ? { ...r, x: value } : { ...r, y: value }));
+    });
+    return next;
+  });
+  if (done) announce(DISTRIBUTE_WORDS[axis].said);
+}
+
+export function alignSelection(edge: AlignEdge): void {
+  const picked = pinnedSelection();
+  if (!picked) return;
+  const { paths, rects: list } = picked;
   const bounds =
     list.length === 1
       ? { x: 0, y: 0, w: SLIDE_WIDTH, h: SLIDE_HEIGHT }
@@ -820,7 +954,7 @@ export function alignSelection(edge: AlignEdge): void {
           const y = Math.min(...list.map((r) => r.y));
           return { x, y, w: Math.max(...list.map((r) => r.x + r.w)) - x, h: Math.max(...list.map((r) => r.y + r.h)) - y };
         })();
-  changeCurrent('Align', (s) => {
+  const done = changeCurrent('Align', (s) => {
     let next = s;
     paths.forEach((path, i) => {
       const r = list[i]!;
@@ -830,6 +964,7 @@ export function alignSelection(edge: AlignEdge): void {
     });
     return next;
   });
+  if (done) announce(ALIGN_WORDS[edge].said);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -992,6 +1127,50 @@ function changeTable(path: NodePath, change: TableChange, at?: number, opened?: 
   );
 }
 
+/** Runs `fn` on the table at `path` once typing in one of its cells has ended (the editor saves first). */
+function afterCellTyping(path: NodePath, fn: () => void): void {
+  const edit = useView.getState().textEdit;
+  if (edit?.cell && samePath(edit.path, path)) {
+    useView.getState().endTextEdit();
+    setTimeout(fn, 0);
+  } else fn();
+}
+
+/** Changes the table at `path`; `done` runs when it changed. */
+function changeTableAt(path: NodePath, label: string, fn: (table: TableNode) => TableNode, done?: () => void): void {
+  afterCellTyping(path, () => {
+    if (changeCurrent(label, (s) => updateNodeAt(s, path, (n) => (n.kind === 'table' ? fn(n) : n)))) done?.();
+  });
+}
+
+/** Moves rows or columns of the table at `path` together at the edge before line `edge`. */
+export function moveTableLines(path: NodePath, axis: 'row' | 'column', lines: readonly number[], edge: number, done?: () => void): boolean {
+  const moves = gatherMoves(lines, edge);
+  if (!moves.length) return false;
+  const several = lines.length > 1;
+  const label = axis === 'row' ? (several ? 'Move rows' : 'Move row') : several ? 'Move columns' : 'Move column';
+  changeTableAt(path, label, (table) => moves.reduce((t, [from, to]) => moveTableLine(t, { axis, from, to }), table), done);
+  return true;
+}
+
+/** Removes rows or columns of the table at `path` (at least one of each stays). */
+export function deleteTableLines(path: NodePath, axis: 'row' | 'column', lines: readonly number[], done?: () => void): boolean {
+  const slide = currentSlide();
+  const node = slide ? nodeAt(slide, path) : undefined;
+  if (!node || node.kind !== 'table') return false;
+  const count = axis === 'row' ? node.rows.length : tableColumns(node);
+  if (!lines.length || lines.length >= count) return false;
+  const several = lines.length > 1;
+  const label = axis === 'row' ? (several ? 'Remove rows' : 'Remove row') : several ? 'Remove columns' : 'Remove column';
+  changeTableAt(path, label, (table) => removeTableLines(table, axis, lines), done);
+  return true;
+}
+
+/** Turns the first row of the table at `path` into a header row or back. */
+export function setTableHeader(path: NodePath, on: boolean, done?: () => void): void {
+  changeTableAt(path, on ? 'Add header row' : 'Remove header row', (table) => setHeaderRow(table, on), done);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Inserting                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -1026,7 +1205,31 @@ export function insertPinned(label: string, nodes: readonly SlideNode[], options
 export function insertTextBox(rect: Rect = centeredRect(800, 120)): void {
   const id = useView.getState().current;
   const [path] = insertPinned('Add text', [newTextBox(rect, DEFAULT_TEXT, { 'font-size': '48px' })]);
-  if (path && id) useView.getState().startTextEdit({ slideId: id, path });
+  if (path && id) {
+    freshTextBox = { slideId: id, path };
+    useView.getState().startTextEdit({ slideId: id, path });
+  }
+}
+
+/** The text box just added and being typed in for the first time. */
+let freshTextBox: { slideId: string; path: NodePath } | null = null;
+
+/**
+ * When typing ends in the text box just added: removes it if it was left
+ * untouched or emptied, and says so.
+ */
+export function settleFreshTextBox(slideId: string, path: NodePath, typed: boolean): void {
+  const fresh = freshTextBox;
+  if (!fresh || fresh.slideId !== slideId || fresh.path.join('.') !== path.join('.')) return;
+  freshTextBox = null;
+  const current = useDeck.getState().slides[slideId]?.slide;
+  const box = current ? nodeAt(current, path) : undefined;
+  if (!current || !box || box.kind !== 'textbox' || isLocked(current, path)) return;
+  const words = nodeText(box).trim();
+  if (typed ? words !== '' : words !== DEFAULT_TEXT && words !== '') return;
+  changeSlide(slideId, 'Remove empty text box', (slide) => removeNodes(slide, [path]));
+  if (useView.getState().selection.some((p) => p.join('.') === path.join('.'))) useView.getState().select([]);
+  announce('Empty text box removed');
 }
 
 /** Adds a table. */
@@ -1126,20 +1329,24 @@ export function pinAt(slide: Slide, paths: readonly NodePath[], rects: readonly 
   return { slide: next, paths: [...under.map((_, i) => [(place ?? 0) + i]), ...over.map((_, i) => [at + i])] };
 }
 
-/** Undo with the conflict warning protocol (warn first; a second undo runs). */
+/** Undo: slides edited elsewhere since are left as they are. */
 export function undo(): void {
-  const view = useView.getState();
-  if (view.textEdit) view.endTextEdit();
-  const outcome = useDeck.getState().undoStep();
-  if (!outcome.done && outcome.warning) toast.add({ title: outcome.warning });
-  if (outcome.done && outcome.focus && outcome.focus !== view.current && useDeck.getState().slides[outcome.focus]) view.showSlide(outcome.focus, { keepSelection: false });
+  travelHistory('undo');
 }
 
 /** Redo, same protocol. */
 export function redo(): void {
+  travelHistory('redo');
+}
+
+/** Runs an undo or redo and says what it did: the slides it left alone, else Undone / Redone / Nothing to…. */
+function travelHistory(direction: 'undo' | 'redo'): void {
   const view = useView.getState();
   if (view.textEdit) view.endTextEdit();
-  const outcome = useDeck.getState().redoStep();
-  if (!outcome.done && outcome.warning) toast.add({ title: outcome.warning });
+  const deck = useDeck.getState();
+  const outcome = direction === 'undo' ? deck.undoStep() : deck.redoStep();
+  if (outcome.spared.length) toast.add({ title: sparedSlidesWords(direction, outcome.spared) });
+  else if (outcome.done) announce(direction === 'undo' ? 'Undone' : 'Redone');
+  else announce(direction === 'undo' ? 'Nothing to undo' : 'Nothing to redo');
   if (outcome.done && outcome.focus && outcome.focus !== view.current && useDeck.getState().slides[outcome.focus]) view.showSlide(outcome.focus, { keepSelection: false });
 }

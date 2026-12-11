@@ -108,7 +108,7 @@ line-height: N | PCT | LEN | normal (0.5–4× the size) · text, box, table
 letter-spacing: LEN (−24–32) | Nem (−0.5–1) | normal · text, box, table
 text-align: left | center | right | justify · text, box; td/th: no justify
 text-transform: none | uppercase | lowercase | capitalize · text, box
-white-space: normal | nowrap · text
+white-space: normal | nowrap · text; td/th: nowrap, while the table has room
 text-decoration: none | underline | line-through [solid|double|dotted|dashed|wavy] [COLOR] · text; span: underline only
 font-variant-numeric: normal | tabular-nums · text, table
 list-style-type: none | disc | circle | square | decimal | lower-alpha | upper-alpha | lower-roman | upper-roman | "TEXT" (up to 8 characters) · ul, ol (lower-latin, upper-latin heal)
@@ -169,6 +169,22 @@ hold until set on them).
 - Nothing outside the section: no `<!doctype>`, `<html>`, `<head>`, `<body>`, `<title>`, `<meta>`,
   `<link>` or `<style>` (errors). The deck's title, outline and fonts live in `project/deck.json`.
 
+## Language and direction
+
+- A deck that isn't in English names its language on every `<section>`: `lang="fr"`, `lang="pt-BR"`.
+  A heading, paragraph, list or text box in some other language carries its own `lang` (an English
+  paragraph in a French deck: `lang="en"`); a phrase inside a line can't. Translating text? Change its
+  `lang` too. A value that isn't a language tag is dropped (a warning), and so is `lang` anywhere else.
+- Arabic, Hebrew, Persian and Urdu read from the right: `dir="rtl"` on every `<section>`. Lines, list
+  markers, rows and table columns then begin on the right, so keep the children in reading order. A
+  heading, paragraph or text box in a left-to-right language takes `dir="ltr"`; lists and tables go the
+  slide's way. `dir` takes only `rtl` or `ltr`.
+- Write such a slide in its own language, with Latin letters only for names (unless asked for both)
+  and one set of digits. Pick a font made for that script (Vazirmatn, Noto Sans Arabic, Heebo, Noto
+  Kufi Arabic, Noto Nastaliq Urdu), a line-height of 1.5 or more (2 for Urdu), and no
+  letter-spacing or italics. Arrows and pinned positions don't flip: point arrows left and put an
+  accent bar on the right.
+
 ## Text
 
 - `<h1>` `<h2>` `<h3>` `<p>` (tag defaults 96/64/44/32px, weights 600/600/600/400, line-heights
@@ -195,6 +211,9 @@ hold until set on them).
   `normal` is a regular phrase, a lighter word in a bold heading; other weights are dropped),
   `font-style:italic` (→ `<i>`), `text-decoration:underline` (→ `<u>`) and nothing else: no sizes or
   fonts on spans (use two blocks). Links are http(s) only.
+- `<span data-words style="…">` holds type a person chose for some words on the page (face, size,
+  weight, slant, line height, spacing, case, strikethrough). Keep it, style and all, when you edit the
+  text around it; don't add new ones.
 - Text written straight into a `div` or the section is wrapped in a `<p>` (a warning).
 - At most 20,000 characters and 100 inline marks in one text element.
 - A pill is a `<p>` with `background` + `padding` + `border-radius`.
@@ -232,8 +251,17 @@ hold until set on them).
 
 - `src` is an upload, `/_blob/<id>` exactly as `open-artifacts upload` printed it, or an installed design-system
   file, `project/ds/<folder>/<path>`. A `data:` URI, an http(s) URL or a bare file name is an error.
-- `alt` = what it shows (`alt=""` if decorative), at most 500 characters.
-- `data-crop="ZOOM X% Y%"` (zoom 1–50) is a person's crop: keep it unless `src` changes.
+- `alt` = what it shows, at most 500 characters; `alt=""` for decoration. Write it only from what you
+  know: what the person told you it shows, a picture file they gave you that you looked at yourself, a
+  chart or drawing you made, or a file name that says it plainly, with nothing added. Don't know? Leave
+  `alt` off, save, name the picture that still has no description and ask what it shows.
+- An `<img>` without `alt` that was in the deck before you read it was added by a person and nobody has
+  described it yet: leave it as it is (no `alt=""`, no guess), mention once that it has no description,
+  and ask what it shows if they want one. `check` warns about it until then; that is expected.
+- `data-crop="ZOOM X% Y%"` (zoom 1–50) is a person's crop, and `data-alt="decorative"` next to `alt=""`
+  says a person marked the picture as decoration. Keep both while `src` stays. With a new `src`, drop
+  them and the old `alt` (a clip's `alt` is about the clip and stays when only its still changes), and
+  give the replacement an `alt` following the rule above. Writing words into `alt` drops `data-alt`.
 - `width`/`height` attributes are ignored: size it in `style`.
 - A clip: `data-video="/_blob/<id>"` on the `<img>` (the picture is its still); a hosted video:
   `data-video-youtube|vimeo|loom|drive="<id>"`. Options and limits: `images.md`. A `<video>` is read
@@ -241,12 +269,13 @@ hold until set on them).
 
 ## Tables
 
-- `<table>` of `<tr>` with `<th>`/`<td>` of plain inline text; at most 100 rows × 24 columns.
+- `<table>` of `<tr>` with `<th>`/`<td>` of plain inline text; at most 100 rows × 64 columns.
   `<thead>`/`<tbody>` are implied (notes); `<caption>`, `<col>`, `colspan` and `rowspan` are dropped.
   A short row is filled with empty cells (a warning).
 - A first row of `<th>` is the header. Column widths: a `width` in % or px on cells of the first row,
   the two mixed if you like; columns given none split what is left evenly.
-- `text-align` on a cell aligns its column; `color` works on a cell; set `font-family`, `font-size` or
+- `text-align` on a cell aligns its column; `color` works on a cell, and so does `white-space:nowrap`
+  (it holds while the table has room); set `font-family`, `font-size` or
   `color` on the `<table>`, or it inherits them. A `<tr>` may carry `background:COLOR`; cells take no
   background.
 - Cells pad 0.35em 0.6em unless a cell sets `padding` (one value for the whole table); never
@@ -254,8 +283,7 @@ hold until set on them).
 - Rows are as tall as their content and a table as tall as its rows (a `height` on it is ignored). A
   row ≈ 2.1 × the font size per line of text; every row must fit under the heading. If not, use
   24–28px or split the table.
-- Columns never grow for one long word: make each at least as wide as its longest word (0.6 × font
-  size per character). Five or more columns at 32px in a half-width table do not fit: 24–26px, or
+- Make each column at least as wide as its longest word (0.6 × font size per character). Five or more columns at 32px in a half-width table do not fit: 24–26px, or
   abbreviate.
 - Merged group headers: a painted flex row above the table whose parts use the columns' `width:N%`,
   summing to 100. Rotated headers: `diagrams.md`.

@@ -42,7 +42,7 @@ import { parseDeclarationBlock, parseStylesheet, type SheetDeclaration, type Sty
 import { parseBackground, splitTopLevel } from './css/values.ts';
 import type { DeckFormat, DeckIndex } from './deck.ts';
 import { DECK_SIZE_WIDTHS, SLIDE_HEIGHT, SOURCE_MARK, type DeckSize } from './limits.ts';
-import type { ItemMargin, Slide, SlideMotion, SlideNode } from './model.ts';
+import { WORDS_LOOK_PROPERTIES, type ItemMargin, type Slide, type SlideMotion, type SlideNode } from './model.ts';
 import { serializeNode, serializeSlide } from './serialize.ts';
 
 /* -------------------------------------------------------------------------- */
@@ -1145,11 +1145,16 @@ class SourceReader {
     let color: string | undefined;
     let regular = false;
     const dropped: string[] = [];
+    // `<span data-words>`: type a person set on these words; it keeps its face, size, weight, slant, spacing and case.
+    const words = tag === 'span' && el.attrs.some((attr) => attr.name.toLowerCase() === 'data-words');
+    const look: string[] = [];
     for (const [name, value] of element.own) {
       if (QUIET_DROP.test(name) || name.startsWith('--')) continue;
       const resolved = this.resolve(name, value, element);
       if (resolved === undefined) continue;
-      if (name === 'color') color = resolved;
+      if (words && (WORDS_LOOK_PROPERTIES as readonly string[]).includes(name) && name !== 'text-decoration-line') look.push(`${name}:${resolved}`);
+      else if (words && (name === 'text-decoration' || name === 'text-decoration-line') && /line-through/.test(resolved)) look.push('text-decoration-line:line-through');
+      else if (name === 'color') color = resolved;
       else if (name === 'font-weight') {
         const n = Math.round(Number(resolved) / 100) * 100;
         if (n >= 600) {
@@ -1176,6 +1181,10 @@ class SourceReader {
     for (const w of wrap) {
       open += `<${w}>`;
       close = `</${w}>` + close;
+    }
+    if (words) {
+      open += look.length ? `<span data-words style="${escapeAttribute(look.join(';'))}">` : '<span data-words>';
+      close = '</span>' + close;
     }
     const span = [color !== undefined ? `color:${escapeAttribute(color)}` : '', regular ? 'font-weight:400' : ''].filter(Boolean);
     if (span.length) {

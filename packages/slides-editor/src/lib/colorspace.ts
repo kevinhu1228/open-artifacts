@@ -61,6 +61,91 @@ export function colorLabel(value: string): string {
   return rgbaToHex(rgba).toUpperCase();
 }
 
+/** Neutral names by the lowest OKLCH lightness each covers, lightest first. */
+const NEUTRALS: ReadonlyArray<readonly [number, string]> = [
+  [0.99, 'White'],
+  [0.9, 'Off-white'],
+  [0.74, 'Light gray'],
+  [0.58, 'Gray'],
+  [0.4, 'Dark gray'],
+  [0.24, 'Charcoal'],
+  [0, 'Black'],
+];
+
+/** A hue band: up to `below` degrees, its light, plain and dark names, and the lightness under which it is dark. */
+interface HueBand {
+  below: number;
+  light: string;
+  plain: string;
+  dark: string;
+  darkUnder: number;
+}
+
+const HUE_BANDS: readonly HueBand[] = [
+  { below: 12, light: 'Light pink', plain: 'Pink', dark: 'Dark pink', darkUnder: 0.45 },
+  { below: 33, light: 'Light pink', plain: 'Red', dark: 'Dark red', darkUnder: 0.45 },
+  { below: 78, light: 'Light orange', plain: 'Orange', dark: 'Dark orange', darkUnder: 0.63 },
+  { below: 100, light: 'Light yellow', plain: 'Yellow', dark: 'Dark yellow', darkUnder: 0.72 },
+  { below: 112, light: 'Light yellow', plain: 'Yellow', dark: 'Green', darkUnder: 0.7 },
+  { below: 170, light: 'Light green', plain: 'Green', dark: 'Dark green', darkUnder: 0.45 },
+  { below: 220, light: 'Light teal', plain: 'Teal', dark: 'Dark teal', darkUnder: 0.45 },
+  { below: 282, light: 'Light blue', plain: 'Blue', dark: 'Dark blue', darkUnder: 0.45 },
+  { below: 320, light: 'Light purple', plain: 'Purple', dark: 'Dark purple', darkUnder: 0.4 },
+  { below: 332, light: 'Light pink', plain: 'Pink', dark: 'Purple', darkUnder: 0.55 },
+  { below: 361, light: 'Light pink', plain: 'Pink', dark: 'Dark pink', darkUnder: 0.45 },
+];
+
+/** The plain name of an opaque color: a neutral by lightness, else its hue band's light, plain or dark name (browns and beiges apart). */
+function nameOfOklch({ l, c, h }: Oklch): string {
+  const grayBelow = l > 0.9 && (h < 60 || h > 112) ? 0.012 : l > 0.45 && l < 0.8 ? 0.043 : 0.03;
+  if (c < grayBelow || l < 0.16) return NEUTRALS.find(([from]) => l >= from)![1];
+  const band = HUE_BANDS.find((b) => h < b.below)!;
+  const warm = band.dark === 'Dark orange' || band.dark === 'Dark yellow';
+  if (warm && (l < 0.83 ? c < 0.09 : l < 0.9 && c < 0.07 && h > 60)) return l < 0.63 ? 'Brown' : 'Beige';
+  if (l > 0.8 ? c < 0.13 : l > 0.75 && c < 0.08) return band.light;
+  if (l < 0.5 && warm) return 'Brown';
+  return l < band.darkUnder ? band.dark : band.plain;
+}
+
+const COLOR_FUNCTIONS = ['rgb', 'rgba', 'hsl', 'hsla'];
+const within = (text: string, allowed: string): boolean => [...text.toLowerCase()].every((char) => allowed.includes(char));
+
+/** A hex code (3, 4, 6 or 8 digits) or an rgb()/hsl() call with plain numbers. */
+function isColorCode(text: string): boolean {
+  if (text.startsWith('#')) return [3, 4, 6, 8].includes(text.length - 1) && within(text.slice(1), '0123456789abcdef');
+  const open = text.indexOf('(');
+  if (open < 0 || !text.endsWith(')') || !COLOR_FUNCTIONS.includes(text.slice(0, open).toLowerCase())) return false;
+  const inside = text.slice(open + 1, -1);
+  return inside !== '' && [...inside].every((char) => char.trim() === '' || within(char, '0123456789.,%/deg-'));
+}
+
+/** A name a person would use for a written color ("Dark gray", "Light blue 40%"); undefined for anything but a visible color code. */
+export function colorName(value: string): string | undefined {
+  const text = value.trim();
+  const rgba = isColorCode(text) ? toRgba(text) : null;
+  if (!rgba || rgba.a === 0) return undefined;
+  const name = nameOfOklch(rgbaToOklch(rgba));
+  return rgba.a < 0.995 ? `${name} ${new Intl.NumberFormat().format(Math.round(rgba.a * 100))}%` : name;
+}
+
+/** Names for `values`, numbering repeats ("Blue", "Blue 2"); a name in `taken` counts as already used once. */
+export function colorNames(values: readonly string[], taken: readonly string[] = []): Array<string | undefined> {
+  const seen = new Map(taken.map((name) => [name, 1]));
+  return values.map((value) => {
+    const name = colorName(value);
+    if (name === undefined) return undefined;
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    return count === 1 ? name : `${name} ${new Intl.NumberFormat().format(count)}`;
+  });
+}
+
+/** Whether a swatch's label is only its color code, so a name says more. */
+export function labelIsColorCode(label: string): boolean {
+  const text = label.trim().toLowerCase();
+  return text.startsWith('#') || COLOR_FUNCTIONS.some((name) => text.startsWith(`${name}(`));
+}
+
 /** Two colors are the same opaque color (alpha ignored). */
 export function sameColor(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;

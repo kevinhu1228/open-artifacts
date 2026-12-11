@@ -15,8 +15,11 @@ import {
   buildViewContext,
   contextId,
   contextKind,
+  LIMITS,
+  lookAlikeNote,
   nodeAt,
   nodeLabel,
+  runsText,
   sectionGroups,
   sectionKeyOfSlide,
   sectionsOf,
@@ -33,6 +36,8 @@ import { useView } from '../state/view.ts';
 import { session } from './session.ts';
 import { followOnPeers, followPeer, followPresence, setLead } from './follow.ts';
 import { slidesSelectionSnapshot } from '../lib/selection-snapshot.ts';
+import { usePickedLines, useStarted } from '../state/started.ts';
+import { hasTypedStarterText } from '../lib/start-layouts.ts';
 import { fixPrompt, slideErrors } from '../lib/fix-prompt.ts';
 
 /** A peer with the view context it published (`state`: the slide it is looking at…). */
@@ -99,6 +104,32 @@ export function followAgentWrites(ids: readonly string[]): void {
 }
 
 /** The view context of this viewer right now. */
+/** Where the viewer's typing is: in the speaker notes, and the words highlighted there or in the text being edited. */
+function highlighted(): { inNotes: boolean; words?: { text: string; at: number } } {
+  if (typeof document === 'undefined') return { inNotes: false };
+  const active = document.activeElement;
+  if (active instanceof HTMLTextAreaElement && active.hasAttribute('data-speaker-notes')) {
+    const { selectionStart: from, selectionEnd: to, value } = active;
+    return to > from ? { inNotes: true, words: { text: value.slice(from, to), at: from } } : { inNotes: true };
+  }
+  const root = active?.closest('[data-open-artifacts-editing]');
+  const selection = document.getSelection();
+  if (!root || !selection || selection.rangeCount === 0 || selection.isCollapsed) return { inNotes: false };
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return { inNotes: false };
+  const before = document.createRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.startContainer, range.startOffset);
+  return { inNotes: false, words: { text: range.toString(), at: before.toString().length } };
+}
+
+/** The deck's one slide is the one this viewer started and gave a heading, and nobody else has changed it. */
+function typedFirst(order: readonly string[]): boolean {
+  const { started, changedElsewhere } = useStarted.getState();
+  const entry = started && order.length === 1 && order[0] === started.slideId ? useDeck.getState().slides[started.slideId] : undefined;
+  return Boolean(entry && started && !changedElsewhere && hasTypedStarterText(entry.slide, started.layout));
+}
+
 export function currentViewContext(): SlidesViewContext {
   const view = useView.getState();
   const deck = useDeck.getState();
@@ -110,15 +141,22 @@ export function currentViewContext(): SlidesViewContext {
   const entry = slideId ? deck.slides[slideId] : undefined;
   const selected: { id: string; kind: ReturnType<typeof contextKind>; label?: string }[] = [];
   if (mode === 'edit' && entry) {
-    for (const path of view.selection) {
+    // Only the last few are listed with labels.
+    const labelled = view.selection.length - LIMITS.contextSelection;
+    view.selection.forEach((path, i) => {
       const node = nodeAt(entry.slide, path);
-      if (!node) continue;
+      if (!node) return;
       const cell = view.textEdit && view.textEdit.cell && view.textEdit.path.join('.') === path.join('.') ? view.textEdit.cell : undefined;
       const id = contextId(entry.slide, path, cell);
-      if (!id) continue;
-      const label = nodeLabel(node);
+      if (!id) return;
+      let label: string;
+      if (cell && node.kind === 'table') label = runsText(node.rows[cell[0]]?.cells[cell[1]]?.runs ?? []);
+      else {
+        const note = i >= labelled ? lookAlikeNote(entry.slide, path) : '';
+        label = note ? `${nodeLabel(node, 32)} · ${note}` : nodeLabel(node, Infinity);
+      }
       selected.push({ id, kind: cell ? 'cell' : contextKind(node), ...(label ? { label } : {}) });
-    }
+    });
   } else if (mode === 'grid') {
     for (const id of view.slideSelection) {
       const slide = deck.slides[id]?.slide;
@@ -128,7 +166,14 @@ export function currentViewContext(): SlidesViewContext {
     }
   }
   const groups = sectionGroups(sectionsOf(deck.index), order);
+  const typing = mode === 'edit' ? highlighted() : { inNotes: false };
+  const picked = usePickedLines.getState().picked;
+  const lines = mode === 'edit' && picked && view.selection.length === 1 && view.selection[0]!.join('.') === picked.path ? { axis: picked.axis, indexes: picked.lines } : undefined;
   return buildViewContext({
+    typedFirst: typedFirst(order),
+    inNotes: typing.inNotes,
+    ...(typing.words ? { words: typing.words } : {}),
+    ...(lines ? { lines } : {}),
     mode,
     slideId,
     slideTitle: entry ? slideTitle(entry.slide) : undefined,
@@ -170,9 +215,21 @@ export const slidesPresence = createPresence<SlidesViewContext>({
     const offDeck = useDeck.subscribe((state, previous) => {
       if (state.edits !== previous.edits || state.save !== previous.save || state.slides !== previous.slides) changed();
     });
+    const offStarted = useStarted.subscribe(changed);
+    const offLines = usePickedLines.subscribe(changed);
+    // Highlighting words, or moving into the notes, changes what "this" is.
+    const onTyping = (): void => changed();
+    document.addEventListener('selectionchange', onTyping);
+    document.addEventListener('focusin', onTyping);
+    document.addEventListener('focusout', onTyping);
     return () => {
       offView();
       offDeck();
+      offStarted();
+      offLines();
+      document.removeEventListener('selectionchange', onTyping);
+      document.removeEventListener('focusin', onTyping);
+      document.removeEventListener('focusout', onTyping);
     };
   },
   sendMs: 300,

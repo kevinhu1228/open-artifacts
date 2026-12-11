@@ -30,11 +30,12 @@ export function ClipSign({ small = false }: { small?: boolean }): ReactNode {
 }
 
 /** The play button of a video that waits to be played. */
-export function ClipPlayButton({ label = 'Play video', onPlay }: { label?: string; onPlay(): void }): ReactNode {
+export function ClipPlayButton({ label = 'Play video', onPlay, waiting }: { label?: string; onPlay(): void; waiting?: boolean }): ReactNode {
   return (
     <span className="open-artifacts-clip-play">
       <button
         type="button"
+        data-clip-waits={waiting ? '' : undefined}
         className="open-artifacts-clip-button"
         aria-label={label}
         onClick={(event) => {

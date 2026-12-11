@@ -38,6 +38,7 @@ import { resolveSrc } from '../../services/session.ts';
 import { BUILD_MS } from '../../render/css.ts';
 import { SlideView, type RenderOptions } from '../../render/SlideView.tsx';
 import { NotesEditor } from '../NotesPane.tsx';
+import { NotesSizeControl, useNotesSize } from './NotesSize.tsx';
 import { SpeakerWindow, openSpeakerPopup, usePopupClosed, usePopupStyles, type ShowClock } from './SpeakerWindow.tsx';
 import { SpeakerPage } from './SpeakerPage.tsx';
 import { popupRoot } from '../../services/popups.ts';
@@ -60,6 +61,9 @@ import {
 import { prefersReducedMotion, runTransition, transitionBetween } from './transitions.ts';
 import { useSlideMotion } from './motion.ts';
 import { pagerText } from '../../lib/inline-view.ts';
+import { blankScreenWords, END_OF_SHOW, showKeyReader, type BlankScreen } from '../../lib/show-keys.ts';
+import { useSingleKeys } from '../../state/single-keys.ts';
+import { announce } from '@openartifactsai/editor-kit';
 
 /** Where the show is. */
 export interface ShowPosition {
@@ -174,6 +178,7 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
   const screenStarted = mode === 'screen';
   const notes: NotesPlace = speakerWindow ? 'window' : panel ? 'panel' : 'off';
   const notesUnder = panel;
+  const [notesSize, setNotesSize] = useNotesSize();
   const stageH = notesUnder ? size.h * 0.72 : size.h;
   const scale = Math.min(size.w / SLIDE_WIDTH, stageH / SLIDE_HEIGHT);
 
@@ -196,6 +201,15 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
   }, [playable, position.id, index, only]);
 
   /* ----- Navigation ----- */
+
+  /** A black or white screen, or the end of the show, over the slide. */
+  const [blank, setBlank] = useState<BlankScreen | null>(null);
+  const showBlank = useCallback((next: BlankScreen | null) => {
+    setBlank(next);
+    if (next) announce(blankScreenWords(next));
+  }, []);
+  const exitRef = useRef<() => void>(() => undefined);
+  useEffect(() => setBlank(null), [position.id]);
 
   const go = useCallback(
     (target: number, direction: 1 | -1, options: { allDone?: boolean; cut?: boolean } = {}) => {
@@ -221,6 +235,14 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
       finishTransition.current?.();
       return;
     }
+    if (blank) {
+      // Past the end the show ends; a black or white screen goes back to the slide.
+      if (blank === 'end') exitRef.current();
+      else setBlank(null);
+      return;
+    }
+    // A step forward first starts a clip on screen that waits for a click.
+    if (playWaitingClip(currentRoot.current)) return;
     if (only) {
       if (index < playable.length - 1) go(index + 1, 1, { allDone: true });
       return;
@@ -230,10 +252,15 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
       return;
     }
     if (index < playable.length - 1) go(index + 1, 1);
-  }, [leaving, only, position.done, steps.length, index, playable.length, go]);
+    else showBlank('end');
+  }, [leaving, blank, only, position.done, steps.length, index, playable.length, go]);
 
   const previous = useCallback(() => {
     if (leaving) finishTransition.current?.();
+    if (blank) {
+      setBlank(null);
+      return;
+    }
     if (only) {
       if (index > 0) go(index - 1, -1, { allDone: true });
       return;
@@ -243,15 +270,17 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
       return;
     }
     if (index > 0) go(index - 1, -1, { allDone: true });
-  }, [leaving, only, position.done, index, go]);
+  }, [leaving, blank, only, position.done, index, go]);
 
   const exit = useCallback(() => {
+    setBlank(null);
     const id = position.id;
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     useView.getState().present(null);
     useView.getState().showSlide(id);
     reportSlide(id);
   }, [position.id]);
+  exitRef.current = exit;
 
   // Auto steps: the first plays as the slide settles, the rest right after the step before.
   useEffect(() => {
@@ -317,22 +346,25 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
 
   /* ----- Input ----- */
 
-  const digits = useRef<{ text: string; timer: ReturnType<typeof setTimeout> | null }>({ text: '', timer: null });
+  const readKey = useMemo(showKeyReader, []);
   const onKey = useCallback(
     (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('textarea, input, [contenteditable="true"]')) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key;
-      if (/^[0-9]$/.test(key)) {
-        const state = digits.current;
-        state.text = (state.text + key).slice(-3);
-        if (state.timer) clearTimeout(state.timer);
-        state.timer = setTimeout(() => {
-          const n = Number(state.text);
-          state.text = '';
-          if (n >= 1 && n <= playableSlides().length) go(n - 1, n - 1 >= index ? 1 : -1, { cut: true, allDone: only });
-        }, 500);
+      const list = playableSlides();
+      const order = useDeck.getState().index.order;
+      const action = readKey(event, list.map((id) => order.indexOf(id) + 1), `${index} ${position.done}`, useSingleKeys.getState().on);
+      if (action === 'digit') return;
+      if (action) {
+        event.preventDefault();
+        if ('slide' in action) {
+          setBlank(null);
+          go(action.slide, action.slide >= index ? 1 : -1, { cut: true, allDone: only });
+        } else if ('blank' in action) showBlank(blank === action.blank ? null : action.blank);
+        else if (action.step === 1) next();
+        else previous();
         return;
       }
       switch (key.length === 1 ? shortcutLetter(event) : key) {
@@ -372,7 +404,7 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
           return;
       }
     },
-    [next, previous, go, exit, index, only, showWindow, toggleFullscreen],
+    [next, previous, go, exit, index, only, showWindow, toggleFullscreen, readKey, position.done, blank, showBlank],
   );
 
   useEffect(() => {
@@ -585,12 +617,21 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
     >
       {stage}
 
+      {blank ? (
+        <div data-presenter-blank={blank} className="absolute inset-0 flex items-center justify-center" style={{ background: blank === 'white' ? '#fff' : '#000', height: size.h - (notesUnder ? size.h - stageH : 0) }}>
+          {blank === 'end' ? <p className="text-sm text-white/60">{END_OF_SHOW}</p> : null}
+        </div>
+      ) : null}
+
       {notesUnder ? (
         <div data-presenter-notes className="absolute inset-x-0 bottom-0 flex flex-col border-t border-white/15 bg-neutral-950 text-white" style={{ height: size.h - stageH }}>
-          <div className="px-4 pt-2 text-[11px] uppercase tracking-wide text-white/50">
-            Speaker notes · Slide {index + 1} of {playable.length}
+          <div className="flex items-center gap-2 px-4 pt-2 text-[11px] uppercase tracking-wide text-white/50">
+            <span className="flex-1">Speaker notes · Slide {index + 1} of {playable.length}</span>
+            <NotesSizeControl size={notesSize} onSize={setNotesSize} />
           </div>
-          <NotesEditor key={position.id} slideId={position.id} className="h-full w-full resize-none bg-transparent px-4 py-2 text-lg leading-relaxed text-white outline-none placeholder:text-white/40" />
+          <div className="min-h-0 flex-1" style={{ fontSize: 18 * notesSize }}>
+            <NotesEditor key={position.id} slideId={position.id} label="Speaker notes" className="h-full w-full resize-none bg-transparent px-4 py-2 leading-relaxed text-white outline-none placeholder:text-white/40 [font-size:inherit]" />
+          </div>
         </div>
       ) : null}
 
@@ -663,4 +704,14 @@ function Show({ start, speaker, only, mode }: { start: string; speaker: boolean;
       ) : null}
     </div>
   );
+}
+
+/** Plays the first visible clip waiting for a click (the focused one first); false when none waits. */
+function playWaitingClip(root: HTMLElement | null): boolean {
+  const waiting = [...(root?.querySelectorAll<HTMLButtonElement>('[data-clip-waits]') ?? [])].filter(
+    (button) => button.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true,
+  );
+  const pick = waiting.find((button) => button === document.activeElement) ?? waiting[0];
+  pick?.click();
+  return Boolean(pick);
 }

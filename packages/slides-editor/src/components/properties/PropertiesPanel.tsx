@@ -18,13 +18,14 @@ import { isTextual, setTransition, TRANSITIONS, type SlideNode, type Transition 
 import { Note, Row, Section, Segmented, SelectInput } from './kit.tsx';
 import { ThemePanel } from '../ThemePanel.tsx';
 import { useSelectedNodes } from '../../state/selection.ts';
-import { changeCurrent } from '../../services/commands.ts';
+import { useDeck } from '../../state/deck.ts';
+import { useView } from '../../state/view.ts';
 import { AdvancedSection } from './AdvancedSection.tsx';
 import { ConnectorSection, EmbedSection, IconSection, ImageSection, LineSection, TableSection } from './ContentSections.tsx';
 import { LayoutSection, SizeSection } from './LayoutSections.tsx';
 import { AppearanceSection, EffectsSection } from './StyleSections.tsx';
 import { TextSection } from './TextSection.tsx';
-import type { Target } from './shared.tsx';
+import { changeTarget, type Target } from './shared.tsx';
 import { landAfterRowPress } from '../../lib/focus-landing.ts';
 import { holdHandle, isHandlePress, moveHandle, PANEL_PRESS_DELAY, pressedWidth, type HandlePointer } from '../../lib/panel-width.ts';
 import { dragCover, type DragCover } from '@openartifactsai/ui/drag-cover';
@@ -221,10 +222,19 @@ export function PropertiesPanel(): ReactNode {
   const { slide, slideId, readOnly, paths, nodes } = useSelectedNodes();
   const { width, handle } = usePanelWidth();
   const [tab, setTab] = usePanelTab();
-  const target: Target | null = useMemo(() => (slide ? { slide, paths: nodes.length ? paths : [[]], nodes } : null), [slide, paths, nodes]);
+  // Several slides selected: the slide sections change all of them.
+  const slideSelection = useView((s) => s.slideSelection);
+  const entries = useDeck((s) => s.slides);
+  const deckReadOnly = useDeck((s) => s.readOnly);
+  const multi = nodes.length === 0 && slideId !== null && slideSelection.length > 1 && slideSelection.includes(slideId);
+  const target: Target | null = useMemo(() => {
+    if (!slide) return null;
+    const base = { slide, paths: nodes.length ? paths : [[]], nodes };
+    return multi ? { ...base, slides: slideSelection.flatMap((id) => (entries[id] ? [{ id, slide: entries[id].slide }] : [])) } : base;
+  }, [slide, paths, nodes, multi, slideSelection, entries]);
 
   let body: ReactNode = null;
-  if (readOnly) {
+  if (multi ? deckReadOnly : readOnly) {
     body = <Note className="py-4">This presentation is read-only here, so its properties can’t be edited.</Note>;
   } else if (slide && target && slideId) {
     body =
@@ -263,9 +273,10 @@ export function PropertiesPanel(): ReactNode {
   );
 }
 
-/** Sections shown for the slide itself: its transition and its background. */
+/** Sections shown for the slide itself (or every selected slide): transition and background. */
 function SlideSections({ target }: { target: Target }): ReactNode {
   const { slide } = target;
+  const transitions = new Set((target.slides ?? [{ slide }]).map((s) => s.slide.transition ?? 'none'));
   return (
     <>
       <Section title="Slide">
@@ -273,9 +284,10 @@ function SlideSections({ target }: { target: Target }): ReactNode {
           <SelectInput<Transition | 'none'>
             aria-label="Transition"
             title={TRANSITION_TIP}
-            value={slide.transition ?? 'none'}
+            value={transitions.size === 1 ? [...transitions][0]! : null}
+            placeholder="Mixed"
             options={(['none', ...TRANSITIONS] as const).map((t) => ({ value: t, label: TRANSITION_LABELS[t] }))}
-            onChange={(value) => changeCurrent('Transition', (s) => setTransition(s, value === 'none' ? undefined : value))}
+            onChange={(value) => changeTarget(target, 'Transition', (s) => setTransition(s, value === 'none' ? undefined : value))}
           />
         </Row>
       </Section>

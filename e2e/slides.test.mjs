@@ -16,7 +16,7 @@ const rail = '[data-open-artifacts-thumbs] [data-slide-index]';
 const fileNames = ['cover', 'plan', 'end'];
 const browserSkip = browserOff || !findChrome();
 const inlineSlide = id => `document.querySelector('[data-open-artifacts-inline-view] [data-open-artifacts-slide="${id}"]')`;
-const inlinePager = `document.querySelector('nav[aria-label="Slides"]')`;
+const inlinePager = `document.querySelector('nav[aria-label="Slide navigation"]')`;
 const stageNode = at => `document.querySelector('[data-open-artifacts-mode="edit"] [data-open-artifacts-path="${at}"]')`;
 /** What the editor last read out to screen readers. */
 const announced = `document.querySelector('[role="status"][aria-atomic="true"]')?.textContent`;
@@ -274,6 +274,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
     const file = await download('Web page', '.html', true);
     const player = await browser.load(pathToFileURL(file).href, { ready: 'document.querySelector(".open-artifacts-on")' });
     try {
+      // The page names no language: neither its root nor anything on the slides.
+      assert.equal(await player.evaluate(`document.querySelectorAll('[lang]').length`), 0);
       const visible = `getComputedStyle([...document.querySelectorAll('p')].find(p => p.textContent === 'Details after a click')).visibility`;
       assert.equal(await player.evaluate(visible), 'hidden');
       await player.press('ArrowRight');
@@ -602,15 +604,22 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.equal(heading.slide, 'plan');
       assert.ok(heading.el);
 
-      const start = await shell.evaluate(`(() => {
+      const at = (across, down) => shell.evaluate(`(() => {
         const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
         const outer = frame.getBoundingClientRect(), box = frame.contentDocument.querySelector('[data-comment-capture]').getBoundingClientRect();
-        return [outer.left + box.left + box.width / 4, outer.top + box.top + box.height * 0.72];
+        return [outer.left + box.left + box.width * ${across}, outer.top + box.top + box.height * ${down}];
       })()`);
+      const start = await at(0.25, 0.72);
       const [x, y] = start;
-      await shell.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-      await shell.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 60, y: y + 32, buttons: 1 });
-      await shell.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 60, y: y + 32, button: 'left', clickCount: 1 });
+      // With Alt held a drag marks an area; without it, the mouse draws.
+      const drag = async (from, by, modifiers = 0) => {
+        await shell.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], modifiers, button: 'left', buttons: 1, clickCount: 1 });
+        for (const share of [0.25, 0.5, 0.75, 1]) {
+          await shell.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0] + by[0] * share, y: from[1] + by[1] * share, modifiers, buttons: 1 });
+        }
+        await shell.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from[0] + by[0], y: from[1] + by[1], modifiers, button: 'left', clickCount: 1 });
+      };
+      await drag([x, y], [60, 32], 1);
       assert.ok(await shell.waitFor(focused, 4000));
       await shell.type('Review this area');
       await shell.press('Enter');
@@ -619,6 +628,13 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.equal(area.slide, 'plan');
       assert.ok(area.w > 0 && area.h > 0);
       assert.ok(Math.abs(area.w / area.h - 60 / 32) < 0.05);
+      // A plain drag draws a line (above the open card); the comment it opens carries the drawing in words.
+      await drag(await at(0.6, 0.3), [120, 0]);
+      assert.ok(await shell.waitFor(focused, 4000), 'the drawing opened no comment');
+      await shell.type('Review this drawing');
+      await shell.press('Enter');
+      assert.ok(await until(() => readThread('Review this drawing')));
+      assert.match((await readThread('Review this drawing')).detail ?? '', /^drawing: line /);
     } finally { await shell.close(); }
   });
 
@@ -1034,7 +1050,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
     }
   });
 
-  it('centres an empty deck on the stage, and its Add slide opens the layout picker that adds the first slide', { skip: browserSkip }, async () => {
+  it('starts an empty deck with first-slide cards centred on the stage; a card adds that slide, and Change layout swaps it', { skip: browserSkip }, async () => {
     const deck = tmpDir('slides-empty');
     fs.mkdirSync(path.join(deck, 'project', 'slides'), { recursive: true });
     const index = path.join(deck, 'project', 'deck.json');
@@ -1048,32 +1064,42 @@ describe('slides', { skip: skipFor('slides') }, () => {
     try {
       const layout = await shown.evaluate(`(() => {
         const main = document.querySelector('main').getBoundingClientRect();
-        const box = ${empty}.querySelector('p').getBoundingClientRect();
+        const box = ${empty}.querySelector('h2').getBoundingClientRect();
         return {
           text: ${empty}.innerText,
           offset: Math.abs((box.x + box.width / 2) - (main.x + main.width / 2)),
           startCard: [...document.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Add slide').length,
+          cards: [...${empty}.querySelectorAll('[role="group"] button [data-start-name]')].map(name => name.textContent.trim()),
+          hidden: [...${empty}.querySelectorAll('[role="group"] button')].every(b => b.firstElementChild.getAttribute('aria-hidden') === 'true'),
           view: !!document.querySelector('button[aria-label="View"]'),
         };
       })()`);
-      // One line, centred on the whole stage (before, the empty state hugged the stage's left edge).
-      assert.match(layout.text, /This presentation has no slides yet\. Add one/);
-      assert.ok(layout.offset < 2, `the empty state is ${layout.offset}px off the stage's centre`);
-      // Its Add slide is the only one: the top-left Add slide / View card waits for a slide.
-      assert.equal(layout.startCard, 1);
+      // A heading and one line, centred on the whole stage, then a card per first slide.
+      assert.match(layout.text, /Start your deck|Nothing here yet/);
+      assert.match(layout.text, /Choose a first slide\.|Pick a first slide, or ask the agent\./);
+      assert.ok(layout.offset < 2, `the start is ${layout.offset}px off the stage's centre`);
+      assert.deepEqual(layout.cards, ['Title', 'Bullets', 'Image + caption', 'Blank']);
+      assert.ok(layout.hidden, 'a card\'s preview is read out with its name');
+      // No Add slide or View card at the top-left: nothing in them applies yet.
+      assert.equal(layout.startCard, 0);
       assert.equal(layout.view, false);
-      const add = `[...${empty}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add slide')`;
-      await shown.click(...(await middle(shown, add)));
-      // The picker, not a blank slide straight away; Blank has the focus, so Enter would pick it.
-      assert.ok(await shown.waitFor(`document.querySelector('[role="dialog"] [role="listbox"][aria-label="Layouts"]')`), 'Add slide did not open the layout picker');
-      assert.equal(await shown.evaluate(`document.activeElement?.lastElementChild?.textContent`), 'Blank');
       assert.deepEqual(JSON.parse(fs.readFileSync(index, 'utf8')).order, []);
-      const title = `[...document.querySelectorAll('[role="option"]')].find(o => o.lastElementChild.textContent === 'Title')`;
+      const title = `[...${empty}.querySelectorAll('[role="group"] button')].find(b => b.querySelector('[data-start-name]')?.textContent.trim() === 'Title')`;
       await shown.click(...(await middle(shown, title)));
       assert.ok(await shown.waitFor(`document.querySelectorAll('${rail}').length === 1 && !${empty}`), 'the picked layout did not become the first slide');
       assert.ok(await until(() => JSON.parse(fs.readFileSync(index, 'utf8')).order.length === 1), 'the first slide was not saved');
       const [id] = JSON.parse(fs.readFileSync(index, 'utf8')).order;
       assert.match(fs.readFileSync(path.join(deck, 'project', 'slides', `${id}.html`), 'utf8'), /Presentation title/);
+      // Under the only slide, Change layout offers six layouts with the picked one current; a pick swaps the slide.
+      const strip = `document.querySelector('[role="group"][aria-label="Change layout"]')`;
+      assert.ok(await shown.waitFor(`!!${strip}`), 'no Change layout strip under the first slide');
+      const choices = await shown.evaluate(`[...${strip}.querySelectorAll('button')].map(b => [b.querySelector('[data-start-name]').textContent.trim(), b.getAttribute('aria-current')])`);
+      assert.deepEqual(choices.map(([name]) => name), ['Title', 'Title + body', 'Bullets', 'Two columns', 'Image + caption', 'Blank']);
+      assert.deepEqual(choices.find(([, current]) => current === 'true'), ['Title', 'true']);
+      const bullets = `[...${strip}.querySelectorAll('button')].find(b => b.querySelector('[data-start-name]').textContent.trim() === 'Bullets')`;
+      await shown.click(...(await middle(shown, bullets)));
+      assert.ok(await until(() => /Key points/.test(fs.readFileSync(path.join(deck, 'project', 'slides', `${id}.html`), 'utf8'))), 'Change layout did not swap the slide');
+      assert.equal(JSON.parse(fs.readFileSync(index, 'utf8')).order.length, 1);
     } finally {
       await shown.close();
       await run.run(['stop', deck]);
@@ -1278,7 +1304,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(`${cell}.isContentEditable`));
         assert.equal(await tab.evaluate(`Boolean(${outline})`), false);
         await tab.rightClick(...(await middle(tab, cell)));
-        assert.ok(await tab.waitFor(`${menuItem('Insert row above')} && ${outline}?.getAttribute('data-open-artifacts-menu-cell') === '1:0'`));
+        assert.ok(await tab.waitFor(`${menuItem('Insert')} && ${outline}?.getAttribute('data-open-artifacts-menu-cell') === '1:0'`));
         const gap = await tab.evaluate(`(() => {
           const a = ${outline}.firstElementChild.getBoundingClientRect(), b = ${cell}.getBoundingClientRect();
           return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height));
@@ -1372,7 +1398,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const tab = await browser.load(new URL('index.html', opened.url).href, { ready: `document.querySelector('[role="toolbar"][aria-label="Insert"]')` });
       try {
         const tools = `[...document.querySelectorAll('[role="toolbar"][aria-label="Insert"] button')].filter(b => !b.closest('form')).map(b => [b.getAttribute('aria-label'), b.getAttribute('aria-disabled') === 'true'])`;
-        assert.deepEqual(await tab.evaluate(tools), [['Text', true], ['Image or video', true], ['Video', true], ['Table', true], ['Shapes', true]]);
+        assert.deepEqual(await tab.evaluate(tools), [['Text', true], ['Media', true], ['Table', true], ['Shapes', true]]);
         const ask = `document.querySelector('[role="toolbar"] input[aria-label^="Ask "]')`;
         assert.ok(await tab.waitFor(`${ask} && !${ask}.disabled`), 'no Ask field while the agent waits');
         await tab.evaluate(`${ask}.focus()`);
@@ -1401,8 +1427,8 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.hover(1, 1);
         await tab.evaluate(`${text}.focus()`);
         await tab.press('ArrowRight');
-        assert.ok(await tab.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Image or video'`), 'the arrow keys skip the unavailable insert tools');
-        assert.ok(await tab.waitFor(`[...document.querySelectorAll('[data-side]')].some(el => el.textContent.includes('Image or video. Add a slide first'))`, 4000), 'no tip on the focused insert tool');
+        assert.ok(await tab.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Media'`), 'the arrow keys skip the unavailable insert tools');
+        assert.ok(await tab.waitFor(`[...document.querySelectorAll('[data-side]')].some(el => el.textContent.includes('Media. Add a slide first'))`, 4000), 'no tip on the focused insert tool');
         assert.deepEqual(tab.problems, []);
       } finally {
         await tab.close();
@@ -1577,16 +1603,18 @@ describe('slides', { skip: skipFor('slides') }, () => {
         const card = await tab.evaluate(box(row));
         const main = await tab.evaluate(box(`document.querySelector('main')`));
         assert.ok(main.right - card.right < 16 && card.top - main.top < 16, `the card is not at the top-right: ${JSON.stringify({ card, main })}`);
-        assert.equal(await tab.evaluate(`!!document.querySelector('button[aria-label="Next slide"], button[aria-label="Previous slide"]')`), false, 'a pager is still shown');
+        // Previous slide, the page and Next slide sit before Zoom; on the first slide the back arrow stays, greyed.
+        assert.deepEqual(await tab.evaluate(`[...${row}.querySelectorAll('button')].map(b => b.getAttribute('aria-label')).filter(l => ['Previous slide', 'Next slide', 'Zoom'].includes(l))`), ['Previous slide', 'Next slide', 'Zoom']);
+        assert.equal(await tab.evaluate(`${row}.querySelector('button[aria-label="Previous slide"]').getAttribute('aria-disabled')`), 'true', 'the first slide offers a previous slide');
         // The zoom menu opens downward from the card.
         await tab.click(...(await middle(tab, `${row}.querySelector('button[aria-label="Zoom"]')`)));
         assert.ok(await tab.waitFor(menuItem('Fit the slide')), 'the Zoom menu did not open');
         assert.ok(await tab.evaluate(`${menuItem('Fit the slide')}.getBoundingClientRect().top > ${card.bottom}`), 'the Zoom menu opened upward');
         await tab.press('Escape');
-        // Video has a menu of its own: a clip from this computer, or a link (which opens the video link dialog).
-        await tab.click(...(await middle(tab, `document.querySelector('[role="toolbar"] button[aria-label="Video"]')`)));
-        assert.ok(await tab.waitFor(menuItem('Embed a video link')), 'the Video menu did not open');
-        assert.ok(await tab.evaluate(`!!${menuItem('Upload video')}`));
+        // Media has a menu: an image or a video from this computer, or a video link (which opens the video link dialog).
+        await tab.click(...(await middle(tab, `document.querySelector('[role="toolbar"] button[aria-label="Media"]')`)));
+        assert.ok(await tab.waitFor(menuItem('Embed a video link')), 'the Media menu did not open');
+        assert.ok(await tab.evaluate(`!!${menuItem('Image')} && !!${menuItem('Video')}`));
         await tab.evaluate(`${menuItem('Embed a video link')}.click()`);
         assert.ok(await tab.waitFor(`document.querySelector('[role="dialog"]')`), 'Embed a video link opened no dialog');
         await tab.press('Escape');
@@ -1996,24 +2024,24 @@ describe('slides', { skip: skipFor('slides') }, () => {
           return false;
         })()`);
         const linkKey = () => chord(tab, 'k', 'KeyK', 75, { mod: true, mac });
-        const field = `document.activeElement?.getAttribute('aria-label') === 'Link address'`;
+        const field = `document.activeElement?.getAttribute('aria-label') === 'Link URL'`;
         assert.ok(await pick('Caption'));
         await linkKey();
         assert.ok(await tab.waitFor(field), '⌘K did not open the link field');
         await tab.type('https://example.com/caption');
         await tab.press('Enter');
-        assert.ok(await tab.waitFor(`document.activeElement?.isContentEditable && !document.querySelector('input[aria-label="Link address"]')`), 'the text did not get the focus back');
+        assert.ok(await tab.waitFor(`document.activeElement?.isContentEditable && !document.querySelector('input[aria-label="Link URL"]')`), 'the text did not get the focus back');
         // Escape closes the field and returns to the text as well.
         assert.ok(await pick('text'));
         await linkKey();
         assert.ok(await tab.waitFor(field));
         await tab.press('Escape');
-        assert.ok(await tab.waitFor(`document.activeElement?.isContentEditable && !document.querySelector('input[aria-label="Link address"]')`), 'Escape did not give the text the focus back');
+        assert.ok(await tab.waitFor(`document.activeElement?.isContentEditable && !document.querySelector('input[aria-label="Link URL"]')`), 'Escape did not give the text the focus back');
         // With only a caret there is nothing to link.
         assert.ok(await pick('text', true));
         await linkKey();
         await pause(500);
-        assert.equal(await tab.evaluate(`Boolean(document.querySelector('input[aria-label="Link address"]'))`), false, '⌘K opened the link field for a caret');
+        assert.equal(await tab.evaluate(`Boolean(document.querySelector('input[aria-label="Link URL"]'))`), false, '⌘K opened the link field for a caret');
         assert.ok(await tab.evaluate('document.activeElement?.isContentEditable'));
         await tab.press('Escape');
         assert.ok(await until(() => shapes().includes('<a href="https://example.com/caption">Caption</a> text<')), shapes());
@@ -2133,10 +2161,11 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.equal(uploaded.code, 0, uploaded.stdout + uploaded.stderr);
       const [clip, still] = uploaded.stdout.trim().split('\n').map(line => line.split('\t')[0]);
       fs.writeFileSync(path.join(deck, 'project/deck.json'), JSON.stringify({
-        v: 5, lists: 'css', title: 'Videos', order: ['clip', 'link'], cover: 'clip',
+        v: 5, lists: 'css', title: 'Videos', order: ['clip', 'wait', 'link'], cover: 'clip',
         createdOnFiles: { v: 1, at: '2026-11-15T00:00:00Z' }, sections: {}, faces: {}, designSystems: [],
       }));
       fs.writeFileSync(path.join(deck, 'project/slides/clip.html'), `<section id="clip" style="background:#ffffff"><img id="up" data-video="${clip}" alt="A clip" style="position:absolute;left:480px;top:240px;width:960px;height:540px"></section>`);
+      fs.writeFileSync(path.join(deck, 'project/slides/wait.html'), `<section id="wait" style="background:#ffffff"><img id="held" data-video="${clip}" data-video-start="click" alt="A clip that waits" style="position:absolute;left:480px;top:240px;width:960px;height:540px"></section>`);
       fs.writeFileSync(path.join(deck, 'project/slides/link.html'), `<section id="link" style="background:#ffffff"><img id="yt" src="${still}" data-video-youtube="M7lc1UVf-VE" alt="A hosted video" style="position:absolute;left:480px;top:240px;width:960px;height:540px"></section>`);
       deckUrl = new URL('index.html', (await run.json(['open', deck, '--json'])).url).href;
     });
@@ -2145,7 +2174,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       const tab = await browser.load(`${deckUrl}#slide-~clip`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="clip"] [data-open-artifacts-path]')` });
       try {
         assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"] [data-open-artifacts-clip-sign=""] .open-artifacts-clip-button')`), 'no play sign over the clip on the stage');
-        assert.ok(await tab.waitFor(`document.querySelectorAll('[data-open-artifacts-thumbs] [data-open-artifacts-clip-sign="small"]').length === 2`), 'no play sign on the videos in the rail');
+        assert.ok(await tab.waitFor(`document.querySelectorAll('[data-open-artifacts-thumbs] [data-open-artifacts-clip-sign="small"]').length === 3`), 'no play sign on the videos in the rail');
         const mac = await tab.evaluate("navigator.platform.includes('Mac')");
         await tab.press('Enter', { meta: mac, ctrl: !mac });
         const clip = `${present('clip')}?.querySelector('video')`;
@@ -2174,6 +2203,28 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(`!${clip}.paused && !${playButton}`), 'the play button did not play the clip');
         await tab.evaluate(`${bar}.querySelector('button[aria-label="Unmute"]').click()`);
         assert.ok(await tab.waitFor(`!${clip}.muted && ${bar}.querySelector('button[aria-label="Mute"]')`), 'Unmute left the clip muted');
+        await tab.press('Escape');
+        assert.ok(await tab.waitFor(`!${presenting}`));
+        assert.deepEqual(tab.problems, []);
+      } finally {
+        await tab.close();
+      }
+    });
+
+    it('starts a clip that waits for a click on the forward step, and turns the slide on the step after', async () => {
+      const tab = await browser.load(`${deckUrl}#slide-~wait`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="wait"] [data-open-artifacts-path]')` });
+      try {
+        const mac = await tab.evaluate("navigator.platform.includes('Mac')");
+        await tab.press('Enter', { meta: mac, ctrl: !mac });
+        const clip = `${present('wait')}?.querySelector('video')`;
+        const playButton = `${present('wait')}?.querySelector('button[aria-label="Play video"]')`;
+        assert.ok(await tab.waitFor(`${presenting} && ${playButton}`), 'the clip did not wait for its click');
+        assert.equal(await tab.evaluate(`!${clip} || ${clip}.paused`), true, 'the clip started by itself');
+        await tab.press('ArrowRight');
+        assert.ok(await tab.waitFor(`${clip} && !${clip}.paused && ${clip}.currentTime > 0`, 8000), 'the forward step did not start the clip');
+        assert.equal(await tab.evaluate(`!!${present('wait')}`), true, 'the forward step turned the slide');
+        await tab.press('ArrowRight');
+        assert.ok(await tab.waitFor(`!!${present('link')}`), 'the step after did not turn the slide');
         await tab.press('Escape');
         assert.ok(await tab.waitFor(`!${presenting}`));
         assert.deepEqual(tab.problems, []);
@@ -2237,7 +2288,7 @@ describe('slides', { skip: skipFor('slides') }, () => {
       assert.ok(await shell.waitFor(`document.activeElement?.closest('[role="dialog"]') && document.activeElement.textContent.trim() === 'Cancel'`), 'the dialog does not open on Cancel');
       fs.writeFileSync(slideFile('second'), '<section id="second"><h1>Second</h1></section>');
       const status = `document.querySelector('[role="dialog"] [data-testid="slides-download-warning-status"]')`;
-      assert.ok(await shell.waitFor(`${status}?.textContent.includes('Every slide is written') && ${warning}?.textContent.includes('Every slide is written')`), 'the dialog does not say the warning is gone');
+      assert.ok(await shell.waitFor(`${status}?.textContent.includes('All the slides have arrived now') && ${warning}?.textContent.includes('All the slides have arrived now')`), 'the dialog does not say the warning is gone');
       assert.ok(await shell.waitFor(`${buttons}.includes('Download')`));
       await shell.evaluateAll(`[...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')?.click()`);
       assert.deepEqual(shell.problems, []);
@@ -2741,6 +2792,71 @@ describe('slides', { skip: skipFor('slides') }, () => {
     });
   });
 
+  describe('languages and pictures', { skip: browserSkip }, () => {
+    const PHOTO = 'project/ds/fixture/photo.svg';
+    const WORDS = '<section id="words" lang="ar" dir="rtl">\n' +
+      '  <h1>مرحبا</h1>\n' +
+      '  <p lang="en">Hello <span data-words style="font-family:Georgia">there</span></p>\n' +
+      `  <img src="${PHOTO}" alt="A blue field" style="position:absolute;left:200px;top:500px;width:400px;height:200px">\n</section>\n`;
+    let deck, deckUrl;
+    const file = () => path.join(deck, 'project/slides/words.html');
+
+    before(async () => {
+      deck = tmpDir('slides-languages');
+      fs.mkdirSync(path.join(deck, 'project/slides'), { recursive: true });
+      fs.mkdirSync(path.join(deck, 'project/ds/fixture'), { recursive: true });
+      fs.writeFileSync(path.join(deck, PHOTO), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#1870e0"/></svg>');
+      fs.writeFileSync(path.join(deck, 'project/deck.json'), JSON.stringify({
+        v: 5, lists: 'css', title: 'Languages', order: ['words'], cover: 'words',
+        createdOnFiles: { v: 1, at: '2026-11-15T00:00:00Z' }, sections: {}, faces: {}, designSystems: [],
+      }));
+      fs.writeFileSync(file(), WORDS);
+      deckUrl = new URL('index.html', (await run.json(['open', deck, '--json'])).url).href;
+    });
+
+    const openDeck = async () => {
+      fs.writeFileSync(file(), WORDS);
+      return browser.load(`${deckUrl}#slide-~words`, { ready: `document.querySelector('[data-open-artifacts-mode="edit"][data-open-artifacts-slide="words"] h1')` });
+    };
+
+    it('keeps a right-to-left slide’s languages and chosen type when its heading is retyped', async () => {
+      const tab = await openDeck();
+      try {
+        const heading = '[data-open-artifacts-mode="edit"][data-open-artifacts-slide="words"] h1';
+        assert.equal(await tab.evaluate(`getComputedStyle(document.querySelector('${heading}')).direction`), 'rtl');
+        await tab.clickTimes(...(await middle(tab, `document.querySelector('${heading}')`)), 2);
+        assert.ok(await tab.waitFor('document.activeElement?.isContentEditable'));
+        const mac = await tab.evaluate("navigator.platform.includes('Mac')");
+        await tab.press('a', { meta: mac, ctrl: !mac, commands: ['selectAll'] });
+        await tab.type('أهلا');
+        await tab.press('Escape');
+        assert.ok(await until(() => fs.readFileSync(file(), 'utf8').includes('أهلا')), fs.readFileSync(file(), 'utf8'));
+        const saved = fs.readFileSync(file(), 'utf8');
+        assert.match(saved, /<section id="words" lang="ar" dir="rtl"/);
+        assert.match(saved, /<p lang="en">Hello <span data-words style="font-family:Georgia">there<\/span><\/p>/);
+      } finally {
+        await tab.close();
+      }
+    });
+
+    it('marks a picture Decorative from Properties and brings its description back', async () => {
+      const tab = await openDeck();
+      try {
+        await tab.click(...(await middle(tab, `document.querySelector('[data-open-artifacts-mode="edit"] img')`)));
+        const box = `[...document.querySelectorAll('[data-open-artifacts-properties] label')].find(l => l.textContent.startsWith('Decorative'))`;
+        assert.ok(await tab.waitFor(box), 'no Decorative checkbox');
+        await tab.click(...(await middle(tab, box)));
+        assert.ok(await until(() => /alt="" data-alt="decorative"/.test(fs.readFileSync(file(), 'utf8'))), fs.readFileSync(file(), 'utf8'));
+        assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-properties]')?.textContent.includes('Uncheck Decorative to edit')`));
+        await tab.click(...(await middle(tab, box)));
+        assert.ok(await until(() => fs.readFileSync(file(), 'utf8').includes('alt="A blue field"')), fs.readFileSync(file(), 'utf8'));
+        assert.doesNotMatch(fs.readFileSync(file(), 'utf8'), /data-alt/);
+      } finally {
+        await tab.close();
+      }
+    });
+  });
+
   describe('properties panel', { skip: browserSkip }, () => {
     const BOXES = '<section id="boxes" style="background:#ffffff">\n' +
       '  <div id="shade" style="position:absolute;left:200px;top:200px;width:400px;height:300px;background:#cc3333;box-shadow:0px 4px 12px rgba(0,0,0,0.25)"></div>\n' +
@@ -2972,8 +3088,12 @@ describe('slides', { skip: skipFor('slides') }, () => {
         await tab.clickTimes(...(await middle(tab, cell)), 2);
         assert.ok(await tab.waitFor(`${cell}.isContentEditable`));
         await chord(tab, 'F10', 'F10', 121, { shift: true });
-        assert.ok(await tab.waitFor(`${menuItem('Insert row above')} && ${inMenu}`), 'Shift+F10 opened no menu');
-        await tab.evaluate(`${menuItem('Insert row above')}.click()`);
+        assert.ok(await tab.waitFor(`${menuItem('Insert')} && ${inMenu}`), 'Shift+F10 opened no menu');
+        // Insert opens its own menu: Row above, Row below, Column left, Column right.
+        await tab.click(...(await middle(tab, menuItem('Insert'))));
+        assert.ok(await tab.waitFor(menuItem('Row above')), 'Insert opened no menu');
+        assert.ok(await tab.evaluate(`!!${menuItem('Row below')} && !!${menuItem('Column left')} && !!${menuItem('Column right')}`));
+        await tab.evaluate(`${menuItem('Row above')}.click()`);
         assert.ok(await until(() => read('grid').match(/<tr/g).length === 3), read('grid'));
         // The cell moved down a row with the new one above it, and it is being typed in again.
         const editing = `document.activeElement?.closest('[data-open-artifacts-cell]')`;
@@ -3106,10 +3226,9 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(`${fitRow} && ${inMenu}`), 'the zoom menu did not take the focus');
         assert.equal(await tab.evaluate(`${menuItem('Zoom out')}.getAttribute('aria-disabled')`), 'true');
         const presets = await tab.evaluate(`[...document.querySelectorAll('[role="menuitemradio"]')].map(row => [parseInt(row.textContent), row.getAttribute('aria-disabled') === 'true'])`);
-        assert.deepEqual(presets, [25, 50, 75, 100, 150, 200].map(n => [n, n < parseInt(fit)]));
-        if (!presets.some(([n]) => n === parseInt(fit))) {
-          assert.ok(await tab.evaluate(`document.querySelector('[role="menu"]').innerText.includes('Now ' + ${JSON.stringify(fit)})`));
-        }
+        // One level to pick, 100%; the stepper between Zoom out and Zoom in reads the zoom now.
+        assert.deepEqual(presets, [[100, 100 < parseInt(fit)]]);
+        assert.ok(await tab.evaluate(`document.querySelector('[role="menu"] [data-zoom-steps]').innerText.includes(${JSON.stringify(fit)})`));
         assert.match(await tab.evaluate(`${fitRow}.getAttribute('aria-keyshortcuts')`), /\+0$/);
         await chord(tab, '=', 'Equal', 187, { mod: true, mac });
         assert.ok(await tab.waitFor(`${readout} !== ${JSON.stringify(fit)}`, 3000), 'the menu did not zoom in');
@@ -3189,8 +3308,9 @@ describe('slides', { skip: skipFor('slides') }, () => {
       await tab.evaluate(watch);
       return tab;
     }
+    const waysButton = `document.querySelector('[data-open-artifacts-end-row] button[aria-label="Ways to present"]')`;
     async function openMenu(tab) {
-      await tab.click(...(await middle(tab, presentButton)));
+      await tab.click(...(await middle(tab, waysButton)));
       assert.ok(await tab.waitFor(notesItem, 4000), 'the Present menu did not open');
     }
     async function choose(tab, label) {
@@ -3209,10 +3329,10 @@ describe('slides', { skip: skipFor('slides') }, () => {
         assert.ok(await tab.waitFor(tipSaying('Present from the current slide'), 4000), 'no tip on Present');
         await openMenu(tab);
         const rows = await tab.evaluate(`[...document.querySelectorAll('[role="menu"] [role^="menuitem"], [role="menu"] [role="separator"]')].map(el => el.getAttribute('role') === 'separator' ? '—' : el.querySelector('.flex-1').textContent)`);
-        assert.deepEqual(rows, ['Full screen', 'This window', 'New window', 'From the start', '—', 'Speaker notes']);
+        assert.deepEqual(rows, ['Full screen', 'This window', 'New window', 'From the beginning', '—', 'Speaker notes']);
         assert.deepEqual(
           await tab.evaluate(`[...document.querySelectorAll('[role="menu"] [role="group"][aria-label="Present"] [role="menuitem"]')].map(el => el.querySelector('.flex-1').textContent)`),
-          ['Full screen', 'This window', 'New window', 'From the start'],
+          ['Full screen', 'This window', 'New window', 'From the beginning'],
         );
         assert.equal(await tab.evaluate(checked), false, 'Speaker notes starts on');
         await tab.click(...(await middle(tab, notesItem)));

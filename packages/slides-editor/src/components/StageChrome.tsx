@@ -13,7 +13,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { useDeck } from '../state/deck.ts';
 import { useAgent } from '../services/agent.ts';
-import { canComment, useComments } from '../services/comments.ts';
+import { useComments } from '../services/comments.ts';
 import { canChange } from '../services/commands.ts';
 import { EMPTY_DECK_INSERT } from '../lib/empty-deck.ts';
 import { watchDraftHere } from '../services/draft-here.ts';
@@ -69,8 +69,9 @@ export interface StageChromeProps {
 export function StageChrome({ onStage, startCard, emptyDeck = false }: StageChromeProps): ReactNode {
   const readOnly = useDeck((s) => s.readOnly);
   const agentAvailable = useAgent((s) => s.status.available);
-  // The comments store is available once its host answers; canComment says whether this viewer may write.
-  const comment = useComments((s) => s.available) && canComment();
+  // The comments store is available once its host answers.
+  // View-only viewers see Comment too, turned off with the reason.
+  const comment = useComments((s) => s.available);
   const editing = !readOnly && canChange();
   // Landing on the slide that holds the unsent comment says so.
   useEffect(() => (onStage ? watchDraftHere() : undefined), [onStage]);

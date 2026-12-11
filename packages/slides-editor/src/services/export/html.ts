@@ -244,6 +244,7 @@ async function slideMarkup(entry: ExportSlide, job: ExportJob, inliner: Inliner,
       if (href && !href.startsWith('data:')) image.setAttribute('href', await inliner.url(href, entry.number, 'pictureOnline'));
     }
     // Links open in a new tab.
+    for (const element of [copy, ...Array.from(copy.querySelectorAll('[lang]'))]) element.removeAttribute('lang');
     for (const link of Array.from(copy.querySelectorAll('a[href]'))) {
       link.removeAttribute('tabindex');
       link.setAttribute('target', '_blank');
@@ -382,7 +383,7 @@ export async function exportHtml(job: ExportJob, options: { quality: HtmlQuality
   const readerStyle = `:root{--slide-aspect:${SLIDE_WIDTH}/${SLIDE_HEIGHT};--page-scale:calc(100vw / ${SLIDE_WIDTH}px)}
 ${READER_CSS}`;
   const page =
-    '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
+    '<!doctype html>\n<html>\n<head>\n<meta charset="utf-8">\n' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
     '<meta name="generator" content="Open Artifacts">\n' +
     `<script>${TEXT_SCALE_SCRIPT}</script>\n` +

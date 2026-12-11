@@ -27,6 +27,7 @@ import type {
   TextBlock,
 } from './model.ts';
 import { SOURCE_MARK } from './limits.ts';
+import { WORDS_LOOK_PROPERTIES } from './model.ts';
 import { normalizeRuns } from './text.ts';
 
 /** Escapes text content; keeps spaces the HTML parser would collapse. */
@@ -61,6 +62,10 @@ function wrapMarks(html: string, marks: Marks | undefined, gradientText: boolean
     span.push(`color:${escapeAttribute(marks.color)}`);
     // Inside gradient-clipped text a colored run must repaint its own fill.
     if (gradientText) span.push('-webkit-text-fill-color:currentcolor');
+  }
+  if (marks.look) {
+    const look = WORDS_LOOK_PROPERTIES.filter((property) => marks.look?.[property]).map((property) => `${property}:${marks.look![property]}`).join(';');
+    out = `<span data-words${look ? ` style="${escapeAttribute(look)}"` : ''}>${out}</span>`;
   }
   if (marks.regular && !marks.b) span.push('font-weight:400');
   if (span.length) out = `<span style="${span.join(';')}">${out}</span>`;
@@ -155,7 +160,7 @@ class Writer {
   slide(slide: Slide): string {
     this.line(
       0,
-      `<section${attr('id', slide.id)}${attr('data-section', slide.section)}${attr('data-transition', slide.transition)}${attr('hidden', slide.hidden)}${attr('data-flat', slide.flat)}${styleAttr(slide.style)}>`,
+      `<section${attr('id', slide.id)}${attr('lang', slide.lang)}${attr('dir', slide.dir)}${attr('data-section', slide.section)}${attr('data-transition', slide.transition)}${attr('hidden', slide.hidden)}${attr('data-flat', slide.flat)}${styleAttr(slide.style)}>`,
     );
     for (const child of slide.children) this.node(child, 1);
     if (slide.notes.trim()) {
@@ -171,13 +176,13 @@ class Writer {
   node(node: SlideNode, depth: number): void {
     switch (node.kind) {
       case 'text':
-        this.line(depth, `<${node.tag}${this.common(node)}${styleAttr(node.style)}>${serializeRuns(node.runs, isGradientText(node.style))}</${node.tag}>`);
+        this.line(depth, `<${node.tag}${this.common(node)}${attr('lang', node.lang)}${attr('dir', node.dir)}${styleAttr(node.style)}>${serializeRuns(node.runs, isGradientText(node.style))}</${node.tag}>`);
         return;
       case 'list':
-        this.list(node, depth, `${this.common(node)}${attr('start', node.start)}${attr('reversed', node.reversed)}${styleAttr(node.style)}`);
+        this.list(node, depth, `${this.common(node)}${attr('lang', node.lang)}${attr('start', node.start)}${attr('reversed', node.reversed)}${styleAttr(node.style)}`);
         return;
       case 'textbox':
-        this.line(depth, `<div${this.common(node)} data-text${node.indent !== undefined ? `="${node.indent}"` : ''}${styleAttr(node.style)}>`);
+        this.line(depth, `<div${this.common(node)} data-text${node.indent !== undefined ? `="${node.indent}"` : ''}${attr('lang', node.lang)}${attr('dir', node.dir)}${styleAttr(node.style)}>`);
         for (const block of node.blocks) this.block(block, depth + 1, isGradientText(node.style));
         this.line(depth, '</div>');
         return;
@@ -275,7 +280,9 @@ class Writer {
 
 /** The media attributes of an `<img>`. */
 function imageAttrs(node: ImageNode): string {
-  let out = attr('src', node.src) + attr('alt', node.alt);
+  const decorative = node.decorative && !node.video;
+  let out = attr('src', node.src) + attr('alt', decorative ? '' : node.alt);
+  if (decorative) out += attr('data-alt', 'decorative');
   if (node.crop) out += attr('data-crop', `${round(node.crop.zoom)} ${round(node.crop.x)}% ${round(node.crop.y)}%`);
   const video = node.video;
   if (video) {

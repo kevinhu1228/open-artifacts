@@ -43,7 +43,7 @@ import { readableShade } from '../../lib/colorspace.ts';
 import type { ContrastInfo } from './ColorField.tsx';
 import { CommitInput, NumberInput } from './kit.tsx';
 import { deckFaces, useDeck } from '../../state/deck.ts';
-import { changeCurrent, editableEntry, updateSelection } from '../../services/commands.ts';
+import { changeCurrent, changeSlides, editableEntry, updateSelection } from '../../services/commands.ts';
 import { useView } from '../../state/view.ts';
 import { matchSystemStyle, systemStyleById, systemStyleDeclarations, useDesignSystems } from '../../services/design-systems.ts';
 import { checkDeclaration } from '../../lib/style.ts';
@@ -52,6 +52,8 @@ import { allLocked } from '../../lib/locks.ts';
 /** What the panel edits: the selected elements, or the slide itself (`[]`). */
 export interface Target {
   slide: Slide;
+  /** Several slides selected: the slide sections change all of them (`slide` is the one on stage). */
+  slides?: readonly { id: string; slide: Slide }[];
   /** Selected paths; `[[]]` when the slide itself is the target. */
   paths: NodePath[];
   /** The nodes at `paths` (empty for the slide). */
@@ -73,7 +75,11 @@ export interface Shared {
 
 /** Reads `property` across the target. */
 export function sharedStyle(target: Target, property: CssProperty): Shared {
-  const values = target.nodes.length ? target.nodes.map((n) => n.style[property]) : [target.slide.style[property]];
+  const values = target.nodes.length
+    ? target.nodes.map((n) => n.style[property])
+    : target.slides
+      ? target.slides.map((s) => s.slide.style[property])
+      : [target.slide.style[property]];
   const first = values[0];
   return { value: first, mixed: values.some((v) => v !== first) };
 }
@@ -112,20 +118,22 @@ export function commitCss(target: Target, property: CssProperty, raw: string, la
     if (checked.note) toast.add({ title: checked.note });
     patches.push([path, checked.patch]);
   }
-  return applyPatches(label, patches, coalesce);
+  return applyPatches(target, label, patches, coalesce);
 }
 
 /** Applies a patch to every target path as one undo step (no checking). */
 export function patchTarget(target: Target, label: string, patch: StylePatch | ((node: SlideNode | null) => StylePatch), coalesce?: string): boolean {
   return applyPatches(
+    target,
     label,
     target.paths.map((path) => [path, typeof patch === 'function' ? patch(path.length ? (nodeAt(target.slide, path) ?? null) : null) : patch]),
     coalesce,
   );
 }
 
-function applyPatches(label: string, patches: ReadonlyArray<readonly [NodePath, StylePatch]>, coalesce?: string): boolean {
-  return changeCurrent(
+function applyPatches(target: Target, label: string, patches: ReadonlyArray<readonly [NodePath, StylePatch]>, coalesce?: string): boolean {
+  return changeTarget(
+    target,
     label,
     (slide) => {
       let next = slide;
@@ -135,8 +143,14 @@ function applyPatches(label: string, patches: ReadonlyArray<readonly [NodePath, 
       }
       return next;
     },
-    coalesce ? { coalesce } : {},
+    coalesce,
   );
+}
+
+/** Changes the target's slide, or every selected slide when several are (one undo step). */
+export function changeTarget(target: Target, label: string, fn: (slide: Slide) => Slide | null, coalesce?: string): boolean {
+  const options = coalesce ? { coalesce } : {};
+  return target.slides ? changeSlides(target.slides.map((s) => s.id), label, fn, options) : changeCurrent(label, fn, options);
 }
 
 /* -------------------------------------------------------------------------- */

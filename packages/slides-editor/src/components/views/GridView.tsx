@@ -18,7 +18,7 @@ import { useSlideDrag } from '../useSlideDrag.ts';
 import { useSectionDrag } from './sectionDrag.ts';
 import { CreationView, GridPlanned } from '../Creation.tsx';
 import { useCreation } from '../../services/creation.ts';
-import { sendGridCursor } from '../../services/cursors.ts';
+import { sendCursor } from '../../services/cursors.ts';
 import { TileCursors } from '../Presence.tsx';
 import { GapAdd, SectionLabel, SlideTile } from './shared.tsx';
 
@@ -98,11 +98,11 @@ export function GridView(): ReactNode {
         // Where this pointer is on a tile goes to the others (as a fraction of the tile).
         const tile = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-slide-id]') : null;
         const slideId = tile?.dataset.slideId;
-        if (!tile || !slideId) return sendGridCursor(null);
+        if (!tile || !slideId) return sendCursor(null);
         const box = tile.getBoundingClientRect();
-        sendGridCursor({ slideId, x: (event.clientX - box.left) / Math.max(1, box.width), y: (event.clientY - box.top) / Math.max(1, box.height) });
+        sendCursor({ slideId, on: 'grid', x: (event.clientX - box.left) / Math.max(1, box.width), y: (event.clientY - box.top) / Math.max(1, box.height) });
       }}
-      onPointerLeave={() => sendGridCursor(null)}
+      onPointerLeave={() => sendCursor(null)}
       onPointerDown={(event) => {
         // A click on the background keeps only the current slide selected.
         if (event.target === event.currentTarget) {

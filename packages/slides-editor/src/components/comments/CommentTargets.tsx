@@ -8,12 +8,16 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { SLIDE_HEIGHT, SLIDE_WIDTH, pathKey, type NodePath, type Slide } from '@openartifactsai/slides-core';
 import { COMMENT_TARGET as COMMENT_RING } from '@openartifactsai/editor-kit/react';
+import { announce } from '@openartifactsai/editor-kit';
 import { anchorLabel, canComment, elementAnchor, useComments } from '../../services/comments.ts';
 import { selectableElements } from '../../services/commands.ts';
 import { COMMENT_TARGET, targetInstructions, targetKeyDown, targetKeyUp, targetPoint, type TargetKey } from '../../lib/comment-targets.ts';
 import { elementOf, measure } from '../stage/geometry.ts';
 import type { StageContext } from '../stage/gestures.ts';
 import { useStageGesture } from '../stage/store.ts';
+
+/** Said when Tab takes focus out of the targets while comment mode stays on. */
+const COMMENT_MODE_PAUSED = 'Comment mode paused';
 
 interface Target {
   key: string;
@@ -45,6 +49,9 @@ export function CommentTargets({ ctx, slide }: { ctx: StageContext; slide: Slide
   /** The target Space went down on. */
   const spaceOn = useRef<HTMLElement | null>(null);
   const describedBy = useId();
+  const layer = useRef<HTMLDivElement | null>(null);
+  /** The last key on a target was Tab: focus leaving the layer now pauses comment mode. */
+  const tabbing = useRef(false);
 
   useLayoutEffect(() => {
     if (!on) return;
@@ -63,7 +70,16 @@ export function CommentTargets({ ctx, slide }: { ctx: StageContext; slide: Slide
   const hasElements = targets.length > 1;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-[2]">
+    <div
+      ref={layer}
+      className="pointer-events-none absolute inset-0 z-[2]"
+      onKeyDown={(event) => {
+        tabbing.current = event.key === 'Tab';
+      }}
+      onPointerDown={() => {
+        tabbing.current = false;
+      }}
+    >
       <span id={`${describedBy}-slide`} hidden>
         {targetInstructions('slide', hasElements)}
       </span>
@@ -96,6 +112,11 @@ export function CommentTargets({ ctx, slide }: { ctx: StageContext; slide: Slide
           }}
           onBlur={(event) => {
             if (spaceOn.current === event.currentTarget) spaceOn.current = null;
+            const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+            if (tabbing.current && !layer.current?.contains(next)) {
+              tabbing.current = false;
+              if (useComments.getState().on) announce(COMMENT_MODE_PAUSED);
+            }
           }}
         >
           <span className="absolute inset-0 hidden rounded group-focus-visible:block" style={{ border: `1.5px solid ${COMMENT_RING}` }} />

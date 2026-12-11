@@ -64,7 +64,22 @@ export interface Marks {
   color?: string;
   /** `<a href>`, always http(s). */
   href?: string;
+  /** `<span data-words style>`: type a person set on these words (see {@link WORDS_LOOK_PROPERTIES}). */
+  look?: WordsLook;
 }
+
+/**
+ * The CSS properties a `<span data-words>` keeps as the look of its words.
+ * `text-decoration-line` is kept only as `line-through`.
+ */
+export const WORDS_LOOK_PROPERTIES = [
+  'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'text-decoration-line',
+] as const;
+export type WordsLookProperty = (typeof WORDS_LOOK_PROPERTIES)[number];
+export type WordsLook = Partial<Record<WordsLookProperty, string>>;
+
+/** The way text runs on a line. */
+export type TextDirection = 'ltr' | 'rtl';
 
 /**
  * A run of text with one set of marks. A line break (`<br>`) is a `\n` in the
@@ -111,6 +126,10 @@ export interface TextNode extends NodeBase {
   kind: 'text';
   tag: TextTag;
   runs: Run[];
+  /** `lang`, canonical, when it differs from the slide's. */
+  lang?: string;
+  /** `dir`, when it differs from the slide's direction. */
+  dir?: TextDirection;
 }
 
 /** One `<li>`. Items are plain: no style of their own beyond the list's {@link ItemMargin}. */
@@ -139,6 +158,8 @@ export interface ListNode extends NodeBase {
   levels?: Record<number, StyleMap>;
   /** The space above and below each item, nested ones too (`<li style="margin:…">` on every item). */
   itemMargin?: ItemMargin;
+  /** `lang`, canonical, when it differs from the slide's. A list follows the slide's direction. */
+  lang?: string;
 }
 
 /** A block inside a text box: an unstyled paragraph, heading or list. */
@@ -150,6 +171,10 @@ export interface TextBoxNode extends NodeBase {
   /** `data-text="N"`: list indent in px. */
   indent?: number;
   blocks: TextBlock[];
+  /** `lang`, canonical, when it differs from the slide's. */
+  lang?: string;
+  /** `dir`, when it differs from the slide's direction. */
+  dir?: TextDirection;
 }
 
 /** `<div>`: a flex column (default), flex row, grid, or a `position:relative` host. */
@@ -206,7 +231,10 @@ export interface ImageNode extends NodeBase {
   kind: 'image';
   /** `/_blob/<id>`, a design-system file, or absent for an empty frame. */
   src?: string;
+  /** What the picture shows. Absent: nobody has described it. */
   alt?: string;
+  /** `alt="" data-alt="decorative"`: a person marked the picture as decoration. Only with an empty `alt`. */
+  decorative?: true;
   crop?: Crop;
   video?: VideoSpec;
 }
@@ -332,6 +360,10 @@ export interface Slide {
   transition?: Transition;
   /** `hidden`: skipped when presenting and exporting. */
   hidden: boolean;
+  /** `lang`: the slide's language, canonical. */
+  lang?: string;
+  /** `dir="rtl"`: lines, markers, rows and table columns start at the right. */
+  dir?: 'rtl';
   /** The section's own style: background, text defaults and the flow root's layout. */
   style: StyleMap;
   /** Children in source order (flow and pinned interleaved). */

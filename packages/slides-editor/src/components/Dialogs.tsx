@@ -16,15 +16,19 @@ import { useUi } from '../state/ui.ts';
 import { insertVideoLink } from '../services/assets.ts';
 import { addSlide, insertTable } from '../services/commands.ts';
 import { useAgent } from '../services/agent.ts';
-import { useCreation, writingShortfall } from '../services/creation.ts';
+import { plannedIds, useCreation, writingShortfall } from '../services/creation.ts';
+import { ALL_SLIDES_ARRIVED, partialDownloadWords } from '../lib/arrival-words.ts';
 import { heldSlideNumbers, type HtmlQuality, type PdfQuality } from '../services/exports.ts';
 import { clearedLine, exportWarning, warningSpeech, type WarningPart } from '../services/export/warning.ts';
 import { answerPartialExport, startExport, useExportUi } from '../services/shell.ts';
 import { SlideThumb } from './SlideThumb.tsx';
-import { MOD } from '@openartifactsai/editor-kit';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
+import { ShortcutsSheet } from '@openartifactsai/editor-kit/react';
+import { keyText, shortcutGroups } from '../lib/shortcut-list.ts';
+import { useSingleKeys } from '../state/single-keys.ts';
+import { useComments } from '../services/comments.ts';
 
 /** All the way to the front or back: ⌥⌘ on the Mac; Ctrl+Alt is AltGr elsewhere, so Ctrl+Shift there. */
-const LAYER_END = MOD === '⌘' ? `⌥${MOD}` : `⇧${MOD}`;
 
 /** The dialogs, mounted once by the app. */
 export function Dialogs(): ReactNode {
@@ -49,7 +53,7 @@ export function Dialogs(): ReactNode {
 /* -------------------------------------------------------------------------- */
 
 /** A layout's preview slide (built once per layout). */
-function LayoutPreview({ layout }: { layout: LayoutId }): ReactNode {
+export function LayoutPreview({ layout }: { layout: LayoutId }): ReactNode {
   const slide = useMemo(() => makeLayout(layout, `preview-${layout}`), [layout]);
   return <SlideThumb slide={slide} />;
 }
@@ -206,83 +210,30 @@ function TableDialog({ onClose }: { onClose: () => void }): ReactNode {
 /* Shortcuts                                                                   */
 /* -------------------------------------------------------------------------- */
 
-const SHORTCUTS: ReadonlyArray<{ group: string; rows: ReadonlyArray<[string, string]> }> = [
-  {
-    group: 'Slides',
-    rows: [
-      [`${MOD}M`, 'New slide'],
-      [`${MOD}\\`, 'Show or hide the properties panel'],
-      [`${MOD}D`, 'Duplicate'],
-      ['⌫', 'Delete'],
-      ['PgUp / PgDn', 'Previous / next slide'],
-      [`⌥${MOD}L`, "Copy the slide's link"],
-      [`${MOD}Enter / ⇧${MOD}Enter`, 'Present from this slide / from the start'],
-    ],
-  },
-  {
-    group: 'Elements',
-    rows: [
-      [`${MOD}A`, 'Select all'],
-      ['Tab / ⇧Tab', 'Next / previous element'],
-      ['Enter / ⇧Enter', 'Into a group or text / back out'],
-      ['Arrows', 'Move 8 px (Shift: 1 px)'],
-      [`${MOD}G / ⇧${MOD}G`, 'Group / ungroup'],
-      [`⇧${MOD}L`, 'Lock / unlock'],
-      ['] / [', 'Bring to front / send to back'],
-      [`${MOD}] / ${MOD}[`, 'Bring forward / send backward one layer'],
-      [`${LAYER_END}] / ${LAYER_END}[`, 'Bring to front / send to back'],
-      ['⌥A ⌥H ⌥D', 'Align left, horizontal centers, right'],
-      ['⌥W ⌥V ⌥S', 'Align top, vertical centers, bottom'],
-      [`⌥${MOD}C / ⌥${MOD}V`, 'Copy / paste style'],
-      ['K', 'Scale…'],
-      [`${MOD}K`, 'Link the selected text (while typing)'],
-      ['T R ⇧R O D L ⇧L', 'Text, rectangle, rounded, ellipse, diamond, line, connector'],
-      ['Esc', 'Cancel tool, end editing, clear selection'],
-    ],
-  },
-  {
-    group: 'View',
-    rows: [
-      [`${MOD}F, ${MOD}G, F3`, 'Find, next match'],
-      [`${MOD}= ${MOD}- ${MOD}0`, 'Zoom in / out / fit'],
-      ['C', 'Comment mode'],
-      ['F6', 'Focus the formatting toolbar'],
-      [`${MOD}Z / ⇧${MOD}Z`, 'Undo / redo'],
-      ['?', 'Keyboard shortcuts'],
-    ],
-  },
-  {
-    group: 'Presenting',
-    rows: [
-      ['→ ↓ Space', 'Next build or slide'],
-      ['← ↑', 'Previous'],
-      ['Home / End', 'First / last slide'],
-      ['1–9', 'Go to slide'],
-      ['F', 'Full screen'],
-      ['Esc', 'Stop presenting'],
-    ],
-  },
-];
+const SINGLE_KEY_SHORTCUTS = 'Single-key shortcuts';
 
 function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }): ReactNode {
+  const readOnly = useDeck((s) => s.readOnly);
+  const comments = useComments((s) => s.available);
+  const singleKeys = useSingleKeys((s) => s.on);
+  const setSingleKeys = useSingleKeys((s) => s.set);
+  const apple = isApplePlatform();
+  const groups = shortcutGroups({ readOnly, comments, singleKeys, apple }).map((group) => ({
+    title: group.name,
+    rows: group.rows.map((row) => ({ label: row.label, keys: row.keys.map((key) => keyText(key, apple)) })),
+  }));
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()} title="Keyboard shortcuts" className="w-[min(40rem,calc(100vw-2rem))]">
-      <div className="grid max-h-[65vh] gap-5 overflow-y-auto sm:grid-cols-2">
-        {SHORTCUTS.map(({ group, rows }) => (
-          <section key={group}>
-            <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">{group}</h3>
-            <dl className="flex flex-col gap-1">
-              {rows.map(([keys, action]) => (
-                <div key={keys + action} className="flex items-baseline gap-3 text-xs">
-                  <dt className="w-32 shrink-0 font-mono text-[11px] text-fg">{keys}</dt>
-                  <dd className="text-fg-muted">{action}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ))}
-      </div>
-    </Dialog>
+    <ShortcutsSheet
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      groups={groups}
+      footer={
+        <label className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px]" data-single-keys-switch="">
+          <span>{SINGLE_KEY_SHORTCUTS}</span>
+          <SwitchInput checked={singleKeys} onChange={setSingleKeys} aria-label={SINGLE_KEY_SHORTCUTS} />
+        </label>
+      }
+    />
   );
 }
 
@@ -487,30 +438,32 @@ function HtmlDialog(): ReactNode {
   );
 }
 
-/** "Only x of y slides so far": a download asked for while the agent is still writing the deck. */
+/** "Only x of y slides": a download asked for while slides of the outline have not arrived. */
 function PartialExportDialog(): ReactNode {
   const partial = useExportUi((s) => s.partial);
+  // The rest may arrive while the question is open.
+  const missing = useDeck((s) => plannedIds(s.index.order, s.slides).length);
   const written = partial?.progress.written ?? 0;
   const planned = partial?.progress.planned ?? 0;
+  const words = partialDownloadWords(written, planned, partial?.progress.adding ?? false);
+  const arrived = partial !== null && missing === 0;
   return (
     <Dialog
       open={partial !== null}
       onOpenChange={(open) => !open && answerPartialExport(false)}
-      title="The deck is still being written"
-      description={`Only ${written} of ${planned} slides are written so far. The download will have just those.`}
+      title={words.title}
+      description={arrived ? ALL_SLIDES_ARRIVED : words.message}
       footer={
         <>
           <Button variant="ghost" onClick={() => answerPartialExport(false)}>
             Cancel
           </Button>
           <Button variant="primary" onClick={() => answerPartialExport(true)}>
-            Download anyway
+            {arrived ? 'Download' : words.confirm}
           </Button>
         </>
       }
-    >
-      <p className="text-xs text-fg-muted">Wait for the agent to finish to get every slide.</p>
-    </Dialog>
+    />
   );
 }
 

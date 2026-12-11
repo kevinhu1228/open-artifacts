@@ -8,10 +8,11 @@
  * handles (and the crop pan area) take them.
  */
 
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Plus, RotateCcw, RotateCw } from 'lucide-react';
 import { isAncestorPath, isLocked, nodeAt, pathKey, resolveContextId, rotationOf, samePath, type ImageNode, type NodePath, type Slide, type TableNode } from '@openartifactsai/slides-core';
-import { Button, SliderInput, Tooltip, cn } from '@openartifactsai/ui';
+import { Button, SliderInput, Tooltip, cn, toast } from '@openartifactsai/ui';
+import { CROP_LOST } from '../../lib/media-words.ts';
 import { editTable, tableAddRefusal } from '../../services/commands.ts';
 import { useComments } from '../../services/comments.ts';
 import { resolveSrc } from '../../services/session.ts';
@@ -38,6 +39,7 @@ import {
 } from './gestures.ts';
 import { useStageGesture } from './store.ts';
 import { SCALE_GRIP_ATTRIBUTE, startScaleGrip, useScale } from '../../services/scale.ts';
+import { TableLines } from './TableLines.tsx';
 
 /** Props of the overlay. */
 export interface OverlayProps {
@@ -121,6 +123,8 @@ export function Overlay({ ctx, slide, children }: OverlayProps): ReactNode {
   const showHandles = Boolean(single && singleNode && editable && !textEdit && !cropping && !move);
   const reshapes = showHandles && !isLocked(slide, single!.path);
   const union = frames.length > 1 ? unionRect(frames.map(shifted)) : null;
+  const typingInTable = Boolean(textEdit?.cell && single && samePath(textEdit.path, single.path));
+  const linesOn = Boolean(single && singleNode?.kind === 'table' && editable && !cropping && !move && !scaleGrips && !isLocked(slide, single.path) && (!textEdit || typingInTable));
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-visible" data-open-artifacts-overlay>
@@ -133,6 +137,7 @@ export function Overlay({ ctx, slide, children }: OverlayProps): ReactNode {
             <ResizeHandles ctx={ctx} path={frame.path} scaling={scaleGrips ?? undefined} />
           ) : null}
           {showHandles && !scaleGrips && single === frame && singleNode?.kind === 'table' ? <TableAddButtons table={singleNode} path={frame.path} /> : null}
+          {linesOn && single === frame && singleNode?.kind === 'table' ? <TableLines root={ctx.root} path={frame.path} table={singleNode} slideId={ctx.slideId} /> : null}
         </FrameBox>
       ))}
 
@@ -427,6 +432,14 @@ function CropLayer({ ctx, slide, path }: { ctx: StageContext; slide: Slide; path
   const relayout = useStageGesture((s) => s.relayout);
   const [geometry, setGeometry] = useState<CropGeometry | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
+  const startSrc = useRef(node?.kind === 'image' ? node.src : undefined);
+
+  // The picture was replaced meanwhile (by the agent, or another person): cropping ends.
+  useEffect(() => {
+    if (node?.kind === 'image' && node.src === startSrc.current) return;
+    useView.getState().setCropping(null);
+    if (node?.kind === 'image') toast.add({ title: CROP_LOST });
+  }, [node]);
 
   useLayoutEffect(() => {
     if (node?.kind !== 'image') return;

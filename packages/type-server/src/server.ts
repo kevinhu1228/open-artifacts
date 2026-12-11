@@ -117,13 +117,13 @@ const BUSY_MS = 8_000;
 const MAX_UPLOAD = 25 * 1024 * 1024;
 /** Largest upload of a design served on this computer (not hosted), bytes: its videos are stored as they are up to this size. */
 export const LOCAL_DESIGN_MAX_UPLOAD = 200 * 1024 * 1024;
-/** Largest upload of a whiteboard served on this computer, bytes: its videos go in as they are up to this size. */
+/** Largest upload of a whiteboard or a slide deck served on this computer, bytes: their videos go in as they are up to this size. */
 export const LOCAL_WHITEBOARD_MAX_UPLOAD = 32 * 1024 * 1024;
 
 /** The largest upload an artifact of `type` takes, bytes; `hosted`: served by a cloud host. */
 export function uploadLimitOf(type: string, hosted: boolean): number {
   if (hosted) return MAX_UPLOAD;
-  return type === 'design' ? LOCAL_DESIGN_MAX_UPLOAD : type === 'whiteboard' ? LOCAL_WHITEBOARD_MAX_UPLOAD : MAX_UPLOAD;
+  return type === 'design' ? LOCAL_DESIGN_MAX_UPLOAD : type === 'whiteboard' || type === 'slides' ? LOCAL_WHITEBOARD_MAX_UPLOAD : MAX_UPLOAD;
 }
 
 const megabytes = (bytes: number): number => Math.round(bytes / (1024 * 1024));

@@ -18,13 +18,14 @@
  * the picker commits as it goes (callers coalesce those into one undo step).
  */
 
+import { announce } from '@openartifactsai/editor-kit';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tabs } from '@base-ui/react/tabs';
 import { Check, Pipette, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { toRgba, walkNodes, type Rgba, type Run, type Slide, type SlideNode, type StyleMap } from '@openartifactsai/slides-core';
 import { cn } from '@openartifactsai/ui';
-import { colorLabel, formatPicked, hsvaToRgba, rgbaToHsva, sameColor, type Hsva } from '../../lib/colorspace.ts';
+import { colorLabel, colorNames, formatPicked, hsvaToRgba, labelIsColorCode, rgbaToHsva, sameColor, type Hsva } from '../../lib/colorspace.ts';
 import { useDeck } from '../../state/deck.ts';
 import { useView } from '../../state/view.ts';
 import { useDesignSystems } from '../../services/design-systems.ts';
@@ -374,8 +375,17 @@ function ThemeList({ value, groups, allowNone, onPick }: { value: string | null;
   const total = groups.reduce((n, g) => n + g.choices.length, 0);
   const searchable = total > USED_MAX || groups.some((g) => g.title);
   const q = query.trim().toLowerCase();
+  const named = useMemo(() => {
+    const codes = groups.flatMap((g) => g.choices).filter((c) => labelIsColorCode(c.label));
+    const names = colorNames(
+      codes.map((c) => c.value),
+      groups.flatMap((g) => g.choices.filter((c) => !labelIsColorCode(c.label)).map((c) => c.label)),
+    );
+    return new Map(codes.map((c, i) => [c, names[i]]));
+  }, [groups]);
+  const nameOf = (choice: ColorChoice): string => named.get(choice) ?? choice.label;
   const shown = groups
-    .map((g) => ({ ...g, choices: q ? g.choices.filter((c) => c.label.toLowerCase().includes(q) || colorLabel(c.value).toLowerCase().includes(q)) : g.choices }))
+    .map((g) => ({ ...g, choices: q ? g.choices.filter((c) => nameOf(c).toLowerCase().includes(q) || colorLabel(c.value).toLowerCase().includes(q)) : g.choices }))
     .filter((g) => g.choices.length > 0);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-color-row]')];
@@ -385,12 +395,14 @@ function ThemeList({ value, groups, allowNone, onPick }: { value: string | null;
     event.preventDefault();
     rows[Math.max(0, Math.min(rows.length - 1, next))]?.focus();
   };
-  const row = (key: string, label: string, swatch: ReactNode, pressed: boolean, pick: () => void): ReactNode => (
+  const row = (key: string, label: string, swatch: ReactNode, pressed: boolean, pick: () => void, code?: string): ReactNode => (
     <button
       key={key}
       type="button"
       data-color-row
       aria-pressed={pressed}
+      title={code}
+      aria-label={code ? `${label}, ${code}` : undefined}
       onClick={pick}
       className={cn('flex h-8 w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] outline-none hover:bg-chrome-hover focus-visible:bg-chrome-hover', pressed && 'bg-chrome-hover')}
     >
@@ -414,10 +426,11 @@ function ThemeList({ value, groups, allowNone, onPick }: { value: string | null;
             {group.choices.map((choice) =>
               row(
                 `${group.title ?? ''}:${choice.label}:${choice.value}`,
-                choice.label,
+                nameOf(choice),
                 <span className="size-4 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: choice.value }} />,
                 sameColor(choice.value, value),
                 () => onPick(choice.value),
+                named.get(choice) !== undefined ? colorLabel(choice.value) : undefined,
               ),
             )}
           </div>
@@ -518,6 +531,7 @@ function Picker({ value, fallback, opaque, contrast, onPick }: { value: string |
             const raw = text.trim();
             const rgba = toRgba(/^[0-9a-f]{3,8}$/i.test(raw) ? `#${raw}` : raw);
             if (rgba) change(rgbaToHsva({ ...rgba, a: opaque ? 1 : rgba.a < 1 ? rgba.a : hsva.a }, hsva.h));
+            else if (raw) announce('Not a color. Enter a hex code, such as #336699.');
           }}
         />
         {!opaque ? (

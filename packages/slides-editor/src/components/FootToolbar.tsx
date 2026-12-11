@@ -7,16 +7,17 @@
  */
 
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowUp, ChevronDown, Circle, Diamond, Image, Link, Loader2, MessageCircle, Minus, MoveRight, RectangleHorizontal, Shapes, Spline, Square, Table, Type, Upload, Video } from 'lucide-react';
-import { cn, isComposingKey, type KeyChord } from '@openartifactsai/ui';
+import { ArrowUp, ChevronDown, Circle, Diamond, Image, Images, Link, Loader2, MessageCircle, Minus, MoveRight, RectangleHorizontal, Shapes, Spline, Square, Table, Type, Video } from 'lucide-react';
+import { cn, isComposingKey, menuChordParts, type KeyChord } from '@openartifactsai/ui';
 import { getToolbarKeyTarget, isTextField } from '@openartifactsai/editor-kit';
 import { useUi } from '../state/ui.ts';
 import { useView, type Tool } from '../state/view.ts';
 import { sendToAgent, useAgent } from '../services/agent.ts';
-import { MEDIA_ACCEPT, VIDEO_ACCEPT, pickFiles, placeFiles } from '../services/assets.ts';
+import { IMAGE_ACCEPT, MEDIA_ACCEPT, VIDEO_ACCEPT, pickFiles, placeFiles } from '../services/assets.ts';
 import { insertShape, type InsertShapeKind } from '../services/commands.ts';
-import { setCommenting, useComments } from '../services/comments.ts';
-import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@openartifactsai/editor-kit/react';
+import { canComment, setCommenting, useComments } from '../services/comments.ts';
+import { useCommentPins } from '../state/comment-pins.ts';
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip, TipButton } from '@openartifactsai/editor-kit/react';
 
 const ICON = { className: 'size-5', strokeWidth: 1.5 } as const;
 const SMALL = { className: 'size-4', strokeWidth: 1.5 } as const;
@@ -53,24 +54,18 @@ function pickMedia(accept: string = MEDIA_ACCEPT): void {
   });
 }
 
-/** The Shapes button: the last drawing tool, and a menu of every shape. */
-function ShapesMenu(): ReactNode {
-  const tool = useView((s) => s.tool);
-  const drawing = DRAW.find(([t]) => t === tool);
+/** Picks a shape tool from the menu and remembers it for the Shapes button. */
+function pickShapeTool(tool: Tool): void {
+  useUi.getState().setLastShape(tool);
+  useView.getState().setTool(tool);
+}
+
+/** Every shape, line and arrow. */
+function ShapeItems(): ReactNode {
   return (
-    <ChromeMenu
-      side="top"
-      align="center"
-      tip={{ label: drawing ? drawing[1] : 'Shapes', side: 'top' }}
-      trigger={
-        <ChromeButton size="lg" pressed={Boolean(drawing)} aria-label="Shapes" className="gap-0 pl-1.5 pr-0.5">
-          {drawing ? <span className="flex size-5 items-center justify-center [&>svg]:size-5">{drawing[2]}</span> : <Shapes {...ICON} />}
-          <ChevronDown className="size-3.5 text-chrome-muted" strokeWidth={1.5} />
-        </ChromeButton>
-      }
-    >
+    <>
       {SHAPES.map(([t, label, icon, keys]) => (
-        <ChromeMenuItem key={t} icon={icon} keys={keys} onSelect={() => useView.getState().setTool(t)}>
+        <ChromeMenuItem key={t} icon={icon} keys={keys} onSelect={() => pickShapeTool(t)}>
           {label}
         </ChromeMenuItem>
       ))}
@@ -81,47 +76,140 @@ function ShapesMenu(): ReactNode {
       ))}
       <ChromeMenuSeparator />
       {LINES.map(([t, label, icon, keys]) => (
-        <ChromeMenuItem key={t} icon={icon} keys={keys} onSelect={() => useView.getState().setTool(t)}>
+        <ChromeMenuItem key={t} icon={icon} keys={keys} onSelect={() => pickShapeTool(t)}>
           {label}
         </ChromeMenuItem>
       ))}
-    </ChromeMenu>
+    </>
   );
 }
 
-/** The Video button: a clip from this computer, or a link to one online. */
-function VideoMenu(): ReactNode {
+/**
+ * The Shapes button. Once a shape was picked from its menu, it splits: its
+ * own part draws that shape again, its arrow opens More shapes.
+ */
+function ShapesMenu(): ReactNode {
+  const tool = useView((s) => s.tool);
+  const last = useUi((s) => s.lastShape);
+  const lastShape = DRAW.find(([t]) => t === last);
+  const caret = <ChevronDown className="size-3.5 text-chrome-muted" strokeWidth={1.5} />;
+  if (!lastShape) {
+    return (
+      <ChromeMenu
+        side="top"
+        align="center"
+        tip={{ label: 'Shapes', side: 'top' }}
+        trigger={
+          <ChromeButton size="lg" aria-label="Shapes" className="gap-0 pl-1.5 pr-0.5">
+            <Shapes {...ICON} />
+            {caret}
+          </ChromeButton>
+        }
+      >
+        <ShapeItems />
+      </ChromeMenu>
+    );
+  }
+  const [t, label, icon, keys] = lastShape;
+  return (
+    <div className="flex items-center" data-open-artifacts-shapes="">
+      <Tip label={label} shortcut={menuChordParts(keys)?.label} side="top">
+        <ChromeButton size="lg" square pressed={tool === t} aria-label={label} className="rounded-r-none" onClick={() => useView.getState().setTool(tool === t ? 'select' : t)}>
+          <span className="flex size-5 items-center justify-center [&>svg]:size-5">{icon}</span>
+        </ChromeButton>
+      </Tip>
+      <ChromeMenu
+        side="top"
+        align="center"
+        tip={{ label: 'More shapes', side: 'top' }}
+        trigger={
+          <ChromeButton size="lg" aria-label="More shapes" className="w-5 rounded-l-none px-0">
+            {caret}
+          </ChromeButton>
+        }
+      >
+        <ShapeItems />
+      </ChromeMenu>
+    </div>
+  );
+}
+
+/** Media: an image or a video from this computer, or a link to a video online. */
+function MediaMenu(): ReactNode {
   return (
     <ChromeMenu
       side="top"
       align="center"
-      tip={{ label: 'Video', side: 'top' }}
+      tip={{ label: 'Insert an image or video', side: 'top' }}
       trigger={
-        <ChromeButton size="lg" aria-label="Video" className="gap-0 pl-1.5 pr-0.5">
-          <Video {...ICON} />
+        <ChromeButton size="lg" aria-label="Media" data-open-artifacts-media="" className="gap-0 pl-1.5 pr-0.5">
+          <Images {...ICON} />
           <ChevronDown className="size-3.5 text-chrome-muted" strokeWidth={1.5} />
         </ChromeButton>
       }
     >
-      <ChromeMenuItem icon={<Upload {...SMALL} />} onSelect={() => pickMedia(VIDEO_ACCEPT)}>
-        Upload video…
+      <ChromeMenuItem icon={<Image {...SMALL} />} onSelect={() => pickMedia(IMAGE_ACCEPT)}>
+        Image
+      </ChromeMenuItem>
+      <ChromeMenuItem icon={<Video {...SMALL} />} onSelect={() => pickMedia(VIDEO_ACCEPT)}>
+        Video
       </ChromeMenuItem>
       <ChromeMenuItem icon={<Link {...SMALL} />} onSelect={() => useUi.getState().open('videoLink')}>
-        Embed a video link…
+        Embed a video link
       </ChromeMenuItem>
     </ChromeMenu>
   );
 }
 
-/** Comment: comment mode and the All comments panel, on and off together. */
+const VIEW_ONLY_COMMENTS = 'Commenting isn’t available with view-only access.';
+
+/**
+ * Comment: comment mode and the All comments panel, on and off together. The
+ * arrow beside it shows or hides the comments list, and the pins on the slide
+ * (pins always show in comment mode).
+ */
 function CommentButton(): ReactNode {
   const on = useComments((s) => s.on);
+  const listOpen = useComments((s) => s.listOpen);
+  const open = useComments((s) => s.threads.filter((thread) => thread.status === 'open').length);
+  const pinsHidden = useCommentPins((s) => s.hidden);
+  const viewOnly = !canComment();
   return (
-    <Tip label={on ? 'Done commenting' : 'Comment'} shortcut="C" side="top">
-      <ChromeButton size="lg" square pressed={on} aria-label="Comment" onClick={() => setCommenting(!on)}>
+    <span data-comment-button="" className="inline-flex items-center">
+      <TipButton
+        tip={viewOnly ? VIEW_ONLY_COMMENTS : on ? 'Done commenting' : 'Comment'}
+        shortcut={viewOnly ? undefined : 'C'}
+        side="top"
+        size="lg"
+        square
+        pressed={on}
+        disabled={viewOnly}
+        aria-label="Comment"
+        onClick={() => setCommenting(!on)}
+      >
         <MessageCircle {...ICON} fill={on ? 'currentColor' : 'none'} />
-      </ChromeButton>
-    </Tip>
+      </TipButton>
+      {viewOnly ? null : (
+        <ChromeMenu
+          side="top"
+          align="end"
+          tip={{ label: 'More comment options', side: 'top' }}
+          trigger={
+            <ChromeButton size="lg" aria-label="More comment options" className="w-4 px-0">
+              <ChevronDown className="size-3" />
+            </ChromeButton>
+          }
+        >
+          <ChromeMenuItem shortcut={!listOpen && open > 0 ? open.toLocaleString() : undefined} onSelect={() => useComments.getState().setListOpen(!listOpen)}>
+            {listOpen ? 'Hide comments' : 'Show all comments'}
+            {!listOpen && open > 0 ? <span className="sr-only">, {open.toLocaleString()} open</span> : null}
+          </ChromeMenuItem>
+          <ChromeMenuItem disabled={on} reason="Pins always show in comment mode." onSelect={() => useCommentPins.getState().setHidden(!pinsHidden)}>
+            {pinsHidden && !on ? 'Show comment pins' : 'Hide comment pins'}
+          </ChromeMenuItem>
+        </ChromeMenu>
+      )}
+    </span>
   );
 }
 
@@ -207,8 +295,7 @@ function BlockedInsert({ reason }: { reason: string }): ReactNode {
   const reasonId = useId();
   const tools: [string, ReactNode][] = [
     ['Text', <Type key="t" {...ICON} />],
-    ['Image or video', <Image key="i" {...ICON} />],
-    ['Video', <Video key="v" {...ICON} />],
+    ['Media', <Images key="i" {...ICON} />],
     ['Table', <Table key="tb" {...ICON} />],
     ['Shapes', <Shapes key="s" {...ICON} />],
   ];
@@ -266,12 +353,7 @@ export function FootToolbar({ editing, ask, comment = false, insertBlocked }: Fo
               <Type {...ICON} />
             </ChromeButton>
           </Tip>
-          <Tip label="Image or video" side="top">
-            <ChromeButton size="lg" square aria-label="Image or video" onClick={() => pickMedia()}>
-              <Image {...ICON} />
-            </ChromeButton>
-          </Tip>
-          <VideoMenu />
+          <MediaMenu />
           <Tip label="Table" side="top">
             <ChromeButton size="lg" square aria-label="Table" onClick={() => useUi.getState().open('table')}>
               <Table {...ICON} />

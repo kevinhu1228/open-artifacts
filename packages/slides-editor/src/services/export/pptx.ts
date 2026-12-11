@@ -154,11 +154,82 @@ function headOf(kind: HeadKind): Arrowhead | undefined {
   return kind === 'filled' ? 'triangle' : kind === 'open' ? 'arrow' : undefined;
 }
 
-function alignOf(value: string): Paragraph['align'] {
+function alignOf(value: string, rtl = false): Paragraph['align'] {
   if (value === 'center') return 'ctr';
-  if (value === 'right' || value === 'end') return 'r';
   if (value === 'justify') return 'just';
-  return 'l';
+  if (value === 'right') return 'r';
+  if (value === 'left') return 'l';
+  return (value === 'end') !== rtl ? 'r' : 'l';
+}
+
+/** Unicode blocks of the right-to-left scripts (Hebrew through Arabic Extended, their presentation forms, and the old scripts). */
+const RTL_BLOCKS: readonly (readonly [number, number])[] = [
+  [0x0590, 0x08ff],
+  [0xfb1d, 0xfdff],
+  [0xfe70, 0xfefc],
+  [0x10800, 0x10fff],
+  [0x1e800, 0x1e95f],
+];
+const isLetter = (char: string): boolean => /\p{L}/u.test(char);
+const isRtlLetter = (char: string): boolean => {
+  const code = char.codePointAt(0)!;
+  return isLetter(char) && RTL_BLOCKS.some(([from, to]) => code >= from && code <= to);
+};
+const DIGITS = '0123456789';
+const isDigit = (char: string | undefined): boolean => char !== undefined && char !== '' && DIGITS.includes(char);
+const only = (text: string, allowed: string): boolean => [...text].every((char) => isDigit(char) || allowed.includes(char));
+
+/** An amount or a count: a sign, a currency sign, digits with their separators, a percent sign. */
+function isAmount(text: string): boolean {
+  let rest = text;
+  if (rest !== '' && '+-\u2212\u00b1'.includes(rest[0]!)) rest = rest.slice(1);
+  if (rest !== '' && rest[0]!.trim() === '') rest = rest.slice(1);
+  if (rest !== '' && '$\u20ac\u00a3\u00a5'.includes(rest[0]!)) rest = rest.slice(1);
+  if (rest.endsWith('%')) {
+    rest = rest.slice(0, -1);
+    if (rest !== '' && ' \u00a0\u202f'.includes(rest.at(-1)!)) rest = rest.slice(0, -1);
+  }
+  return isDigit(rest[0]) && !'., '.includes(rest.at(-1)!) && only(rest, '., ');
+}
+
+/** A phone number with its area code in brackets: `+1 (555) 123-4567`. */
+function isPhoneNumber(text: string): boolean {
+  const rest = text.startsWith('+') ? text.slice(1) : text;
+  const open = rest.indexOf('(');
+  const close = rest.indexOf(')', open);
+  if (open < 0 || open > 5 || close < 0 || !only(rest.slice(0, open), ' ')) return false;
+  const area = rest.slice(open + 1, close);
+  if (area.length < 1 || area.length > 5 || !only(area, '')) return false;
+  const local = rest[close + 1] === ' ' ? rest.slice(close + 2) : rest.slice(close + 1);
+  return local.length >= 4 && local.length <= 16 && isDigit(local[0]) && isDigit(local.at(-1)) && only(local, ' -');
+}
+
+const LRM = '\u200e';
+
+/**
+ * In a right-to-left paragraph, a line written only in a left-to-right script
+ * (or a number) is wrapped in left-to-right marks, so PowerPoint keeps its
+ * punctuation where the page shows it.
+ */
+function keepLtrLines(runs: TextRun[]): TextRun[] {
+  const out = runs.map((run) => ({ ...run }));
+  let start = 0;
+  const close = (end: number): void => {
+    const line = out.slice(start, end).filter((run) => !run.lineBreak && run.text);
+    const text = line.map((run) => run.text).join('');
+    const trimmed = text.trim();
+    if (line.length && (([...text].some(isLetter) && ![...text].some(isRtlLetter)) || isAmount(trimmed) || isPhoneNumber(trimmed))) {
+      line[0]!.text = LRM + line[0]!.text;
+      line[line.length - 1]!.text += LRM;
+    }
+  };
+  out.forEach((run, i) => {
+    if (!run.lineBreak) return;
+    close(i);
+    start = i + 1;
+  });
+  close(out.length);
+  return out;
 }
 
 /** Collapses white space the way normal CSS text does, across a paragraph's runs. */
@@ -630,9 +701,12 @@ class SlideReader {
   private paragraph(el: HTMLElement, alpha: number, extra: Partial<Paragraph> = {}): Paragraph {
     const style = this.style(el);
     const lineHeight = style.lineHeight === 'normal' ? undefined : px(style.lineHeight) || undefined;
+    const rtl = style.direction === 'rtl';
+    const runs = this.runs(el, alpha);
     return {
-      runs: this.runs(el, alpha),
-      align: alignOf(style.textAlign),
+      runs: rtl ? keepLtrLines(runs) : runs,
+      align: alignOf(style.textAlign, rtl),
+      ...(rtl ? { rtl: true as const } : {}),
       lineHeight,
       spaceBefore: px(style.marginTop) || undefined,
       spaceAfter: px(style.marginBottom) || undefined,
@@ -652,7 +726,7 @@ class SlideReader {
     const style = this.style(list);
     const bullet = this.listMarker(list, style);
     const items = Array.from(list.children).filter((child): child is HTMLLIElement => child instanceof HTMLLIElement);
-    const padding = px(style.paddingLeft);
+    const padding = px(style.direction === 'rtl' ? style.paddingRight : style.paddingLeft);
     const marginLeft = outer + padding || undefined;
     const paragraphs: Paragraph[] = [];
     const elements: HTMLElement[] = [];
@@ -726,7 +800,7 @@ class SlideReader {
       const list = this.listParagraphs(el, alpha, 0, 0, false);
       paragraphs.push(...list.paragraphs);
       elements.push(...list.elements);
-      listPadding = px(style.paddingLeft);
+      listPadding = px(style.direction === 'rtl' ? style.paddingRight : style.paddingLeft);
     } else {
       const gap = px(style.rowGap);
       const blocks = Array.from(el.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute('data-open-artifacts-block'));
@@ -740,9 +814,9 @@ class SlideReader {
     }
     if (!paragraphs.some((p) => p.runs.some((run) => run.text.trim()))) return;
     const inset = {
-      l: px(style.paddingLeft) - listPadding + px(style.borderLeftWidth),
+      l: px(style.paddingLeft) - (style.direction === 'rtl' ? 0 : listPadding) + px(style.borderLeftWidth),
       t: px(style.paddingTop) + px(style.borderTopWidth),
-      r: px(style.paddingRight) + px(style.borderRightWidth),
+      r: px(style.paddingRight) - (style.direction === 'rtl' ? listPadding : 0) + px(style.borderRightWidth),
       b: px(style.paddingBottom) + px(style.borderBottomWidth),
     };
     const single = elements.every((block) => lineCount(block) <= 1);

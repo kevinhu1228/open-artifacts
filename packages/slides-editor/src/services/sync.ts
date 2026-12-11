@@ -21,6 +21,7 @@ import { useView } from '../state/view.ts';
 import { noteRemoteSlides } from './creation.ts';
 import { clearRecovery, saveRecovery } from './recovery.ts';
 import { session } from './session.ts';
+import { useStarted } from '../state/started.ts';
 
 /** Delay between the last change and the save, ms. */
 const SAVE_DELAY = 700;
@@ -177,6 +178,7 @@ function remoteFile(path: string, hash: string | null, run: RemoteRun): RemoteFi
       if (outcome === 'conflict') run.conflicts.push(id);
       else if (outcome === 'merged') run.mergedSlides.push(id);
       if (outcome !== 'same' && outcome !== 'conflict') run.changedSlides.push(id);
+      if (outcome !== 'same' && useStarted.getState().started?.slideId === id) useStarted.setState({ changedElsewhere: true });
     },
   };
 }
