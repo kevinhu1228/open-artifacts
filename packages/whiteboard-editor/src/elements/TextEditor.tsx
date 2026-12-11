@@ -580,7 +580,7 @@ function RichTextEditor({
       // Older engines make paragraphs their own way; the reader takes both.
     }
     if (target.kind === 'element' && target.selectAll) selectAllOf(root);
-    else placeCaretAtEnd(root);
+    else if (!(target.kind === 'element' && target.caretAt !== undefined && placeCaretOnTextAt(root, target.caretAt.x, target.caretAt.y))) placeCaretAtEnd(root);
     if (initial !== undefined) handlers.current.onChange(text);
     // The edit session is keyed by its target; the text is only read at the start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -897,6 +897,33 @@ function RichTextEditor({
       onDoubleClick={(event) => event.stopPropagation()}
     />
   );
+}
+
+/** How near a line of text (CSS pixels) a point still counts as on it. */
+const ON_TEXT_SLOP_PX = 6;
+
+/**
+ * Puts the caret at viewport point `(x, y)` when the point is on one of `root`'s lines of text (not in the padding
+ * around them); `false` when it is not, and the caret stays where it was.
+ */
+function placeCaretOnTextAt(root: HTMLElement, x: number, y: number): boolean {
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const line = root.ownerDocument.createRange();
+  let on = false;
+  for (let node = walker.nextNode(); node !== null && !on; node = walker.nextNode()) {
+    if ((node.nodeValue ?? '').replace(/\u200b/g, '').trim() === '') continue;
+    line.selectNodeContents(node);
+    on = [...line.getClientRects()].some(
+      (rect) => x >= rect.left - ON_TEXT_SLOP_PX && x <= rect.right + ON_TEXT_SLOP_PX && y >= rect.top - ON_TEXT_SLOP_PX && y <= rect.bottom + ON_TEXT_SLOP_PX,
+    );
+  }
+  if (!on) return false;
+  const at = caretRangeAt(x, y);
+  const selection = root.ownerDocument.getSelection();
+  if (at === null || selection === null || !root.contains(at.startContainer)) return false;
+  selection.removeAllRanges();
+  selection.addRange(at);
+  return true;
 }
 
 /** The caret position at a viewport point. */

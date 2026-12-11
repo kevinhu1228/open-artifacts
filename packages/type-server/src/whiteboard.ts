@@ -6,6 +6,7 @@
  * ```
  * db/board/meta.json        {v: 1, title, order: [id…]}   the marker
  * db/board/inks.json        {colors: {}}
+ * db/board/grid.json        {snap}                        snap to grid, set in the page
  * db/elements/<id>.json     one element each
  * comments.json             review threads
  * ```

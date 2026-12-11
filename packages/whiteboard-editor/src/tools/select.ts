@@ -42,7 +42,7 @@ import {
   type ElementId,
 } from '@openartifactsai/whiteboard-core';
 import type { Point, Rect } from '../lib/camera.ts';
-import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from '../services/announce.ts';
+import { LOCKED_MESSAGE, announce, duplicatedMessage, movedMessage, refuse, selectionCountMessage } from '../services/announce.ts';
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
@@ -55,14 +55,16 @@ import { useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
 import { setLiftedElements } from '../elements/view-state.ts';
 import { videoClickedRecently } from '../elements/video-playback.ts';
+import { inOrder, notesThatRise, withNotesRisen, type RisingNotes } from '../lib/rising-notes.ts';
+import { scrollAtEdges } from './edge-scroll.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { panGesture } from './hand.ts';
 import { containerAtPoint, hitContext, hitElementAt, pressTargetAt, type HitContext } from './hit.ts';
 import { LASSO, isGathering, lassoPick, setGathering } from './lasso.ts';
 import { PEN_DOUBLE_TAP, isTouchScreenPen, pressKind } from './pen-input.ts';
 import { penPressWhileTyping } from './pen-text.ts';
-import { DOUBLE_TAP, MARQUEE_START_SLOP_PX, createTextAt, placeElement } from './place.ts';
-import { guideLines, snapCandidatesNear, snapDistanceFor, stillBoxes, type SnapBox } from './snap.ts';
+import { DOUBLE_TAP, MARQUEE_START_SLOP_PX, boardSnaps, createTextAt, placeElement } from './place.ts';
+import { gridSnapNear, guideLines, snapCandidatesNear, snapDistanceFor, stillBoxes, type SnapBox } from './snap.ts';
 import { TOUCH_LONG_PRESS_MS, isQuickTap, movedPastTouchSlop, reduceTouchPress, type TouchPress } from './touch.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -122,10 +124,29 @@ let touchClearedAt = Number.NEGATIVE_INFINITY;
 /** How long after a finger clears the selection a double tap makes no text, ms. */
 const NO_TEXT_AFTER_TOUCH_CLEAR_MS = 700;
 
+/**
+ * A press on an arrow's middle handle let go without dragging: a tap like one on the arrow itself. A second one in
+ * time, with no modifier key held, starts typing the arrow's label.
+ */
+export function tapArrowHandle(sample: PointerSample, arrowId: ElementId): void {
+  const event = sample.event;
+  const bare = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+  if (bare && isSecondTap(sample, arrowId)) {
+    lastTap = null;
+    useSelection.getState().edit({ kind: 'arrow-label', id: arrowId });
+    return;
+  }
+  if (bare) rememberTap(sample, arrowId);
+  else lastTap = null;
+}
+
 /** Forgets the last tap (another tool ran in between). */
 export function forgetTap(): void {
   lastTap = null;
 }
+
+/** Items a double tap types into (a locked one says so instead). */
+const TYPED_INTO: ReadonlySet<BoardElement['type']> = new Set(['note', 'shape', 'text', 'container', 'html', 'arrow', 'table']);
 
 /**
  * What a double tap on an element does: enter its group, start typing into
@@ -133,7 +154,7 @@ export function forgetTap(): void {
  * A drawing with layers picks the layer at `at` instead of cropping.
  * Returns `true` when it did something.
  */
-export function openElement(element: BoardElement, node: Element | null, at?: { point: Point; pointerType: string }): boolean {
+export function openElement(element: BoardElement, node: Element | null, at?: { point: Point; pointerType: string; client?: { x: number; y: number } }): boolean {
   const elements = boardElements();
   const selection = selectedIds();
   if (outermostGroupOf(elements, element.id) !== undefined) {
@@ -148,14 +169,19 @@ export function openElement(element: BoardElement, node: Element | null, at?: { 
     if (typeof window !== 'undefined') openLink(element.href);
     return true;
   }
-  if (!canEditBoard() || isElementLocked(element)) return false;
+  if (!canEditBoard()) return false;
+  if (isElementLocked(element)) {
+    if (!TYPED_INTO.has(element.type)) return false;
+    refuse(LOCKED_MESSAGE);
+    return true;
+  }
   switch (element.type) {
     case 'note':
     case 'shape':
     case 'text':
     case 'container':
     case 'html':
-      useSelection.getState().edit({ kind: 'element', id: element.id });
+      useSelection.getState().edit({ kind: 'element', id: element.id, ...(at?.pointerType === 'mouse' && at.client !== undefined ? { caretAt: at.client } : {}) });
       return true;
     case 'arrow':
       useSelection.getState().edit({ kind: 'arrow-label', id: element.id });
@@ -229,6 +255,7 @@ function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, tog
     move(next) {
       if (!armed && Math.hypot(next.screen.x - startScreen.x, next.screen.y - startScreen.y) < MARQUEE_START_SLOP_PX) return;
       armed = true;
+      scrollAtEdges();
       rect = rectBetween(start, next.board);
       useSelection.getState().setMarquee(rect);
       const picked = marqueePick(hitContext(), rect, base, toggle, editable);
@@ -357,10 +384,16 @@ export interface MoveState {
   freeEnds: CarriedArrowEnds;
   /** Boxes of the moving items at the start (riders and arrows left out), for snapping. */
   startBoxes: Box[];
+  /** The same without drawings and stickers: what snaps to the grid while the board snaps for everyone. */
+  gridBoxes: Box[];
+  /** True when a note is among the moving items (it lines up with the grid, not with guides). */
+  movesNote: boolean;
   /** Boxes of the items staying put. */
   still: SnapBox[];
   /** How many top-level items were copied (an ⌥-drag), for the announcement. */
   copies: number;
+  /** Notes that rise over what they are dragged onto, with the board's order at the start to put back on cancel (not for an ⌥-drag). */
+  rising?: { notes: RisingNotes; order: readonly ElementId[] };
 }
 
 /**
@@ -393,17 +426,22 @@ export function startMove(hit: ElementId, start: Point, options: { additive: boo
   const moving = collectMovingSet(elements, ids, measures, copyIds ? { among: (id) => copyIds.has(id) } : {});
   const origins = new Map<ElementId, Point>();
   const startBoxes: Box[] = [];
+  const gridBoxes: Box[] = [];
   for (const element of elements) {
     if (!moving.ids.has(element.id) || element.type === 'arrow') continue;
     origins.set(element.id, { x: element.x, y: element.y });
     if (moving.riders.has(element.id)) continue;
     const box = elementBounds(element, measures);
-    if (box) startBoxes.push(box);
+    if (!box) continue;
+    startBoxes.push(box);
+    if (element.type !== 'stroke' && element.type !== 'sticker') gridBoxes.push(box);
   }
   const freeEnds = carriedArrowEnds(copyIds ? elements.filter((element) => copyIds.has(element.id)) : elements, moving.ids, moving.frames);
   if (origins.size === 0 && freeEnds.size === 0) return undefined;
   for (const id of freeEnds.keys()) moving.ids.add(id);
+  const notes = copyIds === undefined ? notesThatRise(elements, ids, moving.ids, measures) : undefined;
   return {
+    ...(notes !== undefined && notes.size > 0 ? { rising: { notes, order: elements.map((element) => element.id) } } : {}),
     hit,
     key,
     label: options.duplicate ? 'Duplicate' : 'Move',
@@ -413,6 +451,8 @@ export function startMove(hit: ElementId, start: Point, options: { additive: boo
     origins,
     freeEnds,
     startBoxes,
+    gridBoxes,
+    movesNote: elements.some((element) => element.type === 'note' && moving.ids.has(element.id)),
     still: stillBoxes(elements, moving.ids, measures),
     copies,
   };
@@ -429,20 +469,26 @@ export function stepMove(move: MoveState, point: Point, free: boolean, straight 
   let dx = axis === 'x' ? 0 : point.x - move.start.x;
   let dy = axis === 'y' ? 0 : point.y - move.start.y;
   const context = hitContext();
-  const union = unionBounds(move.startBoxes.map((box) => ({ ...box, x: box.x + dx, y: box.y + dy })));
+  const shifted = (boxes: readonly Box[]): Box | undefined => unionBounds(boxes.map((box) => ({ ...box, x: box.x + dx, y: box.y + dy })));
+  // While the board snaps for everyone, drawings and stickers ride along and the rest lines up with the grid.
+  const gridded = boardSnaps() ? shifted(move.gridBoxes) : undefined;
+  const union = gridded ?? shifted(move.startBoxes);
   let snappedGuides = false;
   if (union && !free) {
-    const candidates = snapCandidatesNear(move.still, union, context.view, context.zoom);
-    const snap = snapRectToGuidesStraight(union, candidates, snapDistanceFor(union, context.zoom), axis);
+    const lined = gridded !== undefined && move.movesNote ? { dx: 0, dy: 0, guides: [] } : snapRectToGuidesStraight(union, snapCandidatesNear(move.still, union, context.view, context.zoom), snapDistanceFor(union, context.zoom), axis);
+    const held = [...(axis !== undefined ? [axis] : []), ...lined.guides.map((guide) => guide.axis)];
+    const grid = gridded !== undefined ? gridSnapNear(move.still, { ...union, x: union.x + lined.dx, y: union.y + lined.dy }, context.view, context.zoom, held) : undefined;
+    const snap = { dx: lined.dx + (grid?.dx ?? 0), dy: lined.dy + (grid?.dy ?? 0), guides: [...lined.guides, ...(grid?.guides ?? [])] };
     dx += snap.dx;
     dy += snap.dy;
-    snappedGuides = snap.guides.length > 0;
+    snappedGuides = grid !== undefined || snap.guides.length > 0;
     useInteraction.getState().setGuides(guideLines(snap.guides, move.still, { ...union, x: union.x + snap.dx, y: union.y + snap.dy }, context.view, context.zoom));
   } else useInteraction.getState().setGuides([]);
   const lone = move.ids.size - move.riders.size === 1 ? move.hit : undefined;
   editContent(
     (content) => {
-      const moved = applyMoveDrag(content, { dx, dy, origins: move.origins, freeEnds: move.freeEnds });
+      const dragged = applyMoveDrag(content, { dx, dy, origins: move.origins, freeEnds: move.freeEnds });
+      const moved = move.rising === undefined ? dragged : withNotesRisen(dragged, move.rising.notes, move.ids, context.measures);
       if (!snappedGuides || lone === undefined) return moved;
       return {
         ...moved,
@@ -481,6 +527,7 @@ function moveGesture(move: MoveState): Gesture {
   return {
     cursor: 'grabbing',
     move(next) {
+      scrollAtEdges();
       last = { board: next.board, free: hasModifier(next.event), straight: next.event.shiftKey };
       step();
     },
@@ -491,7 +538,13 @@ function moveGesture(move: MoveState): Gesture {
     },
     cancel() {
       stop();
-      editContent((content) => applyMoveDrag(content, { dx: 0, dy: 0, origins: move.origins, freeEnds: move.freeEnds }), { label: move.label, coalesce: move.key });
+      editContent(
+        (content) => {
+          const back = applyMoveDrag(content, { dx: 0, dy: 0, origins: move.origins, freeEnds: move.freeEnds });
+          return move.rising === undefined ? back : inOrder(back, move.rising.order);
+        },
+        { label: move.label, coalesce: move.key },
+      );
     },
   };
 }
@@ -530,7 +583,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
   if (isSecondTap(sample, hit?.id ?? null)) {
     lastTap = null;
     cancelPendingLinkOpen();
-    if (hit) openElement(hit, sample.node, { point: sample.board, pointerType: event.pointerType });
+    if (hit) openElement(hit, sample.node, { point: sample.board, pointerType: event.pointerType, client: { x: event.clientX, y: event.clientY } });
     else if (editable && event.timeStamp - touchClearedAt > NO_TEXT_AFTER_TOUCH_CLEAR_MS) placeElement(createTextAt(sample.board), { label: 'Add text', keepTool: true });
     return SWALLOW;
   }
@@ -601,9 +654,8 @@ export function selectPress(sample: PointerSample): Gesture | null {
       },
       up(end) {
         if (dragging) return marquee.up?.(end);
-        const picked = expandSelectionToGroups(elements, new Set([hit.id]), selection);
-        if (event.shiftKey) togglePicked(picked, selection);
-        else useSelection.getState().select([...picked]);
+        if (event.shiftKey) shiftToggle(elements, hit.id, selection);
+        else useSelection.getState().select([...expandSelectionToGroups(elements, new Set([hit.id]), selection)]);
         rememberTap(end, hit.id);
         clickBoardLink(sample, end);
       },
@@ -628,7 +680,8 @@ export function selectPress(sample: PointerSample): Gesture | null {
     },
     up(end) {
       if (move) return move.up?.(end);
-      if (event.shiftKey || (isGathering() && isTouchScreenPen(event))) togglePicked(expandSelectionToGroups(elements, new Set([hit.id]), event.shiftKey ? selection : new Set()), selection);
+      if (event.shiftKey) shiftToggle(elements, hit.id, selection);
+      else if (isGathering() && isTouchScreenPen(event)) togglePicked(expandSelectionToGroups(elements, new Set([hit.id]), new Set()), selection);
       else {
         useSelection.getState().select([...expandSelectionToGroups(elements, new Set([hit.id]), useSelection.getState().ids)]);
         if (clickStartsTyping(hit)) useSelection.getState().edit({ kind: 'element', id: hit.id });
@@ -636,6 +689,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
         else if (
           hit.type === 'container' &&
           hit.text.trim() === '' &&
+          !isElementLocked(hit) &&
           useSelection.getState().ids.length === 1 &&
           containerAtPoint([hit], sample.board, hitSlop(event.pointerType, context.zoom), context.measures, context.zoom, true)
         )
@@ -739,4 +793,21 @@ function touchGesture(sample: PointerSample, hit: BoardElement | null, movable: 
 function togglePicked(picked: ReadonlySet<ElementId>, selection: ReadonlySet<ElementId>): void {
   const has = [...picked].every((id) => selection.has(id));
   useSelection.getState().select(has ? [...selection].filter((id) => !picked.has(id)) : [...selection, ...picked]);
+}
+
+/**
+ * The selection a Shift click last made by taking in a whole group (`made`, the store's own array) and the selection
+ * it started from: the next Shift click picks against the earlier one, so a second click on a member can take back
+ * what the first click added.
+ */
+let shiftGrew: { made: readonly ElementId[]; from: ReadonlySet<ElementId> } | null = null;
+
+/** A Shift click on `id`: adds or removes it (with its group, as seen from the selection before the last such click). */
+function shiftToggle(elements: readonly BoardElement[], id: ElementId, selection: ReadonlySet<ElementId>): void {
+  const store = useSelection.getState();
+  const from = shiftGrew !== null && shiftGrew.made === store.ids ? shiftGrew.from : selection;
+  togglePicked(expandSelectionToGroups(elements, new Set([id]), from), selection);
+  const now = useSelection.getState().ids;
+  const fromWhole = expandSelectionToGroups(elements, from);
+  shiftGrew = fromWhole.size > from.size && now.some((each) => fromWhole.has(each)) ? { made: now, from } : null;
 }

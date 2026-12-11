@@ -174,8 +174,8 @@ function viewOf(content: BoardContent, page: PageId): BoardContent {
   return view;
 }
 
-/** True when two contents differ in their pinned style alone (the pin is not an undo step). */
-function onlyPinChanged(previous: BoardContent, next: BoardContent): boolean {
+/** True when two contents differ in their pinned style or snap to grid alone (neither is an undo step). */
+function onlyBoardWideChanged(previous: BoardContent, next: BoardContent): boolean {
   return (
     next.elements === previous.elements &&
     next.timer === previous.timer &&
@@ -358,6 +358,8 @@ export function startSync(options: SyncOptions = {}): () => void {
   const commitStep = commit;
 
   let open: OpenStep | null = null;
+  /** Steps that select items again when they are undone. */
+  const reselectAfterUndo = new WeakMap<HistoryStep, readonly ElementId[]>();
 
   // Table content records steps of its own (board steps leave cells, rows and columns as the document has them).
   const tables = createTableEditor(stepDoc, pagedHistory, {
@@ -434,6 +436,7 @@ export function startSync(options: SyncOptions = {}): () => void {
       step = commitStep(label, start, stepDoc.content()) ? lastSeeded : undefined;
     }
     if (step !== undefined) open = { key, label, start, end: stepDoc.content(), step, at: now };
+    if (step !== undefined && change.reselectOnUndo !== undefined && change.reselectOnUndo.length > 0) reselectAfterUndo.set(step, change.reselectOnUndo);
   };
 
   const publishHistory = (): void => {
@@ -453,7 +456,15 @@ export function startSync(options: SyncOptions = {}): () => void {
         open = null;
         closeAnswer();
         flushTableCell();
+        const depth = raw.redoDepth();
         history.undo();
+        const undone = raw.redoDepth() === depth + 1 ? raw.waiting().at(-1) : undefined;
+        const back = undone === undefined ? undefined : reselectAfterUndo.get(undone);
+        if (back !== undefined) {
+          const { byId } = useBoard.getState();
+          const present = back.filter((id) => byId.has(id));
+          if (present.length > 0) useSelection.getState().select(present);
+        }
       },
       redo() {
         open = null;
@@ -534,7 +545,8 @@ export function startSync(options: SyncOptions = {}): () => void {
   setBoardSink((next, previous, change) => {
     if (next.title !== previous.title) doc.setTitle(next.title);
     if (next.content.pinnedStyle !== previous.content.pinnedStyle) doc.setPinnedStyle(next.content.pinnedStyle ?? false);
-    if (next.content !== previous.content && !onlyPinChanged(previous.content, next.content)) {
+    if (next.content.snap !== previous.content.snap) doc.setSnap(next.content.snap === true);
+    if (next.content !== previous.content && !onlyBoardWideChanged(previous.content, next.content)) {
       const { page } = useBoard.getState();
       if (change.history === false) doc.setContent(next.content);
       else commitLocal(viewOf(previous.content, page), viewOf(next.content, page), change);

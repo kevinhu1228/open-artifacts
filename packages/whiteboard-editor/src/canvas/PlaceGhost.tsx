@@ -26,6 +26,7 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { FACE_STICKER_SIZE } from '../lib/votes.ts';
 import { canEditBoard, viewerAuthor } from '../services/actions.ts';
+import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool, type StickerChoice } from '../state/tool.ts';
@@ -44,7 +45,9 @@ function useGhost(): Ghost | undefined {
   const tool = useTool((state) => effectiveTool(state));
   const commenting = useTool((state) => state.commentMode);
   const shape = useTool((state) => state.shapeKind);
-  const tilt = useTool((state) => state.noteTilt);
+  const leaning = useTool((state) => state.noteTilt);
+  // While the board snaps to its grid, notes go down straight.
+  const tilt = useBoard((state) => state.board.content.snap === true) ? 0 : leaning;
   const sticker = useTool((state) => state.sticker);
   if (commenting || !canEditBoard()) return undefined;
   switch (tool) {

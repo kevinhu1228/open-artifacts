@@ -63,7 +63,9 @@ import { currentMeasures } from '../state/measures.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
-import { createNoteAt, createShapeAt, createTableAt, createTextAt, placeElement } from '../tools/place.ts';
+import { hitContext } from '../tools/hit.ts';
+import { boardSnaps, createNoteAt, createShapeAt, createTableAt, createTextAt, placeElement } from '../tools/place.ts';
+import { snappedNoteCenter } from '../tools/snap.ts';
 import { placeSticker } from '../tools/sticker.ts';
 import {
   alignSelectionTo,
@@ -432,7 +434,7 @@ function jumpReadingOrder(last: boolean): boolean {
 }
 
 /** What Enter (`enter`), or F2, does to an item selected alone. */
-export type ItemKeyAction = 'open' | 'play' | 'use' | 'run-again' | 'edit';
+export type ItemKeyAction = 'open' | 'play' | 'use' | 'run-again' | 'edit' | 'locked';
 
 /** The tools Enter adds an item with, even while items are selected. */
 const ENTER_ADDS_TOOLS: ReadonlySet<string> = new Set(['text', 'shape', 'note', 'table', 'sticker']);
@@ -441,7 +443,7 @@ const ENTER_ADDS_TOOLS: ReadonlySet<string> = new Set(['text', 'shape', 'note', 
  * What Enter (`enter`) or F2 does to an item selected alone: open a link
  * card; on Enter, play or pause a video, use an embed that runs or run one stopped for taking the
  * keyboard again (on any board, even locked); edit its words (`editable`
- * board, unlocked); or nothing.
+ * board, unlocked) or say it is locked; or nothing.
  */
 export function itemKeyAction(element: BoardElement, enter: boolean, editable: boolean): ItemKeyAction | undefined {
   if (element.type === 'link') return 'open';
@@ -450,7 +452,7 @@ export function itemKeyAction(element: BoardElement, enter: boolean, editable: b
     const embed = embedEnterAction(element);
     if (embed !== undefined) return embed;
   }
-  if (editable && !isElementLocked(element) && editTargetFor(element) !== undefined) return 'edit';
+  if (editable && editTargetFor(element) !== undefined) return isElementLocked(element) ? 'locked' : 'edit';
   if (element.type === 'image' && element.href !== undefined && enter) return 'open';
   return undefined;
 }
@@ -474,6 +476,9 @@ function actOnSelection(enter: boolean): boolean {
       return enterEmbed(element.id);
     case 'run-again':
       runEmbedAgain(element.id);
+      return true;
+    case 'locked':
+      refuse(LOCKED_MESSAGE);
       return true;
     case 'edit': {
       const target = editTargetFor(element);
@@ -517,7 +522,7 @@ function placeWithTool(): boolean {
   const center = viewCenter();
   switch (tool.tool) {
     case 'note':
-      return placeElement(createNoteAt(center), { label: 'Add note' });
+      return placeElement(createNoteAt(snappedNoteCenter(center, boardSnaps(), hitContext())), { label: 'Add note' });
     case 'text':
       return placeElement(createTextAt(center), { label: 'Add text' });
     case 'shape':

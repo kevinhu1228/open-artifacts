@@ -32,6 +32,7 @@ import { arrowEndAt, arrowEndPoint, hitContext, snapEndToFortyFiveDegrees } from
 import { ensureRoom } from './place.ts';
 import { forgetTap, hasModifier } from './select.ts';
 import { SNAP_DISTANCE_PX } from './snap.ts';
+import { scrollAtEdges } from './edge-scroll.ts';
 import { DRAG_THRESHOLD_PX } from './gesture.ts';
 
 /** Options of {@link arrowDrawGesture}. */
@@ -81,6 +82,7 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
       const context = hitContext();
       const point = endPoint(next);
       moved ||= movedPastDrawSlop(start, next.board, context.zoom);
+      if (moved) scrollAtEdges();
       drop = movedPastDrawSlop(start, point, context.zoom) ? arrowEndAt(context, point, next.event.pointerType, from.end) : undefined;
       const target = drop && typeof drop.end === 'string' ? drop.end : undefined;
       useInteraction.getState().setConnect(target !== undefined ? { id: target, ...(drop?.side !== undefined ? { side: drop.side } : {}) } : null);

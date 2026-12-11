@@ -604,6 +604,7 @@ export function parseBoardContent(raw: unknown): BoardContent {
     ...(Array.isArray(content.inks) ? { inks: normalizeBoardInks(content.inks) } : {}),
     ...(Array.isArray(content.claimed) ? { claimed: normalizeClaimedAreas(content.claimed) } : {}),
     ...(isDrawingStyle(content.pinnedStyle) || content.pinnedStyle === false ? { pinnedStyle: content.pinnedStyle } : {}),
+    ...(typeof content.snap === 'boolean' ? { snap: content.snap } : {}),
     ...(pages !== undefined ? { pages } : {}),
     ...(content.paged !== undefined ? { paged: normalizePaged(content.paged, kept, pages ?? []) } : {}),
   };

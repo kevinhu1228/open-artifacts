@@ -11,6 +11,7 @@
 import { anchoredIds } from './anchors.ts';
 import {
   BOARD_CLAIM_PREFIX,
+  BOARD_GRID_PATH,
   BOARD_INKS_PATH,
   BOARD_META_PATH,
   BOARD_TIMER_PATH,
@@ -298,6 +299,7 @@ function isKnownPath(path: string): boolean {
     path === BOARD_META_PATH ||
     path === BOARD_TIMER_PATH ||
     path === BOARD_INKS_PATH ||
+    path === BOARD_GRID_PATH ||
     path === BOARD_PAGES_PATH ||
     path.startsWith(BOARD_CLAIM_PREFIX) ||
     path.startsWith(`${ELEMENTS_COLLECTION}/`)
@@ -446,6 +448,10 @@ export function checkBoardDocuments(
   // Pages.
   const pagesDocument = documents.get(BOARD_PAGES_PATH);
   if (pagesDocument !== undefined) for (const [level, message] of pagesFindings(pagesDocument)) add(BOARD_PAGES_PATH, level, message);
+
+  // Snap to grid, set from the page for everyone.
+  const grid = documents.get(BOARD_GRID_PATH);
+  if (grid !== undefined && 'snap' in grid && typeof grid.snap !== 'boolean') add(BOARD_GRID_PATH, 'warning', '"snap" must be true or false: the board ignores it.');
 
   // Custom inks.
   const colors = documents.get(BOARD_INKS_PATH)?.colors;

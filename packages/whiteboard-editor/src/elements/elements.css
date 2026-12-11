@@ -530,6 +530,20 @@
   pointer-events: auto;
 }
 
+.wb-arrow-label[data-rtl]:not(.wb-arrow-label-under) {
+  stroke-width: 0;
+}
+
+.wb-arrow-label[data-rtl] tspan {
+  direction: rtl;
+  unicode-bidi: isolate;
+}
+
+.wb-arrow-label.wb-arrow-label-under {
+  fill: none;
+  pointer-events: none;
+}
+
 .wb-arrow-edit {
   translate: -50% -50%;
   min-width: 4ch;
@@ -543,6 +557,11 @@
 
 .wb-arrow-edit .wb-edit {
   white-space: pre;
+}
+
+/* Each line of a label being typed reads in its own direction. */
+.wb-arrow-edit :is(.wb-edit, .wb-edit div) {
+  unicode-bidi: plaintext;
 }
 
 /* ---- Picture and video ------------------------------------------------------ */

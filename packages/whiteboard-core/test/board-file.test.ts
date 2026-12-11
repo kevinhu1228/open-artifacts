@@ -170,6 +170,13 @@ describe('board check', () => {
     assert.ok(has('other/doc', 'info', /does not read/));
   });
 
+  it('reads snap to grid from board/grid, and warns when it is not true or false', () => {
+    const on = checkBoardDocuments(docs({ 'board/meta': { v: 1, title: 'Board', order: [] }, 'board/grid': { snap: true } }));
+    assert.deepEqual(on, []);
+    const odd = checkBoardDocuments(docs({ 'board/meta': { v: 1, title: 'Board', order: [] }, 'board/grid': { snap: 'yes' } }));
+    assert.deepEqual(odd.map(({ path, level }) => [path, level]), [['board/grid', 'warning']]);
+  });
+
   it('only notes an older board\'s saved idea, which the board no longer reads', () => {
     const findings = checkBoardDocuments(
       docs({

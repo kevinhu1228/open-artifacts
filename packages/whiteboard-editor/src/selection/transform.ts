@@ -65,10 +65,11 @@ import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { glideToReveal } from '../services/navigation.ts';
 import { arrowDrawGesture } from '../tools/arrow.ts';
+import { scrollAtEdges } from '../tools/edge-scroll.ts';
 import { gestureKey, type Gesture, type PointerSample } from '../tools/gesture.ts';
 import { arrowEndAt, hitContext } from '../tools/hit.ts';
-import { currentZoom, ensureRoom, randomNoteTilt } from '../tools/place.ts';
-import { hasModifier } from '../tools/select.ts';
+import { currentZoom, ensureRoom, newNoteTilt, nextNoteGap } from '../tools/place.ts';
+import { hasModifier, tapArrowHandle } from '../tools/select.ts';
 import { guideLines, snapCandidatesNear, snapDistanceFor, stillBoxes } from '../tools/snap.ts';
 import { offerNextItem } from './next-offer.ts';
 import { useInteraction } from './store.ts';
@@ -101,13 +102,15 @@ const ASPECT_TYPES: ReadonlySet<BoardElement['type']> = new Set(['sticker', 'ima
 
 /**
  * The resize handles a selection gets: none when something in it does not
- * resize; texts and tables only change width; stickers, images and drawings
- * only scale from their corners.
+ * resize; texts and tables only change width; a picture alone scales from
+ * its sides too; stickers, drawings and pictures among others only scale
+ * from their corners.
  */
 export function resizeHandlesFor(elements: readonly BoardElement[]): readonly HandleName[] {
   const boxes = elements.filter((element) => element.type !== 'arrow');
   if (boxes.length === 0 || boxes.some((element) => !ELEMENT_KIND_AFFORDANCES[element.type].resizes)) return [];
   if (boxes.length === 1 && (boxes[0]!.type === 'text' || boxes[0]!.type === 'table')) return SIDES_X;
+  if (boxes.length === 1 && boxes[0]!.type === 'image') return ALL_HANDLES;
   if (boxes.every((element) => ASPECT_TYPES.has(element.type))) return CORNERS;
   return ALL_HANDLES;
 }
@@ -154,6 +157,8 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
   const drag: ResizeDrag = { before, members, start, edge, freeEnds: carriedArrowEnds(before.elements, new Set(members.keys()), []) };
   const corner = edge.x !== null && edge.y !== null;
   const aspectTypes = selected.every((element) => ASPECT_TYPES.has(element.type));
+  // A picture alone dragged by a side keeps its shape and grows from that side.
+  const soleImage = selected.length === 1 && selected[0]!.type === 'image';
   const min = { w: Math.min(40, start.w), h: Math.min(40, start.h) };
   const max = { w: MAX_ELEMENT_SIZE, h: MAX_ELEMENT_SIZE };
   const still = stillBoxes(before.elements, new Set(members.keys()), measures);
@@ -162,9 +167,10 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
   const origin = sample.board;
   return {
     move(next) {
+      scrollAtEdges();
       let dx = next.board.x - origin.x;
       let dy = next.board.y - origin.y;
-      const keepAspect = (corner && aspectTypes) !== next.event.shiftKey || selected.some((element) => element.type === 'sticker');
+      const keepAspect = (corner && aspectTypes) !== next.event.shiftKey || selected.some((element) => element.type === 'sticker') || (!corner && soleImage);
       const context = hitContext();
       let box: Box;
       if (frame.turn !== 0) box = resizeRotatedRect(start, frame.turn, edge, dx, dy, min, max, keepAspect);
@@ -269,6 +275,7 @@ export function arrowEndGesture(sample: PointerSample, arrowId: ElementId, end: 
   return {
     cursor: 'grabbing',
     move(next) {
+      scrollAtEdges();
       const point = next.board;
       const choice = hasModifier(next.event) ? { end: [point.x, point.y] as const } : arrowEndAt(hitContext(), point, next.event.pointerType, own);
       const target = typeof choice.end === 'string' && choice.end === own ? ([point.x, point.y] as const) : choice.end;
@@ -323,14 +330,16 @@ export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: 
     move(next) {
       moved ||= Math.hypot(next.screen.x - start.x, next.screen.y - start.y) >= slop;
       if (!moved) return;
+      scrollAtEdges();
       const bends = bendsForDraggedSegment(arrow, route, leg, next.board.x, next.board.y, ARROW_LEG_GRAB_PX / currentZoom(), useBoard.getState().byId, layoutBoxResolver(currentMeasures()));
       // No valid route here: keep the last one.
       if (bends === undefined) return;
       write(bends === 'same' ? arrow : setArrowBends(arrow, bends ?? undefined));
     },
-    up() {
+    up(end) {
       useInteraction.getState().reset();
       if (!sameRoute(held, arrow)) announce(ARROW_ROUTE_MOVED_MESSAGE);
+      if (!moved) tapArrowHandle(end, arrowId);
     },
     cancel() {
       useInteraction.getState().reset();
@@ -368,7 +377,7 @@ export const useSideDotHover = create<{ dot: HoveredSideDot | null }>()(() => ({
 export function hoverSideDot(dot: { id: ElementId; side: ArrowSide } | null): void {
   const current = useSideDotHover.getState().dot;
   if (dot === null ? current === null : current?.id === dot.id && current.side === dot.side) return;
-  useSideDotHover.setState({ dot: dot && { ...dot, tilt: randomNoteTilt() } });
+  useSideDotHover.setState({ dot: dot && { ...dot, tilt: newNoteTilt() } });
 }
 
 /**
@@ -384,7 +393,7 @@ export function sideDotItem(
   elements: readonly BoardElement[] = boardElements(),
   measures: ElementMeasures = currentMeasures(),
 ): NextItem | undefined {
-  if (element.type === 'note') return placeNextItemAtSide(element, nextNoteBeside(element, viewerAuthor(), tilt), side, elements, measures);
+  if (element.type === 'note') return placeNextItemAtSide(element, nextNoteBeside(element, viewerAuthor(), tilt), side, elements, measures, nextNoteGap());
   if (element.type === 'shape') return placeNextItemAtSide(element, nextShapeBeside(element), side, elements, measures);
   return undefined;
 }
@@ -393,7 +402,7 @@ export function sideDotItem(
  * Adds what a click on `element`'s `side` dot adds (see {@link sideDotItem}),
  * selects it, starts typing into it and glides the view just enough to show it.
  */
-export function addNextItemAtDot(element: BoardElement, side: ArrowSide, tilt = randomNoteTilt()): boolean {
+export function addNextItemAtDot(element: BoardElement, side: ArrowSide, tilt = newNoteTilt()): boolean {
   const next = sideDotItem(element, side, tilt);
   if (!next || !ensureRoom()) return false;
   const added = editContent((content) => ({ ...content, elements: [...content.elements, next] }), { label: next.type === 'note' ? 'Add note' : 'Add shape' });
@@ -411,7 +420,7 @@ export function sideDotGesture(sample: PointerSample, elementId: ElementId, side
   const element = useBoard.getState().byId.get(elementId);
   if (!element || !ensureRoom()) return null;
   const hovered = useSideDotHover.getState().dot;
-  const tilt = hovered?.id === elementId && hovered.side === side ? hovered.tilt : randomNoteTilt();
+  const tilt = hovered?.id === elementId && hovered.side === side ? hovered.tilt : newNoteTilt();
   useSideDotHover.setState({ dot: null });
   if (useSelection.getState().editing !== null) useSelection.getState().edit(null);
   return arrowDrawGesture(sample, { end: elementId, side }, {

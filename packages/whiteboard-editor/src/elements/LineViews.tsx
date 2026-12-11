@@ -44,6 +44,7 @@ import {
   type StrokeElement,
 } from '@openartifactsai/whiteboard-core';
 import { arrowPathData, elementInkColor } from '../export/look.ts';
+import { isRightToLeftText } from '../export/text-layout.ts';
 import { reportMeasure } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { editTextActionLabel } from './describe.ts';
@@ -165,6 +166,12 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
   }, `${element.id}|${editing !== null}`, sameDrawing);
   if (!drawing) return null;
   const { heads, knockouts, label } = drawing;
+  const rightToLeft = label !== undefined && isRightToLeftText(label.lines.join(' '));
+  const labelLines = label?.lines.map((text, index) => (
+    <tspan key={index} x={label.x + label.w / 2} y={label.y + (index + 0.5) * ARROW_LABEL_LINE_HEIGHT} dominantBaseline="central">
+      {text}
+    </tspan>
+  ));
   const look = arrowStrokeLook(element.weight);
   const { line, ends } = weightedArrowLine(drawing.line, heads, look);
   const color = elementInkColor(element, scheme);
@@ -204,13 +211,17 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
         </g>
         <path className="wb-hit" d={hitD} data-wb-id={element.id} style={{ strokeWidth: HIT_WIDTH }} />
         {label && element.label && !editing ? (
-          <text className="wb-arrow-label" fill={color} textAnchor="middle" data-wb-id={element.id} data-wb-label="">
-            {label.lines.map((text, index) => (
-              <tspan key={index} x={label.x + label.w / 2} y={label.y + (index + 0.5) * ARROW_LABEL_LINE_HEIGHT} dominantBaseline="central">
-                {text}
-              </tspan>
-            ))}
-          </text>
+          <>
+            {/* Right-to-left words read their own way; their halo is a copy drawn under them rather than a stroke on them. */}
+            {rightToLeft ? (
+              <text className="wb-arrow-label wb-arrow-label-under" textAnchor="middle" data-rtl="" aria-hidden="true">
+                {labelLines}
+              </text>
+            ) : null}
+            <text className="wb-arrow-label" fill={color} textAnchor="middle" data-wb-id={element.id} data-wb-label="" data-rtl={rightToLeft || undefined}>
+              {labelLines}
+            </text>
+          </>
         ) : null}
       </svg>
       {editing && label ? (

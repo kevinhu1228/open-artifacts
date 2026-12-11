@@ -612,6 +612,19 @@ describe('pinned style', () => {
     assert.equal(transport.docs.get('board/meta')?.pinnedStyle, 'comic');
   });
 
+  it('keeps snap to grid when content is put back from before it (undo), and stores it as board/grid', async () => {
+    const { timers, transport, doc } = await open();
+    const before = doc.content();
+    assert.equal(doc.setSnap(true), true);
+    doc.setContent(withText(before, 'n1', 'b'));
+    assert.equal(doc.content().snap, true);
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/grid'), { snap: true });
+    assert.equal(doc.setSnap(false), true);
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/grid'), { snap: false });
+  });
+
   it('takes the pin off board/meta when unpinned', async () => {
     const { timers, transport, doc } = await open(pinned(seedDocs(note('n1', 'a'))));
     assert.equal(doc.setPinnedStyle(false), true);

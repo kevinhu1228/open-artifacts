@@ -2817,6 +2817,126 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  // A key typed after a click goes into the clicked item; a locked one says so; snap to grid is a board-wide row.
+  describe('typing in, locks and snapping', { skip: noBrowser }, () => {
+    let board, entry;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const said = text => `[...document.querySelectorAll('[aria-live], [data-toast]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
+    const element = id => `window.__openArtifactsWhiteboard.elements(['${id}'])[0]`;
+
+    before(async () => {
+      board = tmpDir('whiteboard-type-in');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        first: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 80, color: 'white', text: 'First' },
+        second: { type: 'note', x: 260, y: 0, w: 180, h: 180, color: 'yellow', text: 'Second', tilt: 0 },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Type in', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('types a key into a clicked shape, says a locked one is locked, and turns snap to grid on for everyone from the board menu', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('first')} && ${byId('second')}`, 10000));
+        const centre = await p.evaluate(`(() => { const r = ${byId('first')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+        await p.click(...centre);
+        assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.state().selection) === '["first"]'`, 5000), 'the click selects the shape');
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, text: 'x' });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88 });
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'the key opened the shape for typing');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`${element('first')}?.text === 'Firstx'`, 5000), `the key went in: ${await p.evaluate(`${element('first')}?.text`)}`);
+
+        await p.press('l', { ...mod, shift: true });
+        assert.ok(await p.waitFor(`${element('first')}?.locked === true`, 5000), 'the shape is locked');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(said('Locked: unlock first'), 3000), 'Enter on a locked shape says it is locked');
+        assert.equal(await p.evaluate(`document.activeElement?.isContentEditable === true`), false, 'a locked shape does not open');
+
+        const spot = await p.evaluate(`(() => { const r = document.querySelector('[data-testid="board-surface"]').getBoundingClientRect(); return [r.x + r.width * 0.5, r.y + r.height * 0.8]; })()`);
+        await p.rightClick(...spot);
+        const row = `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.includes('Snap to grid for everyone'))`;
+        assert.ok(await p.waitFor(row, 5000), 'the board menu has Snap to grid for everyone');
+        assert.equal(await p.evaluate(`Boolean(${row}.querySelector('svg'))`), false, 'the row is not ticked yet');
+        await p.evaluate(`${row}.click()`);
+        assert.ok(await p.waitFor(said('Snap to grid is on for everyone'), 3000), 'turning it on is said');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-grid')?.hasAttribute('data-snaps') === true`, 3000), 'the grid shows it snaps');
+        const grid = path.join(board, 'db/board/grid.json');
+        for (let tries = 0; tries < 50 && !fs.existsSync(grid); tries++) await new Promise(resolve => setTimeout(resolve, 100));
+        assert.deepEqual(JSON.parse(fs.readFileSync(grid, 'utf8')), { snap: true }, 'the setting is saved with the board');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('types nothing in after another key, selects what an undone delete brings back, snaps a dragged note to the grid, sizes a dragged text and scrolls at the edge', async () => {
+      const p = await browser.load(entry, { ready });
+      const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+      const centreOf = id => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      const surface = () => p.evaluate(`(() => { const r = document.querySelector('[data-testid="board-surface"]').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+      try {
+        assert.ok(await p.waitFor(`${byId('second')} && document.querySelector('.wb-grid')?.hasAttribute('data-snaps') === true`, 10000), 'the board opens with snap to grid on');
+        await p.click(...await centreOf('second'));
+        assert.ok(await p.waitFor(`${selection} === '["second"]'`, 5000), 'the click selects the note');
+        await p.press('Tab');
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'y', code: 'KeyY', windowsVirtualKeyCode: 89, text: 'y' });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'y', code: 'KeyY', windowsVirtualKeyCode: 89 });
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await p.evaluate(`document.activeElement?.isContentEditable === true`), false, 'a key after Tab does not start typing');
+        assert.equal(await p.evaluate(`${element('second')}?.text`), 'Second');
+        await p.press('Escape');
+
+        await p.click(...await centreOf('second'));
+        assert.ok(await p.waitFor(`${selection} === '["second"]'`, 5000));
+        // A click on the note while it is still selected opens it for typing: end that, keeping it selected.
+        if (await p.evaluate(`document.activeElement?.isContentEditable === true`)) await p.press('Escape');
+        assert.ok(await p.waitFor(`${selection} === '["second"]' && document.activeElement?.isContentEditable !== true`, 5000));
+        await p.press('Delete');
+        assert.ok(await p.waitFor(`!${byId('second')}`, 5000), 'Delete takes the note away');
+        await p.press('z', mod);
+        assert.ok(await p.waitFor(`${byId('second')} && ${selection} === '["second"]'`, 5000), `undoing the delete selects the note again: ${await p.evaluate(selection)}`);
+
+        const from = await centreOf('second');
+        await p.dragMouse(from, [from[0] + 37, from[1] + 211]);
+        assert.ok(await p.waitFor(`${element('second')}?.y > 100`, 5000), 'the note moved');
+        const moved = await p.evaluate(element('second'));
+        assert.deepEqual([moved.x % 48, moved.y % 48], [0, 0], `the dragged note lands on the grid: ${moved.x}, ${moved.y}`);
+
+        const area = await surface();
+        await p.evaluate(`document.querySelector('[aria-label="Board tools"] button[aria-label="Text"]').click()`);
+        const start = [area.x + area.w * 0.12, area.y + area.h * 0.85];
+        await p.dragMouse(start, [start[0] + 240, start[1]]);
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'the dragged text opens for typing');
+        await p.type('Wide');
+        await p.press('Escape');
+        const zoom = await p.evaluate(`window.__openArtifactsWhiteboard.state().camera.zoom`);
+        const [textId] = JSON.parse(await p.evaluate(selection));
+        const text = await p.evaluate(`window.__openArtifactsWhiteboard.elements(['${textId}'])[0]`);
+        assert.equal(text?.type, 'text');
+        assert.ok(Math.abs(text.wrap - 240 / zoom) <= 2 / zoom, `the drag set the wrap width: ${text?.wrap} at zoom ${zoom}`);
+
+        const camera = await p.evaluate(`window.__openArtifactsWhiteboard.state().camera`);
+        const [nx, ny] = await centreOf('second');
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nx, y: ny, buttons: 0 });
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: nx, y: ny, button: 'left', buttons: 1, clickCount: 1 });
+        for (let step = 1; step <= 8; step++) {
+          await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: nx + ((area.x + area.w - 6 - nx) * step) / 8, y: ny, button: 'left', buttons: 1 });
+        }
+        await new Promise(resolve => setTimeout(resolve, 900));
+        const scrolled = await p.evaluate(`window.__openArtifactsWhiteboard.state().camera`);
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: area.x + area.w - 6, y: ny, button: 'left', buttons: 0, clickCount: 1 });
+        assert.notDeepEqual(scrolled, camera, 'holding the drag at the edge scrolls the board');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');

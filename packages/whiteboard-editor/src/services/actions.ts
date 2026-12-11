@@ -197,10 +197,12 @@ export function patchElements(ids: Iterable<ElementId>, patch: (element: BoardEl
  * Adds new elements on top and selects them. Refuses (and adds nothing)
  * when the board would hold too many.
  */
-export function addElements(elements: readonly BoardElement[], label: string, options: { select?: boolean } = {}): boolean {
+export function addElements(elements: readonly BoardElement[], label: string, options: { select?: boolean; grows?: { id: ElementId; h: number } } = {}): boolean {
   if (!ensureEditable() || elements.length === 0) return false;
   if (useBoard.getState().whole.content.elements.length + elements.length > MAX_BOARD_ELEMENTS) return refuse(BOARD_FULL_MESSAGE);
-  const added = editContent((current) => ({ ...current, elements: [...current.elements, ...elements] }), { label });
+  const { grows } = options;
+  const grown = (element: BoardElement): BoardElement => (grows !== undefined && element.id === grows.id && element.type === 'container' ? { ...element, h: grows.h } : element);
+  const added = editContent((current) => ({ ...current, elements: [...(grows !== undefined ? current.elements.map(grown) : current.elements), ...elements] }), { label });
   if (added && options.select !== false) useSelection.getState().select(elements.map((element) => element.id));
   return added;
 }
@@ -225,7 +227,9 @@ export function deleteIds(ids: ReadonlySet<ElementId>, message?: string): boolea
   const gone = topLevelSelectedIds(elements, expanded, measures);
   const named = elements.filter((element) => gone.has(element.id) && (unlocked.has(element.id) || element.type !== 'arrow'));
   const arrows = before.elements.length - after.elements.length - named.length - (expanded.size - gone.size);
-  const committed = editContent(() => after, { label: 'Delete' });
+  const remaining = new Set(after.elements.map((element) => element.id));
+  const reselectOnUndo = useSelection.getState().ids.filter((id) => !remaining.has(id));
+  const committed = editContent(() => after, { label: 'Delete', ...(reselectOnUndo.length > 0 ? { reselectOnUndo } : {}) });
   if (!committed) return false;
   useSelection.getState().clear();
   announce(message ?? deletedMessage(named, Math.max(0, arrows)));
@@ -835,4 +839,20 @@ export function runTableCellCommand(tableId: ElementId, cell: { row: string; col
   })();
   if (changed) announce(command.endsWith('delete') ? TABLE_MESSAGES.removed(axis) : TABLE_MESSAGES.added(axis));
   return changed;
+}
+
+/** The words of snap to grid for everyone: its menu row and what is said when it changes. */
+export const SNAP_WORDS = {
+  menu: 'Snap to grid for everyone',
+  on: 'Snap to grid is on for everyone',
+  off: 'Snap to grid is off for everyone',
+} as const;
+
+/** Turns snap to grid on or off for everyone on the board, and says which. */
+export function toggleBoardSnap(): boolean {
+  if (!ensureEditable()) return false;
+  const on = useBoard.getState().board.content.snap !== true;
+  changeBoard((board) => ({ ...board, content: { ...board.content, snap: on } }), { history: false });
+  announce(on ? SNAP_WORDS.on : SNAP_WORDS.off);
+  return true;
 }

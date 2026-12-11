@@ -689,6 +689,8 @@ export interface BoardContent {
    * from history keeps the pin as it is now.
    */
   pinnedStyle?: DrawingStyle | false;
+  /** Snap to grid for everyone (`board/grid`): moved items and new notes line up with the grid and their neighbours, and notes go down straight. */
+  snap?: boolean;
   /** The board's pages (`board/pages`); left out on a board that never had more than one. */
   pages?: BoardPage[];
   /** The page of each element not on the first page. */

@@ -153,6 +153,8 @@ export interface ChangeOptions {
    * measured it): joins that change's undo step, keeping its label.
    */
   follows?: boolean;
+  /** Items to select again once this step is undone (what a delete took away from the selection). */
+  reselectOnUndo?: readonly ElementId[];
 }
 
 /** Receives local changes of the whole board: the sync engine plus history (wired by `services/sync.ts`). */

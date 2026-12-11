@@ -36,6 +36,7 @@ export * from './backdrop.ts';
 // Geometry and editing.
 export * from './geometry.ts';
 export * from './snapping.ts';
+export * from './grid-snap.ts';
 export * from './hit-test.ts';
 export * from './reading-order.ts';
 export * from './groups.ts';

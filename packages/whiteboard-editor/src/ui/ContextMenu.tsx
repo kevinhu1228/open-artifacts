@@ -43,6 +43,7 @@ import { isApplePlatform, modKey } from '../lib/tools.ts';
 import { useContextMenu, type MenuCell, type MenuKind } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
 import {
+  SNAP_WORDS,
   TIDY_REFUSAL,
   arrangedContent,
   arrangeSelection,
@@ -57,6 +58,7 @@ import {
   runTableCellCommand,
   tableCellRefusals,
   tidySelection,
+  toggleBoardSnap,
   toggleLockSelection,
   ungroupSelection,
   type TableCellCommand,
@@ -77,7 +79,8 @@ import { usePreferences } from '../state/preferences.ts';
 import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { elementIdAt } from '../tools/gesture.ts';
-import { createNoteAt, placeElement } from '../tools/place.ts';
+import { boardSnaps, createNoteAt, placeElement } from '../tools/place.ts';
+import { snappedNoteCenter } from '../tools/snap.ts';
 import { isTouchScreenPen } from '../tools/pen-input.ts';
 import { TOUCH_LONG_PRESS_MS, movedPastTouchSlop } from '../tools/touch.ts';
 import { ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu, POPUP } from './chrome.tsx';
@@ -279,7 +282,7 @@ function heatCommandAxis(command: TableHeatCommand): TableAxis {
 }
 
 /** Commands of the board menu. */
-type BoardCommand = 'paste' | 'select-all' | 'fit' | 'center' | 'cursors' | 'add-note' | 'comment' | 'comment-area' | 'ask';
+type BoardCommand = 'paste' | 'select-all' | 'fit' | 'center' | 'cursors' | 'snap' | 'add-note' | 'comment' | 'comment-area' | 'ask';
 
 /** Why the agent cannot be asked now (absent when it can). */
 function askRefusal(editable: boolean, agentAvailable: boolean): string | undefined {
@@ -494,8 +497,11 @@ function runBoardCommand(command: BoardCommand, board: Point | null): void {
     case 'cursors':
       toggleOthersCursors();
       return;
+    case 'snap':
+      toggleBoardSnap();
+      return;
     case 'add-note':
-      placeElement(createNoteAt(board ?? viewCenter()), { label: 'Add note' });
+      placeElement(createNoteAt(snappedNoteCenter(board ?? viewCenter(), boardSnaps(), hitContext())), { label: 'Add note' });
       return;
     case 'comment': {
       const byKey = useContextMenu.getState().keyboard || chosenByKey;
@@ -737,6 +743,7 @@ function BoardMenuItems({ board }: { board: Point | null }) {
   const agentAvailable = useAgent((state) => state.available);
   const byPointer = useContextMenu((state) => !state.keyboard && !state.fromBar);
   const cursorsShown = usePreferences((state) => state.othersCursors);
+  const snaps = useBoard((state) => state.board.content.snap === true);
   const othersHere = useCollabPeers((state) => [...state.peers.values()].some((peer) => peer.kind === 'person'));
   const commenting = useComments((state) => state.available) && canCommentHere();
   const words = commentWords();
@@ -790,6 +797,7 @@ function BoardMenuItems({ board }: { board: Point | null }) {
         [
           item('fit', 'Fit the board', keysOn ? keyLabel('1', { shift: true }) : undefined),
           ...(byPointer && board !== null ? [item('center', VIEW_WORDS.center)] : []),
+          ...(editable ? [<ChromeMenuItem key="snap" checked={snaps} onSelect={() => runBoardCommand('snap', board)}>{SNAP_WORDS.menu}</ChromeMenuItem>] : []),
           ...(!cursorsShown || othersHere ? [<ChromeMenuItem key="cursors" checked={cursorsShown} onSelect={() => runBoardCommand('cursors', board)}>{CURSOR_WORDS.show}</ChromeMenuItem>] : []),
           item('add-note', 'Add a note here'),
         ],

@@ -48,7 +48,7 @@ import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { DRAG_THRESHOLD_PX } from '../tools/gesture.ts';
 import { hitContext, hitElementAt } from '../tools/hit.ts';
-import { createShape, ensureRoom, randomNoteTilt } from '../tools/place.ts';
+import { createShape, ensureRoom, newNoteTilt } from '../tools/place.ts';
 import { movedPastTouchSlop } from '../tools/touch.ts';
 
 /** The offer on show, if any. */
@@ -76,7 +76,7 @@ export function coarsePointer(): boolean {
 
 /** The item to offer after an arrow from `source`: one like it, or a shape of the Shape tool's kind. */
 function nextItemFor(source: BoardElement): NextItem {
-  if (source.type === 'note') return nextNoteBeside(source, viewerAuthor(), randomNoteTilt());
+  if (source.type === 'note') return nextNoteBeside(source, viewerAuthor(), newNoteTilt());
   if (source.type === 'shape') return nextShapeBeside(source);
   const kind = useTool.getState().shapeKind;
   return createShape(kind, { x: 0, y: 0, ...defaultShapeSize(kind) });

@@ -7,6 +7,7 @@
 
 import {
   COLUMN_WIDTH_LIMITS,
+  SNAP_GRID_GAP,
   TABLE_CELL_PADDING,
   createElementId,
   createPastedTable,
@@ -21,6 +22,7 @@ import {
   type BoardElement,
   type Box,
   type ContainerElement,
+  type ElementId,
   type ElementType,
   type FillColor,
   type NoteElement,
@@ -35,7 +37,7 @@ import { addElements, ensureEditable, viewerAuthor } from '../services/actions.t
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
-import { useTool } from '../state/tool.ts';
+import { randomNoteTilt, useTool } from '../state/tool.ts';
 
 /** Side of a new sticky note. */
 export const NOTE_TEMPLATE_SIZE = 180;
@@ -76,8 +78,23 @@ export function ensureRoom(adding = 1): boolean {
 
 export { randomNoteTilt } from '../state/tool.ts';
 
+/** Whether the board snaps to its grid for everyone. */
+export function boardSnaps(): boolean {
+  return useBoard.getState().board.content.snap === true;
+}
+
+/** The lean of a new note: none while the board snaps to its grid, else a slight random one. */
+export function newNoteTilt(): number {
+  return boardSnaps() ? 0 : randomNoteTilt();
+}
+
+/** How far from a note the next one goes: closer while the board snaps to its grid (`undefined` keeps the usual gap). */
+export function nextNoteGap(): number | undefined {
+  return boardSnaps() ? SNAP_GRID_GAP : undefined;
+}
+
 /** A new empty note centered on `center`, in the author's color and stamped with the author. */
-export function createNoteAt(center: Point, tilt = useTool.getState().takeNoteTilt()): NoteElement {
+export function createNoteAt(center: Point, tilt = boardSnaps() ? 0 : useTool.getState().takeNoteTilt()): NoteElement {
   const author = viewerAuthor();
   return {
     type: 'note',
@@ -140,6 +157,8 @@ export interface PlaceOptions {
   edit?: boolean;
   /** Keep the tool armed (default: hand back to Select unless the tool is sticky). */
   keepTool?: boolean;
+  /** A section that grows down to hold it, in the same undo step. */
+  grows?: { id: ElementId; h: number };
 }
 
 /**
@@ -149,7 +168,7 @@ export interface PlaceOptions {
  */
 export function placeElement(element: BoardElement, options: PlaceOptions): boolean {
   if (!ensureRoom()) return false;
-  if (!addElements([element], options.label)) return false;
+  if (!addElements([element], options.label, options.grows !== undefined ? { grows: options.grows } : {})) return false;
   if (element.type === 'table') {
     const [row] = tableRowIds(element);
     const [col] = tableColumnIds(element);

@@ -22,8 +22,10 @@ import { usePreferences } from '../state/preferences.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
 import { resizeView, watchHeldPointers } from '../services/resize-view.ts';
+import { installTypeIntoSelected } from '../services/type-into-selected.ts';
 import { installPalmRejection } from '../services/palm-rejection.ts';
 import { installFingerTaps } from '../services/finger-taps.ts';
+import { edgeScroller } from '../tools/edge-scroll.ts';
 import { sampleOf, toolPress, type Gesture } from '../tools/gesture.ts';
 import { panGesture } from '../tools/hand.ts';
 import { eraserPress } from '../tools/eraser.ts';
@@ -75,8 +77,10 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
     observer.observe(element);
     measure();
     const stopWatching = watchHeldPointers();
+    const stopTypingIn = installTypeIntoSelected(element);
     return () => {
       stopWatching();
+      stopTypingIn();
       observer.disconnect();
       if (surfaceRef.current === element) surfaceRef.current = null;
     };
@@ -98,13 +102,14 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
   }, []);
 
   // Wheel, trackpad and pinch; a pinch cancels the one-finger gesture in progress.
-  const active = useRef<{ pointerId: number; pointerType: string; gesture: Gesture } | null>(null);
+  const active = useRef<{ pointerId: number; pointerType: string; gesture: Gesture; edges?: ReturnType<typeof edgeScroller> } | null>(null);
   useEffect(() => {
     const element = surface.current;
     if (!element) return;
     return attachViewportGestures({
       element,
       onGestureStart: () => {
+        active.current?.edges?.stop();
         active.current?.gesture.cancel?.();
         active.current = null;
       },
@@ -119,6 +124,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const current = active.current;
       if (current?.pointerType !== 'touch') return;
       active.current = null;
+      current.edges?.stop();
       current.gesture.cancel?.();
     });
   }, []);
@@ -154,7 +160,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
           if (document.activeElement === before) element.focus({ preventScroll: true });
         });
       }
-      active.current = { pointerId: event.pointerId, pointerType: event.pointerType, gesture };
+      active.current = { pointerId: event.pointerId, pointerType: event.pointerType, gesture, edges: edgeScroller(element, gesture, event) };
       try {
         element.setPointerCapture(event.pointerId);
       } catch {
@@ -166,6 +172,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       if (!current || current.pointerId !== event.pointerId) return;
       // The release happened where the surface could not hear it (see onLost).
       if (event.pointerType === 'mouse' && event.buttons === 0) return onUp(event);
+      current.edges?.track(event);
       // Coalesced events keep pen strokes smooth at high pointer rates.
       const events = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
       for (const each of events.length ? events : [event]) current.gesture.move?.(sampleOf(each, element));
@@ -175,6 +182,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const current = active.current;
       if (!current || current.pointerId !== event.pointerId) return;
       active.current = null;
+      current.edges?.stop();
       // Releasing the middle button after a pan must not paste (Linux) or start the browser's autoscroll.
       if (event.button === 1) event.preventDefault();
       current.gesture.up?.(sampleOf(event, element));
@@ -183,6 +191,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       const current = active.current;
       if (!current || current.pointerId !== event.pointerId) return;
       active.current = null;
+      current.edges?.stop();
       current.gesture.cancel?.();
     };
     // Chrome can drop the capture just after the press while the button is still down (and again if taken back): the
@@ -194,6 +203,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       if (event.key !== 'Escape' || !active.current) return;
       const current = active.current;
       active.current = null;
+      current.edges?.stop();
       current.gesture.cancel?.();
       event.stopPropagation();
     };
@@ -206,6 +216,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
     const cancel = (): void => {
       const current = active.current;
       active.current = null;
+      current?.edges?.stop();
       current?.gesture.cancel?.();
     };
     boardGestureCanceller.current = cancel;

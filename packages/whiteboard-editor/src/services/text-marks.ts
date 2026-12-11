@@ -11,7 +11,7 @@ import { updateElements } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
 import { boardElements, canEditBoard, selectedElements } from './actions.ts';
-import { announce, notify } from './announce.ts';
+import { LOCKED_MESSAGE, announce, notify, refuse } from './announce.ts';
 
 /** Said once marked text is written. */
 export const TEXT_UPDATED_MESSAGE = 'Text updated';
@@ -23,8 +23,13 @@ export const TEXT_UPDATED_MESSAGE = 'Text updated';
  */
 export function toggleSelectionMark(mark: TextMark, repeat = false): boolean {
   if (!canEditBoard() || useTool.getState().commentMode) return false;
-  const targets = richTextTargets(selectedElements()).filter((element) => !isElementLocked(element));
+  const selected = selectedElements();
+  const targets = richTextTargets(selected);
   if (targets.length === 0) return false;
+  if (selected.some(isElementLocked)) {
+    if (!repeat) refuse(LOCKED_MESSAGE);
+    return true;
+  }
   if (repeat) return true;
   const [only] = targets;
   if (targets.length === 1 && only !== undefined) {

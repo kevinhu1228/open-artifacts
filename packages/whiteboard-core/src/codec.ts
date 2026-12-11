@@ -8,6 +8,7 @@
  * board/claim-<key>     an agent claim: {x, y, w, h} and/or {ids}
  * board/timer           the shared timer (always replaced whole)
  * board/inks            custom ink colors {colors: {"rrggbb": at}}
+ * board/grid            snap to grid for everyone {snap: true|false} (always replaced whole)
  * board/pages           the pages {pages: {<id>: {name, at, parent, gone}}}
  * ```
  *
@@ -35,6 +36,8 @@ export const ELEMENTS_COLLECTION = 'elements';
 export const BOARD_TIMER_PATH = 'board/timer';
 /** The custom inks document. */
 export const BOARD_INKS_PATH = 'board/inks';
+/** Whether the board snaps to its grid for everyone. */
+export const BOARD_GRID_PATH = 'board/grid';
 /** Prefix of agent claim documents (`board/claim-<key>`). */
 export const BOARD_CLAIM_PREFIX = 'board/claim-';
 /** Collections the board reads. */
@@ -189,6 +192,8 @@ export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: Ord
   const timer =
     board.content.timer !== undefined ? reuseUnchanged(previous, BOARD_TIMER_PATH, { ...board.content.timer }) : previous?.get(BOARD_TIMER_PATH);
   if (timer !== undefined) documents.set(BOARD_TIMER_PATH, timer);
+  const grid = board.content.snap !== undefined ? reuseUnchanged(previous, BOARD_GRID_PATH, { snap: board.content.snap }) : previous?.get(BOARD_GRID_PATH);
+  if (grid !== undefined) documents.set(BOARD_GRID_PATH, grid);
   documents.set(
     BOARD_INKS_PATH,
     board.content.inks !== undefined
@@ -262,6 +267,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
     ordered.push(elements.get(id)!);
   }
   const timer = documents.get(BOARD_TIMER_PATH) as TimerFields | undefined;
+  const snap = documents.get(BOARD_GRID_PATH)?.snap;
   const colors = documents.get(BOARD_INKS_PATH)?.colors;
   const inks =
     typeof colors === 'object' && colors !== null
@@ -275,6 +281,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
   const content: BoardContent = {
     elements: ordered,
     ...(timer !== undefined ? { timer } : {}),
+    ...(typeof snap === 'boolean' ? { snap } : {}),
     ...(inks !== undefined ? { inks } : {}),
     claimed,
     ...(isDrawingStyle(meta?.pinnedStyle) ? { pinnedStyle: meta.pinnedStyle } : {}),
@@ -286,7 +293,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
 
 /** True for documents that are always replaced whole (never patched). */
 export function isReplaceOnlyPath(path: string): boolean {
-  return path === BOARD_TIMER_PATH;
+  return path === BOARD_TIMER_PATH || path === BOARD_GRID_PATH;
 }
 
 /** Why a board stops saving once its documents outgrow {@link MAX_SYNC_BOARD_BYTES}. */

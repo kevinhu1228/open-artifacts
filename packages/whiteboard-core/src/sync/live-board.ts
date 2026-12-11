@@ -54,7 +54,8 @@ export function shareUnchangedContent(previous: BoardContent, next: BoardContent
     claimed === previous.claimed &&
     pages === previous.pages &&
     paged === previous.paged &&
-    next.pinnedStyle === previous.pinnedStyle
+    next.pinnedStyle === previous.pinnedStyle &&
+    next.snap === previous.snap
   ) {
     return previous;
   }
@@ -64,6 +65,7 @@ export function shareUnchangedContent(previous: BoardContent, next: BoardContent
     ...(inks !== undefined ? { inks } : {}),
     ...(claimed !== undefined ? { claimed } : {}),
     ...(next.pinnedStyle !== undefined ? { pinnedStyle: next.pinnedStyle } : {}),
+    ...(next.snap !== undefined ? { snap: next.snap } : {}),
     ...(pages !== undefined ? { pages } : {}),
     ...(paged !== undefined ? { paged } : {}),
   };
@@ -123,6 +125,8 @@ export interface LiveBoardDocument extends LiveStore<Board> {
   setTitle(title: string): boolean;
   /** Pins a style for the agent's next drawings, or takes the pin off (`false`). Not an undo step. */
   setPinnedStyle(style: DrawingStyle | false): boolean;
+  /** Turns snap to grid on or off for everyone. Not an undo step: content set later keeps it. */
+  setSnap(on: boolean): boolean;
   /** Whether the stored board holds more items than a board shows ({@link MAX_BOARD_ELEMENTS}); the rest are left out. */
   holdsMore(): boolean;
 }
@@ -152,6 +156,13 @@ function withPin(content: BoardContent, style: DrawingStyle | false | undefined)
   if (content.pinnedStyle === style) return content;
   const { pinnedStyle: _pinned, ...rest } = content;
   return style === undefined ? rest : { ...rest, pinnedStyle: style };
+}
+
+/** `content` with snap to grid set to `snap` (unset when `undefined`), or `content` itself when it already is. */
+function withSnap(content: BoardContent, snap: boolean | undefined): BoardContent {
+  if (content.snap === snap) return content;
+  const { snap: _snap, ...rest } = content;
+  return snap === undefined ? rest : { ...rest, snap };
 }
 
 /** `content` with `elements`, or `content` itself when they are the same array. */
@@ -188,7 +199,8 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
   const setContent = (content: BoardContent): boolean => {
     const board = store.value();
     if (content === board.content) return store.canEdit();
-    return store.commit({ title: board.title, content: withPin(withElements(content, rebindStickersToHosts(board.content.elements, content.elements, measures())), board.content.pinnedStyle) });
+    const elements = rebindStickersToHosts(board.content.elements, content.elements, measures());
+    return store.commit({ title: board.title, content: withSnap(withPin(withElements(content, elements), board.content.pinnedStyle), board.content.snap) });
   };
 
   // Store the positions of stickers that followed a host someone else moved.
@@ -229,6 +241,10 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     setPinnedStyle(style) {
       const board = store.value();
       return style === board.content.pinnedStyle ? store.canEdit() : store.commit({ title: board.title, content: withPin(board.content, style) });
+    },
+    setSnap(on) {
+      const board = store.value();
+      return on === board.content.snap ? store.canEdit() : store.commit({ title: board.title, content: withSnap(board.content, on) });
     },
     dispose() {
       unsubscribe();

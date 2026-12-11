@@ -204,6 +204,9 @@ function pointPairs(points: readonly number[]): [number, number][] {
   return pairs;
 }
 
+/** Screen pixels a lone text's frame and hover box reach past its sides: half a handle and one more, so the side handles sit clear of the words. */
+const TEXT_FRAME_OUTSET_PX = 5.5;
+
 /** The hover mark of an item: a box, or a band along a line (board units; `width` in screen pixels). */
 type HoverMark = { kind: 'box'; box: Box; turn: number } | { kind: 'band'; d: string; transform: string | undefined; width: number };
 
@@ -241,7 +244,9 @@ function hoverOutline(
     return line ? { kind: 'band', d: polylinePath(arrowPoints(line)), transform: undefined, width: band(arrowStrokeLook(element.weight).width) } : undefined;
   }
   const box = elementLayoutBox(element, measures);
-  return box ? { kind: 'box', box, turn: elementTurn(element) } : undefined;
+  if (!box) return undefined;
+  const outset = element.type === 'text' ? TEXT_FRAME_OUTSET_PX / zoom : 0;
+  return { kind: 'box', box: { ...box, x: box.x - outset, w: box.w + 2 * outset }, turn: elementTurn(element) };
 }
 
 /** The ink an element's color paints with (the preview of a pen stroke or an arrow). */
@@ -950,7 +955,9 @@ export function SelectionOverlay(): ReactNode {
   const arrowLines = lines.map(({ arrow, line }) => ({ id: arrow.id, d: polylinePath(arrowPoints(line)) }));
   // A lone note's ring leans with its tilt.
   const ringTurn = frame ? frame.turn + (lone?.type === 'note' ? lone.tilt : 0) : 0;
-  const screen = frame ? screenFrame(camera, frame.box, ringTurn) : undefined;
+  const textOutset = lone?.type === 'text' && tool !== 'arrow' ? TEXT_FRAME_OUTSET_PX : 0;
+  const framed = frame ? screenFrame(camera, frame.box, ringTurn) : undefined;
+  const screen = framed && textOutset > 0 ? { ...framed, left: framed.left - textOutset, width: framed.width + 2 * textOutset } : framed;
 
   return (
     <div className="wb-sel" data-transform={transform ?? undefined} data-typing={typing || undefined} style={{ '--wb-dot-offset': `${SIDE_DOT_OFFSET_PX}px` } as CSSProperties}>
