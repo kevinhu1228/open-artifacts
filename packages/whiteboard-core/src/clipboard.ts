@@ -19,6 +19,7 @@ import { orderCopyForReading } from './reading-order.ts';
 import { HEX_COLOR_PATTERN, arrowEndIds, omitAuthorshipFields, type BoardElement, type ElementId, type TableElement } from './schema.ts';
 import { copiedLines, copiedLinesText, copiedRun, lineWordsWithAddresses, type CopiedRun } from './copied-lines.ts';
 import { copiedLinesHtml, copiedRunsHtml, escapeClipboardHtml } from './copied-html.ts';
+import { htmlPieces } from './html-tags.ts';
 import type { ElementMeasures } from './geometry.ts';
 import { tableCellGrid, tableColumnIds, tableRowIds, tableToTsv } from './table.ts';
 import { tableCellFill } from './table-tints.ts';
@@ -127,14 +128,59 @@ export function parseArtifactClipboardHtml(html: string): ClipboardPayload | und
 
 /**
  * True when pasted text is just the names (or paths) of the pasted files,
- * as file managers put them beside the files themselves, or a lone URL; the
- * files then win over the text.
+ * as file managers put them beside the files themselves, or a lone URL, or
+ * when the pasted `html` is a lone picture (a page's "Copy image" puts the
+ * picture's address or name in the text); the files then win over the text.
  */
-export function clipboardTextIsFileNames(files: readonly { name: string }[], text: string): boolean {
+export function clipboardTextIsFileNames(files: readonly { name: string }[], text: string, html?: string): boolean {
+  if (html !== undefined && lonePictureHtml(html)) return true;
   const trimmed = text.trim();
   if (trimmed === '' || /^https?:\/\/\S+$/.test(trimmed)) return true;
   const names = new Set(files.map((file) => file.name));
   return trimmed.split(/\r\n|\r|\n/).every((line) => names.has(clipboardFileBaseName(line)));
+}
+
+/** Whether clipboard HTML was written by an open artifact (a board, a text field, another artifact). */
+export function ownClipboardHtml(html: string): boolean {
+  return html.includes(ARTIFACT_CLIPBOARD_ATTRIBUTE) || html.includes('data-open-artifacts-');
+}
+
+/** Opening tags a page wraps a copied picture in. */
+const PICTURE_WRAPPERS = new Set(['html', 'head', 'meta', 'body']);
+/** Closing tags after it. */
+const PICTURE_WRAPPER_ENDS = new Set(['body', 'html']);
+
+/**
+ * Whether clipboard HTML is one picture and nothing else (what a browser
+ * writes for "Copy image"): wrapper tags and fragment comments around a
+ * single `<img>`, no words.
+ */
+export function lonePictureHtml(html: string): boolean {
+  let pictures = 0;
+  let before = 0;
+  let after = 0;
+  for (const piece of htmlPieces(html.endsWith('\0') ? html.slice(0, -1) : html)) {
+    if (piece === undefined) return false;
+    if ('text' in piece) {
+      if (piece.text.trim() !== '') return false;
+      continue;
+    }
+    if ('comment' in piece) {
+      if (piece.comment !== (pictures === 0 ? 'StartFragment' : 'EndFragment')) return false;
+      if (pictures === 0 ? ++before > 12 : ++after > 6) return false;
+      continue;
+    }
+    const { tag } = piece;
+    if (tag.name === 'img' && !tag.closing) {
+      pictures += 1;
+      if (pictures > 1) return false;
+    } else if (pictures === 0 && (tag.closing ? tag.name === 'head' : PICTURE_WRAPPERS.has(tag.name))) {
+      if (++before > 12) return false;
+    } else if (pictures === 1 && tag.closing && PICTURE_WRAPPER_ENDS.has(tag.name)) {
+      if (++after > 6) return false;
+    } else return false;
+  }
+  return pictures === 1;
 }
 
 /** The file name of a pasted path or `file:` URL (other text comes back trimmed). */

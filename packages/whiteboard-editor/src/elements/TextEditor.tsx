@@ -28,6 +28,7 @@ import {
   MAX_HTML_CHARS,
   MAX_LABEL_CHARS,
   autoFitPatchWithRoom,
+  clipboardTextIsFileNames,
   escapeInlineMarkdown,
   normalizeArrowLabel,
   textCutNotice,
@@ -41,6 +42,9 @@ import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
 import { stepTextSize } from '../services/actions.ts';
 import { stepEditField } from '../services/edit-field-undo.ts';
 import { undoKeyCommand } from '../services/keyboard.ts';
+import { pasteFilesFromText } from '../services/clipboard.ts';
+import { isImageFile } from '../lib/media.ts';
+import { pastingPlainText } from '../lib/plain-paste.ts';
 import { splitTypingAtPauses } from './typing-pauses.ts';
 import { textSizeKeyStep } from '../lib/text-size-step.ts';
 import { layerOrderShortcutOf } from '../lib/tools.ts';
@@ -833,8 +837,15 @@ function RichTextEditor({
     event.preventDefault();
     const text = event.clipboardData.getData('text/plain');
     if (handlers.current.onPasteText?.(text) || pasteAddressOver(text)) return;
-    const stored = event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE);
+    // ⇧⌘V pastes the words only, without the formatting copied with them.
+    const stored = pastingPlainText() ? '' : event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE);
     if (stored !== '' && insertStored(stored)) return;
+    const files = [...event.clipboardData.files];
+    const pictures = files.filter(isImageFile);
+    if (text === '' || (pictures.length > 0 && clipboardTextIsFileNames(pictures, text))) {
+      pasteFilesFromText(files);
+      return;
+    }
     insertPlain(text);
   };
 

@@ -3439,6 +3439,138 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  describe('pasting from other apps', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const saved = () => Object.fromEntries(fs.readdirSync(path.join(board, 'db/elements')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(board, 'db/elements', f), 'utf8'))]));
+    const said = text => `[...document.querySelectorAll('[aria-live], [data-toast]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const count = `window.__openArtifactsWhiteboard.state().elements`;
+    // A 1×1 PNG.
+    const dotPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    // Dispatches a paste carrying these flavors (and a PNG file when `picture`) at the focused node.
+    const pasteFlavors = (p, { text = '', html = '', picture = false }) => p.evaluate(`(() => {
+      const d = new DataTransfer();
+      if (${JSON.stringify(text)} !== '') d.setData('text/plain', ${JSON.stringify(text)});
+      if (${JSON.stringify(html)} !== '') d.setData('text/html', ${JSON.stringify(html)});
+      if (${picture}) d.items.add(new File([Uint8Array.from(atob('${dotPng}'), c => c.charCodeAt(0))], 'cat.png', { type: 'image/png' }));
+      (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }));
+      return true;
+    })()`);
+
+    before(async () => {
+      board = tmpDir('whiteboard-paste-from-apps');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        n: { type: 'note', x: 0, y: 0, w: 220, h: 180, color: 'yellow', text: 'start', tilt: 0 },
+        m: { type: 'note', x: 300, y: 0, w: 220, h: 180, color: 'yellow', text: 'keep', tilt: 0 },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Paste from other apps', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    const typeInto = async (p, id) => {
+      const [x, y] = await p.evaluate(`(b => [b.left + b.width / 2, b.top + b.height / 2])(${byId(id)}.getBoundingClientRect())`);
+      await p.click(x, y);
+      await p.press('Enter');
+      assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'Return opens the note for typing');
+      await p.press('End', { ...(process.platform === 'darwin' ? { meta: true } : { ctrl: true }) });
+    };
+
+    it('says a paste brought nothing usable, and adds nothing', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        await p.evaluate(`${surface}.focus(); 1`);
+        const before = await p.evaluate(count);
+        await pasteFlavors(p, { html: '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b"><span>&nbsp;</span></b>' });
+        assert.ok(await p.waitFor(said('That app didn’t share anything to paste. Try a screenshot instead.'), 3000), 'no notice');
+        assert.equal(await p.evaluate(count), before);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('turns chat emoji pictures back into emoji when pasting words on the board', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: 'ship it :rocket:', html: '<span>ship it <img data-stringify-emoji=":rocket:" src="https://emoji.example/1f680.png" alt=":rocket:"></span>' });
+        assert.ok(await p.waitFor(`(() => { const s = window.__openArtifactsWhiteboard.state(); return s.elements === 3; })()`, 5000), 'the words were not pasted');
+        const added = () => Object.entries(saved()).filter(([id]) => id !== 'n' && id !== 'm').map(([, e]) => e.text);
+        assert.ok(await until(() => added().length === 1, 4000), 'not saved');
+        assert.equal(added()[0], 'ship it \u{1f680}');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('adds a picture written into pasted HTML as a picture, with its description', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        await p.evaluate(`${surface}.focus(); 1`);
+        // A 16×16 picture of many colors, well past the smallest one worth taking.
+        const url = await p.evaluate(`(() => {
+          const c = document.createElement('canvas');
+          c.width = c.height = 16;
+          const g = c.getContext('2d');
+          for (let i = 0; i < 256; i++) { g.fillStyle = 'rgb(' + i + ',' + (i * 7) % 256 + ',' + (i * 13) % 256 + ')'; g.fillRect(i % 16, i >> 4, 1, 1); }
+          return c.toDataURL('image/png');
+        })()`);
+        await pasteFlavors(p, { html: `<img src="${url}" alt="A tiny dot">` });
+        const pictures = () => Object.values(saved()).filter(e => e.type === 'image');
+        assert.ok(await until(() => pictures().length === 1, 6000), 'no picture was added');
+        assert.equal(pictures()[0].alt, 'A tiny dot');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the description of a picture copied from a page', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        await p.evaluate(`${surface}.focus(); 1`);
+        const described = () => Object.values(saved()).filter(e => e.type === 'image' && e.alt === 'A cat on a mat').length;
+        await pasteFlavors(p, { text: 'https://example.com/cat.png', html: '<meta charset="utf-8"><img src="https://example.com/cat.png" alt="A cat on a mat">', picture: true });
+        assert.ok(await until(() => described() === 1, 6000), `pictures: ${JSON.stringify(Object.values(saved()).filter(e => e.type === 'image').map(e => e.alt))}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('pastes only the words with ⇧⌘V in a text field, tidies other apps’ pastes there, and puts a pasted picture on the board', async () => {
+      const p = await browser.load(entry, { ready: byId('m') });
+      try {
+        await typeInto(p, 'm');
+        const pasteFormatted = () => p.evaluate(`(() => {
+          const d = new DataTransfer();
+          d.setData('text/plain', 'bold words');
+          d.setData('application/x-whiteboard-text+markdown', '**bold words**');
+          document.activeElement.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }));
+          return true;
+        })()`);
+        const boldWords = `[...document.activeElement.querySelectorAll('b, strong')].map(e => e.textContent).join('|')`;
+        const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+        await p.press('v', { ...mod, shift: true });
+        await pasteFormatted();
+        assert.ok(await p.waitFor(`document.activeElement.textContent.endsWith('bold words')`, 3000), await p.evaluate(`document.activeElement.innerHTML`));
+        assert.equal(await p.evaluate(boldWords), '', 'the words pasted with ⇧⌘V came with their formatting');
+        // The same clipboard pasted with ⌘V keeps its formatting.
+        await p.press('v', mod);
+        await pasteFormatted();
+        assert.ok(await p.waitFor(`${boldWords} === 'bold words'`, 3000), `a paste with ⌘V lost the formatting: ${await p.evaluate(`document.activeElement.innerHTML`)}`);
+        await pasteFlavors(p, { text: ' go :rocket:', html: '<span> go <img data-stringify-emoji=":rocket:" src="https://emoji.example/1f680.png"></span>' });
+        assert.ok(await p.waitFor(`document.activeElement.textContent.endsWith('go \u{1f680}')`, 3000), `the emoji was not tidied: ${await p.evaluate(`document.activeElement.textContent`)}`);
+        const pictures = () => Object.values(saved()).filter(e => e.type === 'image').length;
+        const before = pictures();
+        await pasteFlavors(p, { text: 'cat.png', picture: true });
+        assert.ok(await until(() => pictures() === before + 1, 6000), 'the picture did not go on the board');
+        assert.ok(!(await p.evaluate(`document.querySelector('#wb-m').textContent.includes('cat.png')`)), 'the file name was typed');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');

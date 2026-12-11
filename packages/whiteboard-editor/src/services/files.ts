@@ -43,6 +43,7 @@ import {
   type PixelSize,
   type VideoProbe,
 } from '../lib/media.ts';
+import { pastedPictureAlt } from '../lib/paste-tidy.ts';
 import { offerFilesToAsk } from '../collab/AskPanel.tsx';
 import { unsupportedDropMessage } from '../collab/attached-files.ts';
 import { endUpload, showUpload } from '../collab/uploads.ts';
@@ -199,7 +200,10 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
   uploaded.forEach((result, index) => {
     const item = ready[index]!;
     if (typeof result === 'string') refused.push([result, item.file]);
-    else elements.push({ ...item.element, type: 'image', src: result.src, ...(result.video !== undefined ? { video: result.video } : {}) });
+    else {
+      const alt = pastedPictureAlt(item.file);
+      elements.push({ ...item.element, type: 'image', src: result.src, ...(result.video !== undefined ? { video: result.video } : {}), ...(alt !== undefined ? { alt } : {}) });
+    }
   });
   if (refused.length > 0) {
     const [reason, file] = refused[0]!;

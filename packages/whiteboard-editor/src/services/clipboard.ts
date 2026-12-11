@@ -9,6 +9,9 @@
  * - Pasted text becomes a block, tab-separated text a table, an artifact
  *   address a link card, and a web address on a selected picture its link.
  * - Pasted picture and video files go to the file importer.
+ * - A paste from another app is tidied first (see `lib/paste-tidy.ts`),
+ *   for the board and for text fields alike; one carrying nothing usable
+ *   is refused with a notice.
  *
  * Nothing happens while text is being typed or page text is selected; the
  * browser's own clipboard behavior applies there. Menu commands use
@@ -61,6 +64,9 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
+import { pastedPictureAlt, tidyPaste, type PastedFlavors } from '../lib/paste-tidy.ts';
+import { RICH_TEXT_CLIPBOARD_TYPE } from '../lib/rich-clipboard.ts';
+import { pastingPlainText, watchPasteKeys } from '../lib/plain-paste.ts';
 import { modKey } from '../lib/tools.ts';
 import { resolveAssetUrl, storedLinkOf, thisBoardId } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
@@ -141,7 +147,7 @@ export function classifyPaste(input: { html: string; text: string; files: readon
   const payload = input.html === '' ? undefined : parseArtifactClipboardHtml(input.html);
   if (payload?.kind === BOARD_CLIPBOARD_KIND) return 'board';
   const media = input.files.filter(isBoardMediaFile);
-  if (media.length > 0 && clipboardTextIsFileNames(input.files, input.text)) return 'files';
+  if (media.length > 0 && clipboardTextIsFileNames(input.files, input.text, input.html)) return 'files';
   if (input.text !== '') return 'text';
   return media.length > 0 ? 'files' : 'none';
 }
@@ -438,6 +444,50 @@ function belongsToText(event: ClipboardEvent): boolean {
   return isTypingTarget(event.target) || isChromePopupTarget(event.target) || useSelection.getState().editing !== null;
 }
 
+/** What the board says when a paste brings nothing it can use. */
+export const NOTHING_TO_PASTE_MESSAGE = 'That app didn’t share anything to paste. Try a screenshot instead.';
+
+/** Whether a menu, list or modal dialog is open over the board. */
+function popupOpen(): boolean {
+  return document.querySelector('[role="menu"], [role="listbox"], [role="dialog"][aria-modal="true"], [role="alertdialog"]') !== null;
+}
+
+/**
+ * Tidies a paste from another app before the board or a text field reads
+ * it: refuses one that carries nothing usable, else puts the tidied
+ * flavors in place of the event's own (always when a picture came with
+ * a description, so the board reads the very file it was noted on).
+ * Pastes into inputs, the open artifacts' own clipboard (a board's or a
+ * text field's) and pastes on a board that cannot be changed are left
+ * alone.
+ */
+function tidyPasteEvent(event: ClipboardEvent): void {
+  const data = event.clipboardData;
+  if (data === null || event.defaultPrevented || !canEditBoard() || popupOpen()) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+  const pasted: PastedFlavors = { text: data.getData('text/plain'), html: data.getData('text/html'), files: [...data.files] };
+  if (data.types.includes(RICH_TEXT_CLIPBOARD_TYPE) || (pasted.html !== '' && parseArtifactClipboardHtml(pasted.html) !== undefined)) return;
+  const tidied = tidyPaste(pasted, pastingPlainText());
+  if (tidied === 'nothing') {
+    event.preventDefault();
+    refuse(NOTHING_TO_PASTE_MESSAGE);
+  }
+  const kept = tidied === 'nothing' ? { text: '', html: '', files: [] } : tidied;
+  const described = kept.files.some((file) => pastedPictureAlt(file) !== undefined);
+  if (!described && kept.text === pasted.text && kept.html === pasted.html && kept.files.length === pasted.files.length) return;
+  const replaced = new DataTransfer();
+  for (const file of kept.files) replaced.items.add(file);
+  if (kept.text !== '') replaced.setData('text/plain', kept.text);
+  if (kept.html !== '') replaced.setData('text/html', kept.html);
+  Object.defineProperty(event, 'clipboardData', { value: replaced });
+}
+
+/** Pastes picture and video files while text is being typed: they go on the board, the text stays as it is. */
+export function pasteFilesFromText(files: readonly File[]): void {
+  const media = files.filter(isBoardMediaFile);
+  if (media.length > 0 && canEditBoard()) void insertMediaFiles(media);
+}
+
 /** Installs the board's copy, cut and paste handling; returns a function that removes it. */
 export function installClipboard(): () => void {
   if (typeof document === 'undefined') return () => {};
@@ -496,10 +546,14 @@ export function installClipboard(): () => void {
     }
   };
 
+  const stopWatchingPasteKeys = watchPasteKeys(window);
+  window.addEventListener('paste', tidyPasteEvent, true);
   document.addEventListener('copy', onCopy);
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
   return () => {
+    stopWatchingPasteKeys();
+    window.removeEventListener('paste', tidyPasteEvent, true);
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);

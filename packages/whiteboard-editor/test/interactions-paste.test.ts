@@ -79,6 +79,10 @@ describe('what a paste carries', () => {
     assert.equal(classifyPaste({ html: '', text: '', files: [picture] }), 'files');
   });
 
+  it('takes a picture copied from a page, not the words a browser puts beside it', () => {
+    assert.equal(classifyPaste({ html: '<meta charset="utf-8"><img src="https://x.dev/cat.png" alt="Cat">', text: 'Cat on a mat', files: [picture] }), 'files');
+  });
+
   it('takes the text when it says more than the file names', () => {
     assert.equal(classifyPaste({ html: '', text: 'A caption for the team', files: [picture] }), 'text');
   });
