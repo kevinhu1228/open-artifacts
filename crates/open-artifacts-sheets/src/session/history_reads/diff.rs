@@ -11,7 +11,8 @@
 //!    last runs of rows and columns, `workbook/rebuild.rs`, without dropdowns whose ids are not well formed, cell tables
 //!    the target does not show, nor any merged range when the lines' moves have turned the corners of one about), in
 //!    the target's order; the names; the order of all sheets, when it changed.
-//! 3. The lines: the rest of those of the sheets made anew, in the target's order; then of each other sheet whose lines
+//! 3. The lines: the rest of those of the sheets made anew, with what they set up to the last of their lines deleted,
+//!    in the target's order; then of each other sheet whose lines
 //!    change, in the target's order: merged ranges unmerged (those the target does not have, and those whose lines
 //!    differ there, in the order of every line, deleted ones too, among the lines both have had; not merged again;
 //!    every one when lines move and one the target has differs so, the cell tables the target has then taken away
@@ -107,7 +108,7 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
     let mut anew: HashSet<String> = HashSet::new();
     for t in &target.sheets {
         match live(now, &t.id) {
-            Some(n) if cannot_be_set(n, t) => {
+            Some(n) if cannot_be_set(now, target, n, t) => {
                 anew.insert(t.id.clone());
             }
             None if !deleted(now, &t.id) => {
@@ -225,9 +226,10 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
         let first = ops.iter().take(head).enumerate().filter(|(_, op)| !matches!(op, Op::InsertSheet { .. })).take(2).count() + 1;
         let first = first.min(head);
         sheets.extend(ops[..first].iter().cloned());
-        let (lines, rest): (Vec<Op>, Vec<Op>) = ops[first..].iter().cloned().partition(|op| {
-            matches!(op, Op::InsertRows { .. } | Op::InsertColumns { .. } | Op::DeleteRows { .. } | Op::DeleteColumns { .. })
-        });
+        // (Up to its lines deleted, what is set on them going first.)
+        let deletes = |op: &Op| matches!(op, Op::DeleteRows { .. } | Op::DeleteColumns { .. });
+        let end = ops.iter().rposition(deletes).map_or(head, |k| k + 1).max(first);
+        let (lines, rest) = (ops[first..end].to_vec(), ops[end..].to_vec());
         made.insert(t.id.clone(), (lines, rest));
     }
     w.apply_in_place(&sheets).ok()?;
@@ -456,8 +458,9 @@ fn with_views(w: &Workbook, target: &Workbook, ops: Vec<Op>) -> Vec<Op> {
 }
 
 /// Whether what differs on the sheet cannot be set by operations: a group, a dropdown, a cell table or a named view
-/// whose id (or an option's) is not well formed, or its protections or connected table.
-fn cannot_be_set(a: &Sheet, b: &Sheet) -> bool {
+/// whose id (or an option's) is not well formed, or its protections or connected table. (A cell table that differs
+/// counts only when one of the two shows it.)
+fn cannot_be_set(wa: &Workbook, wb: &Workbook, a: &Sheet, b: &Sheet) -> bool {
     let is_id = crate::session::new_ids::is_id;
     let same = |x: &dyn std::fmt::Debug, y: &dyn std::fmt::Debug| format!("{x:?}") == format!("{y:?}");
     let dropdown_ill = |(id, d): &(String, Option<&(String, Vec<crate::workbook::objects::DropdownOption>, bool)>)| {
@@ -466,7 +469,16 @@ fn cannot_be_set(a: &Sheet, b: &Sheet) -> bool {
     changed_objects(&a.row_groups, &b.row_groups).iter().any(|(id, _)| !is_id(id, "rgr"))
         || changed_objects(&a.column_groups, &b.column_groups).iter().any(|(id, _)| !is_id(id, "cgr"))
         || changed_entries(&a.dropdowns, &b.dropdowns).iter().any(dropdown_ill)
-        || changed_objects(&a.cell_tables, &b.cell_tables).iter().any(|(id, _)| !is_id(id, "ctb"))
+        || {
+            let seen = |w: &Workbook, s: &Sheet, k: &IdKey| s.cell_tables.get(k).is_some_and(|(_, t)| shown(&w.bases, s, t));
+            let keys: std::collections::BTreeSet<&IdKey> = a.cell_tables.keys().chain(b.cell_tables.keys()).collect();
+            keys.into_iter().any(|k| {
+                let (x, y) = (a.cell_tables.get(k), b.cell_tables.get(k));
+                format!("{:?}", x.map(|x| &x.1)) != format!("{:?}", y.map(|y| &y.1))
+                    && (seen(wa, a, k) || seen(wb, b, k))
+                    && !is_id(&x.or(y).map(|x| x.0.clone()).unwrap_or_default(), "ctb")
+            })
+        }
         || changed_objects(&a.named_views, &b.named_views).iter().any(|(id, _)| !is_id(id, "nvw"))
         || !same(&a.protections, &b.protections)
         || !same(&a.connected, &b.connected)
@@ -518,7 +530,9 @@ fn without_lines(sheet: &mut Sheet, lines: &HashSet<LineId>) {
 /// The lines of a sheet the edits taken back inserted.
 fn made_lines(bases: &Bases, taken: &[&[Op]], id: &str) -> HashSet<LineId> {
     let mut made = HashSet::new();
-    for op in taken.iter().flat_map(|ops| ops.iter()) {
+    // (Not those of an edit that makes the sheet itself again: it makes the lines it had.)
+    let remade = |ops: &[Op]| ops.iter().any(|op| matches!(op, Op::InsertSheet { sheet_id, .. } if sheet_id == id));
+    for op in taken.iter().filter(|ops| !remade(ops)).flat_map(|ops| ops.iter()) {
         let run = match op {
             Op::InsertRows { sheet_id, rows, .. } if sheet_id == id => rows,
             Op::InsertColumns { sheet_id, columns, .. } if sheet_id == id => columns,
