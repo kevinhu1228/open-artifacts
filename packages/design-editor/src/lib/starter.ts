@@ -6,6 +6,8 @@
 
 import type { Canvas } from '@openartifactsai/design-core';
 import { newBoardSource } from './frame.ts';
+import { contrast, toHex } from './theme/color.ts';
+import type { ColorRole, LookStyle, LookTheme } from './theme/look.ts';
 
 export type StarterId = 'desktop' | 'phone' | 'square' | 'letter';
 
@@ -38,10 +40,30 @@ export const STARTER_WORDS = {
 
 export const START_HEADING = 'Nothing here yet';
 export const START_LINE = 'Choose a first artboard.';
+/** The line when the canvas has design systems: each card adds the first artboard in one of them. */
+export const START_SYSTEM_LINE = 'Choose a design system to add your first artboard.';
+/** The card that adds the first artboard without a design system. */
+export const PLAIN_CARD = 'Plain';
 
 const FACE = 'system-ui, sans-serif';
 const INK = '#141414';
 const MUTED = '#6b6b6b';
+
+/** The colors and faces a starter is drawn in. */
+export interface StarterPaint {
+  /** The page's color; null leaves the artboard's own. */
+  ground: string | null;
+  ink: string;
+  muted: string;
+  accent: string;
+  onAccent: string;
+  headingFace: string;
+  headingWeight: number;
+  face: string;
+}
+
+/** A starter without a design system. */
+export const PLAIN_PAINT: StarterPaint = { ground: null, ink: INK, muted: MUTED, accent: INK, onAccent: '#ffffff', headingFace: FACE, headingWeight: 600, face: FACE };
 
 const px = (value: number): string => `${Math.round(value)}px`;
 const css = (style: Record<string, string | number>): string =>
@@ -50,33 +72,41 @@ const css = (style: Record<string, string | number>): string =>
     .join(' ');
 const tag = (name: string, style: Record<string, string | number>, words: string): string => `<${name} style="${css(style)}">${words}</${name}>`;
 
+/** How a run of the starter's words is set: ink, face, weight, size, leading. */
+const setIn = (ink: string, face: string, weight: number, size: number, leading: number | 'normal'): Record<string, string | number> => ({
+  color: ink,
+  'font-family': face,
+  'font-weight': weight,
+  'font-size': px(size),
+  'line-height': leading,
+});
+
 /** The markup inside the artboard's root. */
-export function starterContent(size: StarterSize): string {
+export function starterContent(size: StarterSize, paint: StarterPaint = PLAIN_PAINT): string {
   const parts = [
-    tag('h1', { margin: 0, 'font-family': FACE, 'font-size': px(size.heading), 'font-weight': 600, 'line-height': 1.2, color: INK }, STARTER_WORDS.heading),
-    tag('div', { 'font-size': px(size.line), 'line-height': 1.35, color: MUTED }, STARTER_WORDS.line),
+    tag('h1', { ...setIn(paint.ink, paint.headingFace, paint.headingWeight, size.heading, 1.2), margin: 0 }, STARTER_WORDS.heading),
+    tag('div', setIn(paint.muted, paint.face, 400, size.line, 1.35), STARTER_WORDS.line),
   ];
   if (size.button) {
+    const button = size.button;
     parts.push(
       tag(
         'div',
         {
-          'align-self': size.button.align,
-          'margin-top': px(size.line * 0.9),
-          padding: `${px(size.button.size * 0.8)} ${px(size.button.size * 1.5)}`,
-          'border-radius': '10px',
-          'background-color': INK,
-          color: '#ffffff',
-          'font-size': px(size.button.size),
-          'font-weight': 600,
+          'background-color': paint.accent,
+          ...setIn(paint.onAccent, paint.face, 600, button.size, 'normal'),
           'text-align': 'center',
+          'border-radius': '10px',
+          padding: `${px(button.size * 0.8)} ${px(button.size * 1.5)}`,
+          'margin-top': px(size.line * 0.9),
+          'align-self': button.align,
         },
         STARTER_WORDS.button,
       ),
     );
   }
-  if (size.body !== undefined) parts.push(tag('div', { 'margin-top': px(size.line), 'font-size': px(size.body), 'line-height': 1.6, color: INK }, STARTER_WORDS.body));
-  const column = {
+  if (size.body !== undefined) parts.push(tag('div', { ...setIn(paint.ink, paint.face, 400, size.body, 1.6), 'margin-top': px(size.line) }, STARTER_WORDS.body));
+  const column: Record<string, string | number> = {
     'box-sizing': 'border-box',
     display: 'flex',
     'flex-direction': 'column',
@@ -84,12 +114,47 @@ export function starterContent(size: StarterSize): string {
     gap: px(size.line * 0.3),
     height: '100%',
     padding: px(size.pad),
-    'font-family': FACE,
+    'font-family': paint.face,
   };
+  if (paint.ground) column['background-color'] = paint.ground;
   return `\n<div style="${css(column)}">\n  ${parts.join('\n  ')}\n</div>\n`;
 }
 
-export const starterSource = (size: StarterSize): string => newBoardSource({ title: size.title, width: size.w, height: size.h, content: starterContent(size) });
+export const starterSource = (size: StarterSize, paint: StarterPaint = PLAIN_PAINT): string =>
+  newBoardSource({ title: size.title, width: size.w, height: size.h, content: starterContent(size, paint) });
+
+/** A color of the theme with this role, the strongest first. */
+const roleColor = (theme: LookTheme, role: ColorRole): string | undefined =>
+  theme.colors
+    .filter((color) => color.role === role)
+    .sort((a, b) => a.rank - b.rank)
+    .map((color) => toHex(color.value))
+    .find((hex): hex is string => hex !== null);
+
+/** A starter drawn in a design system's first theme and faces; null when it has no look. */
+export function systemPaint(style: LookStyle | null | undefined): StarterPaint | null {
+  const theme = style?.themes[0];
+  if (!style || !theme) return null;
+  const accent = roleColor(theme, 'accent') ?? PLAIN_PAINT.accent;
+  // Words on the accent: the system's own on-accent color when it reads there, else black or white.
+  const onAccent =
+    theme.colors
+      .filter((color) => color.role === 'on-accent')
+      .sort((a, b) => a.rank - b.rank)
+      .map((color) => toHex(color.value))
+      .find((hex): hex is string => hex !== null && contrast(hex, accent) >= 3) ?? (contrast('#ffffff', accent) >= contrast('#141414', accent) ? '#ffffff' : '#141414');
+  const weight = style.headings[0]?.fontWeight ?? style.ladder.h1?.fontWeight;
+  return {
+    ground: roleColor(theme, 'background') ?? '#ffffff',
+    ink: roleColor(theme, 'text') ?? PLAIN_PAINT.ink,
+    muted: roleColor(theme, 'muted') ?? PLAIN_PAINT.muted,
+    accent,
+    onAccent,
+    headingFace: style.families.heading?.stack || PLAIN_PAINT.headingFace,
+    headingWeight: weight !== undefined && weight >= 100 && weight <= 900 ? Math.round(weight) : PLAIN_PAINT.headingWeight,
+    face: style.families.body?.stack || PLAIN_PAINT.face,
+  };
+}
 
 /** Canvas entry keys a starter has; any other means it was changed. */
 const STARTER_KEYS = new Set(['x', 'y', 'w', 'h', 'title', 'page']);

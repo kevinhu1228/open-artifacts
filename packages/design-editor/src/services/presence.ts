@@ -12,6 +12,8 @@ import { PRESENCE_LIST_MAX, createPresence, peerValue, type PeerView } from '@op
 import { useDocument } from '../state/document.ts';
 import { toWorld, useView } from '../state/view.ts';
 import { liveCamera } from './engine.ts';
+import { visibleRect } from './viewport.ts';
+import { readPeerView, type PeerViewRect } from '../lib/peer-follow.ts';
 import { projectPath, session } from './session.ts';
 import { elementGroupsOf, selectedBoardsOf, selectedNotesOf } from '../lib/selection.ts';
 import { chatLine } from '../lib/cursor-chat.ts';
@@ -31,6 +33,8 @@ export interface DesignPresence {
   editing: string | null;
   /** The line typed in cursor chat (empty when none). */
   chat: string;
+  /** The part of the canvas on screen (world px), so others can follow this view; null outside the canvas. */
+  view: PeerViewRect | null;
 }
 
 /** A peer as the canvas draws it. */
@@ -48,8 +52,10 @@ export function parseDesignPresence(value: Record<string, unknown>): DesignPrese
     elements: board && tids.length ? { board, tids } : null,
     editing: peerValue.str(value.editing),
     chat: chatLine(typeof value.chat === 'string' ? value.chat : ''),
+    view: readPeerView(value.view),
   };
 }
+
 
 /** What this page publishes now. */
 function ownPresence(): DesignPresence {
@@ -67,8 +73,18 @@ function ownPresence(): DesignPresence {
     elements,
     editing: useDocument.getState().readOnly ? null : (view.textEdit?.board ?? elements?.board ?? null),
     chat: useCursorChat.getState().said,
+    view: view.mode === 'canvas' && !view.screen ? wholePixels(visibleRect(view.camera)) : null,
   };
 }
+
+/** The view in whole pixels, all a peer needs to follow it. */
+function wholePixels(rect: PeerViewRect): PeerViewRect {
+  const [x, y, w, h] = [rect.x, rect.y, rect.w, rect.h].map(Math.round) as [number, number, number, number];
+  return { x, y, w, h };
+}
+
+/** What of the view others see: a change to any of these publishes again. */
+const SHARED_VIEW = ['selection', 'page', 'textEdit', 'camera', 'mode', 'screen'] as const;
 
 /** The design's presence. */
 export const designPresence = createPresence<DesignPresence>({
@@ -77,7 +93,7 @@ export const designPresence = createPresence<DesignPresence>({
   parse: parseDesignPresence,
   watch: (changed) => {
     const stopView = useView.subscribe((state, previous) => {
-      if (state.selection !== previous.selection || state.page !== previous.page || state.textEdit !== previous.textEdit) changed();
+      if (SHARED_VIEW.some((key) => state[key] !== previous[key])) changed();
     });
     const stopChat = useCursorChat.subscribe((state, previous) => {
       if (state.said !== previous.said) changed();

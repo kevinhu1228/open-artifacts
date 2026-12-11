@@ -909,6 +909,27 @@ class Board implements BoardApi {
       true,
     );
 
+    // Files dropped on a board that plays would open in its place: the drop is kept from the page, and pictures or
+    // videos among them are reported so the editor can say how to place them.
+    const carriesFiles = (event: DragEvent): boolean => event.dataTransfer?.types.includes('Files') ?? false;
+    window.addEventListener(
+      'dragover',
+      (event) => {
+        if (this.mode !== 'edit' && carriesFiles(event)) event.preventDefault();
+      },
+      true,
+    );
+    window.addEventListener(
+      'drop',
+      (event) => {
+        if (this.mode === 'edit' || !carriesFiles(event)) return;
+        event.preventDefault();
+        const media = [...(event.dataTransfer?.files ?? [])].filter((file) => file.type.startsWith('image/') || file.type.startsWith('video/'));
+        if (media.length) this.report({ type: 'media-drop', video: media[0]!.type.startsWith('video/') });
+      },
+      true,
+    );
+
     document.addEventListener(
       'keydown',
       (event) => {

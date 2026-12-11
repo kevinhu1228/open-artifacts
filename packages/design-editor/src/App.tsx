@@ -6,7 +6,7 @@
 import { Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useBoardPaste, finishBoardPaste } from './services/clipboard.ts';
-import { Button, Dialog, EmptyState } from '@openartifactsai/ui';
+import { Button, Dialog, EmptyState, cn } from '@openartifactsai/ui';
 import { useDocument } from './state/document.ts';
 import { useView } from './state/view.ts';
 import { session, startSession } from './services/session.ts';
@@ -27,9 +27,9 @@ import { screenFills, startPrototype } from './services/prototype.ts';
 import { EndCard, FootToolbar, StartCard } from './components/Toolbar.tsx';
 import { TipGroup } from '@openartifactsai/editor-kit/react';
 import { Composer } from './components/Composer.tsx';
-import { PropertiesPanel } from './components/PropertiesPanel.tsx';
+import { PropertiesPanel, useSheetLayout } from './components/PropertiesPanel.tsx';
 import { CrashBoundary } from './components/CrashBoundary.tsx';
-import { FollowChip } from './components/FollowChip.tsx';
+import { FollowChip, PeerFollowChip } from './components/FollowChip.tsx';
 import { CollabAside, CollabCard, useCollabAside } from './components/Collab.tsx';
 import { CommentList } from './components/comments/CommentList.tsx';
 import { HistoryPreview } from './components/HistoryPreview.tsx';
@@ -49,6 +49,8 @@ import { RecoveryBanner } from './components/RecoveryBanner.tsx';
 import { ExportNotesDialog } from './components/ExportNotes.tsx';
 import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { startFirstArtboard } from './services/first-artboard.ts';
+import { startPictureCutouts } from './services/picture-edit.ts';
+import { startPeerFollow } from './services/peer-follow.ts';
 
 /**
  * Turns to the page (or artboard) the design opens on. Runs as soon as the
@@ -86,6 +88,8 @@ async function boot(): Promise<void> {
   startFirstArtboard();
   startRecovery();
   startPresence();
+  startPeerFollow();
+  startPictureCutouts();
   startFollow();
   startShowing();
   startCollab();
@@ -151,10 +155,13 @@ export function App() {
   const focused = useView((s) => s.focused);
   const panelOpen = useView((s) => s.panelOpen);
   const toolbarTop = useView((s) => s.toolbarTop);
+  const narrow = useSheetLayout();
   // In Prototype view a playing screen in Fill takes the canvas's place.
   const fills = useView(screenFills);
   const screen = useView((s) => s.screen?.file ?? null);
   const aside = useCollabAside();
+  // The canvas tools stay over the Properties sheet of a narrow window.
+  const sheetOpen = narrow && !aside && panelOpen && mode === 'canvas';
   useLayoutProblemAnnouncement(status === 'ready', canvasError, readOnly);
 
   useEffect(() => {
@@ -227,7 +234,8 @@ export function App() {
                 </div>
                 <RecoveryBanner />
               </div>
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-2 pb-3">
+              <div className={cn('pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-2 pb-3', sheetOpen && 'fixed z-50')}>
+                <PeerFollowChip />
                 <FollowChip />
                 <div data-focus-region="composer" className="contents">
                   <Composer />

@@ -90,6 +90,13 @@ How a request reaches you: under a host, as a message in your session (`SKILL.md
 page); standalone, through `open-artifacts wait` (`reference/cli.md`, Requests from the page). Handle it as Revising
 a canvas says, above.
 
+**Remove background** on a picture sends a request that names the artboard and fences the picture's `src`. Look at
+the picture, and on that `<img>` only, add `data-photo-cutout="W H; x,y x,y …; x,y …"`: `W H` is the size you looked
+at it in, then one ring of 40 to 60 points around the subject's outer edge in that size, then a ring for each hole
+through the subject. Change nothing else. The open canvas cuts the picture out along the outline, saves it as a new
+upload, points the `src` at it and removes the attribute. If the picture has no clear subject, say so and write
+nothing. Never add the attribute unasked.
+
 ## Comments
 
 People choose **Comments** in the global frame shell or press **C** on the canvas. They can then click an element,

@@ -459,6 +459,7 @@ export type PageToShell =
   /** Copy the link to a whiteboard element (the Shell's address at `#element=<id>`). */
   | { openArtifacts: 'copy_element_link'; id: string }
   | { openArtifacts: 'copy_group_link'; group: string }
+  /** Copy the link to a page of a whiteboard or design canvas (the Shell's address at `#page-<id>`). */
   | { openArtifacts: 'copy_board_page_link'; page: string }
   /** Copy the link to a moment of a motion film (the Shell's address at a {@link MOMENT_FRAGMENT}). */
   | { openArtifacts: 'copy_moment_link'; hash: string }

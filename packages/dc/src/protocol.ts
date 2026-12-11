@@ -62,6 +62,8 @@ export type BoardEvent =
   | { type: 'errors'; errors: BoardError[] }
   /** A link to another artboard was followed in Play. */
   | { type: 'navigate'; path: string }
+  /** Pictures or videos were dropped on the board while it plays (not taken: the editor says how to place them). */
+  | { type: 'media-drop'; video: boolean }
   /**
    * In-place text editing finished with a change: the edited element's
    * `html` (unsanitized) and its `text`. A `target` says where text a
@@ -88,7 +90,7 @@ export type BoardEvent =
   | { type: 'key'; key: string; code?: string; meta: boolean; shift: boolean; alt: boolean; repeat?: boolean; ctrl?: boolean };
 
 /** Formatting toggles in-place text editing applies to the selection. */
-export type TextFormat = 'bold' | 'italic' | 'underline' | 'ul' | 'ol' | 'link';
+export type TextFormat = 'bold' | 'italic' | 'underline' | 'strike' | 'ul' | 'ol' | 'link';
 
 /** Which formats the selection has. */
 export type TextFormats = Record<TextFormat, boolean>;

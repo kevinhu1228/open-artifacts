@@ -71,6 +71,7 @@ import { boardTitleRect, revealRect, visibleBoards, visibleRect, zoomToBoards, z
 import { announce, boardTitle } from './announce.ts';
 import { refuseLocked } from './locks.ts';
 import { refuseWhileCropping } from './note-crop.ts';
+import { usePathEdit } from './path-edit.ts';
 import { CROP_MESSAGES } from '../lib/note-crop.ts';
 
 /**
@@ -1503,6 +1504,10 @@ export function flipSelection(axis: 'x' | 'y'): void {
   const doc = useDocument.getState();
   if (doc.readOnly) return;
   if (refuseWhileCropping(CROP_MESSAGES.flip)) return;
+  if (usePathEdit.getState().edit) {
+    toast.add({ title: CROP_MESSAGES.flipPoints });
+    return;
+  }
   const { selection } = useView.getState();
   if (selection.kind === 'mixed') {
     // Each artboard flips its own elements; artboards and notes do not flip.

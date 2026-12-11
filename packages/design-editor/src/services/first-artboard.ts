@@ -9,7 +9,7 @@
  */
 
 import { freeBoardName } from '../lib/frame.ts';
-import { isUntouchedStarter, STARTER_SIZES, starterSource, type StarterId } from '../lib/starter.ts';
+import { isUntouchedStarter, PLAIN_PAINT, STARTER_SIZES, starterSource, type StarterId, type StarterPaint } from '../lib/starter.ts';
 import { useDocument } from '../state/document.ts';
 import { useFirstArtboard } from '../state/first-artboard.ts';
 import { useView } from '../state/view.ts';
@@ -22,13 +22,13 @@ import { zoomToBoards } from './viewport.ts';
 import { elementPath } from '@openartifactsai/dc';
 
 /** Adds the starter of a size as the canvas's first artboard, and opens its heading for typing. */
-export function addStarter(id: StarterId): string | null {
+export function addStarter(id: StarterId, paint: StarterPaint = PLAIN_PAINT): string | null {
   const size = STARTER_SIZES.find((each) => each.id === id);
   const doc = useDocument.getState();
   if (!size || doc.readOnly) return null;
   const taken = new Set([...Object.keys(doc.boards), ...Object.keys(doc.canvas.boards)]);
   const path = freeBoardName('Artboard', taken);
-  const source = starterSource(size);
+  const source = starterSource(size, paint);
   const view = useView.getState();
   const entry: Parameters<typeof doc.createBoard>[2] = { x: 0, y: 0, w: size.w, h: size.h, title: size.title };
   if (view.page && doc.canvas.pages.length > 1 && view.page !== doc.canvas.pages[0]?.id) entry.page = view.page;

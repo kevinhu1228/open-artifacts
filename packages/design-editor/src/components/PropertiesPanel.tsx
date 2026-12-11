@@ -127,8 +127,9 @@ import {
   type POption,
 } from './fields.tsx';
 
-import { isFixedPreset, nextPanelWidth, type PanelWidths } from '../lib/panel-width.ts';
+import { SHEET_QUERY, isFixedPreset, nextPanelWidth, nextSheetHeight, sheetHeights, type PanelWidths } from '../lib/panel-width.ts';
 import { shownStyle } from '../lib/css-vars.ts';
+import { AdjustSliders, PictureTools } from './PhotoAdjust.tsx';
 
 /** A computed px value as a number (one decimal), or undefined. */
 const pxNumber = (value: string | undefined): number | undefined => {
@@ -1169,6 +1170,12 @@ function ElementInspector({ board }: { board: string }) {
       <LayoutSection ctx={ctx.lockedWhy ? { ...ctx, locked: true } : ctx} />
       {texty ? <TextSection ctx={ctx} source={ctx.source} /> : null}
       {ctx.element.tag === 'img' || ctx.element.tag === 'video' ? <MediaSection ctx={ctx} readOnly={readOnly} /> : null}
+      {ctx.element.tag === 'img' ? (
+        <PSection title="Photo">
+          <PictureTools target={{ board: ctx.board, tid: ctx.model.tidOf.get(ctx.element)!, path: elementPath(ctx.model, ctx.element) }} blocked={readOnly || ctx.locked || ctx.lockedWhy !== null} />
+          <AdjustSliders className="px-3" filter={ctx.inline.filter} disabled={readOnly || ctx.locked} onWrite={(filter, coalesce) => ctx.set({ filter }, coalesce ? { coalesce } : {})} />
+        </PSection>
+      ) : null}
       <AppearanceSection ctx={ctx} />
       <EffectsSection ctx={ctx} />
       <AttributesSection ctx={ctx} many={ctx.many} readOnly={readOnly} />
@@ -2281,6 +2288,88 @@ function OutlinePane() {
   );
 }
 
+const SHEET_KEY = 'mc-side/sheet-height';
+
+/** Room the sheet keeps at its foot for the canvas tools, which stay over it. */
+export const SHEET_FOOT = 64;
+
+/** Whether the window is narrow enough for the panel to be a bottom sheet. */
+export function useSheetLayout(): boolean {
+  const [narrow, setNarrow] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(SHEET_QUERY).matches);
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return;
+    const query = matchMedia(SHEET_QUERY);
+    const change = (): void => setNarrow(query.matches);
+    query.addEventListener('change', change);
+    change();
+    return () => query.removeEventListener('change', change);
+  }, []);
+  return narrow;
+}
+
+/** The sheet's heights in this window: it never covers the top bar. */
+const currentSheetHeights = () => sheetHeights(window.innerHeight, SHEET_FOOT, Math.max(160, window.innerHeight - 56));
+
+/**
+ * The grip along the top of the bottom sheet: drag it, or use the arrow keys
+ * (Home and End go to the shortest and the tallest); a click or Enter steps
+ * between the opening height, the tallest and the shortest.
+ */
+function SheetGrip({ height, onHeight }: { height: number; onHeight(height: number): void }) {
+  const press = useRef<{ y: number; start: number; last: number; moved: boolean } | null>(null);
+  const heights = currentSheetHeights();
+  const set = (next: number, keep = true): void => {
+    const value = Math.round(clamp(next, heights.min, heights.max));
+    onHeight(value);
+    if (keep) store(SHEET_KEY, value);
+  };
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      aria-orientation="horizontal"
+      aria-label="Resize sheet"
+      aria-valuemin={heights.min}
+      aria-valuemax={heights.max}
+      aria-valuenow={Math.round(height)}
+      aria-valuetext={`${Math.round(height)} pixels tall`}
+      className="flex h-4 shrink-0 cursor-row-resize touch-none items-center justify-center outline-none focus-visible:bg-chrome-accent/20"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        press.current = { y: event.clientY, start: height, last: height, moved: false };
+      }}
+      onPointerMove={(event) => {
+        const current = press.current;
+        if (!current) return;
+        const dy = event.clientY - current.y;
+        if (!current.moved && Math.abs(dy) < 4) return;
+        current.moved = true;
+        current.last = clamp(current.start - dy, heights.min, heights.max);
+        set(current.last, false);
+      }}
+      onPointerUp={(event) => {
+        const current = press.current;
+        press.current = null;
+        if (!current) return;
+        event.currentTarget.releasePointerCapture(event.pointerId);
+        set(current.moved ? current.last : nextSheetHeight(height, heights));
+      }}
+      onKeyDown={(event) => {
+        const by = event.shiftKey ? 64 : 16;
+        const next =
+          event.key === 'ArrowUp' ? height + by : event.key === 'ArrowDown' ? height - by : event.key === 'Home' ? heights.min : event.key === 'End' ? heights.max : event.key === 'Enter' ? nextSheetHeight(height, heights) : null;
+        if (next === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        set(next);
+      }}
+    >
+      <span aria-hidden className="h-1 w-9 rounded-full bg-chrome-line" />
+    </div>
+  );
+}
+
 const TAB = 'h-6 rounded-[6px] px-2 text-[13px] font-control text-chrome-muted outline-none transition-colors hover:text-chrome-fg data-[active]:bg-chrome-hover data-[active]:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-accent';
 
 export function PropertiesPanel() {
@@ -2295,9 +2384,36 @@ export function PropertiesPanel() {
     return () => window.removeEventListener('resize', fit);
   }, []);
 
+  const sheet = useSheetLayout();
+  const [sheetHeight, setSheetHeight] = useState(() => {
+    if (typeof window === 'undefined') return 384;
+    const heights = currentSheetHeights();
+    return clamp(stored(SHEET_KEY, heights.home), heights.min, heights.max);
+  });
+  // A shorter window shortens the sheet with it.
+  useEffect(() => {
+    if (!sheet) return;
+    const fit = () => setSheetHeight((current) => {
+      const heights = currentSheetHeights();
+      return clamp(current, heights.min, heights.max);
+    });
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [sheet]);
+
   return (
-    <aside data-properties-panel className="relative flex h-full shrink-0 flex-col border-l border-chrome-sep bg-chrome text-chrome-fg" style={{ width }}>
-      <PanelGrip width={width} onWidth={setWidth} />
+    <aside
+      data-properties-panel
+      data-sheet={sheet ? '' : undefined}
+      className={
+        sheet
+          ? 'fixed inset-x-0 bottom-0 z-40 flex flex-col rounded-t-[14px] bg-chrome text-chrome-fg shadow-chrome-popup'
+          : 'relative flex h-full shrink-0 flex-col border-l border-chrome-sep bg-chrome text-chrome-fg'
+      }
+      style={sheet ? { height: sheetHeight, paddingBottom: SHEET_FOOT } : { width }}
+    >
+      {sheet ? <SheetGrip height={sheetHeight} onHeight={setSheetHeight} /> : <PanelGrip width={width} onWidth={setWidth} />}
       <BaseTabs.Root value={panel} onValueChange={(value) => setPanel(value as typeof panel)} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center gap-[6px] px-[6px] py-2">
           <BaseTabs.List className="flex min-w-0 flex-1 items-center gap-0.5">
