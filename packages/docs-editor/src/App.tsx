@@ -11,6 +11,8 @@ import { TopBar } from './chrome/TopBar.tsx';
 import { DocEditor } from './editor/DocEditor.tsx';
 import { fontCss } from './editor/schema.ts';
 import { VersionPreview, useVersionPreviewing } from './history/index.ts';
+import { useViewing } from './suggest/mode.ts';
+import { ViewingPane } from './suggest/ViewingPane.tsx';
 import { useZoom, useZoomFactor, watchFit } from './page/zoom.ts';
 import { ExportScopeDialog } from './topbar/ExportScopeDialog.tsx';
 
@@ -33,6 +35,7 @@ function DocShell(): ReactNode {
   const activeTab = useDocs(state => state.activeTab);
   const display = useDisplay();
   const previewing = useVersionPreviewing();
+  const viewing = useViewing() && !previewing;
   const foot = useFootShown();
   const zoom = useZoomFactor();
   const fitting = useZoom(state => state.zoom === 'fit');
@@ -58,13 +61,13 @@ function DocShell(): ReactNode {
               style={{ maxWidth: `calc(var(--doc-width) * ${zoom} + 104px)`, '--doc-text-font': fontCss(display.textFont), '--doc-heading-font': fontCss(display.headingFont) } as CSSProperties}
             >
               {/* Only the text is drawn bigger or smaller: what sits over it measures it where it shows. */}
-              <div data-doc-zoom="" style={{ zoom }}>{previewing ? <VersionPreview /> : activeTab ? <DocEditor key={activeTab} tabId={activeTab} actions={editorActions} /> : null}</div>
-              {previewing ? null : <Slot name="layer" />}
+              <div data-doc-zoom="" style={{ zoom }}>{previewing ? <VersionPreview /> : !activeTab ? null : viewing ? <ViewingPane key={activeTab} tab={activeTab} /> : <DocEditor key={activeTab} tabId={activeTab} actions={editorActions} />}</div>
+              {previewing || viewing ? null : <Slot name="layer" />}
             </div>
           </main>
           <ViewCard />
           <FootBar />
-          <Slot name="margin" />
+          {viewing ? null : <Slot name="margin" />}
         </div>
         <TabsCard />
         <Slot name="float" />

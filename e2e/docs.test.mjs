@@ -1143,6 +1143,37 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('Viewing shows the text without its suggestions or comments, read-only, and Editing brings the editor back', T, async () => {
+    const root = path.join(tmpDir('docs-viewing'), 'viewing');
+    const source = path.join(tmpDir('docs-viewing-src'), 'viewing.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const pane = `document.querySelector('[data-testid="viewing-pane"]')`;
+    const pick = word => `[...document.querySelectorAll('[role="menuitemradio"], [role="menuitemcheckbox"], [role="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    try {
+      const page = await browser.load(url, { ready: textIn('We meet on'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text')?.textContent.includes('Tuesday')`, 5000), 'the suggestion shows while editing');
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, pick('Viewing'));
+      assert.ok(await page.waitFor(`${pane}?.textContent.includes('We meet on Monday.')`, 5000), 'Viewing does not show the text');
+      assert.ok((await page.evaluateAll(`${pane} ? !${pane}.textContent.includes('Tuesday') && !document.querySelector('[contenteditable="true"]') : null`)).includes(true), 'Viewing shows the suggestion, or the editor is still there');
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-page-card="view"] button[aria-label^="Viewing"]')`, 5000), 'the mode button does not say Viewing');
+      // A write while Viewing shows at once.
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'find', text: '$95k' }, source: { text: '$80k' } }] })]);
+      assert.ok(await page.waitFor(`${pane}?.textContent.includes('$80k')`, 10000), 'Viewing does not follow a new write');
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Viewing"]')`);
+      await clickInEditor(page, pick('Editing'));
+      assert.ok(await page.waitFor(`!${pane} && document.querySelector('.doc-text')?.textContent.includes('Tuesday')`, 5000), 'Editing does not bring the editor back');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('an agent’s rewrite that drops words the person just typed offers them back, and Restore your text puts them in place', T, async () => {
     const root = path.join(tmpDir('docs-kept'), 'kept');
     const source = path.join(tmpDir('docs-kept-src'), 'kept.md');
