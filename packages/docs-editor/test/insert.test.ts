@@ -312,11 +312,11 @@ describe('dropdown lists', () => {
     assert.deepEqual(next.options[2], { ...status.options[2], name: 'old', order: 3, disabled: false });
   });
 
-  it('names the one option an edit retired, for its undo toast', () => {
+  it('names the options an edit deleted, for its undo toast', () => {
     const retired = status.options.map((option, index) => (index === 0 ? { ...option, disabled: true } : option));
-    assert.equal(retiredByEdit(status.options, retired), 0);
-    assert.equal(retiredByEdit(status.options, status.options), null);
-    assert.equal(retiredByEdit(status.options, status.options.map(option => ({ ...option, disabled: true }))), null);
+    assert.deepEqual(retiredByEdit(status.options, retired), [0]);
+    assert.deepEqual(retiredByEdit(status.options, status.options), []);
+    assert.deepEqual(retiredByEdit(status.options, status.options.map(option => ({ ...option, disabled: true }))), status.options.flatMap((option, index) => (option.disabled ? [] : [index])), 'every option an edit deleted');
     assert.equal(toastOptionName('Ready\u200f\u0007'), 'Ready');
     assert.equal(toastOptionName('x'.repeat(41)), `${'x'.repeat(39)}…`);
     assert.equal(toastOptionName('x'.repeat(40)), 'x'.repeat(40));

@@ -741,6 +741,51 @@ describe(TYPE, { skip: skip() }, () => {
   });
 
   // Last in this suite: it stops the server under the open page.
+  it('options deleted together in Edit options are said in one note, and its Undo brings them all back', { ...T, skip: chromeSkip() }, async () => {
+    const root = path.join(tmpDir('docs-delete-options'), 'tasks');
+    const source = path.join(tmpDir('docs-delete-options-src'), 'tasks.md');
+    fs.writeFileSync(source, '# Tasks\n\nShip the release.\n');
+    const { lids } = await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Tasks']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const picker = `document.querySelector('[role="dialog"][aria-label="Insert dropdown"]')`;
+    const row = name => `[...(${picker}?.querySelectorAll('button') ?? [])].find(b => b.querySelector('span.truncate')?.textContent === ${JSON.stringify(name)})`;
+    const button = words => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(words)} || b.getAttribute('aria-label') === ${JSON.stringify(words)})`;
+    const toastText = `[...document.querySelectorAll('[data-toast]')].map(toast => toast.textContent).join('|')`;
+    // The agent's read names the options only; the manifest on disk says which are deleted.
+    const disabled = async () => Object.values(JSON.parse(fs.readFileSync(path.join(root, 'doc', 'doc.json'), 'utf8')).enums ?? {}).flatMap(list => list.options).filter(option => option.disabled).length;
+    const browser = await launch();
+    try {
+      const page = await browser.load(url + '#' + lids.f, { ready: textIn('Ship the release'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, "[...document.querySelectorAll('.doc-text p')].at(-1)");
+      await page.press('End');
+      await page.press('Enter');
+      await page.type('/drop');
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role="option"]')].some(o => o.textContent.trim() === 'Dropdown')`), 'the slash menu offers Dropdown');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(picker), 'Insert dropdown opens');
+      await clickInEditor(page, row('Status'));
+      assert.ok(await page.waitFor("document.querySelector('.doc-dropdown')"), 'the template became a chip');
+      const before = await disabled();
+      assert.ok(await page.waitFor(button('Edit options'), 5000), 'the chip’s menu offers Edit options');
+      await clickInEditor(page, button('Edit options'));
+      assert.ok(await page.waitFor(`${button('Delete option')}`, 5000), 'a saved option offers Delete option');
+      assert.equal(await page.evaluate(`[...document.querySelectorAll('button')].some(b => /Hide from picker/.test(b.getAttribute('aria-label') ?? ''))`), false);
+      const rows = Math.max(...(await page.evaluateAll(`document.querySelectorAll('button[aria-label="Delete option"]').length`)).map(Number));
+      await clickInEditor(page, button('Delete option'));
+      await clickInEditor(page, button('Delete option'));
+      assert.ok(await page.waitFor(`document.querySelectorAll('button[aria-label="Delete option"]').length === ${rows - 2}`, 5000), 'deleted options leave the list');
+      await clickInEditor(page, button('Done'));
+      assert.ok(await page.waitFor(`(${toastText}).includes('Deleted 2 options') && (${toastText}).includes('Chips that have one of them are now crossed out.')`, 5000), 'one note says both were deleted');
+      assert.ok(await until(async () => (await disabled()) === before + 2, 10000), 'both options are deleted in the doc');
+      await clickInEditor(page, `[...document.querySelectorAll('[data-toast] button')].find(b => b.textContent.trim() === 'Undo')`);
+      assert.ok(await until(async () => (await disabled()) === before, 10000), 'Undo brings both back');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a dropdown template pressed in "Insert dropdown" becomes a chip; with the server gone, its row says the list was not made', { ...T, skip: chromeSkip() }, async () => {
     const root = path.join(tmpDir('docs-templates'), 'pantry');
     const source = path.join(tmpDir('docs-templates-src'), 'pantry.md');
