@@ -5011,4 +5011,30 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
+
+  describe('whiteboard polish: notes and high contrast', { skip: noBrowser }, () => {
+    it('draws the drag box as a Highlight frame over nothing in high contrast, and caps a note at the largest item size', { timeout: 60000 }, async () => {
+      const board = tmpDir('whiteboard-high-contrast');
+      const elements = { n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Note', tilt: 0 } };
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Contrast', order: Object.keys(elements) }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl, { ready });
+      try {
+        assert.ok(await p.waitFor(`Boolean(document.querySelector('.wb-elements [data-wb-id="n"] .wb-note-paper'))`, 10000));
+        assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.wb-elements [data-wb-id="n"] .wb-note-paper')).maxHeight`), '8000px');
+        await p.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+        const [x, y] = await p.evaluate(`(() => { const r = document.querySelector('.wb-elements [data-wb-id="n"]').getBoundingClientRect(); return [r.right + 120, r.bottom + 120]; })()`);
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let step = 1; step <= 6; step++) await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - step * 40, y: y - step * 40, button: 'left', buttons: 1 });
+        assert.ok(await p.waitFor(`Boolean(document.querySelector('.wb-sel-marquee rect'))`, 3000), 'the drag box shows');
+        const paints = await p.evaluate(`[...document.querySelectorAll('.wb-sel-marquee rect')].map(r => getComputedStyle(r).fillOpacity)`);
+        assert.ok(paints.every(opacity => opacity === '0'), 'the box fills nothing');
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x - 240, y: y - 240, button: 'left', buttons: 0, clickCount: 1 });
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+  });
 });

@@ -12,6 +12,7 @@ import { ShapeFace } from '../elements/ShapeFace.tsx';
 import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { Lock } from 'lucide-react';
 import {
+  MAX_ELEMENT_SIZE,
   NOTE_SHADOWS,
   TEXT_PROFILES,
   noteFillColor,
@@ -104,6 +105,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
   };
   const paper: ViewStyle = {
     minHeight: element.h,
+    maxHeight: MAX_ELEMENT_SIZE,
     transform: element.tilt ? `rotate(${element.tilt}deg)` : undefined,
     ...fontStyle(font),
     ...alignStyle(textAlignOf(element)),

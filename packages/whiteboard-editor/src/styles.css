@@ -248,6 +248,17 @@ body {
   outline: 1px solid var(--color-chrome-accent);
   outline-offset: -1px;
 }
+/* High contrast: drag boxes are a Highlight frame over nothing, so what they cover stays readable. */
+@media (forced-colors: active) {
+  .wb-zoom-box {
+    background: transparent;
+    outline-color: Highlight;
+  }
+  .wb-sel-marquee rect {
+    fill-opacity: 0;
+    stroke: Highlight;
+  }
+}
 
 .wb-surface.wb-tool-hand {
   cursor: grab;
