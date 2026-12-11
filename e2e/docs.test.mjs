@@ -2931,16 +2931,27 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       // A doc of one unnamed tab keeps only ☰ on its card; the name folds out on hover or focus.
       assert.equal((await page.evaluateAll(`document.querySelector('[data-doc-page-card="tabs"] [data-card-fold]')?.dataset.cardFold`)).find(Boolean), 'shut-at-rest');
       const tools = (await page.evaluateAll(`[...(${FOOT}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`)).find(list => list?.length) ?? [];
-      assert.deepEqual(tools.filter(name => name !== 'Image'), ['Table', 'Checklist', 'Dropdown', 'More']);
+      assert.deepEqual(tools.filter(name => name !== 'Media'), ['Table', 'List', 'Insert', 'More']);
 
-      // More: the count, the blocks without a button of their own, the doc's fonts and the page's width.
+      // List and Insert: the slash menu's blocks that fit at the caret, lists with their keys, a line between groups.
+      const rows = async () => (await page.evaluateAll(`[...document.querySelectorAll('[role=menu] [role^=menuitem], [role=menu] [role=separator]')].map(row => row.getAttribute('role') === 'separator' ? '—' : row.textContent.trim())`)).find(list => list?.length) ?? [];
       await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'First words here.')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-list"]')`);
+      assert.ok(await until(async () => (await items()).length > 0, 5000), 'List did not open');
+      assert.deepEqual((await items()).map(item => item.replace(/[⌘⇧⌥].*$|Ctrl\+.*$/, '').trim()), ['Bulleted list', 'Numbered list', 'Checklist', 'Toggle list']);
+      await page.press('Escape');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'List did not close');
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-insert"]')`);
+      assert.ok(await until(async () => (await items()).length > 0, 5000), 'Insert did not open');
+      assert.deepEqual(await rows(), ['Quote', 'Code block', 'Divider', 'Table of contents', '—', 'Dropdown', 'Date', 'Footnote']);
+      await page.press('Escape');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'Insert did not close');
+
+      // More: the count, the doc's fonts and the page's width.
       await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
       assert.ok(await until(async () => (await items()).length > 0, 5000), 'More did not open');
       assert.ok(await page.waitFor(`document.querySelector('[data-doc-word-count]')`, 3000), 'More has no word count');
-      assert.deepEqual(await items(), ['Bulleted list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table of contents', 'Date', 'Font stylesSerif, Sans', 'Make page wide']);
-      const rows = (await page.evaluateAll(`[...document.querySelectorAll('[role=menu] [role^=menuitem], [role=menu] [role=separator]')].map(row => row.getAttribute('role') === 'separator' ? '—' : row.textContent.trim())`)).find(list => list?.length) ?? [];
-      assert.deepEqual(rows, ['—', 'Bulleted list', 'Numbered list', '—', 'Quote', 'Code block', 'Divider', 'Table of contents', '—', 'Date', '—', 'Font stylesSerif, Sans', 'Make page wide']);
+      assert.deepEqual(await rows(), ['—', 'Font stylesSerif, Sans', 'Make page wide']);
       await clickInEditor(page, named('Make page wide'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-page')?.dataset.width === 'wide'`, 5000), 'Make page wide did not widen the page');
       assert.ok(await until(async () => (await items()).length === 0, 5000), 'More did not close');
