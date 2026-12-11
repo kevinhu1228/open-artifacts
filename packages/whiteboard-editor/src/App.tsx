@@ -11,6 +11,7 @@
  *   TimerEndGlow, BoardPill, BoardFoot, SelectionBar, LinkCard, CollabChrome,
  *   FollowAgentBanner, AimBar, AreaChoiceBar, SizeFields, FindBar, GestureNotice,
  *   VideoShrinkNotice                the toast while videos over the limit are shrunk
+ *   BoardNotices                     places the notices and toasts in the end corner
  *   VersionHistory                   the history panel and a past version's preview
  * .wb-veil                           over the board until its first view settles
  * ```
@@ -45,6 +46,7 @@ import { AimBar } from './ui/AimBar.tsx';
 import { AreaChoiceBar } from './ui/AreaChoiceBar.tsx';
 import { SizeFields } from './ui/SizeFields.tsx';
 import { GestureNotice } from './ui/GestureNotice.tsx';
+import { BoardNotices } from './ui/BoardNotices.tsx';
 import { ReplaceHint } from './ui/ReplaceHint.tsx';
 import { BoardContextMenu } from './ui/ContextMenu.tsx';
 import { LinkCard } from './ui/LinkCard.tsx';
@@ -133,6 +135,7 @@ export function App() {
   const ready = phase.kind === 'ready';
   return (
     <div className="wb-root">
+      <BoardNotices />
       <div inert={!revealed} className="contents">
         <BoardContextMenu>
           <BoardSurface

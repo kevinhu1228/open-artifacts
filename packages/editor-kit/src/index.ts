@@ -33,5 +33,7 @@ export * from './design-systems.ts';
 export * from './linked-artifacts.ts';
 export * from './align.ts';
 export * from './shortcut-groups.ts';
+export * from './notice-layout.ts';
+export * from './notice-corner.ts';
 export { createFollower, IDLE_FOLLOW, viewOf as followView, type Follower, type FollowCamera, type FollowHost, type FollowRect, type FollowState, type Heading } from './follow.ts';
 export { FOLD_OWNS_ESCAPE } from './toolbar-fold.ts';

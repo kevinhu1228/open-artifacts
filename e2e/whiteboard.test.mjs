@@ -6854,4 +6854,130 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
+
+  // The undo notice, the note of an ask to follow and the toasts share one place: a column in the end corner, under
+  // the bars at the top.
+  describe('whiteboard polish: notices', { skip: noBrowser }, () => {
+    let entry, board;
+    const at = selector => `document.querySelector(${JSON.stringify(selector)})`;
+    const box = selector => p => p.evaluate(`(() => { const r = ${at(selector)}?.getBoundingClientRect(); return r ? { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) } : null; })()`);
+    const pill = box('.wb-pill');
+    const undoNotice = '[data-notice][data-brief]';
+    const asked = '.wb-follow [data-wb-follow-asked]';
+    const viewport = '[data-toast-viewport]';
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const selection = 'JSON.stringify(window.__openArtifactsWhiteboard.state().selection)';
+    const gone = id => `window.__openArtifactsWhiteboard.elements(['${id}'])[0] === null`;
+    const settled = p => p.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const open = () => browser.load(entry + '?open_artifacts_bench=1', { ready });
+    /** Selects `id` and deletes it, so a two-finger tap has something to undo. */
+    const deleteOne = async (p, id) => {
+      const spot = await p.evaluate(`(() => { const r = document.querySelector('#wb-${id}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 12]; })()`);
+      await p.click(...spot);
+      assert.ok(await p.waitFor(`${selection} === '["${id}"]'`, 5000), `${id} is not selected`);
+      await p.press('Backspace');
+      assert.ok(await p.waitFor(gone(id), 5000), `${id} was not deleted`);
+    };
+    const twoFingerTap = async (p, x, y) => {
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }, { x: x + 60, y, id: 2 }] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    /** Says `patch` in the room as another tab, `client`. */
+    const presence = (p, client, patch) =>
+      p.evaluate(`fetch(new URL('_api/presence', location.href), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify({ client, patch })}) }).then(r => r.status)`);
+    const near = (a, b) => Math.abs(a - b) <= 1;
+
+    before(async () => {
+      board = tmpDir('whiteboard-notices');
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const elements = {
+        a: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'First' },
+        b: { type: 'shape', kind: 'rect', x: 300, y: 0, w: 160, h: 100, color: 'blue', text: 'Second' },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Notices', order: Object.keys(elements) }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      ({ url: entry } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(() => run.run(['stop', board]));
+
+    it('shows the undo notice in the end corner under the view bar, and toasts under the notice', { timeout: 60000 }, async () => {
+      const p = await open();
+      try {
+        assert.ok(await p.waitFor(at('#wb-a'), 10000));
+        await deleteOne(p, 'a');
+        await twoFingerTap(p, 600, 620);
+        assert.ok(await p.waitFor(`!(${gone('a')}) && ${at(undoNotice)}?.textContent === 'Last change undone'`, 5000), 'no undo notice after a two-finger tap');
+        assert.ok(await p.evaluate(`document.documentElement.hasAttribute('data-notices-in-corner')`), 'the board has no notice corner');
+        assert.equal(await p.evaluate(`${at(undoNotice)}.getAttribute('aria-hidden')`), 'true');
+        assert.equal(await p.evaluate(`getComputedStyle(${at(undoNotice)}).pointerEvents`), 'none', 'a brief notice catches the pointer');
+        await settled(p);
+        const bar = await pill(p);
+        const notice = await box(undoNotice)(p);
+        assert.ok(near(notice.right, bar.right) && near(notice.top, bar.bottom + 12) && notice.width === 360, `the notice is at ${JSON.stringify(notice)}, the view bar at ${JSON.stringify(bar)}`);
+
+        // A toast goes under the notice, as wide; once the notice is gone it moves up to the notice's place.
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`${selection} === '[]'`, 3000), 'the selection stays');
+        const apple = process.platform === 'darwin';
+        const key = apple ? { key: '\u00ac', modifiers: 5 } : { key: 'l', modifiers: 3 };
+        for (const type of ['rawKeyDown', 'keyUp']) await p.cdp('Input.dispatchKeyEvent', { type, key: key.key, code: 'KeyL', windowsVirtualKeyCode: 76, modifiers: key.modifiers });
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('[data-toast]')].some(t => t.textContent.includes('Select one item or group to copy a link to it.'))`, 3000), 'no toast');
+        await settled(p);
+        const toasts = await box(viewport)(p);
+        const still = await box(undoNotice)(p);
+        assert.ok(still !== null, 'the notice went before the toast came');
+        assert.ok(near(toasts.top, still.bottom + 12) && near(toasts.right, still.right) && toasts.width === 360, `the toasts are at ${JSON.stringify(toasts)}, the notice at ${JSON.stringify(still)}`);
+        assert.ok(await p.waitFor(`!${at(undoNotice)}`, 5000), 'the undo notice stays');
+        assert.ok(await p.waitFor(`Math.abs(${at(viewport)}.getBoundingClientRect().top - ${bar.bottom + 12}) <= 1`, 3000), `the toasts stay at ${JSON.stringify(await box(viewport)(p))}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('stacks the note of an ask to follow over the undo notice, and both under the find bar while it is open', { timeout: 60000 }, async () => {
+      const p = await open();
+      try {
+        assert.ok(await p.waitFor(at('#wb-b'), 10000));
+        const peers = `fetch(new URL('_api/peers', location.href)).then(r => r.json()).then(b => b.peers.map(peer => peer.id))`;
+        assert.ok(await p.waitFor(`${peers}.then(ids => ids.length === 1)`, 5000), 'this tab is not in the room');
+        assert.equal(await presence(p, 'fake-ada', { user: 'u-ada', camera: { x: -50, y: -50, zoom: 1 }, viewport: { w: 1000, h: 700 } }), 200);
+        assert.equal(await presence(p, 'fake-ada', { follows: null, leading: 7 }), 200);
+        assert.ok(await p.waitFor(at('.wb-follow .wb-follow-tab'), 5000), 'the ask to follow is not followed');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${at('.wb-follow .wb-follow-tab')} && !!${at(asked)}`, 5000), 'no note of the ask to follow');
+        assert.ok(await p.evaluate(`${at(asked)}.hasAttribute('data-notice') && !${at(asked)}.hasAttribute('data-brief')`), 'the note is not a notice');
+        await settled(p);
+        let bar = await pill(p);
+        let note = await box(asked)(p);
+        assert.ok(near(note.right, bar.right) && near(note.top, bar.bottom + 12) && note.width === 360, `the note is at ${JSON.stringify(note)}, the view bar at ${JSON.stringify(bar)}`);
+
+        // The brief undo notice goes last, under the note.
+        await deleteOne(p, 'b');
+        await twoFingerTap(p, 600, 620);
+        assert.ok(await p.waitFor(`!(${gone('b')}) && !!${at(undoNotice)}`, 5000), 'no undo notice');
+        await settled(p);
+        note = await box(asked)(p);
+        const notice = await box(undoNotice)(p);
+        assert.ok(near(notice.top, note.bottom + 12) && near(notice.right, note.right), `the undo notice is at ${JSON.stringify(notice)}, the note at ${JSON.stringify(note)}`);
+
+        // The find bar in the corner pushes the column under it.
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('f', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+        assert.ok(await p.waitFor(at('.wb-find-bar'), 3000), 'no find bar');
+        await settled(p);
+        const find = await box('.wb-find-bar')(p);
+        assert.ok(await p.waitFor(`Math.abs(${at(asked)}.getBoundingClientRect().top - ${find.bottom + 12}) <= 1`, 3000), `the note is at ${JSON.stringify(await box(asked)(p))}, the find bar at ${JSON.stringify(find)}`);
+        note = await box(asked)(p);
+        assert.ok(near(note.right, find.right), `the note's end ${note.right} is not the find bar's ${find.right}`);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${at('.wb-find-bar')}`, 3000));
+        bar = await pill(p);
+        assert.ok(await p.waitFor(`Math.abs(${at(asked)}.getBoundingClientRect().top - ${bar.bottom + 12}) <= 1`, 3000), 'the note stays down after the find bar closed');
+
+        await p.click(...await p.evaluate(`(() => { const r = ${at(asked + ' button')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        assert.ok(await p.waitFor(`!!${at('.wb-follow .wb-follow-tab')} && !${at(asked)}`, 5000), 'Follow on the note does not follow');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
 });

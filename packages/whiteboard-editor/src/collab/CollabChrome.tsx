@@ -17,7 +17,7 @@ import { FollowTab, useBarsShift } from '../ui/FollowTab.tsx';
 import { AskPanel } from './AskPanel.tsx';
 import { askStatusLabel, isAskPending } from './ask-status.ts';
 import { useAsks, type LocalAsk } from './asks.ts';
-import { AllComments } from '@openartifactsai/editor-kit/react';
+import { AllComments, Notice, NoticeBanner } from '@openartifactsai/editor-kit/react';
 import { useAgentBadge } from './CommentPins.tsx';
 import { boardComments } from './comments.ts';
 import { EmptyBoard } from './EmptyBoard.tsx';
@@ -85,7 +85,7 @@ export const FOLLOW_TAB_WORDS = {
 /**
  * While following someone or asking everyone to follow: the board framed in
  * their color, a tab at the top with Stop. When someone else asks everyone
- * to follow and this page does not: a note with Follow.
+ * to follow and this page does not: a notice with Follow.
  */
 function FollowBanner() {
   const following = usePresence((state) => state.following);
@@ -100,13 +100,20 @@ function FollowBanner() {
     if (asker === undefined) return null;
     return (
       <div className="wb-follow" style={{ ['--wb-follow' as string]: asker.color }}>
-        <Card role="group" aria-label={FOLLOW_TAB_WORDS.askedLabel} className="wb-follow-asked" data-wb-follow-asked="">
-          <span aria-hidden="true" className="wb-follow-dot" />
-          <span className="min-w-0 truncate">{FOLLOW_TAB_WORDS.askedBy(asker.name)}</span>
-          <Tip label={FOLLOW_TAB_WORDS.followTip(asker.name)} side="bottom">
-            <ChromeButton onClick={() => usePresence.getState().follow(asker.id)}>{FOLLOW_TAB_WORDS.follow}</ChromeButton>
-          </Tip>
-        </Card>
+        <Notice role="group" aria-label={FOLLOW_TAB_WORDS.askedLabel} className="wb-follow-asked" data-wb-follow-asked="" data-wb-chrome="">
+          <NoticeBanner
+            icon={<span aria-hidden="true" className="wb-follow-dot" />}
+            action={
+              <Tip label={FOLLOW_TAB_WORDS.followTip(asker.name)} side="bottom">
+                <ChromeButton className="shrink-0" onClick={() => usePresence.getState().follow(asker.id)}>
+                  {FOLLOW_TAB_WORDS.follow}
+                </ChromeButton>
+              </Tip>
+            }
+          >
+            {FOLLOW_TAB_WORDS.askedBy(asker.name)}
+          </NoticeBanner>
+        </Notice>
       </div>
     );
   }

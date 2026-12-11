@@ -630,30 +630,17 @@ html[data-frame-capture] :is(.wb-turn-marks, .wb-turn-cursor, .wb-done) {
   margin-top: 21px;
 }
 
-/* Someone else asks everyone to follow: a note at the top with their color and Follow. */
-.wb-follow-asked {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(12px + env(safe-area-inset-top, 0px));
-  margin-inline: auto;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 4px 4px 12px;
-  font-size: 13px;
-  pointer-events: auto;
-  animation: wb-follow-in 160ms ease-out;
-}
-
+/* Someone else asks everyone to follow: a notice with their color and Follow. */
 .wb-follow-dot {
   flex: none;
   width: 10px;
   height: 10px;
   border-radius: 50%;
   background: var(--wb-follow);
+}
+
+.wb-follow-asked .wb-follow-dot {
+  margin-inline: 5px;
 }
 
 @keyframes wb-follow-in {
@@ -664,8 +651,7 @@ html[data-frame-capture] :is(.wb-turn-marks, .wb-turn-cursor, .wb-done) {
 
 @media (prefers-reduced-motion: reduce) {
   .wb-follow[data-framed],
-  .wb-follow-tab,
-  .wb-follow-asked {
+  .wb-follow-tab {
     animation: none;
   }
 }

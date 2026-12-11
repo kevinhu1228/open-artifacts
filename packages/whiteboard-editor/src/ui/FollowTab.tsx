@@ -50,6 +50,7 @@ export function FollowTab({ words, fill, ink, shaded, stop, second = false, clas
     <div
       {...rest}
       data-wb-chrome=""
+      data-notices-below=""
       data-second={second ? '' : undefined}
       className={cn('wb-follow-tab pointer-events-auto flex items-center gap-2 whitespace-nowrap rounded-b-[6px] border border-transparent px-[7px] py-px text-[12px] forced-colors:bg-none', className)}
       style={{ backgroundColor: fill, backgroundImage: shaded ? 'linear-gradient(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.2))' : undefined, color: ink, ...style }}

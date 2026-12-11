@@ -12,7 +12,7 @@ import { scrollStanding } from './focusables.ts';
 import { guardHeldActivation, isComposingKey } from './keys.ts';
 import { FIELD_NOTICE_MS, showFieldNoticesWith } from './field-announce.ts';
 import { watchKeyboardLift } from './keyboard-lift.ts';
-import { TOAST_TOP_GAP_PX, toastBodyLimit, type ToastExtent } from './toast-fit.ts';
+import { toastBodyLimit, toastRoom, type ToastExtent } from './toast-fit.ts';
 import { escapeEndsInToast } from './toast-escape.ts';
 import { failureTone, troubleToast, type ToastWords } from './toast-tone.ts';
 import { sayToastWhenFocusSettles, watchFocusForToasts } from './toast-voice.ts';
@@ -238,8 +238,10 @@ function ToastBody({ children }: { children: ReactNode }) {
 
 /**
  * Keeps `--toast-fit` on the column at the height each toast's text is held
- * to, so every toast stays below the top of the window. Measured again when
- * toasts come and go, change size, or the window does.
+ * to, so every toast stays below the top of the window, or within
+ * `--toast-room` px when the page placed the column and set that on it.
+ * Measured again when toasts come and go, change size, or the window or the
+ * column's placement does.
  */
 function useToastFit(viewport: HTMLElement | null, toasts: readonly unknown[]): void {
   useLayoutEffect(() => {
@@ -252,7 +254,7 @@ function useToastFit(viewport: HTMLElement | null, toasts: readonly unknown[]): 
         const body = card.querySelector<HTMLElement>('[data-toast-body]');
         if (body) extents.push({ chrome: card.offsetHeight - body.offsetHeight, content: body.scrollHeight });
       }
-      const room = viewport.getBoundingClientRect().bottom - TOAST_TOP_GAP_PX;
+      const room = toastRoom(viewport.style.getPropertyValue('--toast-room'), viewport.getBoundingClientRect().bottom);
       const limit = toastBodyLimit(extents, room, parseFloat(view.getComputedStyle(viewport).rowGap) || 0);
       const value = limit === null ? 'none' : `${limit}px`;
       if (viewport.style.getPropertyValue('--toast-fit') !== value) viewport.style.setProperty('--toast-fit', value);
@@ -265,8 +267,11 @@ function useToastFit(viewport: HTMLElement | null, toasts: readonly unknown[]): 
       if (body) for (const part of body.children) observer.observe(part);
     }
     view.addEventListener('resize', update);
+    const placement = new view.MutationObserver(update);
+    placement.observe(viewport, { attributeFilter: ['style'] });
     return () => {
       observer.disconnect();
+      placement.disconnect();
       view.removeEventListener('resize', update);
     };
   }, [viewport, toasts]);

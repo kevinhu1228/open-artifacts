@@ -40,6 +40,7 @@ function NewWorkPill({ unseen, heading, edge, className, bottom }: { unseen: num
       role="group"
       aria-label={words.chip}
       data-heading={edge}
+      data-notices-below={edge === 'n' ? '' : undefined}
       data-wb-chrome=""
       className={cn('pointer-events-auto flex items-center gap-0.5 rounded-full bg-chrome-accent p-[3px] text-[13px] text-white shadow-chrome', className)}
       style={bottom === undefined ? undefined : { bottom }}
