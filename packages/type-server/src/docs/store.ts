@@ -801,6 +801,10 @@ export class DocStore {
   }
 
   /** Ids of the tabs whose content waits in the deleted folder (with a record or from before the doc kept them). */
+  deletedTabIds(): string[] {
+    return this.deletedIds();
+  }
+
   private deletedIds(): string[] {
     let names: string[] = [];
     try {

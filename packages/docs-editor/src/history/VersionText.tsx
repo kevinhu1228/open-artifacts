@@ -14,9 +14,13 @@ interface VersionTextProps {
   base?: DocState | null;
   /** The change the strip is on: ringed, and scrolled to when it changes. */
   active?: string | null;
+  /** What a picture whose bytes are gone says in its place. */
+  missWords?: string;
 }
 
-export function VersionText({ doc, base = null, active = null }: VersionTextProps): ReactNode {
+export const VERSION_IMAGE_MISS = 'Image isn’t available for this version';
+
+export function VersionText({ doc, base = null, active = null, missWords = VERSION_IMAGE_MISS }: VersionTextProps): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const drawn = useMemo(() => {
@@ -55,6 +59,25 @@ export function VersionText({ doc, base = null, active = null }: VersionTextProp
     const target = host.current.querySelector(`[data-change-id="${id}"]:not(.vh-moved)`) ?? host.current.querySelector(`[data-change-id="${id}"]`);
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [active, drawn]);
+
+  // A picture whose bytes are gone (deleted for everyone since) says so in its place.
+  useEffect(() => {
+    const at = host.current;
+    if (!at) return;
+    const onError = (event: Event) => {
+      const img = event.target;
+      if (!(img instanceof HTMLImageElement)) return;
+      const box = img.closest<HTMLElement>('.doc-media') ?? img;
+      const miss = document.createElement('span');
+      miss.className = 'inline-flex min-h-16 w-full items-center justify-center rounded border border-dashed border-line px-3 py-4 text-[12px] text-fg-muted';
+      miss.textContent = missWords;
+      miss.dataset.testid = 'version-image-miss';
+      miss.title = missWords;
+      box.replaceChildren(miss);
+    };
+    at.addEventListener('error', onError, true);
+    return () => at.removeEventListener('error', onError, true);
+  }, [missWords]);
 
   return <div ref={host} className="relative" data-version-preview="" />;
 }

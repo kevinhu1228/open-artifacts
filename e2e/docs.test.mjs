@@ -2974,14 +2974,82 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
       assert.ok(await page.waitFor(`(t => { const r = t?.getBoundingClientRect(); return !!r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t; })(${filesTab})`, 3000), 'the Files tab is covered');
       await clickInEditor(page, filesTab);
       const files = `document.querySelector('[data-testid="files-list"]')?.textContent`;
-      assert.ok(await page.waitFor(`${files}?.includes('Images, video, and other files added to this document will appear here.')`, 5000), `no empty Files: ${(await page.evaluateAll(`${files} ?? null`)).filter(Boolean)}`);
+      assert.ok(await page.waitFor(`${files}?.includes('Images, videos, and other files added to this document will appear here.')`, 5000), `no empty Files: ${(await page.evaluateAll(`${files} ?? null`)).filter(Boolean)}`);
       assert.ok(await page.waitFor(`!document.querySelector('[data-testid="version-preview"]')`, 3000), 'the preview stayed over Files');
       const picture = path.join(tmpDir('docs-v-files'), 'red.png');
       fs.writeFileSync(picture, png([200, 30, 30], { width: 40, height: 30 }));
       const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
       assert.ok(blob, 'the picture is uploaded');
       await ctx.cli.json(['update', root, JSON.stringify(insert(tab, `![Red square](blob/${blob})`))]);
-      assert.ok(await page.waitFor(`(rows => rows.length === 1 && rows[0].textContent.startsWith('Red square'))(document.querySelectorAll('[data-testid="files-row"]'))`, 10000), 'Files does not list the picture');
+      assert.ok(await page.waitFor(`(rows => rows.length === 1 && rows[0].textContent.startsWith('Image · '))(document.querySelectorAll('[data-testid="files-row"]'))`, 10000), 'Files does not list the picture');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('Files puts what no tab shows first, deletes it for everyone after a confirm, and holds back one just added', T, async () => {
+    const { root, url, tab } = await blankThenWritten('files-delete');
+    const call = (verb, at, body) => ctx.cli.json([verb, at, JSON.stringify(body)]);
+    const dir = tmpDir('docs-v-files-delete');
+    const upload = async (name, color) => {
+      const picture = path.join(dir, name);
+      fs.writeFileSync(picture, png(color, { width: 20, height: 20 }));
+      const id = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+      assert.ok(id, `${name} is not uploaded`);
+      return id;
+    };
+    const shown = await upload('shown.png', [200, 30, 30]);
+    const spare = await upload('spare.png', [30, 200, 30]);
+    const fresh = await upload('fresh.png', [30, 30, 200]);
+    const old = await upload('old.png', [90, 90, 90]);
+    await ctx.cli.json(['update', root, JSON.stringify(insert(tab, `![Shown](blob/${shown})`))]);
+    // One in a tab that was deleted since.
+    const made = await call('batch', root, { batch: [{ verb: 'create', object: 'file', payload: { birthName: 'Spare' } }] });
+    const spareTab = made.acks[0].minted;
+    await ctx.cli.json(['update', root, JSON.stringify(insert(spareTab, 'Spare words.'))]);
+    await ctx.cli.json(['update', root, JSON.stringify(insert(spareTab, `![Old](blob/${old})`))]);
+    await call('delete', root, { ref: { object: 'file', id: spareTab } });
+    // Who added each, and when: one just now (held back for its first minutes).
+    fs.writeFileSync(path.join(root, 'doc', '.uploads.json'), JSON.stringify({ [fresh]: { by: 'someone', at: new Date().toISOString() } }));
+    const { browser, page } = await opened(url, 'Second words');
+    const row = id => `document.querySelector('[data-testid="files-row"][data-file="${id}"]')`;
+    try {
+      await clickOn(page, buttonNamed('Version history'));
+      await clickInEditor(page, `document.querySelector('[data-testid="rail-tab-files"]')`);
+      const sections = `[...document.querySelectorAll('[data-testid="files-list"] h3')].map(h => h.textContent).join('|')`;
+      assert.ok(await page.waitFor(`${sections} === 'Not in this document|In this document'`, 10000), `sections: ${(await page.evaluateAll(sections)).filter(Boolean)}`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="files-not-in"]')?.textContent.includes('Anyone who can edit can still open these files.')`, 3000), 'no note under Not in this document');
+      assert.ok(await page.waitFor(`${row(shown)}?.closest('[data-testid="files-in"]') && !${row(shown)}.querySelector('[data-testid="files-row-delete"]')`, 3000), 'a picture a tab shows is deletable');
+      assert.ok(await page.waitFor(`${row(old)}?.textContent.includes('Used in a deleted tab') && ${row(old)}.querySelector('[data-files-bin="ready"]')`, 3000), 'the deleted tab’s picture is not marked or not deletable');
+      const later = `${row(fresh)}?.querySelector('[data-files-bin="later"]')`;
+      assert.ok(await page.waitFor(`${later}?.getAttribute('aria-description') === 'Files added in the last 10 minutes can’t be deleted yet.'`, 3000), 'a file just added is not held back');
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="files-delete-all"]')?.textContent === 'Delete 2 files'`, 3000), 'Delete all does not count the ready ones');
+      // One at a time: the confirm, then gone for everyone.
+      await clickInEditor(page, `${row(spare)}.querySelector('[data-testid="files-row-delete"]')`);
+      const dialog = `[...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].find(d => d.textContent.includes('Delete file?'))`;
+      assert.ok(await page.waitFor(`${dialog}?.textContent.includes('Earlier versions and deleted tabs that used it will show a placeholder.')`, 3000), 'no confirm');
+      await clickInEditor(page, `document.querySelector('[data-testid="files-confirm-delete"]')`);
+      assert.ok(await page.waitFor(`!${row(spare)}`, 10000), `the file was not deleted: ${(await page.evaluateAll(`document.querySelector('[data-testid="files-list"]')?.textContent ?? null`)).filter(Boolean)}`);
+      assert.ok(await page.waitFor(`document.body.textContent.includes('File deleted')`, 5000), `no toast: ${await page.evaluateAll('document.body.innerText.slice(-400)')}`);
+      assert.ok(!fs.readdirSync(path.join(root, '_blobs')).some(name => name.startsWith(spare)), 'the file is still stored');
+      // The picture the agent takes out of the text moves up.
+      const block = (await ctx.cli.run(['read', root, tab])).stdout.match(new RegExp(`<paragraph id='([^']+)'[^>]*>(?:(?!</paragraph>)[\\s\\S])*${shown}`))?.[1];
+      assert.ok(block, 'no id for the picture’s line');
+      await call('update', root, { tab, ops: [{ op: 'delete', target: { kind: 'blocks', ids: [block] }, force: true }] });
+      assert.ok(await page.waitFor(`${row(shown)}?.closest('[data-testid="files-not-in"]') && ${row(shown)}.querySelector('[data-files-bin="ready"]')`, 10000), 'the picture taken out did not move to Not in this document');
+      // Delete all the ready ones: the list asked about, then each in turn.
+      await clickInEditor(page, `document.querySelector('[data-testid="files-delete-all"]')`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="files-asking"]')?.getAttribute('aria-label') === 'Files to delete' && document.querySelectorAll('[data-testid="files-asking"] [data-testid="files-row"]').length === 2`, 3000), 'Delete all does not list what it deletes');
+      await clickInEditor(page, `document.querySelector('[data-testid="files-confirm-delete"]')`);
+      assert.ok(await page.waitFor(`document.body.textContent.includes('2 files deleted')`, 10000), 'no "2 files deleted"');
+      assert.ok(await page.waitFor(`!${row(shown)} && !${row(old)} && !!${row(fresh)}`, 5000), 'Delete all took the wrong files');
+      // The deleted tab brought back: its picture, gone for everyone, is a placeholder, not an error.
+      await call('batch', root, { batch: [{ verb: 'create', object: 'file', payload: { undelete: spareTab } }] });
+      const back = await browser.load(`${url}#${spareTab}`, { ready: textIn('Spare words'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await back.waitFor(`!!document.querySelector('.doc-text img, .doc-text figure')`, 10000), `no picture in the tab brought back: ${(await back.evaluateAll('document.querySelector(".doc-text")?.innerHTML.slice(0, 400) ?? null')).filter(Boolean)}`);
+      await new Promise(resolve => setTimeout(resolve, 800));
+      assert.deepEqual(back.problems, [], 'a picture deleted for everyone errors where it was used');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

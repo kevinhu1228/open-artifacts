@@ -1577,6 +1577,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const bytes = await readBody(req, artifact.type === 'design-system' ? systemUploadLimit(name, type) : uploadLimitOf(artifact.type, hosting !== null));
         if (!bytes.length) throw new HttpError(400, 'invalid', 'Empty upload.');
         const blob = await artifact.store.putBlob(bytes, type);
+        // A doc remembers who added each file and when, for its file list.
+        artifact.doc?.noteUpload(blob.id, who);
         return sendJson(res, 200, { id: blob.id, url: `${BLOB_PREFIX}${blob.id}`, sizeBytes: blob.size, contentType: blob.contentType });
       }
 

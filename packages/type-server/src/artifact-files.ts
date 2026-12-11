@@ -17,6 +17,8 @@ import { ArtifactStore } from './store.ts';
 const MAX_SEARCHED_BYTES = 16 * 1024 * 1024;
 /** Folders under the artifact root searched for references to an upload. */
 const SEARCHED = ['project', 'db'];
+/** Folders whose own files (not their subfolders) are searched. */
+const SEARCHED_FLAT = ['doc/tabs'];
 /** Files at the root searched too. */
 const SEARCHED_FILES = ['comments.json', '.artifact.json'];
 
@@ -54,6 +56,11 @@ export async function referencesTo(root: string, id: string): Promise<string[]> 
     }
   };
   for (const dir of SEARCHED) await walk(join(root, dir));
+  // A doc's tabs as they are (not their history, nor the deleted ones, which show a placeholder for a file gone).
+  for (const dir of SEARCHED_FLAT) {
+    const entries = await readdir(directory.resolve(join(root, dir)), { withFileTypes: true }).catch(() => [] as Dirent[]);
+    for (const entry of entries) if (entry.isFile()) await visit(join(root, dir, entry.name));
+  }
   for (const name of SEARCHED_FILES) await visit(join(root, name));
   return users.sort();
 }

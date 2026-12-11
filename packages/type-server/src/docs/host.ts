@@ -42,6 +42,15 @@ import type {
 } from '@openartifactsai/runtime/doc-api';
 import { type CallOutcome, type Changes, type DocPerson, rebirth, runCall, runPageBatch, runPageMember } from './calls.ts';
 import { type DocLockMode, type OutsideWrite, DocStore, LOCKED_WORDS, StoreError, docDirOf } from './store.ts';
+import { deleteUpload, listFiles, noteUpload } from './uploads.ts';
+
+/** Why a file was not deleted, by the code the page gets. */
+const DELETE_REFUSED = {
+  absent: 'There is no such file.',
+  in_use: 'The doc still uses this file.',
+  not_uploader: 'You can only delete files you added.',
+  too_new: 'Files added in the last 10 minutes can’t be deleted yet.',
+} as const;
 
 /** Calls answered again for a page that sends them twice (after a reconnect). */
 const MAX_REPLAYS = 500;
@@ -425,6 +434,18 @@ export class DocHost {
     if (member.verb === 'read' && object === 'node') return this.readNode(id, payload, viewer);
     // The deleted tabs (`payload.kind: 'deleted'`) are for those who can restore them.
     if (member.verb === 'read' && object === 'project' && payload.kind === 'deleted' && !canEdit(viewer.role)) return deny('not_writer', 'Only editors can see and restore deleted tabs.');
+    // The doc's files, and taking one nothing uses out for everyone.
+    if (member.verb === 'read' && object === 'project' && payload.kind === 'files') {
+      if (!canEdit(viewer.role)) return deny('not_writer', 'Only editors see the doc’s files.');
+      return { verdict: 'allow', files: listFiles(this.store, this.files()) as unknown as DocJsonObject[], viewer: viewer.id, owner: viewer.role === 'owner', now: Date.now() } as unknown as DocCallAnswer;
+    }
+    if (member.verb === 'update' && object === 'project' && payload.kind === 'delete-file') {
+      if (!canEdit(viewer.role)) return deny('not_writer', 'This link cannot edit the doc.');
+      const result = deleteUpload(this.store, this.files(), typeof payload.file === 'string' ? payload.file : '', { id: viewer.id, owner: viewer.role === 'owner' });
+      if (!result.ok) return deny(result.code, DELETE_REFUSED[result.code]);
+      this.options.emit({ kind: 'project', project: this.projectNow() });
+      return { verdict: 'allow' } as DocCallAnswer;
+    }
     if (member.verb === 'read' && object === 'project' && payload.kind !== 'deleted') return { verdict: 'allow', value: this.projectNow() as unknown as DocJsonObject };
     if (member.verb === 'update' && object === 'node') return this.writeNode(id, payload, request.sess, client, viewer, opId);
     if (!canEdit(viewer.role) && member.verb !== 'read') return deny('not_writer', 'This link cannot edit the doc.');
@@ -434,6 +455,17 @@ export class DocHost {
     const outcome = runPageMember(this.store, rest, person, session, { owner: viewer.role === 'owner' });
     if (outcome.changes) this.announce(outcome.changes, { by: 'person', except: client });
     return outcome.body as DocCallAnswer;
+  }
+
+  /** Remembers who added an upload, and when (the same bytes added again count from now). */
+  noteUpload(id: string, viewer: Viewer): void {
+    if (!canEdit(viewer.role)) return;
+    this.exclusive(() => noteUpload(this.store, this.files(), id, viewer.id));
+    this.people.remember(viewer.id, viewer.name);
+  }
+
+  private files(): WorkspaceDirectory {
+    return new WorkspaceDirectory(this.options.root);
   }
 
   /** The session a page names, when it is the one this connection holds. */
