@@ -3090,3 +3090,63 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
     }
   });
 });
+
+describe('docs in Chrome: toggles', { skip: skip() || chromeSkip() }, () => {
+  const ctx = {};
+
+  before(() => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-toggle-state'), 'state'), HOME: tmpDir('docs-toggle-home'), OPEN_ARTIFACTS_USER: 'E2E' });
+  });
+
+  after(async () => {
+    await ctx.cli?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('a <details> opens as a closed toggle that its chevron opens; Toggle list in the slash menu makes one, saved as <details>', T, async () => {
+    const root = path.join(tmpDir('docs-toggle'), 'notes');
+    const source = path.join(tmpDir('docs-toggle-src'), 'notes.md');
+    fs.writeFileSync(source, ['# Notes', '', '<details><summary>Risks</summary>', '', 'Late vendor.', '', '</details>', '', 'After words.', ''].join('\n'));
+    const created = await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Notes']);
+    const tab = created.lids.f;
+    assert.match((await ctx.cli.run(['read', root, tab, '--markdown'])).stdout, /<details><summary>Risks<\/summary>\n\nLate vendor\.\n\n<\/details>/);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('After words.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const shown = text => `(p => !!p && p.getClientRects().length > 0)([...document.querySelectorAll('.doc-text p')].find(p => p.textContent === ${JSON.stringify(text)}))`;
+      const face = `document.querySelector('.doc-text li[data-toggle] .doc-toggle-face')`;
+      assert.ok(await page.waitFor(`${face}?.getAttribute('aria-label') === 'Open toggle, Risks'`, 5000), 'the toggle did not start closed');
+      assert.ok(!(await page.evaluateAll(shown('Late vendor.'))).includes(true), 'a closed toggle showed what it holds');
+      await clickInEditor(page, face);
+      assert.ok(await page.waitFor(`${face}?.getAttribute('aria-expanded') === 'true' && ${shown('Late vendor.')}`, 5000), 'the chevron did not open the toggle');
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Toggle opened'))`, 5000), 'opening was not said');
+
+      const caretIn = `getSelection().anchorNode?.parentElement?.closest('.doc-text p')?.textContent ?? null`;
+      // The click that focuses the text can leave the editor's caret where it was: click twice, until it is there.
+      const last = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'After words.')`;
+      assert.ok(await until(async () => {
+        await clickInEditor(page, last);
+        await new Promise(resolve => setTimeout(resolve, 800));
+        await clickInEditor(page, last);
+        return (await page.evaluateAll(caretIn)).includes('After words.');
+      }, 10000), 'the caret did not land in the last line');
+      await page.press('End');
+      await page.press('Enter');
+      await page.type('/toggle');
+      assert.ok(await page.waitFor(`document.querySelector('[role="listbox"] [role="option"]')?.textContent.includes('Toggle list')`, 5000), 'the slash menu did not offer Toggle list');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`document.querySelectorAll('.doc-text li[data-toggle]').length === 2 && !!document.querySelector('.doc-toggle-hint')`, 5000), 'no new open toggle with its hint');
+      await page.type('Costs');
+      let saved = '';
+      assert.ok(
+        await until(async () => (saved = (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout).includes('<details><summary>Costs</summary>'), 10000),
+        `the new toggle was not saved as a <details>: ${saved}`,
+      );
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+});

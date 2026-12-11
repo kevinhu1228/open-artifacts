@@ -63,6 +63,10 @@ const HR = /^ {0,3}([-*_])( *\1){2,} *$/;
 const HEADING = /^ {0,3}(#{1,6})(?: +(.*?))?(?: +#+)? *$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
 const TABLE_SEP = /^ *\|? *:?-{1,}:? *(\| *:?-{1,}:? *)*\|? *$/;
+/** `<details>`, with its `<summary>` on the same line or not: a toggle, which the page keeps as a bullet that folds. */
+const DETAILS_OPEN = /^ {0,3}<details(?:\s[^>]*)?>\s*(.*)$/i;
+const DETAILS_CLOSE = /^\s*<\/details>\s*$/i;
+const SUMMARY = /^\s*<summary(?:\s[^>]*)?>(.*?)<\/summary>\s*(.*)$/i;
 
 export function parseMarkdown(markdown: string, ids: IdSource, chips: Chips = {}, context: MarkdownContext = {}): Block[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n').map(expandTabs);
@@ -81,6 +85,8 @@ class BlockParser {
   private ids: IdSource;
   private chips: Chips;
   private context: MarkdownContext;
+  /** The lists made of toggles, so the next toggle joins the one just before it. */
+  private toggleLists = new WeakSet<Block>();
   constructor(ids: IdSource, chips: Chips, context: MarkdownContext) {
     this.ids = ids;
     this.chips = chips;
@@ -117,6 +123,10 @@ class BlockParser {
           index++;
           continue;
         }
+      }
+      if (DETAILS_OPEN.test(text)) {
+        index = this.toggle(lines, index, out);
+        continue;
       }
       const fence = FENCE.exec(text);
       if (fence) {
@@ -182,13 +192,85 @@ class BlockParser {
       index++;
       while (index < lines.length) {
         const next = lines[index]!;
-        if (blank(next) || FENCE.test(next.text) || HR.test(next.text) || HEADING.test(next.text) || QUOTE.test(next.text) || LIST_ITEM.test(next.text) || CHIP_LINE.test(next.text)) break;
+        if (
+          blank(next) ||
+          FENCE.test(next.text) ||
+          HR.test(next.text) ||
+          HEADING.test(next.text) ||
+          QUOTE.test(next.text) ||
+          LIST_ITEM.test(next.text) ||
+          CHIP_LINE.test(next.text) ||
+          DETAILS_OPEN.test(next.text)
+        )
+          break;
         body.push(next.text.replace(/^ +/, ''));
         index++;
       }
       out.push(this.paragraph(joinLines(body)));
     }
     return out;
+  }
+
+  /** A `<details>` up to its own `</details>`: one toggle, its summary the first line and the rest its body. */
+  private toggle(lines: Line[], start: number, out: Block[]): number {
+    let rest = DETAILS_OPEN.exec(lines[start]!.text)![1] ?? '';
+    let index = start + 1;
+    let title = '';
+    const body: Line[] = [];
+    const takeSummary = (text: string): string | null => {
+      const summary = SUMMARY.exec(text);
+      if (!summary) return null;
+      title = summary[1] ?? '';
+      return summary[2] ?? '';
+    };
+    let titled = false;
+    const after = rest ? takeSummary(rest) : null;
+    if (after !== null) {
+      titled = true;
+      rest = after;
+    }
+    let depth = 1;
+    const closes = (text: string) => DETAILS_CLOSE.test(text) || /<\/details>\s*$/i.test(text);
+    if (rest && closes(rest)) {
+      rest = rest.replace(/<\/details>\s*$/i, '');
+      depth = 0;
+    }
+    if (rest.trim()) body.push({ text: rest, indent: indentOf(rest) });
+    while (depth > 0 && index < lines.length) {
+      const line = lines[index]!;
+      index++;
+      if (DETAILS_OPEN.test(line.text)) depth++;
+      if (closes(line.text)) {
+        depth--;
+        if (depth === 0) {
+          const before = line.text.replace(/<\/details>\s*$/i, '');
+          if (before.trim()) body.push({ text: before, indent: indentOf(before) });
+          break;
+        }
+      }
+      if (!titled && depth === 1 && line.text.trim()) {
+        const left = takeSummary(line.text);
+        if (left !== null) {
+          titled = true;
+          if (left.trim()) body.push({ text: left, indent: indentOf(left) });
+          continue;
+        }
+      }
+      body.push(line);
+    }
+    const item = newBlock('listItem', this.ids.take(), { toggle: true });
+    item.children = [this.paragraph(title.trim()), ...this.blocks(dedent(body))];
+    // A toggle joins the toggles before it, and a bulleted list it follows line on line (the way a list prints).
+    const last = out[out.length - 1];
+    const close = start > 0 && lines[start - 1]!.text.trim() !== '';
+    if (last && (this.toggleLists.has(last) || (close && last.type === 'list' && last.attrs?.kind === 'bullet'))) last.children!.push(item);
+    else {
+      const list = newBlock('list', this.ids.take(), { kind: 'bullet' });
+      list.children = [item];
+      this.toggleLists.add(list);
+      out.push(list);
+    }
+    return index;
   }
 
   private list(lines: Line[], start: number, out: Block[]): number {
@@ -233,7 +315,16 @@ class BlockParser {
           index++;
           continue;
         }
-        if (!sawBlank && !LIST_ITEM.test(next.text) && !HEADING.test(next.text) && !FENCE.test(next.text) && !QUOTE.test(next.text) && !HR.test(next.text) && !CHIP_LINE.test(next.text)) {
+        if (
+          !sawBlank &&
+          !LIST_ITEM.test(next.text) &&
+          !HEADING.test(next.text) &&
+          !FENCE.test(next.text) &&
+          !QUOTE.test(next.text) &&
+          !HR.test(next.text) &&
+          !CHIP_LINE.test(next.text) &&
+          !DETAILS_OPEN.test(next.text)
+        ) {
           itemLines.push({ text: next.text.trim(), indent: 0 });
           index++;
           continue;
@@ -254,7 +345,11 @@ class BlockParser {
         if (again && again[1]!.length === baseIndent && /\d/.test(again[2]!) === ordered) index = peek;
       }
     }
-    out.push(list);
+    // Bullets right under a toggle carry on its list.
+    const last = out[out.length - 1];
+    const afterToggle = last?.type === 'list' && last.attrs?.kind === 'bullet' && last.children?.at(-1)?.attrs?.toggle === true;
+    if (afterToggle && kind === 'bullet' && start > 0 && lines[start - 1]!.text.trim() !== '') last.children!.push(...list.children!);
+    else out.push(list);
     return index;
   }
 
@@ -312,6 +407,16 @@ class BlockParser {
         return { kind: 'inline' };
     }
   }
+}
+
+/** Lines moved left by the indent they all share. */
+function dedent(lines: Line[]): Line[] {
+  const shared = Math.min(...lines.filter(line => line.text.trim()).map(line => line.indent));
+  if (!Number.isFinite(shared) || shared === 0) return lines;
+  return lines.map(line => {
+    const text = line.text.slice(Math.min(shared, line.indent));
+    return { text, indent: indentOf(text) };
+  });
 }
 
 function splitRow(line: string): string[] {
@@ -718,6 +823,14 @@ export function shownWords(inline: Inline[], context: ExportContext): string {
     .trim();
 }
 
+/** A toggle as the `<details>` it is read from: its first paragraph the summary, the rest its body. */
+function toggleToMarkdown(item: Block, context: ExportContext): string {
+  const [title, ...rest] = item.children ?? [];
+  const summary = title?.type === 'paragraph' ? inlineToMarkdown(title.inline ?? [], context) : '';
+  const body = blocksToMarkdown(title?.type === 'paragraph' ? rest : (item.children ?? []), context);
+  return [`<details><summary>${summary}</summary>`, ...(body ? ['', body, ''] : []), '</details>'].join('\n');
+}
+
 export function blocksToMarkdown(blocks: Block[], context: ExportContext = {}): string {
   return blocks
     .map(block => blockToMarkdown(block, context))
@@ -754,6 +867,7 @@ function blockToMarkdown(block: Block, context: ExportContext): string | null {
       let number = Number(attrs.start ?? 1);
       return (block.children ?? [])
         .map(item => {
+          if (item.attrs?.toggle === true) return toggleToMarkdown(item, context);
           const marker = kind === 'ordered' ? `${number++}.` : kind === 'check' ? `- [${item.attrs?.checked ? 'x' : ' '}]` : '-';
           const body = blocksToMarkdown(item.children ?? [], context);
           const pad = ' '.repeat(kind === 'ordered' ? marker.length + 1 : 2);

@@ -200,6 +200,7 @@ function blockAttrs(type: BlockType, name: string, attrs: Json): Record<string, 
     }
     case 'listItem':
       if (attrs.checked !== undefined && attrs.checked !== null) out.checked = attrs.checked === true || attrs.checked === 'true' || attrs.checked === '1' || attrs.checked === '';
+      if (attrs.toggle === true || attrs.toggle === 'true' || attrs.toggle === '1') out.toggle = true;
       break;
     case 'codeBlock':
       if (attrs.language) out.language = attrs.language;
@@ -297,6 +298,7 @@ function blockToJson(block: Block): Json {
       break;
     case 'listItem':
       if (a.checked !== undefined) attrs.checked = a.checked === true;
+      if (a.toggle === true) attrs.toggle = true;
       break;
     case 'codeBlock':
       pick('language');

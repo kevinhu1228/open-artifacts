@@ -281,6 +281,111 @@
   text-decoration: line-through;
 }
 
+/* A toggle: a chevron where its bullet would be; closed, only its first line shows. */
+.doc-text li.doc-toggle,
+.doc-text li[data-toggle] {
+  list-style: none;
+  position: relative;
+}
+
+.doc-text li[data-toggle-state="open"]:not(:last-child) {
+  margin-bottom: 0.75em;
+}
+
+.doc-text .doc-toggle-face {
+  position: absolute;
+  inset-inline-start: -1.35em;
+  top: calc((1lh - 1.25em) / 2);
+  width: 1.25em;
+  height: 1.25em;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--doc-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.doc-text .doc-toggle-face::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateX(-1.5px) rotate(-45deg);
+  transition: transform 0.12s ease;
+}
+
+.doc-text li[data-toggle-state="open"] > .doc-toggle-face::before {
+  transform: translateY(-1.5px) rotate(45deg);
+}
+
+.doc-text .doc-toggle-empty > .doc-toggle-face {
+  color: var(--doc-faint);
+}
+
+.doc-text .doc-toggle-face:disabled {
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .doc-text .doc-toggle-face:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    color: var(--doc-text);
+  }
+}
+
+.doc-text .doc-toggle-face:focus-visible {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-text .doc-toggle-face::before {
+    transition: none;
+  }
+}
+
+@media not print {
+  .doc-text .doc-toggle-hidden {
+    display: none !important;
+  }
+}
+
+.doc-text .doc-toggle-hint {
+  display: block;
+  margin-top: 0.25em;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--doc-faint);
+  text-align: start;
+  cursor: text;
+}
+
+.doc-text .doc-toggle-hint::before {
+  content: attr(aria-label);
+}
+
+.ProseMirror[contenteditable="true"] .doc-toggle-untitled::before {
+  content: attr(data-placeholder);
+  float: inline-start;
+  height: 0;
+  color: var(--doc-muted);
+  pointer-events: none;
+}
+
+@media print {
+  .doc-text .doc-toggle-hint,
+  .doc-text .doc-toggle-untitled::before {
+    display: none !important;
+  }
+}
+
 .doc-text blockquote {
   margin: 0.8em 0;
   padding: 0.1em 1em;

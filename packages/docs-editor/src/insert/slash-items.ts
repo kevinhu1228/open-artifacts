@@ -9,6 +9,7 @@ import type { EditorView } from 'prosemirror-view';
 import { insertContents } from '../code/contents.ts';
 import { type BlockStyle, type ListKind, inTable, insertBlocks, insertRule, insertTable, listKind, setBlockStyle, toggleList, toggleQuote } from '../editor/commands.ts';
 import { schema } from '../editor/schema.ts';
+import { TOGGLE_WORDS, toggleToggleList } from '../editor/toggles.ts';
 import { clearRange, insertDate, insertDropdownChip } from './chips.ts';
 import { isoDate, today } from './dates.ts';
 import { dropdownFromTemplate } from './dropdown-calls.ts';
@@ -157,6 +158,14 @@ const BASE_ITEMS: readonly SlashItem[] = [
     icon: 'check',
     keywords: 'checkbox todo task check checklist [] box',
     run: after(makeList('check'), insertedWords('Checklist')),
+  },
+  {
+    id: 'toggle',
+    label: 'Toggle list',
+    icon: 'toggle',
+    keywords: 'toggle list collapsible collapse fold expand details accordion',
+    noTable: true,
+    run: after(toggleToggleList, TOGGLE_WORDS.inserted),
   },
   {
     id: 'code',

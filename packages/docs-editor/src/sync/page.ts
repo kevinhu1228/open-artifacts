@@ -87,6 +87,7 @@ function blockAttrsOf(block: Block): PageAttrs {
       break;
     case 'listItem':
       if (a.checked !== undefined && a.checked !== null) out.checked = a.checked === true;
+      if (a.toggle === true) out.toggle = true;
       break;
     case 'codeBlock':
       pick('language');
@@ -270,6 +271,7 @@ const withoutSuggest = (item: PageItem): PageItem => {
 
 const DEFAULTS: Record<string, PageAttrs> = {
   list: { kind: 'bullet', start: 1 },
+  listItem: { toggle: false },
   cell: { header: false, colspan: 1, rowspan: 1, align: 'left' },
 };
 

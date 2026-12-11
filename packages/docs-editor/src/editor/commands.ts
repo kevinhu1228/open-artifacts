@@ -152,7 +152,8 @@ function setListKind(tr: Transaction, pos: number, kind: ListKind): void {
   tr.setNodeMarkup(pos, undefined, { ...list.attrs, kind, start: kind === 'ordered' ? list.attrs.start : null });
   list.forEach((item, offset) => {
     const checked = kind === 'check' ? (item.attrs.checked ?? false) : null;
-    if (item.attrs.checked !== checked) tr.setNodeMarkup(pos + 1 + offset, undefined, { ...item.attrs, checked });
+    const toggle = kind === 'bullet' && item.attrs.toggle === true;
+    if (item.attrs.checked !== checked || item.attrs.toggle !== toggle) tr.setNodeMarkup(pos + 1 + offset, undefined, { ...item.attrs, checked, toggle });
   });
 }
 

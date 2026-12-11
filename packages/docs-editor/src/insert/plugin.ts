@@ -43,6 +43,7 @@ export type InsertIcon =
   | 'image'
   | 'ordered'
   | 'quote'
+  | 'toggle'
   | 'person'
   | 'agent'
   | 'tab';

@@ -32,6 +32,7 @@ import {
 } from './commands.ts';
 import { leaveText } from './focus-keys.ts';
 import { foldPlugin, toggleFoldHere } from './fold.ts';
+import { flipToggleHere, togglesPlugin } from './toggles.ts';
 import { docInputRules } from './input-rules.ts';
 import { schema } from './schema.ts';
 import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
@@ -133,7 +134,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Alt-4': setBlockStyle('h4'),
     'Mod-Alt-5': setBlockStyle('h5'),
     'Mod-Alt-6': setBlockStyle('h6'),
-    'Mod-Alt-Enter': toggleFoldHere,
+    'Mod-Alt-Enter': chainCommands(flipToggleHere, toggleFoldHere),
     'Mod-Shift-7': toggleList('ordered'),
     'Mod-Shift-8': toggleList('bullet'),
     'Mod-Shift-9': toggleList('check'),
@@ -164,6 +165,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     dropCursor({ color: 'color-mix(in srgb, var(--doc-accent) 50%, transparent)', width: 4 }),
     gapCursor(),
     foldPlugin(),
+    togglesPlugin(),
     checkBoxes(),
     placeholderGuard(),
   ];

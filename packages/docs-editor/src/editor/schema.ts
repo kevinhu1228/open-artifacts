@@ -126,18 +126,18 @@ const nodes: Record<string, NodeSpec> = {
   listItem: {
     content: 'paragraph block*',
     defining: true,
-    attrs: { ...blockAttrs, checked: { default: null } },
+    attrs: { ...blockAttrs, checked: { default: null }, toggle: { default: false } },
     parseDOM: [
       {
         tag: 'li',
         getAttrs: dom => {
           const box = dom.querySelector(':scope > input[type=checkbox]') as HTMLInputElement | null;
           const marked = dom.getAttribute('data-checked');
-          return { checked: marked !== null ? marked === 'true' : box ? box.checked : null };
+          return { checked: marked !== null ? marked === 'true' : box ? box.checked : null, toggle: dom.hasAttribute('data-toggle') };
         },
       },
     ],
-    toDOM: (node): DOMOutputSpec => ['li', blockDom(node, { 'data-checked': node.attrs.checked === null ? null : String(node.attrs.checked) }), 0],
+    toDOM: (node): DOMOutputSpec => ['li', blockDom(node, { 'data-checked': node.attrs.checked === null ? null : String(node.attrs.checked), 'data-toggle': node.attrs.toggle ? '' : null }), 0],
   },
   blockquote: {
     group: 'block',

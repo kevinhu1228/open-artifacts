@@ -988,6 +988,7 @@ class Writer {
 
   private splitItemAttrs(item: Block): Record<string, unknown> | undefined {
     if (item.attrs?.checked !== undefined) return { checked: false };
+    if (item.attrs?.toggle === true) return { toggle: true };
     return undefined;
   }
 
@@ -1071,7 +1072,17 @@ class Writer {
         for (const item of list.children ?? []) {
           if (value === 'check' && item.attrs?.checked === undefined) put(item, 'checked', false);
           if (value !== 'check' && item.attrs?.checked !== undefined) put(item, 'checked', null);
+          if (value !== 'bullet' && item.attrs?.toggle !== undefined) put(item, 'toggle', null);
         }
+        continue;
+      }
+      if (key === 'toggle') {
+        const item = owner('listItem');
+        if (!item) throw new Refusal('bad_target', `${block.id} is not a list item: a toggle is a bullet, so make a list first`);
+        const list = owner('list');
+        if (value && list?.attrs?.kind !== 'bullet')
+          throw new Refusal('bad_target', `${item.id} is in a ${String(list?.attrs?.kind ?? '')} list: a toggle is a bullet; set "kind": "bullet" first`);
+        put(item, 'toggle', value ? true : null);
         continue;
       }
       if (key === 'checked') {
