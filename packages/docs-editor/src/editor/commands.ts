@@ -1,5 +1,6 @@
 /** The edits the toolbar, menus and keys make. */
 import { PARAGRAPH_STYLES } from '@openartifactsai/docs-core';
+import { announce } from '@openartifactsai/editor-kit';
 import { chainCommands, exitCode, lift, setBlockType, splitBlockAs, toggleMark, wrapIn } from 'prosemirror-commands';
 import { type Attrs, Fragment, type MarkType, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model';
 import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list';
@@ -213,6 +214,30 @@ export const indent: Command = (state, dispatch) =>
   });
 
 export const outdent: Command = liftListItem(nodes.listItem!);
+
+/** Said when Shift-Tab can't lift a list item out of its list. */
+export const CANT_OUTDENT = 'Can’t move out one level: another list comes right after this list. Move that list out first.';
+
+/** In a list nested in an item, with another list after it in the same item: lifting can't keep the two lists apart. */
+function listFollows($from: ResolvedPos): boolean {
+  if ($from.depth < 4) return false;
+  const [item, list, outer] = [$from.node(-1), $from.node(-2), $from.node(-3)];
+  if (item.type !== nodes.listItem || list.type !== nodes.list || outer.type !== nodes.listItem) return false;
+  const next = $from.index(-3) + 1;
+  return next < outer.childCount && outer.child(next).type === nodes.list;
+}
+
+/** Shift-Tab in a list: lifts the item, or says why it stays when a list after its own holds it in. */
+export const outdentListItem: Command = (state, dispatch) => {
+  if (!listFollows(state.selection.$from)) return outdent(state, dispatch);
+  let lifted: Transaction | null = null;
+  outdent(state, tr => {
+    lifted = tr;
+  });
+  if (lifted) dispatch?.(lifted);
+  else if (dispatch) announce(CANT_OUTDENT);
+  return true;
+};
 
 function isTitle(node: PMNode | null | undefined): boolean {
   return !!node && node.type === nodes.paragraph && node.attrs.heading === 1;
