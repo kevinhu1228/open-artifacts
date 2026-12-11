@@ -26,7 +26,7 @@ const bridge = createShellBridge(() => maybeSession()?.shell);
 export const useDocShell = bridge.useShellDraws;
 
 const labels: Record<DocExportFormat, string> = {
-  docx: 'Word (.docx)', pdf: 'PDF (.pdf)', markdown: 'Markdown (.md)', html: 'HTML (.html)',
+  docx: 'Word (.docx)', pdf: 'PDF (.pdf)', markdown: 'Markdown (.md)', html: 'HTML (.html)', text: 'Text (.txt)',
 };
 
 /** Formats whose Shell row asks which tabs to export, in a doc of several; the others export the open tab. */

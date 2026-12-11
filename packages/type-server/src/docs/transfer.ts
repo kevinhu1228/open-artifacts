@@ -49,7 +49,7 @@ function transferError(error: unknown): unknown {
   return error;
 }
 
-/** The request a query names: `format` (markdown, docx, pdf or html; markdown when absent), `tab`, `paper`. */
+/** The request a query names: `format` (markdown, docx, pdf, html or text; markdown when absent), `tab`, `paper`. */
 function exportRequestOf(query: URLSearchParams): ExportRequest {
   const format = query.get('format') ?? 'markdown';
   const paper = query.get('paper') ?? undefined;

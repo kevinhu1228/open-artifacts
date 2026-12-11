@@ -349,6 +349,14 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await until(() => saved('.md').length > 0), `no .md in ${dir}: ${saved('')}`);
       const file = saved('.md')[0];
       assert.match(fs.readFileSync(path.join(dir, file), 'utf8'), /None yet, \*\*so far/);
+      // Plain text is the open tab too, its words with no markup.
+      await clickOn(page, buttonNamed('Artifact options'));
+      await clickOn(page, buttonNamed('Export'));
+      await clickOn(page, exportRow('Text (.txt)'));
+      assert.ok(await until(() => saved('.txt').length > 0), `no .txt in ${dir}: ${saved('')}`);
+      const text = fs.readFileSync(path.join(dir, saved('.txt')[0]), 'utf8');
+      assert.match(text, /None yet, so far/);
+      assert.doesNotMatch(text, /\*\*/);
       await clickOn(page, buttonNamed('Artifact options'));
       await clickOn(page, buttonNamed('Duplicate'));
       assert.ok(await page.waitFor("document.activeElement.getAttribute('aria-label') === 'Name of the copy'"));
@@ -366,6 +374,35 @@ describe(TYPE, { skip: skip() }, () => {
       assert.deepEqual(fs.readFileSync(path.join(copy, '_blobs', ref.slice(5) + '.png')), picture);
       await call('update', copy, { tab: ctx.tab, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: 'Only in the copy' } }] });
       assert.doesNotMatch((await ctx.cli.run(['export', ctx.root])).stdout, /Only in the copy/);
+      assert.deepEqual(page.problems, []);
+    } finally { await browser.close(); }
+  });
+
+  it('the Print button prints the open tab from the browser\'s print dialog', { ...T, skip: chromeSkip() }, async () => {
+    const { url } = await ctx.cli.json(['open', ctx.root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('Intro words'), ignore: [/\/favicon\.ico$/] });
+      const print = `document.querySelector('[data-testid="page-print"]')`;
+      assert.ok(await until(async () => (await page.evaluateAll(`!!${print} && !${print}.disabled && ${print}.getAttribute('aria-label') === 'Print'`)).includes(true), 10000), 'no Print button ready in the top bar');
+      // The print page goes into a frame of its own, which the browser's print dialog prints.
+      await page.evaluateAll(`(() => {
+        if (!document.querySelector('[data-testid="page-print"]')) return;
+        window.__printed = [];
+        const append = document.body.appendChild.bind(document.body);
+        document.body.appendChild = node => {
+          if (node instanceof HTMLIFrameElement) {
+            node.addEventListener('load', () => {
+              const shown = node.contentDocument?.body?.innerText ?? '';
+              node.contentWindow.print = () => window.__printed.push(shown);
+            }, { capture: true });
+          }
+          return append(node);
+        };
+      })()`);
+      await clickInEditor(page, print);
+      assert.ok(await until(async () => (await page.evaluateAll(`(window.__printed ?? []).some(words => words.includes('Intro words'))`)).includes(true), 10000), 'Print did not print the open tab');
+      assert.equal(await page.evaluateAll(`document.body.innerText.includes('Couldn’t print')`).then(all => all.includes(true)), false, 'Print said it couldn’t print');
       assert.deepEqual(page.problems, []);
     } finally { await browser.close(); }
   });

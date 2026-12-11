@@ -8,18 +8,19 @@ import { readDocBlob } from './blobs.ts';
 import { type DocPerson, exportMarkdown } from './calls.ts';
 import { DOCX_MIME, renderDocx } from './docx.ts';
 import { printHtml, renderPdf } from './print.ts';
+import { plainTextFile } from './text.ts';
 import { type DocStore, StoreError } from './store.ts';
 
 export { ExportRefusal } from '@openartifactsai/docs-core';
 export type { ExportNote, Paper } from '@openartifactsai/docs-core';
 
-export const EXPORT_FORMATS = ['markdown', 'docx', 'pdf', 'html'] as const;
+export const EXPORT_FORMATS = ['markdown', 'docx', 'pdf', 'html', 'text'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 export const isExportFormat = (value: unknown): value is ExportFormat => EXPORT_FORMATS.includes(value as ExportFormat);
 export const isPaper = (value: unknown): value is Paper => value === 'a4' || value === 'letter';
 
-const EXTENSION: Record<ExportFormat, string> = { markdown: 'md', docx: 'docx', pdf: 'pdf', html: 'html' };
-const MIME: Record<ExportFormat, string> = { markdown: 'text/markdown; charset=utf-8', docx: DOCX_MIME, pdf: 'application/pdf', html: 'text/html; charset=utf-8' };
+const EXTENSION: Record<ExportFormat, string> = { markdown: 'md', docx: 'docx', pdf: 'pdf', html: 'html', text: 'txt' };
+const MIME: Record<ExportFormat, string> = { markdown: 'text/markdown; charset=utf-8', docx: DOCX_MIME, pdf: 'application/pdf', html: 'text/html; charset=utf-8', text: 'text/plain; charset=utf-8' };
 
 export function formatOfFile(file: string): ExportFormat | undefined {
   const extension = /\.([a-z]+)$/i.exec(file)?.[1]?.toLowerCase();
@@ -57,10 +58,10 @@ function refusalOf(error: unknown): ExportRefusal {
 
 const fontOf = (value: unknown, fallback: DocFont): DocFont => (isDocFont(value) ? value : fallback);
 
-function sourceOf(store: DocStore, person: DocPerson, tabId: string | undefined, paper: Paper, title: string): ExportSource {
+function sourceOf(store: DocStore, person: DocPerson, tabId: string | undefined, paper: Paper, title: string, forPrint = true): ExportSource {
   const ids = tabId ? [tabId] : store.tabIds();
   // An export is the doc as it reads now: open suggestions are not in it until the person accepts them.
-  const { tabs, anchors } = linkAnchors(ids.map(id => ({ id, name: store.tab(id).name, blocks: footnotesForPrint(committed(store.doc(id)).blocks) })));
+  const { tabs, anchors } = linkAnchors(ids.map(id => ({ id, name: store.tab(id).name, blocks: forPrint ? footnotesForPrint(committed(store.doc(id)).blocks) : committed(store.doc(id)).blocks })));
   const display = store.manifest.display ?? {};
   return {
     title,
@@ -92,6 +93,8 @@ export async function exportFile(store: DocStore, person: DocPerson, request: Ex
   const name = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || 'Untitled'}.${EXTENSION[format]}`;
   const done = (bytes: Buffer, notes: ExportNote[], pages?: number): ExportFile => ({ format, name, mime: MIME[format], bytes, notes, ...(pages ? { pages } : {}) });
   if (format === 'markdown') return done(Buffer.from(exportMarkdown(store, person, tabId), 'utf8'), []);
+  // Plain text numbers its own footnotes, `[n]`, rather than raising digits as a page does.
+  if (format === 'text') return done(Buffer.from(plainTextFile(sourceOf(store, person, tabId, request.paper ?? defaultPaper(), title, false)), 'utf8'), []);
   const source = sourceOf(store, person, tabId, request.paper ?? defaultPaper(), title);
   if (format === 'html') {
     const notes = new ExportNotes();

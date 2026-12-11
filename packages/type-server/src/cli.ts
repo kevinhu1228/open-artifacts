@@ -719,7 +719,7 @@ const USAGE = `open-artifacts-type-server <command>
   update <dir> <call> [--tab T] Ops on a tab body: {ref, payload: {ops}} or {tab?, ops}.
   batch <dir> <call>            Several members at once: {batch: [...]} (tabs, dropdown lists, ops).
   delete <dir> <call>           {ref: {object: "file", id}}: remove a tab.
-  export <dir> [--tab T] [--format markdown|docx|pdf|html] [--paper a4|letter] [--out F]
+  export <dir> [--tab T] [--format markdown|docx|pdf|html|text] [--paper a4|letter] [--out F]
                                 The doc as markdown (on stdout unless --out), Word, PDF or a page to print.
   import <dir> <file> [--name N]
                                 A .md, .docx or .pdf as a new tab, or as the doc when the folder holds none.

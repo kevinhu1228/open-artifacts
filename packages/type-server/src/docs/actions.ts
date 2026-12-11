@@ -60,7 +60,7 @@ export const DOC_ACTIONS = [
     schema: {
       type: 'object',
       properties: {
-        format: { type: 'string', enum: ['markdown', 'docx', 'pdf', 'html'] },
+        format: { type: 'string', enum: ['markdown', 'docx', 'pdf', 'html', 'text'] },
         tab: { type: 'string', description: 'One tab (its id or name); default every tab.' },
         paper: { type: 'string', enum: ['a4', 'letter'] },
         out: { type: 'string', description: 'Absolute path of the file; default <artifact>/exports/<name>. Markdown without out is answered inline.' },
@@ -152,7 +152,7 @@ export async function runDocAction(name: DocActionName, args: Json, context: Doc
 
 async function exportAction(args: Json, { root, owner, host, workspace }: DocActionContext): Promise<DocActionAnswer> {
   const given = typeof args.format === 'string' ? (args.format === 'md' ? 'markdown' : args.format) : 'markdown';
-  if (!isExportFormat(given)) return refused(400, 'bad_format', `No export as ${given}: markdown, docx, pdf or html.`);
+  if (!isExportFormat(given)) return refused(400, 'bad_format', `No export as ${given}: markdown, docx, pdf, html or text.`);
   const format: ExportFormat = given;
   if (args.paper !== undefined && !isPaper(args.paper)) return refused(400, 'bad_paper', `No paper called ${String(args.paper)}: a4 or letter.`);
   const tab = typeof args.tab === 'string' && args.tab ? args.tab : undefined;

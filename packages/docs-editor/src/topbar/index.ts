@@ -1,13 +1,16 @@
-/** The top bar's controls: Export, the keyboard shortcuts sheet, and ⌘/ or ? to open it. The doc's menu is its name's. */
+/** The top bar's controls: Export, the keyboard shortcuts sheet, and ⌘/ or ? to open it; Print in the page's bar. The doc's menu is its name's. */
 import { isTextField } from '@openartifactsai/editor-kit';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { provideAction } from '../app/actions.ts';
 import { fillSlot } from '../app/slots.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { ExportMenu } from './ExportMenu.tsx';
+import { PrintButton } from './PrintButton.tsx';
 import { ShortcutsDialog, toggleShortcuts } from './ShortcutsDialog.tsx';
 
 fillSlot('topBar', 'export', ExportMenu, 80);
+// Print sits in the page's own bar, after the zoom: the Shell draws the top bar where there is one.
+fillSlot('pageBar', 'print', PrintButton, 96);
 fillSlot('overlay', 'shortcuts', ShortcutsDialog);
 provideAction('shortcuts', toggleShortcuts);
 

@@ -40,7 +40,7 @@ export const DOC_API = {
 export const DOC_EVENT = 'doc';
 
 /** The doc's export formats. */
-export type DocExportFormat = 'markdown' | 'docx' | 'pdf' | 'html';
+export type DocExportFormat = 'markdown' | 'docx' | 'pdf' | 'html' | 'text';
 
 /** Paper sizes of a printed export. */
 export type DocPaper = 'a4' | 'letter';

@@ -37,10 +37,10 @@ elsewhere in the doc.
 ## Exporting
 
 In the editor, the owner opens **Share → Export** to save a file. In a doc of several tabs, Word and PDF then
-ask whether to take the open tab or all of them, and Markdown and HTML take the open tab; the page's own Export
+ask whether to take the open tab or all of them, and Markdown, HTML and plain text take the open tab; the page's own Export
 menu asks for every format. PDF offers A4 and US Letter. The same panel includes the whole-folder archive.
 
-`open-artifacts export <root> [--format markdown|docx|pdf|html] [--tab t] [--paper a4|letter] [--out file]`:
+`open-artifacts export <root> [--format markdown|docx|pdf|html|text] [--tab t] [--paper a4|letter] [--out file]`:
 
 - **Markdown** (the default): the doc on stdout, each tab under a `<!-- tab: name -->` line when there are
   several, chips as their words (a date, `@name`, the option's name, a tab link as a link), a pending section as
@@ -49,6 +49,9 @@ menu asks for every format. PDF offers A4 and US Letter. The same panel includes
   bytes, pages?, notes?}`. `--out`'s extension also says which; with no `--out` the file goes into the folder's
   `exports/`, named after the doc. Several tabs are one file, each tab on its own page; `--tab` takes one. The
   paper defaults to this computer's region. Pictures go in; links inside the doc jump to their heading or tab.
+- **Plain text** (`text`, a `.txt` file): the words only, with no styles or pictures. A list item starts with its
+  bullet, number or box, a table row is its cells with a tab between, and a footnote is `[n]` with its note under
+  the tab's words.
 - `notes` (`{code, what, count}` each) counts what stayed out, such as unwritten `pending` sections: tell the
   person.
 - A PDF is printed by the Chrome on this computer (or Chromium, Edge, Brave; `OPEN_ARTIFACTS_CHROME` names another
