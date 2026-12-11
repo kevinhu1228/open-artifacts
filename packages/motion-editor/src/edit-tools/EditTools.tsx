@@ -21,7 +21,7 @@ import { useLetterKeys } from '../keyboard/letter-keys.ts';
 import { shortcuts } from '../keyboard/registry.ts';
 import { useEditTools, useEditToolsUp, type EditTool } from './slots.ts';
 import * as words from './words.ts';
-import { useLaidRecord, useLaidUi } from '../laid/state.ts';
+import { laidName, useLaidRecord, useLaidUi } from '../laid/state.ts';
 import * as laidWords from '../laid/words.ts';
 import { deleteObject } from '../objects/actions.ts';
 import { removeBand, useScoreBands } from '../score-bands/state.ts';
@@ -343,7 +343,7 @@ export function EditTools(): ReactElement | null {
               </span>
             ) : pickedItem !== undefined ? (
               <Tool
-                label={laidWords.deleteName(laidWords.laidName(pickedItem))}
+                label={laidWords.deleteName(laidName(pickedItem))}
                 why={busy ?? (pickedItem.locked === true ? objectWords.LOCKED_WHY : null)}
                 icon={<Trash2 />}
                 onPress={() => deleteObject({ kind: 'laid', id: pickedItem.id })}

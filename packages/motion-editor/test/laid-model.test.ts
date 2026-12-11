@@ -19,9 +19,10 @@ import {
   fitBox,
   latestEachFrame,
   moveBox,
-  nextName,
+  laidDisplayName,
   resizeFrom,
   rowTracks,
+  newShapeInk,
   shapeItem,
   layInTurn,
   waveBarCount,
@@ -60,15 +61,39 @@ describe('laid boxes on the picture', () => {
     assert.ok(tall.w < 0.4);
   });
 
-  test('new shapes are numbered by kind, and lines lie flat', () => {
-    const record: LaidRecord = { items: [{ ...rect, name: 'Rectangle 1' }], mutes: [] };
-    assert.equal(nextName(record, 'Rectangle'), 'Rectangle 2');
-    assert.equal(nextName(record, 'Ellipse'), 'Ellipse 1');
-    const line = shapeItem('arrow', record, 'b2', 16 / 9);
-    assert.equal(line.name, 'Arrow 1');
+  test('names are worked out, not stored: kind and number, shapes by form counted from the topmost; lines lie flat', () => {
+    const one = { ...rect, id: 'r1', name: undefined, shape: 'rect' as const };
+    const two = { ...rect, id: 'r2', name: undefined, shape: 'rect' as const };
+    const oval = { ...rect, id: 'o1', name: undefined, shape: 'oval' as const };
+    const items = [one, two, oval];
+    assert.equal(laidDisplayName(items, two), 'Rectangle 1', 'the later one is drawn on top');
+    assert.equal(laidDisplayName(items, one), 'Rectangle 2');
+    assert.equal(laidDisplayName(items, oval), 'Ellipse 1');
+    assert.equal(laidDisplayName(items, { ...one, name: 'Logo' }), 'Logo');
+    const record: LaidRecord = { items, mutes: [] };
+    const line = shapeItem('arrow', record, 'b2', 16 / 9, 'accent');
+    assert.equal(line.name, undefined);
     assert.deepEqual(line.points, ['w', 'e']);
-    assert.equal(line.layer, 'front');
+    assert.equal(line.layer, undefined, 'a new shape goes behind the titles');
+    assert.equal(line.weight, undefined);
     assert.ok(line.box !== undefined && line.box.h < line.box.w);
+  });
+
+  test('a new rectangle is a third of the picture with soft corners, a circle a third of its short side', () => {
+    const empty: LaidRecord = { items: [], mutes: [] };
+    const box = shapeItem('rect', empty, 'r1', 16 / 9, 'accent');
+    assert.deepEqual(box.box, { x: 0.333, y: 0.333, w: 0.333, h: 0.333 });
+    assert.equal(box.round, 0.02);
+    const circle = shapeItem('oval', empty, 'o1', 16 / 9, 'accent');
+    assert.ok(circle.box !== undefined && Math.abs(circle.box.w * 16 - circle.box.h * 9) < 0.02);
+    assert.equal(circle.round, undefined);
+    const next = shapeItem('rect', empty, 'r2', 16 / 9, 'accent', 1);
+    assert.deepEqual(next.box, { x: 0.373, y: 0.373, w: 0.333, h: 0.333 });
+  });
+
+  test('a new shape takes the accent, else the second last ink', () => {
+    assert.equal(newShapeInk([{ name: 'ground', value: '#fff' }, { name: 'accent', value: '#f00' }, { name: '#ffffff', value: '#ffffff' }]), 'accent');
+    assert.equal(newShapeInk([{ name: '#f4f2ee', value: '#f4f2ee' }, { name: '#2b2118', value: '#2b2118' }, { name: '#ffffff', value: '#ffffff' }, { name: '#000000', value: '#000000' }]), '#ffffff');
   });
 });
 

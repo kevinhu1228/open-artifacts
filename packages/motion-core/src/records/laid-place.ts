@@ -174,6 +174,12 @@ export function setLaidLevel<T extends LaidItem>(item: T, level: number): T {
 }
 
 /** The box kept to its allowed sizes, with at least a tenth of it on the picture each way. */
+/** Where a box `side` long may start along its axis, as `clampLaidBox` keeps it: a tenth of it always on the picture. */
+export function laidPositionRange(side: number): [number, number] {
+  const keep = Math.min(side, LAID_MIN_VISIBLE * side + 0.0001);
+  return [Math.max(-1, keep - side), Math.min(1 - keep, 1 - 0.0001)];
+}
+
 export function clampLaidBox(box: LaidBox): LaidBox {
   const w = clamp(box.w, MIN_LAID_BOX_SIDE, MAX_LAID_BOX_SIDE);
   const h = clamp(box.h, MIN_LAID_BOX_SIDE, MAX_LAID_BOX_SIDE);

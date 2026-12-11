@@ -5,7 +5,8 @@ import type { ClockPart } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
 import { pause, seekTo } from '../engine/actions.ts';
 import { recordsWithChanges } from '../engine/records.ts';
-import { LaidSection } from '../laid/LaidSection.tsx';
+import { LaidPanel } from '../laid/LaidSection.tsx';
+import { useLaidInPanel } from '../laid/state.ts';
 import { LayersSection } from '../layers/LayersSection.tsx';
 import { useKeyFocus } from '../panels/key-focus.ts';
 import { useFilm } from '../stores/film.ts';
@@ -95,6 +96,14 @@ export function TweaksPanel(): ReactElement {
   const commentsOn = useComments((s) => s.on);
   const writable = useWorking(editingShown);
   const fullscreen = useUi((s) => s.fullscreen);
+  const laidOn = useLaidInPanel();
+  if (laidOn)
+    return (
+      <div className="flex min-h-full flex-col" data-video-tweaks="">
+        <LaidPanel />
+        <ResetAll />
+      </div>
+    );
   return (
     <div className="flex min-h-full flex-col" data-video-tweaks="">
       <SceneNavigation parts={parts} index={index} />
@@ -109,7 +118,6 @@ export function TweaksPanel(): ReactElement {
       </SceneRowsFocus>
       <HiddenScenes />
       <TitlesSection />
-      <LaidSection />
       <TextSection />
       {fullscreen ? null : <LayersSection />}
       <VoiceoverSection />

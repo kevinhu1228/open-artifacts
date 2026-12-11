@@ -136,7 +136,8 @@ function drawShape(box: HTMLElement, item: ResolvedLaidItem, stage: HTMLElement,
   IMPORTANT(box.style, 'opacity', String(item.alpha ?? 1));
   if (!isStrokeShape(item.shape)) {
     IMPORTANT(box.style, 'box-sizing', 'border-box');
-    const radius = item.shape === 'oval' ? '50%' : `${(item.round ?? 0) * Math.min(item.box.w * width, item.box.h * height)}px`;
+    // Corners, like the stroke, are a share of the picture's short side.
+    const radius = item.shape === 'oval' ? '50%' : `${(item.round ?? 0) * short}px`;
     IMPORTANT(box.style, 'border-radius', radius);
     if (item.outline) {
       IMPORTANT(box.style, 'border', `${stroke}px solid ${colour}`);

@@ -9,9 +9,8 @@ import { useComments } from '../comments/comments.ts';
 import { seekTo } from '../engine/actions.ts';
 import { flushLaidKeys } from '../laid/LaidRows.tsx';
 import { canRowMove, rowMoved, rowSaid, titleIdsNow } from '../laid/rows.ts';
-import { changeItem, changeLaid, editInPanel, laidEndNow, laidItem, laidNow, laidParts, selectLaid, useLaidUi } from '../laid/state.ts';
+import { changeItem, changeLaid, editInPanel, laidEndNow, laidItem, laidName, laidNow, laidParts, selectLaid, useLaidUi } from '../laid/state.ts';
 import { usePlayback } from '../stores/playback.ts';
-import { nextName } from '../laid/model.ts';
 import * as laidWords from '../laid/words.ts';
 import { useFilm } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
@@ -215,16 +214,15 @@ function layCopy(item: LaidItem, box: LaidBox | undefined): boolean {
   }
   const id = newLaidId(record.items.map((each) => each.id));
   const copy: LaidItem = { ...item, id, ...(box !== undefined ? { box } : {}) };
-  // A name the editor gave goes on counting; one a person gave stays.
-  const base = item.name === undefined ? null : copyBase(item.name);
-  if (base !== null) copy.name = nextName(record, base);
+  // A name like the editor's own ("Rectangle 1") is left off, so the copy is numbered as it shows; one a person gave stays.
+  if (item.name !== undefined && copyBase(item.name) !== null) delete copy.name;
   // A copy that would leave a video out (too many in all, or at once) is not made.
   const parts = laidParts();
   if (laidVideosLeftOut(withLaidCopy(record, copy, item.id).items, parts).size > laidVideosLeftOut(record.items, parts).size) {
     tell(laidWords.NO_ROOM);
     return false;
   }
-  const made = changeLaid(words.DUPLICATE, (now) => withLaidCopy(now, copy, item.id), laidWords.added(laidWords.laidName(copy)));
+  const made = changeLaid(words.DUPLICATE, (now) => withLaidCopy(now, copy, item.id), laidWords.added(laidName(copy, withLaidCopy(record, copy, item.id))));
   if (made === null) return false;
   selectLaid(id);
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-laid-box="${id}"]`)?.focus({ preventScroll: true }));
@@ -254,7 +252,7 @@ export function deleteObject(object: PictureObject): void {
 export function objectProperties(object: PictureObject): void {
   if (object.kind === 'laid') {
     selectLaid(object.id);
-    editInPanel(true);
+    editInPanel();
     return;
   }
   if (useUi.getState().panel !== TWEAKS_PANEL) useUi.getState().openPanel(TWEAKS_PANEL);

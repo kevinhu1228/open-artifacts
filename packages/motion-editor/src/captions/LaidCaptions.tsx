@@ -27,7 +27,7 @@ export function LaidCaptionRows({ item, off }: { item: LaidItem; off: boolean })
 export function openRowCaptions(id: string): void {
   pause();
   selectLaid(id);
-  editInPanel(true);
+  editInPanel();
   focusCaptions(rowCaptionsKey(id));
 }
 

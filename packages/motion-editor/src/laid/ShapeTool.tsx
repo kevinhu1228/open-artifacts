@@ -1,12 +1,12 @@
 /**
  * Add shape: a rectangle, an ellipse, a line or an arrow drawn on the picture at the playhead, or a photo or a video
- * from a file laid over it. In the editing tools under the stage; without them, on the toolbar.
+ * from a file laid over it, from one button and its list. In the editing tools under the stage; without them, on the toolbar.
  */
 
 import { useRef, useState, type ReactElement } from 'react';
 import { create } from 'zustand';
-import { ArrowUpRight, ChevronDown, Circle, Image, Minus, Square, Video } from 'lucide-react';
-import { Menu, MenuGrid, MenuGridItem, MenuItem, MenuSeparator } from '@openartifactsai/ui';
+import { ArrowUpRight, Circle, Image, Minus, Shapes, Square, Video } from 'lucide-react';
+import { Menu, MenuItem, MenuSeparator } from '@openartifactsai/ui';
 import { ChromeButton, ToolButton } from '@openartifactsai/editor-kit/react';
 import { useLetterKeys } from '../keyboard/letter-keys.ts';
 import { SHAPE_KEYS, shapeForKey } from './shape-keys.ts';
@@ -33,9 +33,9 @@ const useLastShape = create<{ shape: LaidShape }>()(() => ({ shape: 'rect' }));
 const phoneTouch = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse) and (max-width: 639.98px)').matches;
 
 /**
- * The tool: its main part adds the shape picked last (shown by its icon); its caret opens the shapes (a grid, rows on a
- * phone), and a photo or a video to lay over. With single-key shortcuts on, a shape's letter picks it in the open menu.
- * `off` says why it cannot be used now.
+ * The tool: one Add shape button opening the shapes as a list (the one picked last marked), and a photo or a video to
+ * lay over. With single-key shortcuts on, a shape's letter picks it in the open menu. `off` says why it cannot be used
+ * now.
  */
 export function ShapeMenu({ off, side = 'top' }: { off: string | null; side?: 'top' | 'bottom' }): ReactElement {
   const photo = useRef<HTMLInputElement>(null);
@@ -53,9 +53,7 @@ export function ShapeMenu({ off, side = 'top' }: { off: string | null; side?: 't
     addInFilm(() => void addShape(shape), shape);
   };
   const keyOf = (shape: LaidShape): string | undefined => (letters ? SHAPE_KEYS[shape] : undefined);
-  const disabled = off !== null;
-  const lastName = words.SHAPE_NAMES[last];
-  const tip = (label: string): string => (off === null ? label : `${label}. ${off}`);
+  const tip = off === null ? words.ADD_SHAPE : `${words.ADD_SHAPE}. ${off}`;
   return (
     <span
       className="inline-flex shrink-0 items-center"
@@ -70,24 +68,8 @@ export function ShapeMenu({ off, side = 'top' }: { off: string | null; side?: 't
         pick(shape);
       }}
     >
-      <ToolButton
-        label={tip(lastName)}
-        tip={tip(lastName)}
-        shortcut={keyOf(last)}
-        tipSide={side}
-        size="lg"
-        aria-disabled={disabled || undefined}
-        className="rounded-r-none! aria-disabled:opacity-40"
-        icon={SHAPE_ICONS[last]}
-        data-laid-add-last={last}
-        onClick={() => {
-          if (!disabled) pick(last);
-        }}
-      />
-      {disabled ? (
-        <ChromeButton size="lg" square aria-label={tip(words.MORE_SHAPES)} aria-disabled className="w-4! rounded-l-none! opacity-40" data-laid-add="">
-          <ChevronDown className="size-3" />
-        </ChromeButton>
+      {off !== null ? (
+        <ToolButton label={tip} tip={tip} tipSide={side} size="lg" aria-disabled className="opacity-40" icon={<Shapes className="size-4" />} data-laid-add="" />
       ) : (
         <Menu
           side={side}
@@ -95,24 +77,16 @@ export function ShapeMenu({ off, side = 'top' }: { off: string | null; side?: 't
           open={open}
           onOpenChange={setOpen}
           trigger={
-            <ChromeButton size="lg" square aria-label={words.MORE_SHAPES} title={words.MORE_SHAPES} className="w-4! rounded-l-none!" data-laid-add="">
-              <ChevronDown className="size-3" />
+            <ChromeButton size="lg" square aria-label={words.ADD_SHAPE} title={words.ADD_SHAPE} data-laid-add="">
+              <Shapes className="size-4" />
             </ChromeButton>
           }
         >
-          {phoneTouch() ? (
-            SHAPES.map((shape) => (
-              <MenuItem key={shape} icon={SHAPE_ICONS[shape]} shortcut={keyOf(shape)} onSelect={() => pick(shape)}>
-                {words.SHAPE_NAMES[shape]}
-              </MenuItem>
-            ))
-          ) : (
-            <MenuGrid label={words.SHAPES}>
-              {SHAPES.map((shape) => (
-                <MenuGridItem key={shape} label={words.SHAPE_NAMES[shape]} icon={SHAPE_ICONS[shape]} current={shape === last} shortcut={keyOf(shape)} data={{ 'data-add-shape': shape }} onSelect={() => pick(shape)} />
-              ))}
-            </MenuGrid>
-          )}
+          {SHAPES.map((shape) => (
+            <MenuItem key={shape} icon={SHAPE_ICONS[shape]} shortcut={keyOf(shape)} current={shape === last} data={{ 'data-add-shape': shape }} onSelect={() => pick(shape)}>
+              {words.SHAPE_NAMES[shape]}
+            </MenuItem>
+          ))}
           <MenuSeparator />
           <MenuItem icon={<Image className="size-4" />} onSelect={() => photo.current?.click()}>
             {words.ADD_PHOTO}

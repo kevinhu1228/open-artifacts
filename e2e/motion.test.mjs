@@ -1938,7 +1938,7 @@ describe(`${TYPE} timeline`, { skip: skip() || (browserSkip && 'no Chrome') }, (
       strips: document.querySelectorAll('[data-filmstrip]').length,
       bars: [...document.querySelectorAll('[data-video-transport]')].map((bar) => bar.getAttribute('aria-label')),
     })`));
-    assert.deepEqual(layout.tools, ['Media', 'Add title', 'Rectangle', 'More shapes', 'Split at playhead', 'Delete scene', 'Comment']);
+    assert.deepEqual(layout.tools, ['Media', 'Add title', 'Add shape', 'Split at playhead', 'Delete scene', 'Comment']);
     assert.deepEqual(layout.row.slice(0, 3), ['Previous cut', 'Play', 'Next cut']);
     assert.ok(layout.row.includes('Zoom in') && layout.row.includes('Zoom out'), JSON.stringify(layout.row));
     assert.ok(layout.ruler, 'the ruler is drawn');
@@ -3409,8 +3409,8 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
   const item = (id) => laid().items.find((entry) => entry.id === id);
   const blur = () => page.evaluate(`document.activeElement?.blur?.()`);
   const pressItem = async (label) => {
-    // A shape in the shapes grid is named by its label alone.
-    const ITEM = `[...document.querySelectorAll('[role="menuitem"]')].find((item) => (item.textContent.trim() || item.getAttribute('aria-label')) === '${label}')`;
+    // A row is named by its label; its key, when single-key shortcuts are on, is a part of its own.
+    const ITEM = `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === '${label}' || item.getAttribute('aria-label') === '${label}' || [...item.children].some((part) => part.textContent.trim() === '${label}'))`;
     assert.ok(await page.waitFor(ITEM, 10_000), `the menu offers ${label}`);
     const at = await page.evaluate(`(() => { const r = ${ITEM}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     // On a narrow page the notes of earlier steps can lie over the menu: then the item is chosen where it is.
@@ -3451,28 +3451,29 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     assert.deepEqual(rows, {
       front: ['Pointer, 0.5 s to 3.5 s'],
       // The pattern is a video laid with its sound off.
-      back: ['Fractal, 1 s to 3.5 s', 'Shape, 4 s to 6 s', 'Pattern, 4.5 s to 6.5 s, muted'],
+      back: ['Fractal, 1 s to 3.5 s', 'Ellipse 1, 4 s to 6 s', 'Pattern, 4.5 s to 6.5 s, muted'],
       'clip-sound': ['Sound of Intro, 0 s to 4 s'],
     });
     assert.ok(await page.waitFor(`document.querySelector('[data-clip-sound] [data-laid-wave]')`, 20_000), 'the clip’s sound shows its wave');
     await shots(page, 'laid-rows.png');
   });
 
-  it('adds the shape picked last from the shapes button, and picks one by its letter in the open grid', { ...T, skip: browserSkip }, async () => {
+  it('opens the shapes as a list from Add shape, marks the one picked last, and picks one by its letter', { ...T, skip: browserSkip }, async () => {
     const before = laid().items.length;
     const count = (shape) => laid().items.filter((entry) => entry.shape === shape).length;
     const [rects, ovals] = [count('rect'), count('oval')];
-    const MAIN = '[data-edit-tools] [data-laid-add-last]';
-    assert.ok(await page.waitFor(`document.querySelector('${MAIN}')?.dataset.laidAddLast === 'rect'`, 10_000), 'it adds a rectangle at first');
-    await page.evaluate(`document.querySelector('${MAIN}').click()`);
-    assert.ok(await until(() => laid().items.length === before + 1 && count('rect') === rects + 1, 10_000), 'its main part lays a rectangle');
+    const ADD = '[data-edit-tools] [data-laid-add]';
+    assert.equal(await page.evaluate(`document.querySelector('${ADD}')?.getAttribute('aria-label')`), 'Add shape', 'one Add shape button');
+    await openMenu(ADD);
+    assert.ok(await page.waitFor(`document.querySelectorAll('[role="menu"] [data-add-shape]').length === 4`, 10_000), 'it lists the four shapes');
+    await page.evaluate(`document.querySelector('[role="menu"] [data-add-shape="rect"]').click()`);
+    assert.ok(await until(() => laid().items.length === before + 1 && count('rect') === rects + 1, 10_000), 'Rectangle lays a rectangle');
     await page.press('Escape');
-    await openMenu('[data-edit-tools] [data-laid-add]');
-    assert.ok(await page.waitFor(`document.querySelectorAll('[role="menu"] [data-add-shape]').length === 4`, 10_000), 'the caret opens the four shapes');
-    assert.equal(await page.evaluate(`document.querySelector('[role="menu"] [data-add-shape="rect"]').getAttribute('aria-current')`), 'true', 'the one picked last is marked');
+    await openMenu(ADD);
+    assert.ok(await page.waitFor(`document.querySelector('[role="menu"] [data-add-shape="rect"]')?.getAttribute('aria-current') === 'true'`, 10_000), 'the one picked last is marked');
     await page.press('o');
     assert.ok(await until(() => laid().items.length === before + 2 && count('oval') === ovals + 1, 10_000), 'O lays an ellipse');
-    assert.ok(await page.waitFor(`!document.querySelector('[role="menu"]') && document.querySelector('${MAIN}').dataset.laidAddLast === 'oval'`, 10_000), 'the menu closes and the button now adds ellipses');
+    assert.ok(await page.waitFor(`!document.querySelector('[role="menu"]')`, 10_000), 'the menu closes');
     await page.press('Escape');
     await page.press('z', UNDO);
     await page.press('z', UNDO);
@@ -3482,11 +3483,11 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
   it('adds a rectangle from the tools, moves and retimes it with the keys, and undoes the move', { ...T, skip: browserSkip }, async () => {
     await openMenu('[data-edit-tools] [data-laid-add]');
     await pressItem('Rectangle');
-    assert.ok(await until(() => laid().items.some((entry) => entry.name === 'Rectangle 1'), 10_000), 'laid.json has the rectangle');
-    const added = laid().items.find((entry) => entry.name === 'Rectangle 1');
+    assert.ok(await until(() => laid().items.some((entry) => entry.kind === 'shape' && entry.shape === 'rect'), 10_000), 'laid.json has the rectangle');
+    const added = laid().items.find((entry) => entry.kind === 'shape' && entry.shape === 'rect');
     assert.equal(added.kind, 'shape');
-    assert.equal(added.layer, 'front');
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="${added.id}"]') && document.querySelector('[data-laid-box="${added.id}"]')`, 20_000), 'it is picked: its frame and card show');
+    assert.equal(added.layer, undefined, 'a new shape goes behind the titles');
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-box="${added.id}"]') && !document.querySelector('[data-laid-card]')`, 20_000), 'it is picked: its frame shows, and no card over the picture');
     await shots(page, 'laid-added.png');
 
     await page.evaluate(`document.querySelector('[data-laid-box="${added.id}"]').focus()`);
@@ -3506,7 +3507,7 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
   });
 
   it('keeps what was laid on a new page', { ...T, skip: browserSkip }, async () => {
-    const rect = laid().items.find((entry) => entry.name === 'Rectangle 1');
+    const rect = laid().items.find((entry) => entry.kind === 'shape' && entry.shape === 'rect');
     const again = await browser.load(url, { ready: READY });
     try {
       await again.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
@@ -3534,7 +3535,7 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
   });
 
   it('deletes the picked thing with Delete', { ...T, skip: browserSkip }, async () => {
-    const rect = laid().items.find((entry) => entry.name === 'Rectangle 1');
+    const rect = laid().items.find((entry) => entry.kind === 'shape' && entry.shape === 'rect');
     await page.evaluate(`document.querySelector('[data-laid-id="${rect.id}"]').focus()`);
     await page.press('Delete');
     assert.ok(await until(() => item(rect.id) === undefined, 10_000), 'laid.json lets it go');
@@ -3567,9 +3568,11 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     assert.ok(await until(() => item('video1').dur === was.dur, 10_000), 'and the next both presses of the length');
   });
 
-  it('brings a picture to the front and sends it to the back from its card', { ...T, skip: browserSkip }, async () => {
+  it('brings a picture to the front and sends it to the back from the card over its row', { ...T, skip: browserSkip }, async () => {
     await page.evaluate(`document.querySelector('[data-laid-id="photo1"]').click()`);
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="photo1"] [data-laid-front]')`, 10_000), 'its card offers Bring to front');
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="photo1"] [data-laid-front]')`, 10_000), 'pressing its row opens its card, which offers Bring to front');
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-panel="photo1"]')`, 10_000), 'and the Properties panel, which is the picture now');
+    assert.equal(await page.evaluate(`document.querySelector('[data-laid-card="photo1"] fieldset').hidden`), true, 'the card holds its actions alone while the panel has its fields');
     await page.evaluate(`document.querySelector('[data-laid-card="photo1"] [data-laid-front]').click()`);
     assert.ok(await until(() => laid().items[0].id === 'photo1' && item('photo1').layer === 'front', 10_000), 'it is drawn over everything');
     assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="photo1"] [data-laid-front]').getAttribute('aria-disabled') === 'true'`, 10_000), 'Bring to front is off once it is there');
@@ -3582,8 +3585,8 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
 
   it('moves the end of an arrow from the Ends fields', { ...T, skip: browserSkip }, async () => {
     await page.evaluate(`document.querySelector('[data-laid-id="arrow1"]').click()`);
-    const FIELD = `document.querySelector('[data-laid-card="arrow1"] input[aria-label="End X"]')`;
-    assert.ok(await page.waitFor(`${FIELD} && !document.querySelector('[data-laid-card="arrow1"] input[aria-label="Left"]')`, 10_000), 'an arrow shows its ends in place of its frame');
+    const FIELD = `document.querySelector('[data-laid-panel="arrow1"] input[aria-label="End X"]')`;
+    assert.ok(await page.waitFor(`${FIELD} && !document.querySelector('[data-laid-panel="arrow1"] input[aria-label="Left"]')`, 10_000), 'an arrow shows its ends in place of its frame');
     await page.evaluate(`(() => { const input = ${FIELD}; input.focus(); input.select(); })()`);
     await page.type('50');
     await page.press('Enter');
@@ -3596,19 +3599,22 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     assert.ok(Math.abs(end().y - 0.32) < 0.002, 'and as high as it was');
   });
 
-  it('edits the picked thing in the Properties panel, where it can be renamed', { ...T, skip: browserSkip }, async () => {
-    await page.evaluate(`document.querySelector('[data-laid-card="arrow1"] [data-laid-to-panel]').click()`);
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-section="arrow1"]') && !document.querySelector('[data-laid-card]')`, 10_000), 'the panel has it, the card is gone');
-    assert.match(await page.evaluate(`document.querySelector('[data-laid-section="arrow1"]').textContent`), /Row 1 of 4/);
-    const NAME = `document.querySelector('[data-laid-section="arrow1"] input[aria-label="Name"]')`;
+  it('makes the Properties panel the picked thing, where it can be renamed', { ...T, skip: browserSkip }, async () => {
+    if (!(await page.evaluate(`!!document.querySelector('[data-laid-card="arrow1"]')`))) await page.evaluate(`document.querySelector('[data-laid-id="arrow1"]').click()`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="arrow1"] [data-laid-on-panel]')`, 10_000), 'its card offers Edit in panel');
+    await page.evaluate(`document.querySelector('[data-laid-card="arrow1"] [data-laid-on-panel]').click()`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-panel="arrow1"]') && !document.querySelector('[data-laid-card]')`, 10_000), 'the panel has it, the card is gone');
+    assert.equal(await page.evaluate(`document.querySelector('[data-laid-panel="arrow1"] [data-laid-head]').textContent`), 'Row 1 of 4', 'its head says which row');
+    assert.equal(await page.evaluate(`!!document.querySelector('[data-video-tweaks] [data-scene-section], [data-video-tweaks] [aria-label="Next scene"]')`), false, 'the scene is not shown with it');
+    const NAME = `document.querySelector('[data-laid-panel="arrow1"] input[aria-label="Name"]')`;
     await page.evaluate(`(() => { const input = ${NAME}; input.focus(); input.select(); })()`);
     await page.type('Hero');
     await page.press('Enter');
     assert.ok(await until(() => item('arrow1').name === 'Hero', 10_000), 'laid.json has the new name');
     assert.ok(await page.waitFor(`document.querySelector('[data-laid-id="arrow1"]').getAttribute('aria-label').startsWith('Hero, ')`, 10_000), 'its bar says it');
     await shots(page, 'laid-panel.png');
-    await page.evaluate(`document.querySelector('[data-laid-section="arrow1"] [data-laid-back-out]').click()`);
-    assert.ok(await page.waitFor(`!document.querySelector('[data-laid-section]')`, 10_000), 'Back lets it go');
+    await page.evaluate(`document.querySelector('[data-laid-panel="arrow1"] [data-laid-back-out]').click()`);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-laid-panel]')`, 10_000), 'Back lets it go');
   });
 
   it('shows frames of a laid video along its bar', { ...T, skip: browserSkip }, async () => {
@@ -3643,7 +3649,7 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     assert.ok(await page.waitFor(HIDE, 10_000), 'the outro can be hidden');
     await page.evaluate(`${HIDE}.click()`);
     assert.ok(await page.waitFor(`document.querySelectorAll('[data-laid-waiting]').length === 2`, 20_000), 'the shape and the video on it wait in rows of their own');
-    assert.match(await page.evaluate(`document.querySelector('[data-laid-waiting="oval1"]').textContent`), /^Shape lost its scene/);
+    assert.match(await page.evaluate(`document.querySelector('[data-laid-waiting="oval1"]').textContent`), /^Ellipse 1 lost its scene/);
     assert.equal(item('oval1').scene, 'outro', 'laid.json is not changed');
     await shots(page, 'laid-lost.png');
     await page.evaluate(`[...document.querySelectorAll('[data-laid-waiting="video1"] button')].find((b) => b.textContent === 'Place at playhead').click()`);
@@ -3671,8 +3677,8 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     assert.ok(await page.waitFor(`!document.querySelector('[data-toast]')`, 10_000), 'the notes are gone');
     await openMenu('[data-video-transport] [data-laid-add]');
     await pressItem('Line');
-    assert.ok(await until(() => laid().items.some((entry) => entry.name === 'Line 1'), 10_000), 'laid.json has the line');
-    const line = laid().items.find((entry) => entry.name === 'Line 1');
+    assert.ok(await until(() => laid().items.some((entry) => entry.kind === 'shape' && entry.shape === 'line'), 10_000), 'laid.json has the line');
+    const line = laid().items.find((entry) => entry.kind === 'shape' && entry.shape === 'line');
     assert.deepEqual(line.points, ['w', 'e']);
     assert.ok(await page.waitFor(`document.querySelectorAll('[data-laid-end]').length === 2`, 20_000), 'a line is picked by its two ends');
     await shots(page, 'laid-toolbar-line.png');
@@ -3897,20 +3903,15 @@ describe(`${TYPE} the stage's guard and the laid panel's room`, { skip: skip() |
     await shots(page, 'stage-guard.png');
   });
 
-  it('offers Edit in panel only when the window has room for the panel', { ...T, skip: browserSkip }, async () => {
+  it('keeps the fields on the row’s card when the window has no room for the panel', { ...T, skip: browserSkip }, async () => {
     await page.evaluate(`document.querySelector('[data-laid-id="arrow1"]').click()`);
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="arrow1"] [data-laid-to-panel]')`, 10_000), 'a wide window offers it');
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-panel="arrow1"] input[aria-label="End X"]') && document.querySelector('[data-laid-card="arrow1"] fieldset')?.hidden === true`, 10_000), 'a wide window: the fields in the panel, the actions on the card');
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 560, height: 860, deviceScaleFactor: 1, mobile: false });
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="arrow1"]') && !document.querySelector('[data-laid-card="arrow1"] [data-laid-to-panel]')`, 10_000), 'a narrow one keeps the fields on the card');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-laid-panel]') && document.querySelector('[data-laid-card="arrow1"] fieldset')?.hidden === false`, 10_000), 'a narrow one: the card has the fields too');
     await shots(page, 'laid-card-narrow.png');
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-card="arrow1"] [data-laid-to-panel]')`, 10_000), 'wide again: the card offers it again');
-    await page.evaluate(`document.querySelector('[data-laid-card="arrow1"] [data-laid-to-panel]').click()`);
-    assert.ok(await page.waitFor(`document.querySelector('[data-laid-section="arrow1"]') && !document.querySelector('[data-laid-card]')`, 10_000), 'the panel has it');
-    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 560, height: 860, deviceScaleFactor: 1, mobile: false });
-    assert.ok(await page.waitFor(`!document.querySelector('[data-laid-section]') && document.querySelector('[data-laid-card="arrow1"]')`, 10_000), 'too narrow: the card comes back');
-    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
-    await page.evaluate(`document.querySelector('[data-laid-section="arrow1"] [data-laid-back-out]')?.click()`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-panel="arrow1"]')`, 10_000), 'wide again: the panel has it again');
+    await page.evaluate(`document.querySelector('[data-laid-panel="arrow1"] [data-laid-back-out]')?.click()`);
   });
 
   it('marks the frames’ holder while the film plays', { ...T, skip: browserSkip }, async () => {

@@ -780,7 +780,7 @@ export function ColorPicker({
           'size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.15)] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:opacity-45',
           triggerClassName,
         )}
-        style={{ background: swatchPaint(value, fallback, mixed, mixedColors) }}
+        style={{ background: swatchPaint(token?.value ?? value, fallback, mixed, mixedColors) }}
       />
     ) : (
       <button
@@ -793,7 +793,7 @@ export function ColorPicker({
           triggerClassName,
         )}
       >
-        <span className="size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: swatchPaint(value, fallback, mixed, mixedColors) }} />
+        <span className="size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: swatchPaint(token?.value ?? value, fallback, mixed, mixedColors) }} />
         <span className={cn('min-w-0 flex-1 truncate', (value === null || mixed) && 'text-fg-subtle', !token && 'font-mono text-[12px]')}>{text}</span>
         {alphaText ? <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">{alphaText}</span> : null}
       </button>

@@ -5,8 +5,6 @@ export const secs = (value: number): string => `${Math.round(value * 100) / 100}
 const pct = (value: number): number => Math.round(value * 100);
 
 export const ADD_SHAPE = 'Add shape';
-export const SHAPES = 'Shapes';
-export const MORE_SHAPES = 'More shapes';
 export const ADD_PHOTO = 'Photo…';
 export const ADD_VIDEO_OVER = 'Video over the picture…';
 export const SHAPE_NAMES: Record<LaidShape, string> = { rect: 'Rectangle', oval: 'Ellipse', line: 'Line', arrow: 'Arrow' };
@@ -22,8 +20,6 @@ export const undoWhileWorking = (agent: string): string => `Undo is off while ${
 export const redoWhileWorking = (agent: string): string => `Redo is off while ${agent} is working.`;
 
 export const KIND_NAMES: Record<LaidItem['kind'], string> = { video: 'Video', photo: 'Photo', sound: 'Sound', shape: 'Shape' };
-/** What an item is called where it is listed: its own name, else what kind it is. */
-export const laidName = (item: LaidItem): string => item.name ?? KIND_NAMES[item.kind];
 export const deleteName = (name: string): string => `Delete ${name}`;
 export const deleted = (item: LaidItem): string => `${item.kind === 'shape' ? 'Shape' : KIND_NAMES[item.kind]} deleted`;
 
@@ -62,6 +58,7 @@ export const SOUND_ROW = 'Sounds';
 export const CLIP_SOUND_ROW = 'Video sound';
 export const span = (name: string, from: number, to: number): string => `${name}, ${secs(from)} to ${secs(to)}`;
 export const NOT_PLAYING = 'not playing';
+export const NOT_PLAYING_SHOWN = 'Not playing';
 export const spanNotPlaying = (name: string, from: number, to: number): string => `${span(name, from, to)}, ${NOT_PLAYING}`;
 export const lostScene = (name: string): string => `${name} lost its scene`;
 export const PLACE_AT_PLAYHEAD = 'Place at playhead';
@@ -76,6 +73,9 @@ export const lasts = (time: number): string => `Lasts ${secs(time)}`;
 
 export const CLOSE = 'Close';
 export const EDIT_IN_PANEL = 'Edit in panel';
+export const DELETE = 'Delete';
+export const SEPARATE_SOUND = 'Separate sound';
+export const RECORDED_VOICE = 'Recorded voice';
 export const EDIT_ON_PICTURE = 'Edit on picture';
 export const BACK = 'Back';
 export const NAME = 'Name';
@@ -88,6 +88,7 @@ export const LENGTH = 'Length';
 export const FROM = 'From';
 export const FROM_HINT = 'Where in the file it starts';
 export const VOLUME = 'Volume';
+export const AUDIO = 'Audio';
 export const FRAME = 'Frame';
 export const LEFT = 'Left';
 export const TOP = 'Top';
@@ -112,7 +113,6 @@ export const OUTLINED = 'Outlined';
 export const THICKNESS = 'Thickness';
 export const CORNERS = 'Corners';
 export const OPACITY = 'Opacity';
-export const INK_NAMES = { ground: 'Background', main: 'Main', second: 'Second', accent: 'Accent' } as const;
 export const select = (name: string): string => `Select ${name}`;
 export const deleteNamed = (name: string): string => `Delete ${name}`;
 

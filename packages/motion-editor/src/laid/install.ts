@@ -13,6 +13,7 @@ import { registerTimelineLane, shareRows, useTimelineSeams, type TimelineLane } 
 import { registerToolbarItem } from '../transport/slots.ts';
 import { addShape } from './add.ts';
 import { LaidBoxes } from './LaidBoxes.tsx';
+import { LaidCardHost } from './LaidCard.tsx';
 import { ClipSoundRow, LOST_ROW_HEIGHT, LostRows, PictureRows, SOUND_TRACK_HEIGHT, SoundRow } from './LaidRows.tsx';
 import { rowTracks } from './model.ts';
 import { LAID_ROWS_LANE, drawnRows, laidRows, rowsLaneHeight, titleIdsNow } from './rows.ts';
@@ -91,6 +92,7 @@ export function installLaid(): () => void {
     watchLaidScenes(),
     watchClipSound(),
     registerStageOverlay({ id: 'laid', order: BOXES_OVERLAY_ORDER, render: (context) => createElement(LaidBoxes, { context }) }),
+    registerStageOverlay({ id: 'laid-card', order: BOXES_OVERLAY_ORDER, render: () => createElement(LaidCardHost) }),
     shareRows(),
     laneWhile({ id: LAID_ROWS_LANE, order: LANE_ORDER.rows, render: (context) => createElement(PictureRows, { context }) }, picturesHeight),
     laneWhile({ id: 'laid-lost', order: LANE_ORDER.lost, render: () => createElement(LostRows) }, lostHeight),

@@ -7,7 +7,8 @@
  */
 
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
-import { AudioLines, Undo2, Volume2, VolumeX } from 'lucide-react';
+import { AudioLines, EyeOff, Lock, Undo2, Volume2, VolumeX } from 'lucide-react';
+import { create } from 'zustand';
 import { cn } from '@openartifactsai/ui';
 import {
   isTitleStackId,
@@ -37,6 +38,7 @@ import { useTimelineSeams, type LaneContext, type RowBox } from '../timeline/lan
 import { keepRowInSight, useMoreRows } from '../timeline/capped-lane.ts';
 import { useStripForm } from '../timeline/strip-fit.ts';
 import { useTitles } from '../titles/store.ts';
+import { formatTenthsTime } from '../transport/time-format.ts';
 import {
   LAID_KEY_COMMIT_MS,
   WAVE_BAR_PX,
@@ -60,7 +62,7 @@ import {
 import { canRestore, detachDragged, detachSound, muteClipSound, restoreSound, unmuteClipSound, useClipSound } from './sound.ts';
 import { MUTE, UNMUTE } from '../objects/words.ts';
 import { PICTURE_ROW_HEIGHT, ROW_ROOM_PX, drawnRows, laidRows, rowBands, rowDropMark, rowDropped, rowHeight, rowMoved, rowSaid, rowsLaneHeight, rowsNow, useRowDrop, useTitleIds } from './rows.ts';
-import { changeItem, changeLaid, laidEndNow, laidNow, laidParts, previewItem, previewLaid, selectLaid, shownLaid, useLaidEnd, useLaidInks, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
+import { changeItem, changeLaid, laidEndNow, laidName, laidNow, laidParts, previewItem, pressLaidRow, previewLaid, selectLaid, shownLaid, useLaidEnd, useLaidInks, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
 import { frameIsFlat, tileFrame, tileRatio } from './tiles.ts';
 import { useWave } from './waves.ts';
 import * as words from './words.ts';
@@ -78,7 +80,7 @@ const spanStyle = (start: number, end: number, total: number): { left: string; w
   return { left: `${(start / across) * 100}%`, width: `max(4px, calc(${((end - start) / across) * 100}% - 2px))` };
 };
 
-const nameOf = (item: LaidItem): string => item.name ?? words.KIND_NAMES[item.kind];
+const nameOf = (item: LaidItem): string => laidName(item);
 
 function useLocked(): boolean {
   const readOnly = useWorking((s) => !editingShown(s));
@@ -91,10 +93,18 @@ const focusBar = (id: string): void => {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-laid-id="${id}"]`)?.focus({ preventScroll: true }));
 };
 
+/** Whether the press now on a bar dragged it (no card then), and whether its card was open when it began. */
+let barDragged = false;
+let pressedOpen = false;
+
+const cardOpenOn = (id: string): boolean => ((ui) => ui.selected === id && ui.card)(useLaidUi.getState());
+
 function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: readonly LaidPart[], context: LaneContext, locked: boolean): void {
   if (event.button !== 0) return;
   event.stopPropagation();
   commitHeld();
+  barDragged = false;
+  pressedOpen = cardOpenOn(item.id);
   selectLaid(item.id);
   const end = laidEndNow();
   const latest = laidLatestStart(parts, shownLaid().items, item);
@@ -125,7 +135,9 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
       carry?.begin(Math.abs(dy) > Math.abs(dx));
     }
     moved = true;
+    barDragged = true;
     last = e;
+    if (useBarTip.getState().id !== item.id) useBarTip.setState({ id: item.id, what: grip });
     const seconds = at(e);
     previewItem(item.id, (now) => draggedItem(now, parts, grip, seconds, end, latest));
     carry?.move(e.clientY, laidSpan(draggedItem(item, parts, grip, seconds, end, latest), parts, end));
@@ -135,6 +147,7 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
     target.removeEventListener('pointerup', stop);
     target.removeEventListener('pointercancel', stop);
     const spot = carry?.end() ?? null;
+    useBarTip.setState({ id: null, what: null });
     if (!moved) return;
     if (e.type !== 'pointerup') return previewLaid(null);
     const seconds = at(e);
@@ -154,6 +167,9 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
   target.addEventListener('pointerup', stop);
   target.addEventListener('pointercancel', stop);
 }
+
+/** The bar being dragged and by what: its start (the bar's place) or its end (its length), shown on it as it moves. */
+const useBarTip = create<{ id: string | null; what: Grip | null }>()(() => ({ id: null, what: null }));
 
 /** A sideways move this many pixels long frees a block dragged up or down to move in time too. */
 const UPRIGHT_PX = 8;
@@ -402,6 +418,29 @@ const VideoTiles = memo(function VideoTiles({ asset, from, dur, px, height }: { 
   );
 });
 
+/** Hidden, locked and (a video) muted, as small icons before the name. */
+function StateIcons({ item }: { item: LaidItem }): ReactElement | null {
+  const states = [item.hidden === true && 'hide', item.locked === true && 'lock', item.kind === 'video' && item.level === 0 && 'mute'].filter((each): each is 'hide' | 'lock' | 'mute' => each !== false);
+  if (states.length === 0) return null;
+  return (
+    <span aria-hidden="true" data-states={states.join(' ')} className="relative inline-flex shrink-0 items-center gap-0.5 [&_svg]:size-3">
+      {states.map((state) => (state === 'hide' ? <EyeOff key={state} /> : state === 'lock' ? <Lock key={state} /> : <VolumeX key={state} />))}
+    </span>
+  );
+}
+
+/** The name, its number kept in sight when the rest is cut short ("Rectan… 2"). */
+function BarName({ name }: { name: string }): ReactElement {
+  const split = /^(.+?)(\s*\d+)$/.exec(name);
+  if (split === null) return <span className="min-w-0 truncate">{name}</span>;
+  return (
+    <>
+      <span className="min-w-0 truncate">{split[1]}</span>
+      <span className="shrink-0">{split[2]!.replace(/^\s+/, '\u00a0')}</span>
+    </>
+  );
+}
+
 function Bar({
   item,
   parts,
@@ -429,6 +468,7 @@ function Bar({
   children?: ReactElement | null;
 }): ReactElement | null {
   const selected = useLaidUi((s) => s.selected === item.id);
+  const tip = useBarTip((s) => (s.id === item.id ? s.what : null));
   const time = usePlayback((s) => s.time);
   const clockParts = useFilm((s) => s.clock?.parts ?? null);
   const driftId = useId();
@@ -479,14 +519,27 @@ function Bar({
         if (held?.id === item.id) commitHeld();
       }}
       onClick={(event) => {
-        // A keyboard press (detail 0) picks the bar; a pointer press already did.
-        if (event.detail === 0) selectLaid(item.id);
+        // A keyboard press (detail 0) picks the bar; a pointer press already did, and a drag opens nothing.
+        if (event.detail === 0) {
+          barDragged = false;
+          pressedOpen = cardOpenOn(item.id);
+        }
+        if (barDragged) {
+          barDragged = false;
+          return;
+        }
+        pressLaidRow(item, pressedOpen);
       }}
     >
       {item.kind === 'video' && item.asset !== undefined ? <VideoTiles asset={item.asset} from={item.from ?? 0} dur={span.end - span.start} px={px} height={height - 2} /> : null}
       {children}
       {ink !== undefined ? <span aria-hidden="true" data-laid-ink="" className="relative size-2 shrink-0 rounded-full border border-chrome-line" style={{ background: ink }} /> : null}
-      <span className="relative truncate">{name}</span>
+      <StateIcons item={item} />
+      <span className="relative flex min-w-0 whitespace-nowrap" aria-hidden="true">
+        <BarName name={name} />
+        {leftOut ? <span className="shrink-0">{` · ${words.NOT_PLAYING_SHOWN}`}</span> : null}
+        {tip === null ? null : <span className="shrink-0 tabular-nums" data-laid-tip="">{` · ${formatTenthsTime(tip === 'end' ? span.end - span.start : span.start)}`}</span>}
+      </span>
       {drift ? (
         <span id={driftId} hidden>
           {words.OUT_OF_STEP}

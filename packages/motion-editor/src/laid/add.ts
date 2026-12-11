@@ -12,6 +12,7 @@ import {
   MAX_PAGE_VIDEO_BYTES,
   assetDocumentPath,
   laidHasRoom,
+  laidSpan,
   newLaidId,
   placeLaidAt,
   upsertLaidItem,
@@ -26,7 +27,8 @@ import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { changeLaid, laidBlock, laidEndNow, laidNow, laidParts, selectLaid } from './state.ts';
 import { LOCKED_WHY } from '../objects/words.ts';
-import { NEW_LAID_SECONDS, centredBox, layInTurn, nextName, shapeItem, type InTurn } from './model.ts';
+import { NEW_LAID_SECONDS, centredBox, layInTurn, laidDisplayName, newShapeInk, shapeItem, type InTurn } from './model.ts';
+import { currentInks } from '../titles/actions.ts';
 import * as words from './words.ts';
 import { pictureBox } from '../media/box.ts';
 
@@ -61,7 +63,7 @@ export function layOver(make: (record: LaidRecord, id: string) => LaidItem, { at
     (record) => {
       id = newLaidId(record.items.map((item) => item.id));
       const item = placeLaidAt(make(record, id), laidParts(), at ?? usePlayback.getState().time);
-      name = item.name ?? words.KIND_NAMES[item.kind];
+      name = laidDisplayName(upsertLaidItem(record, item).items, item);
       return upsertLaidItem(record, item);
     },
   );
@@ -73,7 +75,17 @@ export function layOver(make: (record: LaidRecord, id: string) => LaidItem, { at
 }
 
 export function addShape(shape: LaidShape): string | null {
-  return layOver((record, id) => shapeItem(shape, record, id, aspect()));
+  const time = usePlayback.getState().time;
+  const parts = laidParts();
+  const end = laidEndNow();
+  return layOver((record, id) => {
+    const showing = record.items.filter((item) => {
+      if (item.kind !== 'shape' || item.hidden === true) return false;
+      const span = laidSpan(item, parts, end);
+      return span !== null && span.start <= time && time < span.end;
+    }).length;
+    return shapeItem(shape, record, id, aspect(), newShapeInk(currentInks()), showing);
+  });
 }
 
 const PICTURE_MIMES = ASSET_MIMES.filter((mime) => mime.startsWith('image/'));
@@ -161,7 +173,7 @@ export async function addMediaFile(file: File, kind: 'photo' | 'video'): Promise
     id,
     kind,
     asset: name,
-    ...(label !== '' && !/[\p{Cc}\p{Cf}]/u.test(label) ? { name: label } : { name: nextName(record, words.KIND_NAMES[kind]) }),
+    ...(label !== '' && !/[\p{Cc}\p{Cf}]/u.test(label) ? { name: label } : {}),
     scene: '',
     at: 0,
     dur: kind === 'video' && Number.isFinite(facts.dur) && facts.dur > 0.1 ? Math.min(facts.dur, 300) : NEW_LAID_SECONDS,
@@ -177,7 +189,6 @@ export function layAsset(asset: string, kind: 'photo' | 'video', size: { w: numb
     id,
     kind,
     asset,
-    name: nextName(record, words.KIND_NAMES[kind]),
     scene: '',
     at: 0,
     dur: dur !== undefined && dur > 0.1 ? Math.min(dur, 300) : NEW_LAID_SECONDS,
@@ -209,7 +220,6 @@ export async function layVideoPart(video: Blob, size: { w: number; h: number }, 
       id: next,
       kind: 'video',
       asset: name,
-      name: nextName(record, words.KIND_NAMES.video),
       scene: '',
       at: 0,
       dur: Math.min(Math.max(dur, 0.1), MAX_LAID_SECONDS),
@@ -251,7 +261,6 @@ export async function layPhotoPart(
       id: next,
       kind: 'photo',
       asset: name,
-      name: nextName(record, words.KIND_NAMES.photo),
       scene: '',
       at: 0,
       dur: Math.min(MAX_LAID_SECONDS, Math.max(0.1, left > 0.1 ? Math.min(length, left) : length)),
@@ -317,7 +326,6 @@ export async function layFilesInTurn(files: readonly FileInTurn[], label: string
               id,
               kind: 'photo',
               asset: names[index]!,
-              name: nextName(next, words.KIND_NAMES.photo),
               scene: '',
               at: 0,
               dur,
@@ -325,7 +333,7 @@ export async function layFilesInTurn(files: readonly FileInTurn[], label: string
               box: pictureBox(file.h > 0 ? file.w / file.h : 1, aspect(), file.logo === true),
               ...(file.desc === undefined || file.desc === '' ? {} : { desc: file.desc }),
             }
-          : { id, kind: 'video', asset: names[index]!, name: nextName(next, words.KIND_NAMES.video), scene: '', at: 0, dur, fit: 'contain', from: 0, level: 1 };
+          : { id, kind: 'video', asset: names[index]!, scene: '', at: 0, dur, fit: 'contain', from: 0, level: 1 };
       next = upsertLaidItem(next, placeLaidAt(item, laidParts(), plan.starts[index]!));
     }
     return next;

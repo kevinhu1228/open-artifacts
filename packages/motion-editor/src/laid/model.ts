@@ -11,6 +11,7 @@ import {
   laidPartAt,
   laidSceneKey,
   laidSpan,
+  MIN_LAID_BOX_SIDE,
   moveLaidStart,
   placeLaidAt,
   roundLaid,
@@ -20,6 +21,7 @@ import {
   type ClockPart,
   type ClipSoundUse,
   type LaidBox,
+  type LaidInk,
   type LaidItem,
   type LaidPart,
   type LaidRecord,
@@ -198,27 +200,46 @@ export function centredBox(w: number, ratio: number, pictureRatio: number): Laid
   return { x: round((1 - width) / 2), y: round((1 - height) / 2), w: round(width), h: round(height) };
 }
 
-/** The next free number for a name: shapes of a kind are counted, from 1. */
-export function nextName(record: LaidRecord, base: string): string {
-  const taken = new Set(record.items.map((item) => item.name));
-  for (let n = 1; ; n += 1) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+/**
+ * What an item is called: its own name, else its kind and its number among the items of that kind (a shape among the
+ * shapes of its form, counted from the topmost), so "Rectangle 2" or "Video 1". The number is worked out, never stored.
+ */
+export function laidDisplayName(items: readonly LaidItem[], item: LaidItem): string {
+  if (item.name !== undefined) return item.name;
+  const same = (item.kind === 'shape' ? [...items].reverse() : items).filter((each) => each.kind === item.kind && each.shape === item.shape);
+  const n = Math.max(1, same.findIndex((each) => each.id === item.id) + 1);
+  return item.kind === 'shape' ? `${words.SHAPE_NAMES[item.shape ?? 'rect']} ${n}` : `${words.KIND_NAMES[item.kind]} ${n}`;
 }
 
-export function shapeItem(shape: LaidShape, record: LaidRecord, id: string, pictureRatio: number): LaidItem {
+/** The ink a new shape takes: the film's accent, else the second last it offers. */
+export function newShapeInk(inks: readonly TitleInk[]): LaidInk {
+  const ink = inks.find((each) => each.name === 'accent') ?? inks[inks.length - 2] ?? inks[0];
+  return (ink?.name ?? 'accent') as LaidInk;
+}
+
+/**
+ * A new shape in the middle of the picture: a rectangle a third of its width and height with slightly rounded corners,
+ * a circle a third of its short side across, a line a third of its width. Each shape already showing moves the next
+ * one down and right a little, so a new one never hides under the last.
+ */
+export function shapeItem(shape: LaidShape, record: LaidRecord, id: string, pictureRatio: number, ink: LaidInk, showing = 0): LaidItem {
   const stroke = shape === 'line' || shape === 'arrow';
-  const box = stroke ? { ...centredBox(0.3, 3 * pictureRatio, pictureRatio) } : centredBox(0.24, 1, pictureRatio);
+  const third = 1 / 3;
+  const [w, h] =
+    shape === 'oval' ? (pictureRatio >= 1 ? [third / pictureRatio, third] : [third, third * pictureRatio]) : stroke ? [third, MIN_LAID_BOX_SIDE] : [third, third];
+  const shift = (showing % 5) * 0.04;
+  const round = (value: number): number => Math.round(value * 1000) / 1000;
   return {
     id,
     kind: 'shape',
-    name: nextName(record, words.SHAPE_NAMES[shape]),
     scene: '',
     at: 0,
     dur: NEW_LAID_SECONDS,
-    box,
-    layer: 'front',
+    box: { x: round((1 - w) / 2 + shift), y: round((1 - h) / 2 + shift), w: round(w), h: round(h) },
     shape,
-    ink: 'accent',
-    ...(stroke ? { weight: 0.01, points: ['w', 'e'] as ['w', 'e'] } : {}),
+    ink,
+    ...(shape === 'rect' ? { round: 0.02 } : {}),
+    ...(stroke ? { points: ['w', 'e'] as ['w', 'e'] } : {}),
   };
 }
 

@@ -22,12 +22,10 @@ import type { StageOverlayContext } from '../player/overlays.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
 import { useComments } from '../comments/comments.ts';
-import { LaidCard } from './LaidCard.tsx';
 import { CORNERS, EDGES, moveBox, resizeFrom, type Handle } from './model.ts';
 import { guidesOf, inPixels, snapHandle, snapPoint, snapRect } from '../snap/geometry.ts';
 import { hideGuides, pictureGuides, showGuides, snapOff } from '../snap/guides.ts';
-import { useLaidPanelRoom } from './room.ts';
-import { changeItem, changeLaid, laidEndNow, laidItem, laidNow, shownLaid, previewItem, previewLaid, selectLaid, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
+import { changeItem, changeLaid, laidEndNow, laidItem, laidName, laidNow, shownLaid, previewItem, previewLaid, selectLaid, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
 import { copyLaidTo, holdLocked, nameWithStates, refuseIfLocked } from '../objects/actions.ts';
 import * as words from './words.ts';
 
@@ -40,7 +38,7 @@ const shownAt = (item: LaidItem, parts: readonly LaidPart[], t: number): boolean
   return span !== null && t >= span.start && t < span.end;
 };
 
-const nameOf = (item: LaidItem): string => item.name ?? words.KIND_NAMES[item.kind];
+const nameOf = (item: LaidItem): string => laidName(item);
 
 interface Picture {
   width: number;
@@ -347,8 +345,6 @@ export function LaidBoxes({ context }: { context: StageOverlayContext }): ReactE
   const time = usePlayback((s) => s.time);
   const playing = usePlayback((s) => s.playing);
   const selected = useLaidUi((s) => s.selected);
-  const inPanel = useLaidUi((s) => s.inPanel);
-  const room = useLaidPanelRoom();
   const writable = useWorking(editingShown);
   const commenting = useComments((s) => s.on);
   if (playing || !writable || commenting || record.items.length === 0) return null;
@@ -375,7 +371,6 @@ export function LaidBoxes({ context }: { context: StageOverlayContext }): ReactE
         );
       })}
       {picked !== undefined && picked.kind !== 'sound' && shownAt(picked, parts, time) ? <SelectedFrame key={picked.id} item={picked} size={size} /> : null}
-      {picked !== undefined && !(inPanel && room) ? <LaidCard item={picked} size={size} /> : null}
     </div>
   );
 }

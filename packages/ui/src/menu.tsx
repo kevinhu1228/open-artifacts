@@ -140,14 +140,18 @@ export interface MenuItemProps {
   title?: string;
   /** The menu stays open and the row keeps focus, for an action pressed several times in a row. */
   stays?: boolean;
+  /** The one picked last: marked as current. */
+  current?: boolean;
+  /** `data-*` attributes it carries. */
+  data?: Readonly<Record<`data-${string}`, string>>;
 }
 
 /** One action row. The rest of a double click on it does not reach what the closed menu uncovers. */
-export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, stays = false }: MenuItemProps) {
+export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, stays = false, current, data }: MenuItemProps) {
   const chord = menuChordParts(keys, hintOnly);
   return (
     <BaseMenu.Item
-      className={cn(MENU_ITEM_CLASS, danger && 'text-danger')}
+      className={cn(MENU_ITEM_CLASS, danger && 'text-danger', current && 'bg-accent-soft')}
       disabled={disabled}
       title={title}
       closeOnClick={!stays}
@@ -158,6 +162,8 @@ export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, d
         if (stays) row.focus({ preventScroll: true });
       }}
       onKeyDown={preventRepeatedActivation}
+      aria-current={current || undefined}
+      {...data}
       {...chord?.rowProps}
     >
       <span className="flex size-4 items-center justify-center text-fg-muted">{icon}</span>
