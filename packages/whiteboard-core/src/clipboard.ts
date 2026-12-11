@@ -15,8 +15,13 @@
 
 import { ARTIFACT_ID } from '@openartifactsai/protocol';
 import { parseBoardContent } from './normalize.ts';
-import { arrowEndIds, omitAuthorshipFields, type BoardElement, type ElementId } from './schema.ts';
-import { stripInlineMarkers, stripMarkdownLinks, tableToTsv } from './table.ts';
+import { orderCopyForReading } from './reading-order.ts';
+import { arrowEndIds, omitAuthorshipFields, type BoardElement, type ElementId, type TableElement } from './schema.ts';
+import { copiedLines, copiedLinesText, copiedRun, lineWordsWithAddresses, type CopiedRun } from './copied-lines.ts';
+import type { ElementMeasures } from './geometry.ts';
+import { tableToTsv } from './table.ts';
+import { plainTextOfMarkup, textLinesWithSpans } from './text/markup.ts';
+import { breakMarkdownLinkSyntax } from './text-limits.ts';
 
 /* -------------------------------------------------------------------------- */
 /* Artifact clipboard payload                                                 */
@@ -85,6 +90,12 @@ export function escapeClipboardHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/** Plain text as clipboard HTML: escaped, its line breaks kept, and spaced as typed when it holds a tab. */
+export function plainTextClipboardHtml(text: string): string {
+  const lines = escapeClipboardHtml(text).split(/\r\n|\r|\n/).join('<br>');
+  return text.includes('\t') ? `<span style="white-space:pre-wrap">${lines}</span>` : lines;
+}
+
 /**
  * The `text/html` flavor of a copy: a `<span>` carrying the payload in
  * {@link ARTIFACT_CLIPBOARD_ATTRIBUTE} and showing `text`.
@@ -93,7 +104,7 @@ export function artifactClipboardHtml(payload: ClipboardPayload, text: string): 
   const stored: StoredClipboardPayload = { appifact: ARTIFACT_CLIPBOARD_VERSION, openArtifacts: ARTIFACT_CLIPBOARD_VERSION, kind: payload.kind, data: payload.data };
   if (payload.from !== undefined) stored.from = payload.from;
   const encoded = encodeClipboardUtf8(JSON.stringify(stored));
-  return `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encoded}" data-open-artifacts-object="${encoded}">${escapeClipboardHtml(text)}</span>`;
+  return `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encoded}" data-open-artifacts-object="${encoded}">${plainTextClipboardHtml(text)}</span>`;
 }
 
 /** The payload inside clipboard HTML, or `undefined` when it carries none (or a broken one). */
@@ -175,38 +186,71 @@ export function sanitizeClipboardTableCell(text: string): string {
   return escapeSpreadsheetFormula(sanitizeClipboardText(text.replace(CLIPBOARD_TEXT_LINE_BREAK_PATTERN, ' ')));
 }
 
-/**
- * Turns element markup (inline Markdown) into plain text. The editor passes
- * its rich-text converter; the default drops link targets and inline markers.
- */
-export type PlainTextOfMarkup = (markup: string, element?: BoardElement) => string;
+/** A `](` with invisible characters (or backticks and them) between: spaced so no app reads a Markdown link. */
+export function breakHiddenLinkSyntax(text: string): string {
+  return text.replace(/\]([`\p{Cc}\p{Cf}]+)\(/gu, (whole, between: string) => (/[\p{Cc}\p{Cf}]/u.test(between) ? `]${between} (` : whole));
+}
 
-/** The default {@link PlainTextOfMarkup}. */
-export const plainTextOfInlineMarkup: PlainTextOfMarkup = (markup) => stripInlineMarkers(stripMarkdownLinks(markup));
+/** The most styled stretches a table cell carries as styled text; past it the cell is copied as typed. */
+export const MAX_STYLED_RUNS_IN_CELL = 100;
 
 /**
- * The plain text of copied elements, one element per line: texts and arrow
- * labels as plain text, links as their URL, tables as TSV. When a table is
- * among them every line is made spreadsheet-safe, since the paste will
- * likely land in one.
+ * A table cell's words as copied: its lines (with their own list marks)
+ * and their styles, or, when they cannot be carried that way (too many
+ * styles, a link whose address cannot be handed on, a leading joiner,
+ * Markdown link syntax in the words), the text as typed.
  */
-export function selectionAsPlainText(elements: readonly BoardElement[], plainText: PlainTextOfMarkup = plainTextOfInlineMarkup): string {
-  const hasTable = elements.some((element) => element.type === 'table');
-  const cleanLines = (text: string): string =>
-    hasTable
-      ? text
-          .split('\n')
-          .map((line) => escapeSpreadsheetFormula(sanitizeClipboardText(line.replace(CLIPBOARD_TEXT_CONTROL_BREAK_PATTERN, ' '))))
-          .join('\n')
-      : text;
+export function copiedCell(markup: string): CopiedRun[] {
+  const runs: CopiedRun[] = [];
+  let linksKept = true;
+  textLinesWithSpans(markup).forEach((line, index) => {
+    const lead = (index > 0 ? '\n' : '') + (line.mark === '' ? '' : line.mark + ' ');
+    if (lead !== '') runs.push({ text: lead });
+    for (const token of line.spans) {
+      const run = copiedRun(token, false);
+      if (token.kind === 'link' && run.href === undefined) linksKept = false;
+      runs.push(run);
+    }
+  });
+  const text = runs.map((run) => run.text).join('');
+  const styled = runs.filter((run) => run.bold === true || run.italic === true || run.href !== undefined).length;
+  const safe = sanitizeClipboardTableCell(text);
+  if (linksKept && styled <= MAX_STYLED_RUNS_IN_CELL && !['\u200c', '\u200d'].includes(text.charAt(/^[\s"]*/.exec(text)?.[0].length ?? 0)) && breakMarkdownLinkSyntax(safe) === safe) return runs;
+  return [{ text: breakHiddenLinkSyntax(plainTextOfMarkup(markup)) }];
+}
+
+/** The one table among items whose other items have no words, else `undefined`. */
+export function soleTableOf(elements: readonly BoardElement[]): TableElement | undefined {
+  const tables = elements.filter((element): element is TableElement => element.type === 'table');
+  if (tables.length !== 1) return undefined;
+  return selectionAsPlainText(elements.filter((element) => element.type !== 'table')) === '' ? tables[0] : undefined;
+}
+
+/**
+ * The plain text of copied items, line by line: texts and arrow labels with
+ * their list marks and their links' addresses in brackets, link cards as
+ * their address, tables as TSV. When a table is among them every line is
+ * made spreadsheet-safe, since the paste will likely land in one.
+ */
+export function selectionAsPlainText(elements: readonly BoardElement[]): string {
+  if (!elements.some((element) => element.type === 'table')) return breakMarkdownLinkSyntax(copiedLinesText(copiedLines(elements)));
+  const sole = soleTableOf(elements);
+  const safeLines = (text: string): string =>
+    text
+      .split('\n')
+      .map((line) => escapeSpreadsheetFormula(sanitizeClipboardText(breakHiddenLinkSyntax(line.replace(CLIPBOARD_TEXT_CONTROL_BREAK_PATTERN, ' ')))))
+      .join('\n');
+  const cellText = (markup: string): string => {
+    const runs = copiedCell(markup);
+    if (sole !== undefined) return runs.map((run) => run.text).join('');
+    return breakHiddenLinkSyntax(breakMarkdownLinkSyntax(lineWordsWithAddresses({ runs })));
+  };
   return elements
     .map(omitAuthorshipFields)
     .map((element) => {
-      if ('text' in element && typeof element.text === 'string') return cleanLines(plainText(element.text, element));
-      if (element.type === 'arrow') return cleanLines(plainText(element.label ?? '', element));
-      if (element.type === 'link') return cleanLines(element.href);
-      if (element.type === 'table') return tableToTsv(element, (cell) => sanitizeClipboardTableCell(plainText(cell, element)));
-      return '';
+      if (element.type === 'table') return tableToTsv(element, (cell) => sanitizeClipboardTableCell(cellText(cell)));
+      if (element.type === 'link') return safeLines(element.href);
+      return safeLines(breakMarkdownLinkSyntax(copiedLinesText(copiedLines([element]))));
     })
     .filter((text) => text.trim() !== '')
     .join('\n');
@@ -229,12 +273,8 @@ export interface BoardClipboardCopy {
  * the selection, collected by the editor) taken from a board holding
  * `elements`. Groups survive only when the copy holds all their members.
  */
-export function boardClipboardCopy(
-  copied: readonly BoardElement[],
-  elements: readonly BoardElement[],
-  plainText: PlainTextOfMarkup = plainTextOfInlineMarkup,
-): BoardClipboardCopy {
-  return { data: keepWholeGroups(copied, elements), text: selectionAsPlainText(copied, plainText) };
+export function boardClipboardCopy(copied: readonly BoardElement[], elements: readonly BoardElement[], measures?: ElementMeasures): BoardClipboardCopy {
+  return { data: keepWholeGroups(copied, elements), text: selectionAsPlainText(orderCopyForReading(copied, measures)) };
 }
 
 /**

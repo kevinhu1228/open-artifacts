@@ -32,6 +32,7 @@ import {
   arrowsLeftHanging,
   elementsToCopy,
   embedAccessKeys,
+  orderCopyForReading,
   findFreePasteOffset,
   fittedBoxPatch,
   isElementLocked,
@@ -177,7 +178,7 @@ function copyOfSelection(cut = false): BoardClipboardCopy | undefined {
     refuse(arrowNeedsEndsMessage('copy'));
     return undefined;
   }
-  return boardClipboardCopy(copied, elements);
+  return boardClipboardCopy(copied, elements, currentMeasures());
 }
 
 /** Writes a copy into a clipboard event; `false` when the event carries no clipboard. */
@@ -261,7 +262,7 @@ export function copySelectionCommand(kind: 'copy' | 'cut'): boolean {
 export function copySelectionAsText(): boolean {
   const selected = selectedElements();
   if (selected.length === 0) return refuse(NOTHING_SELECTED_MESSAGE);
-  const text = selectionAsPlainText(selected);
+  const text = selectionAsPlainText(orderCopyForReading(selected, currentMeasures()));
   if (text.trim() === '') return refuse('There is no text to copy');
   const copied = copyThroughCommand(text, (event) => {
     if (!event.clipboardData) return false;

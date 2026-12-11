@@ -3345,6 +3345,9 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         x: note(0, 1000, 'X'), y: note(300, 1000, 'Y'), xy: { type: 'arrow', from: 'x', to: 'y' },
         lk: note(600, 1000, 'Held', { locked: true }),
         pic: { type: 'image', x: 900, y: 0, w: 120, h: 120, src: 'data:image/svg+xml;base64,PHN2Zy8+', locked: true },
+        plan: { type: 'container', x: 1200, y: 300, w: 500, h: 400, text: 'Plan', groups: ['grp'] },
+        p1: note(1240, 380, '- ship [docs](https://example.com/docs)\n- test'),
+        p0: note(1200, 0, 'Intro', { groups: ['grp'] }),
       };
       fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Copy with arrows and locks', order: Object.keys(els) }));
       for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
@@ -3406,6 +3409,18 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await until(() => notesSaying('X') === 1), 'the cut note was not pasted');
         assert.ok(await until(() => arrowsBetween('X', 'Y') === 1), 'the arrow to the cut note did not come back');
         assert.equal(notesSaying('Held'), 1, 'the locked note was copied with the cut');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('copies words in reading order with list marks and link addresses, keeping line breaks in the HTML', async () => {
+      const p = await browser.load(entry, { ready: byId('p1') });
+      try {
+        await p.evaluate(`${surface}.focus(); location.hash = '#group=grp'; 1`);
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().selection.length === 2`, 3000), `selected ${await p.evaluate(selection)}`);
+        const copied = await p.evaluate(`(() => { const d = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: d })); return { text: d.getData('text/plain'), html: d.getData('text/html') }; })()`);
+        assert.equal(copied.text, 'Intro\nPlan\n\u2022 ship docs (https://example.com/docs)\n\u2022 test');
+        assert.ok(copied.html.includes('Intro<br>Plan<br>'), copied.html.slice(-200));
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
