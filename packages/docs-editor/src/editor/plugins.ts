@@ -41,6 +41,7 @@ import { schema } from './schema.ts';
 import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
 import { fullTableResizePlugin } from '../tables/full-resize.ts';
 import { FitTableView } from '../tables/view.ts';
+import { checkSaidPlugin } from './check-said.ts';
 
 const { nodes } = schema;
 
@@ -174,6 +175,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     foldPlugin(),
     togglesPlugin(),
     checkBoxes(),
+    checkSaidPlugin(),
     placeholderGuard(),
   ];
   if (options.writable) {

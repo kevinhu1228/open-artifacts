@@ -14,6 +14,7 @@ import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileN
 import { type ImageTarget, getImages, setImages } from './store.ts';
 import { upload } from './upload.ts';
 import { suggestingNow } from '../suggest/mode.ts';
+import { REMOVAL_SAID } from './removed-said.ts';
 
 /** The picture selected in the tab shown. */
 export function selectedTarget(): ImageTarget | null {
@@ -115,7 +116,7 @@ export function deleteImage(target: ImageTarget): void {
   const { view, node, pos } = found;
   const tr = view.state.tr.delete(pos, pos + node.nodeSize);
   tr.setSelection(Selection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size))));
-  view.dispatch(tr.scrollIntoView());
+  view.dispatch(tr.scrollIntoView().setMeta(REMOVAL_SAID, true));
   view.focus();
   announce(isVideoType(node.attrs.mime) ? 'Video removed' : 'Image removed');
 }
