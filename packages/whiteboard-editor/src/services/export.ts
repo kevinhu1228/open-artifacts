@@ -11,7 +11,7 @@
 
 import { saveFile as saveKit } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import { PAGE_CARD_TOP_LEVEL, boardPages, hasFlowingArrow, pageAncestors, pageContent, pagePicture, type ColorScheme, type PageId } from '@openartifactsai/whiteboard-core';
+import { PAGE_CARD_TOP_LEVEL, boardPages, hasFlowingArrow, pageAncestors, pageContent, pagePicture, type BoardElement, type ColorScheme, type PageId } from '@openartifactsai/whiteboard-core';
 import { boardPngFilename, EXPORT_MAX_PX, exportFrameFor } from '../export/frame.ts';
 import type { PageCardFace } from '../export/paint.ts';
 import { exportBoardFile } from '../export/board-file.ts';
@@ -19,6 +19,8 @@ import { exportBoardGif } from '../export/gif.ts';
 import { FLOW_GIF_MAX_PX, FLOW_VIDEO_MAX_PX } from '../export/flow-frames.ts';
 import { canEncodeBoardVideo, exportBoardMp4 } from '../export/mp4.ts';
 import { exportBoardPng } from '../export/png.ts';
+import { embedDrawable, shootEmbed } from '../elements/embed-control.ts';
+import { boardPictureNotes, pictureNotesTitle, planEmbedShots } from '../lib/embed-shots.ts';
 import { useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { usePresence } from '../state/presence.ts';
@@ -55,6 +57,26 @@ export interface RenderBoardPngOptions {
 
 /** An export is running (one at a time). */
 let busy = false;
+/** How many web embeds the last board picture left blank. */
+let blankEmbeds = 0;
+
+/** The web embeds' pages drawn for a board picture at `scale`, and how many stay blank (see `lib/embed-shots.ts`). */
+async function shootEmbeds(elements: readonly BoardElement[], scale: number): Promise<{ shots: Map<string, HTMLCanvasElement>; blank: number }> {
+  const { asks, embeds } = planEmbedShots(elements, scale, embedDrawable);
+  const shots = new Map<string, HTMLCanvasElement>();
+  await Promise.all(
+    asks.map(async ({ id, width, height }) => {
+      const pixels = await shootEmbed(id, width, height).catch(() => null);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (pixels === null || ctx === null) return;
+      [canvas.width, canvas.height] = [pixels.width, pixels.height];
+      ctx.putImageData(pixels, 0, 0);
+      shots.set(id, canvas);
+    }),
+  );
+  return { shots, blank: embeds - shots.size };
+}
 /** The notice that a page is too big to send, while it shows. */
 let tooManyToast: string | undefined;
 
@@ -118,17 +140,20 @@ export async function renderBoardPng(options: RenderBoardPngOptions = {}): Promi
     pageCard: pageCardResolver(options.scheme ?? useTheme.getState().scheme),
   };
   const frame = exportFrameFor(input.elements, input.measures, options.maxPx ?? EXPORT_MAX_PX);
+  const { shots, blank } = await shootEmbeds(input.elements, frame?.scale ?? 1);
+  blankEmbeds = blank;
   const painted = await paintLooksForExport(input.elements, input.scheme, frame?.scale ?? 1);
   try {
     let maxPx = options.maxPx;
     for (;;) {
-      const { blob } = await exportBoardPng({ ...input, looks: painted.looks, ...(maxPx !== undefined ? { maxPx } : {}) });
+      const { blob } = await exportBoardPng({ ...input, looks: painted.looks, embedShots: shots, ...(maxPx !== undefined ? { maxPx } : {}) });
       const next = Math.floor((maxPx ?? 4096) * 0.75);
       if (blob.size <= maxBytes || next < MIN_RETRY_PX) return blob;
       maxPx = next;
     }
   } finally {
     painted.release();
+    for (const canvas of shots.values()) canvas.width = 0;
   }
 }
 
@@ -257,6 +282,10 @@ async function runShellExport(request: string, format: string, variant: string |
     shell.exportState(request, 'done');
     const notice = savedNotice(file.name, saved);
     if (notice) toast.add(notice);
+    if (format === 'png') {
+      const title = pictureNotesTitle(boardPictureNotes(blankEmbeds, boardPages(useBoard.getState().whole.content).length > 1));
+      if (title !== undefined) toast.add({ title });
+    }
   } catch (error) {
     shell.exportState(request, 'failed', error instanceof Error ? error.message : String(error));
   } finally {

@@ -39,7 +39,7 @@ import { StickerPicker } from './StickerPicker.tsx';
 import { Card, ChromeButton, ChromeDivider, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type Swatch } from './chrome.tsx';
 
 /** File types the picture picker accepts. */
-export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,image/bmp,video/mp4,video/webm,video/quicktime';
+export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/avif,image/bmp,image/heic,image/heif,image/tiff,video/mp4,video/webm,video/quicktime';
 
 /** Picks a tool from a toolbar button: the active tool again goes back to Select. */
 function pickFromButton(next: ToolPick): void {

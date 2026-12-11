@@ -29,6 +29,8 @@ export interface BoardPngInput {
   timeoutMs?: number;
   /** Painted looks of drawings (object URLs by element id); the others draw as written. */
   looks?: ReadonlyMap<string, string>;
+  /** Web embeds' pages as they looked, by element id (see {@link PaintOptions}). */
+  embedShots?: ReadonlyMap<string, CanvasImageSource>;
 }
 
 /** A board picture and what became of its pictures. */
@@ -55,6 +57,7 @@ export async function exportBoardPng(input: BoardPngInput): Promise<BoardPng> {
       showAuthors: input.showAuthors,
       faceName: input.faceName,
       ...(input.pageCard ? { pageCard: input.pageCard } : {}),
+      ...(input.embedShots ? { embedShots: input.embedShots } : {}),
     });
     let encoded: Blob;
     try {

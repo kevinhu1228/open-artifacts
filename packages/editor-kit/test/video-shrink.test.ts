@@ -209,6 +209,21 @@ describe('shrink queue', () => {
     assert.equal(useVideoShrink.getState().jobs.length, 0);
   });
 
+  it('lets a shrunk video rest out of the queue and takes it up again until it is placed', async () => {
+    fakeWorkers((job) => (job.kind === 'probe' ? [{ kind: 'probed', probe: probe() }] : [encoded(1000)]));
+    const ticket = queueShrink(source());
+    await ticket.result;
+    ticket.rest();
+    assert.equal(useVideoShrink.getState().jobs.length, 0);
+    assert.equal(ticket.resume(), true);
+    assert.equal(useVideoShrink.getState().jobs[0]?.phase, 'placing');
+    assert.equal(ticket.resume(), true);
+    assert.equal(useVideoShrink.getState().jobs.length, 1);
+    ticket.placed();
+    assert.equal(ticket.resume(), false);
+    assert.equal(useVideoShrink.getState().jobs.length, 0);
+  });
+
   it('cancels a queued video and the one being shrunk', async () => {
     fakeWorkers((job) => (job.kind === 'probe' ? [{ kind: 'probed', probe: probe() }] : []));
     const first = queueShrink(source());

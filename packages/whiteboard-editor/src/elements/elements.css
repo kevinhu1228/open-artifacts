@@ -1110,6 +1110,11 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   pointer-events: auto;
 }
 
+/* A file or link dragged in from outside passes over embeds to the board. */
+html[data-wb-file-drag] .wb-html-frame {
+  pointer-events: none !important;
+}
+
 .wb-html-stopped {
   box-sizing: border-box;
   height: 100%;

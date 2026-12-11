@@ -111,6 +111,7 @@ import {
   type ContainerElement,
   type ElementMeasures,
   type ElementsById,
+  type HtmlElement,
   type ImageElement,
   type SketchWord,
   type NoteElement,
@@ -126,6 +127,7 @@ import { iconStickerColor } from '../ui/StickerGlyph.tsx';
 import { emojiArtKey } from '../lib/noto-emoji.ts';
 import { paintPictureMarks, stickerPicture } from '../lib/sticker-picture.ts';
 import { sketchWordInk } from '../lib/screen-sketch.ts';
+import { embedPageBox, EMBED_PAGE_INSET } from '../lib/embed-shots.ts';
 import type { ExportFrame } from './frame.ts';
 import {
   EXPORT_CARD_COLORS,
@@ -172,6 +174,8 @@ export interface PaintOptions {
   faceName(personId: string): string | undefined;
   /** What a card of one of the board's pages shows: its name, the pages above it and its picture (`undefined`: deleted). */
   pageCard?(page: PageId): PageCardFace | undefined;
+  /** Web embeds' pages as they looked, by element id (see `lib/embed-shots.ts`); the others draw as a card with their title. */
+  embedShots?: ReadonlyMap<string, CanvasImageSource>;
   /**
    * How far flowing arrows' dashes have travelled, 0 to 1 of one dash
    * period (`ARROW_FLOW`). Default 0: the dashes sit where a still dashed
@@ -576,6 +580,27 @@ function paintCard(scope: PaintScope, box: Box, radius: number): void {
   ctx.fillStyle = dark ? DARK_THEME_INK : DARK_CONTRAST_TEXT;
 }
 
+/** Paints a web embed with its page as it looked: its tab with the page's title, the card below, the page inside. */
+function paintEmbedShot(scope: PaintScope, el: HtmlElement, shot: CanvasImageSource): void {
+  const { ctx, dark } = scope;
+  const page = embedPageBox(el);
+  const card = { x: el.x, y: page.y - EMBED_PAGE_INSET.edge, w: el.w, h: page.h + 2 * EMBED_PAGE_INSET.edge };
+  const title = htmlDocumentTitle(el.html) ?? 'Embed';
+  ctx.save();
+  ctx.font = canvasFontFor(12, 500);
+  const tabWidth = Math.max(0, Math.min(el.w - 16, ctx.measureText(title).width + 20));
+  paintCard(scope, { x: el.x + 8, y: el.y, w: tabWidth, h: EMBED_PAGE_INSET.tab + 8 }, 8);
+  ctx.fillStyle = dark ? 'rgba(255,255,255,.4)' : 'rgba(0,0,0,.465)';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, el.x + 18, el.y + EMBED_PAGE_INSET.tab / 2 + 2, Math.max(0, tabWidth - 20));
+  paintCard(scope, card, 8);
+  traceRoundedRect(ctx, page.x, page.y, page.w, page.h, 7);
+  ctx.clip();
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(shot, page.x, page.y, page.w, page.h);
+  ctx.restore();
+}
+
 /** Paints a card of one of the board's pages: its picture over its name and the pages above it. */
 function paintPageCard(scope: PaintScope, el: LinkElement, page: PageId): void {
   const { ctx } = scope;
@@ -817,6 +842,8 @@ function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
     case 'sticker':
       return paintSticker(scope, el, turn);
     case 'html': {
+      const shot = scope.options.embedShots?.get(el.id);
+      if (shot !== undefined) return paintEmbedShot(scope, el, shot);
       ctx.save();
       paintCard(scope, el, 10);
       ctx.font = canvasFontFor(13, 500);

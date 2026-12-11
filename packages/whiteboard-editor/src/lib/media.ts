@@ -9,6 +9,7 @@
 
 import { videoLimit } from '@openartifactsai/editor-kit/video-shrink';
 import { blobToDataUrl, drawScaled, edgeScale, encodePreferringWebp } from '@openartifactsai/export-kit';
+import { isArtifactError } from '@openartifactsai/runtime';
 
 /** Picture types the board takes. */
 export const IMAGE_MIME_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'];
@@ -22,8 +23,12 @@ const QUICKTIME = 'video/quicktime';
 export const MAX_IMAGE_UPLOAD_BYTES = 2 * 1024 * 1024;
 /** Stored pictures are shrunk under this many bytes (1.5 MB)… */
 export const MAX_STORED_IMAGE_BYTES = 1.5 * 1024 * 1024;
-/** …and this many pixels on the longest edge. */
+/** …and this many pixels on the longest edge (long or wide pictures keep more, see {@link storedImageEdge}). */
 export const MAX_STORED_IMAGE_EDGE = 2560;
+/** The longest edge a long or wide stored picture can keep. */
+const MAX_WIDENED_EDGE = 8192;
+/** A stored picture keeps up to this share of the pixels of a square at {@link MAX_STORED_IMAGE_EDGE}. */
+const STORED_AREA_SHARE = 0.75;
 /** Largest inline picture, in bytes, when uploads are unavailable. */
 export const MAX_INLINE_IMAGE_BYTES = 70 * 1024;
 /** Largest video stored as is where the host names no limit of its own (32 MB); larger ones are shrunk first where the browser can. */
@@ -58,10 +63,27 @@ export function fileMimeType(file: Pick<File, 'type' | 'name'>): string {
   return MIME_BY_EXTENSION[extension] ?? '';
 }
 
+/** Picture formats only some browsers open, by the name people know them by. */
+export type PartlyOpenedFormat = 'HEIC' | 'TIFF';
+
+/** The format of a HEIC or TIFF file (by its type or its name), else `undefined`. */
+export function partlyOpenedFormat(file: Pick<File, 'type' | 'name'>): PartlyOpenedFormat | undefined {
+  const type = file.type.toLowerCase();
+  const extension = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase() ?? '';
+  if (type.startsWith('image/heic') || type.startsWith('image/heif') || extension === 'heic' || extension === 'heif') return 'HEIC';
+  if (type.startsWith('image/tiff') || extension === 'tif' || extension === 'tiff') return 'TIFF';
+  return undefined;
+}
+
+/** True for a declared HEIC or TIFF type: such pictures are taken, and re-encoded, when the browser can open them. */
+function declaresPartlyOpened(type: string): boolean {
+  return type !== '' && partlyOpenedFormat({ type, name: '' }) !== undefined;
+}
+
 /** True for a picture the board takes (directly or re-encoded). */
 export function isImageFile(file: Pick<File, 'type' | 'name'>): boolean {
   const type = fileMimeType(file);
-  return IMAGE_MIME_TYPES.includes(type) || TRANSCODED_IMAGE_TYPES.includes(type);
+  return IMAGE_MIME_TYPES.includes(type) || TRANSCODED_IMAGE_TYPES.includes(type) || declaresPartlyOpened(file.type);
 }
 
 /** True for any video file (whether the board can play it is checked on insert). */
@@ -75,11 +97,38 @@ export function isBoardMediaFile(file: Pick<File, 'type' | 'name'>): boolean {
 }
 
 /** Why a picture or video was refused, in words people read. */
-export type MediaRefusal = 'unsupported_type' | 'too_large' | 'old_quicktime' | 'unplayable' | 'unavailable' | 'upload_failed' | 'decode_failed' | 'svg_unreadable';
+export type MediaRefusal =
+  | 'unsupported_type'
+  | 'too_large'
+  | 'old_quicktime'
+  | 'unplayable'
+  | 'unavailable'
+  | 'upload_failed'
+  | 'decode_failed'
+  | 'svg_unreadable'
+  | 'heic_unopened'
+  | 'tiff_unopened';
+
+/** The refusal for a picture the browser could not decode. */
+export function undecodedRefusal(file: Pick<File, 'type' | 'name'>): MediaRefusal {
+  const format = partlyOpenedFormat(file);
+  if (format === 'HEIC') return 'heic_unopened';
+  if (format === 'TIFF') return 'tiff_unopened';
+  return fileMimeType(file) === 'image/svg+xml' ? 'svg_unreadable' : 'decode_failed';
+}
+
+/** Said of a HEIC or TIFF file this browser cannot open. */
+export function unopenedFormatMessage(format: PartlyOpenedFormat): string {
+  return `${format} files can\u2019t be opened here. Save as JPEG or PNG and try again.`;
+}
 
 /** The message for a refusal. */
 export function mediaRefusalMessage(reason: MediaRefusal, video: boolean): string {
   switch (reason) {
+    case 'heic_unopened':
+      return unopenedFormatMessage('HEIC');
+    case 'tiff_unopened':
+      return unopenedFormatMessage('TIFF');
     case 'unsupported_type':
       return video ? 'Only .mp4, .mov and .webm videos can be added. Convert it to .mp4 (H.264) first.' : 'The board takes PNG, JPEG, GIF, WebP, SVG, AVIF and BMP pictures.';
     case 'too_large':
@@ -132,6 +181,73 @@ export const REPLACE_MEDIA_MESSAGES = {
   done: (video: boolean): string => (video ? 'Video replaced' : 'Image replaced'),
   wrongKind: (video: boolean): string => (video ? 'Pick a video file to replace a video.' : 'Pick an image file to replace an image.'),
 } as const;
+
+/* -------------------------------------------------------------------------- */
+/* Uploads that miss                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * How an upload missed: there are no uploads here; the host turned this
+ * viewer away (no permission, a removed artifact); the host refused this
+ * file (too large, a shape it does not take); or it failed in a way that may
+ * pass (the network, a busy host).
+ */
+export type UploadMiss = 'no_uploads' | 'turned_away' | 'file_refused' | 'failed';
+
+/** The {@link UploadMiss} an upload's rejection stands for. */
+export function uploadMissOf(error: unknown): UploadMiss {
+  if (isArtifactError(error, 'not_granted') || isArtifactError(error, 'not_writer') || isArtifactError(error, 'not_found')) return 'turned_away';
+  if (isArtifactError(error, 'invalid')) return 'file_refused';
+  return 'failed';
+}
+
+/** Whether trying the same upload again cannot help. */
+export function uploadMissLasts(miss: UploadMiss): boolean {
+  return miss !== 'failed';
+}
+
+/** Why a picture went into the board as a small inline copy instead of an upload. */
+export type InlineCopyReason = 'no_uploads' | 'gif_too_large' | 'not_as_is' | 'upload_failed';
+
+/** The {@link InlineCopyReason} of an upload that missed. */
+export function inlineCopyReasonOf(miss: UploadMiss): InlineCopyReason {
+  if (miss === 'no_uploads' || miss === 'turned_away') return 'no_uploads';
+  return miss === 'file_refused' ? 'not_as_is' : 'upload_failed';
+}
+
+/** What was kept as an inline copy: a picture, or the cover image of a video. */
+export type InlineCopyOf = 'image' | 'cover';
+
+/** Said when a picture was kept as an inline copy. */
+export function inlineCopyMessage(reason: InlineCopyReason, of: InlineCopyOf): string {
+  const what = of === 'image' ? 'the image' : 'the video\u2019s cover image';
+  switch (reason) {
+    case 'no_uploads':
+      return `Stored a compressed copy of ${what} (uploads aren\u2019t available in this view).`;
+    case 'gif_too_large':
+      return 'GIFs over 2 MB are added as still pictures.';
+    case 'not_as_is':
+      return 'Stored a compressed copy of the image (this file type or size can\u2019t be uploaded as-is).';
+    case 'upload_failed':
+      return `Stored a compressed copy of ${what} (the upload didn\u2019t go through).`;
+  }
+}
+
+/**
+ * Whether to say `reason` now, noting it in `said`: each reason once per
+ * add, the one about uploads being unavailable once per visit (see
+ * {@link forgetInlineCopyNotes}).
+ */
+export function noteInlineCopy(said: Set<InlineCopyReason>, reason: InlineCopyReason): boolean {
+  if (said.has(reason)) return false;
+  said.add(reason);
+  return true;
+}
+
+/** Starts a new add: forgets the reasons said, except that uploads are unavailable. */
+export function forgetInlineCopyNotes(said: Set<InlineCopyReason>): void {
+  for (const reason of [...said]) if (reason !== 'no_uploads') said.delete(reason);
+}
 
 /* -------------------------------------------------------------------------- */
 /* Pictures                                                                   */
@@ -214,14 +330,26 @@ async function encodeCanvas(canvas: HTMLCanvasElement, quality: number): Promise
 }
 
 /**
- * Shrinks a picture until it is under `maxBytes` and `maxEdge`: each try
- * draws it smaller (×0.7) until the edge reaches {@link MIN_EDGE}.
+ * The longest edge a stored picture of `size` keeps: `edge`, or for a long
+ * or wide picture more, so it keeps as many pixels as a squarer one would
+ * (at most {@link MAX_WIDENED_EDGE}).
  */
-export async function downsampleImage(blob: Blob, options: { maxEdge: number; maxBytes: number }): Promise<Blob> {
+export function storedImageEdge(size: PixelSize, edge = MAX_STORED_IMAGE_EDGE): number {
+  const keptArea = STORED_AREA_SHARE * edge * edge;
+  const widened = Math.floor(Math.max(size.w, size.h) * Math.sqrt(keptArea / (size.w * size.h)));
+  return Math.max(edge, Math.min(MAX_WIDENED_EDGE, widened));
+}
+
+/**
+ * Shrinks a picture until it is under `maxBytes` and `maxEdge` (widened
+ * for long and wide pictures with `widen`, see {@link storedImageEdge}):
+ * each try draws it smaller (×0.7) until the edge reaches {@link MIN_EDGE}.
+ */
+export async function downsampleImage(blob: Blob, options: { maxEdge: number; maxBytes: number; widen?: boolean }): Promise<Blob> {
   const source = await decodeImage(blob);
   try {
     const size = sourceSize(source);
-    let edge = Math.min(options.maxEdge, Math.max(size.w, size.h));
+    let edge = Math.min(options.widen === true ? storedImageEdge(size, options.maxEdge) : options.maxEdge, Math.max(size.w, size.h));
     for (;;) {
       const encoded = await encodeCanvas(drawWithin(source, size, edge), 0.86);
       if (encoded.size <= options.maxBytes || edge <= MIN_EDGE) {
@@ -241,17 +369,20 @@ export async function inlineImageDataUrl(blob: Blob): Promise<string> {
   return blobToDataUrl(small, () => new Error('Could not read the file.'));
 }
 
+/** The stored limits a picture is shrunk to. */
+const STORED_LIMITS = { maxEdge: MAX_STORED_IMAGE_EDGE, maxBytes: MAX_STORED_IMAGE_BYTES, widen: true } as const;
+
 /**
- * The picture to upload: GIFs as they are (so they keep moving), SVG, AVIF
- * and BMP re-encoded, and anything over the stored limits shrunk.
+ * The picture to upload: GIFs as they are (so they keep moving), SVG, AVIF,
+ * BMP, HEIC and TIFF re-encoded, and anything over the stored limits shrunk.
  */
 export async function prepareImageUpload(file: Blob): Promise<Blob> {
   const type = fileMimeType(file as File);
   if (type === 'image/gif') return file;
-  if (TRANSCODED_IMAGE_TYPES.includes(type)) return downsampleImage(file, { maxEdge: MAX_STORED_IMAGE_EDGE, maxBytes: MAX_STORED_IMAGE_BYTES });
+  if (TRANSCODED_IMAGE_TYPES.includes(type) || declaresPartlyOpened(file.type)) return downsampleImage(file, STORED_LIMITS);
   const size = await imagePixelSize(file);
-  if (file.size <= MAX_STORED_IMAGE_BYTES && size !== undefined && Math.max(size.w, size.h) <= MAX_STORED_IMAGE_EDGE) return file;
-  return downsampleImage(file, { maxEdge: MAX_STORED_IMAGE_EDGE, maxBytes: MAX_STORED_IMAGE_BYTES });
+  if (file.size <= MAX_STORED_IMAGE_BYTES && size !== undefined && Math.max(size.w, size.h) <= storedImageEdge(size)) return file;
+  return downsampleImage(file, STORED_LIMITS);
 }
 
 /* -------------------------------------------------------------------------- */

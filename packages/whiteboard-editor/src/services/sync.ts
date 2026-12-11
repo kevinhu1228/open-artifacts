@@ -458,7 +458,12 @@ export function startSync(options: SyncOptions = {}): () => void {
       ],
     });
   };
-  stops.push(history.subscribe(publishHistory));
+  stops.push(
+    history.subscribe(() => {
+      publishHistory();
+      useHistory.setState((state) => ({ changes: state.changes + 1 }));
+    }),
+  );
   stops.push(
     installUndoHandler({
       undo() {

@@ -121,10 +121,14 @@ export function embedEnterAction(element: HtmlElement): 'use' | 'run-again' | un
 /* Frames                                                                   */
 /* ------------------------------------------------------------------------ */
 
-/** What a mounted embed frame offers the keyboard. */
+/** What a mounted embed frame offers the keyboard, and the board's picture. */
 export interface EmbedFrameControl {
   /** Hands the frame the keyboard (it is selected alone first). */
   use(): void;
+  /** Whether the frame's page is running and can be drawn. */
+  drawable?(): boolean;
+  /** The frame's page drawn `width` × `height` pixels; `null` when it could not be. */
+  shoot?(width: number, height: number): Promise<ImageData | null>;
 }
 
 const frames = new Map<ElementId, EmbedFrameControl>();
@@ -135,6 +139,16 @@ export function registerEmbedFrame(id: ElementId, control: EmbedFrameControl): (
   return () => {
     if (frames.get(id) === control) frames.delete(id);
   };
+}
+
+/** Whether embed `id` has a running frame that can draw its page. */
+export function embedDrawable(id: ElementId): boolean {
+  return frames.get(id)?.drawable?.() === true;
+}
+
+/** Embed `id`'s page drawn `width` × `height` pixels; `null` when it has no running frame or could not be drawn. */
+export async function shootEmbed(id: ElementId, width: number, height: number): Promise<ImageData | null> {
+  return (await frames.get(id)?.shoot?.(width, height)) ?? null;
 }
 
 /** Uses embed `id` (Enter on it): selects it alone and hands its frame the keyboard. `false` when it has no frame. */

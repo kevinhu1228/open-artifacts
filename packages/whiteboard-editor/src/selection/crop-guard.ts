@@ -1,16 +1,49 @@
 /**
  * Cropping a picture someone else changes: when a change from elsewhere
  * takes the picture away, swaps it, or resizes it, cropping stops, its
- * gestures with it, and a notice says why. Crops write as they go, so what
- * was cropped so far stays.
+ * gestures with it, and a notice says why. The crop is not kept: crops
+ * write as they go, so what cropping changed is taken back wherever the
+ * change from elsewhere left it as it was.
  *
  * Pure: unit-tested. The crop frame (`SelectionOverlay.tsx`) listens.
  */
 
-import type { Board, BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
+import type { Board, BoardElement, ElementId, ImageCrop, ImageElement } from '@openartifactsai/whiteboard-core';
 
 /** Said when cropping stops because someone else changed the picture. */
-export const CROP_IMAGE_CHANGED_ELSEWHERE = 'Someone else changed this picture, so cropping stopped.';
+export const CROP_IMAGE_CHANGED_ELSEWHERE = 'The picture changed while you were cropping, so the crop was not kept.';
+
+/** A picture's frame on the board and its crop. */
+export interface ImageFraming {
+  box: Pick<ImageElement, 'x' | 'y' | 'w' | 'h'>;
+  crop: ImageCrop | undefined;
+}
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The framing that takes back what cropping changed (`start` → `before`)
+ * in each value the change from elsewhere (`before` → `after`) left as it
+ * was, so a picture moved elsewhere keeps the move and loses the crop;
+ * `undefined` when there is nothing to take back.
+ */
+export function framingWithoutCrop(start: ImageFraming, before: ImageFraming, after: ImageFraming): ImageFraming | undefined {
+  const back = <T>(from: T, was: T, now: T): T => (same(now, was) ? from : now);
+  const box = {
+    x: back(start.box.x, before.box.x, after.box.x),
+    y: back(start.box.y, before.box.y, after.box.y),
+    w: back(start.box.w, before.box.w, after.box.w),
+    h: back(start.box.h, before.box.h, after.box.h),
+  };
+  const result: ImageFraming = { box, crop: back(start.crop, before.crop, after.crop) };
+  return same(result, after) ? undefined : result;
+}
+
+/** The framing of image `id` on `board`, if it is there. */
+export function framingIn(board: Board, id: ElementId): ImageFraming | undefined {
+  const image = board.content.elements.find((element) => element.id === id);
+  return image?.type === 'image' ? { box: { x: image.x, y: image.y, w: image.w, h: image.h }, crop: image.crop } : undefined;
+}
 
 /** Whether a change from elsewhere, `previous` → `next`, changed the picture being cropped: removed it, or changed its source or size. */
 export function cropPictureChanged(previous: BoardElement | undefined, next: BoardElement | undefined): boolean {

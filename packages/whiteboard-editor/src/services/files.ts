@@ -22,15 +22,31 @@
  * ({@link replaceImageFile}); see `lib/image-replace.ts` for where it goes.
  */
 
-import { canShrinkVideos, EncoderMissing, queueShrink, ShrinkCancelled, shrinkCancelled, ShrinkFailed, shrinkFailureMessage, videoLimit } from '@openartifactsai/editor-kit/video-shrink';
+import {
+  canShrinkVideos,
+  EncoderMissing,
+  queueShrink,
+  ShrinkCancelled,
+  shrinkCancelled,
+  ShrinkFailed,
+  shrinkFailureMessage,
+  videoLimit,
+  type ShrinkTicket,
+  type ShrunkVideo,
+} from '@openartifactsai/editor-kit/video-shrink';
 import { toast } from '@openartifactsai/ui';
 import { MAX_ELEMENT_SIZE, createElementId, isElementLocked, wouldExceedElementLimit, type ElementId, type ImageElement } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import {
   fileMimeType,
+  forgetInlineCopyNotes,
+  inlineCopyMessage,
+  inlineCopyReasonOf,
   inlineImageDataUrl,
   isBoardMediaFile,
   mediaReplaceRefusalMessage,
+  noteInlineCopy,
+  partlyOpenedFormat,
   REPLACE_MEDIA_MESSAGES,
   isImageFile,
   isVideoFile,
@@ -38,11 +54,18 @@ import {
   mediaRefusalMessage,
   prepareImageUpload,
   probeVideo,
+  undecodedRefusal,
+  unopenedFormatMessage,
+  uploadMissOf,
   withMimeType,
+  type InlineCopyOf,
+  type InlineCopyReason,
   type MediaRefusal,
   type PixelSize,
+  type UploadMiss,
   type VideoProbe,
 } from '../lib/media.ts';
+import { storeAskingAgain, type StoreOutcome, type StoreTry } from '../lib/upload-retry.ts';
 import { pastedPictureAlt } from '../lib/paste-tidy.ts';
 import { offerFilesToAsk } from '../collab/AskPanel.tsx';
 import { unsupportedDropMessage } from '../collab/attached-files.ts';
@@ -56,6 +79,7 @@ import { revealElements, viewCenter } from './navigation.ts';
 import type { RoomPlacer } from './room.ts';
 import { maybeSession } from './session.ts';
 import { announce, BOARD_FULL_MESSAGE } from './announce.ts';
+import { handLandedUndo } from './landed-undo.ts';
 
 /** Longest edge of a new picture, in screen pixels at the current zoom. */
 const NEW_MEDIA_SCREEN_EDGE = 400;
@@ -79,18 +103,33 @@ interface PlacedMedia {
 interface UploadedMedia {
   src: string;
   video?: string;
+  /** Why the picture (a video's cover) went in as an inline copy, when it did. */
+  inline?: InlineCopyReason;
 }
 
-/** Uploads a blob; `undefined` when uploads are unavailable or fail. */
-async function upload(blob: Blob, name: string): Promise<string | undefined> {
+/** A video whose upload missed. */
+interface VideoMissed {
+  missed: UploadMiss;
+}
+
+/** Uploads a blob: its URL, or how the upload missed. */
+async function upload(blob: Blob, name: string): Promise<string | { missed: UploadMiss }> {
   const assets = maybeSession()?.assets;
-  if (!assets) return undefined;
+  if (!assets) return { missed: 'no_uploads' };
   try {
     const record = await assets.upload(blob, { name });
     return record.url;
-  } catch {
-    return undefined;
+  } catch (error) {
+    return { missed: uploadMissOf(error) };
   }
+}
+
+/** The reasons for inline copies said so far (see `noteInlineCopy`). */
+const saidInlineCopies = new Set<InlineCopyReason>();
+
+/** Says once why a picture, or a video's cover, went in as an inline copy. */
+function sayInlineCopy(reason: InlineCopyReason | undefined, of: InlineCopyOf): void {
+  if (reason !== undefined && noteInlineCopy(saidInlineCopies, reason)) toast.add({ title: inlineCopyMessage(reason, of) });
 }
 
 /** The pixel size of a picture, or with a video its probe (videos need uploads). */
@@ -103,35 +142,53 @@ async function sizeMedia(file: File): Promise<{ size: PixelSize; probe?: VideoPr
   }
   const size = await imagePixelSize(file);
   if (size !== undefined) return { size };
-  return fileMimeType(file) === 'image/svg+xml' ? 'svg_unreadable' : 'decode_failed';
+  return undecodedRefusal(file);
+}
+
+/** Why a picture is not uploaded before it is tried: a GIF too large to keep moving, or no uploads here. */
+function inlineFromTheStart(file: File): InlineCopyReason | undefined {
+  if (fileMimeType(file) === 'image/gif' && file.size > 2 * 1024 * 1024) return 'gif_too_large';
+  return maybeSession()?.assets ? undefined : 'no_uploads';
 }
 
 /** Uploads one picture: to the asset store when possible, else inline. */
 async function uploadPicture(file: File): Promise<UploadedMedia | MediaRefusal> {
-  const gifTooLarge = fileMimeType(file) === 'image/gif' && file.size > 2 * 1024 * 1024;
-  if (!gifTooLarge && maybeSession()?.assets) {
+  let inline = inlineFromTheStart(file);
+  if (inline === undefined) {
     try {
       const prepared = await prepareImageUpload(file);
       const url = await upload(prepared, file.name);
-      if (url !== undefined) return { src: url };
+      if (typeof url === 'string') return { src: url };
+      inline = inlineCopyReasonOf(url.missed);
     } catch {
-      // Fall back to an inline picture below.
+      inline = 'upload_failed';
     }
   }
   try {
-    return { src: await inlineImageDataUrl(file) };
+    return { src: await inlineImageDataUrl(file), inline };
   } catch {
-    return 'too_large';
+    return partlyOpenedFormat(file) !== undefined ? undecodedRefusal(file) : 'too_large';
   }
 }
 
+/** The refusal said for a video whose upload missed. */
+const videoMissRefusal = (missed: UploadMiss): MediaRefusal => (missed === 'no_uploads' ? 'unavailable' : 'upload_failed');
+
 /** Uploads one video and its first frame (both need uploads). */
-async function uploadVideo(file: File, probe: VideoProbe): Promise<UploadedMedia | MediaRefusal> {
+async function uploadVideo(file: File, probe: VideoProbe): Promise<UploadedMedia | VideoMissed> {
   const video = await upload(withMimeType(file, probe.type), file.name);
-  if (video === undefined) return 'upload_failed';
-  const poster = (await upload(probe.poster, `${file.name}.poster`)) ?? (await inlineImageDataUrl(probe.poster).catch(() => undefined));
-  if (poster === undefined) return 'upload_failed';
-  return { src: poster, video };
+  if (typeof video !== 'string') return video;
+  const poster = await upload(probe.poster, `${file.name}.poster`);
+  if (typeof poster === 'string') return { src: poster, video };
+  const inline = await inlineImageDataUrl(probe.poster).catch(() => undefined);
+  if (inline === undefined) return { missed: 'failed' };
+  return { src: inline, video, inline: inlineCopyReasonOf(poster.missed) };
+}
+
+/** {@link uploadVideo}'s outcome with a miss as the refusal it is said as. */
+async function uploadVideoOrRefuse(file: File, probe: VideoProbe): Promise<UploadedMedia | MediaRefusal> {
+  const uploaded = await uploadVideo(file, probe);
+  return 'missed' in uploaded ? videoMissRefusal(uploaded.missed) : uploaded;
 }
 
 /** The size a new picture is drawn at: its own size, but at most a comfortable share of the view. */
@@ -169,6 +226,28 @@ export function unsupportedFilesMessage(): string {
   return unsupportedDropMessage(false);
 }
 
+/** Says why HEIC or TIFF files the browser did not type as pictures were not added; returns the other files. */
+function sayUnopenedFormats(files: readonly File[]): File[] {
+  const format = files.map(partlyOpenedFormat).find((found) => found !== undefined);
+  if (format !== undefined) toast.add({ title: unopenedFormatMessage(format) });
+  return files.filter((file) => partlyOpenedFormat(file) === undefined);
+}
+
+/**
+ * Selects items just added, unless a text is being typed in: then the
+ * typing goes on, and ⌘Z there takes the items back off the board until
+ * something is typed.
+ */
+function selectAdded(ids: readonly ElementId[]): void {
+  const selection = useSelection.getState();
+  if (selection.editing === null) {
+    selection.select(ids);
+    return;
+  }
+  const field = document.activeElement;
+  if (field instanceof HTMLElement && field.isContentEditable) handLandedUndo(field);
+}
+
 /**
  * Adds pictures and videos to the board: side by side around `at` (else
  * the middle of the view), or each where `place` finds for it. Other files
@@ -177,8 +256,12 @@ export function unsupportedFilesMessage(): string {
  */
 export async function insertFiles(files: readonly File[], at?: Point, place?: RoomPlacer): Promise<void> {
   if (!maybeSession()?.canEdit) return;
+  forgetInlineCopyNotes(saidInlineCopies);
   const media = files.filter(isBoardMediaFile);
-  if (media.length < files.length) offerFilesToAsk(files.filter((file) => !isBoardMediaFile(file)));
+  if (media.length < files.length) {
+    const others = sayUnopenedFormats(files.filter((file) => !isBoardMediaFile(file)));
+    if (others.length > 0) offerFilesToAsk(others);
+  }
   if (media.length === 0) return;
   const room = !wouldExceedElementLimit(useBoard.getState().whole.content, media.length);
   if (!room) {
@@ -205,14 +288,16 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
   const oversized = placed.filter(needsShrinking);
   const shrinking = oversized.map((item) => addShrunkVideo(item, selectedBefore));
   const ready = placed.filter((item) => !needsShrinking(item));
-  const uploaded = await Promise.all(ready.map((item) => (item.probe ? uploadVideo(item.file, item.probe) : uploadPicture(item.file))));
+  const uploaded = await Promise.all(ready.map((item) => (item.probe ? uploadVideoOrRefuse(item.file, item.probe) : uploadPicture(item.file))));
   const elements: ImageElement[] = [];
+  const inlineCopies: Array<readonly [InlineCopyReason | undefined, InlineCopyOf]> = [];
   uploaded.forEach((result, index) => {
     const item = ready[index]!;
     if (typeof result === 'string') refused.push([result, item.file]);
     else {
       const alt = pastedPictureAlt(item.file);
       elements.push({ ...item.element, type: 'image', src: result.src, ...(result.video !== undefined ? { video: result.video } : {}), ...(alt !== undefined ? { alt } : {}) });
+      inlineCopies.push([result.inline, result.video !== undefined ? 'cover' : 'image']);
     }
   });
   if (refused.length > 0) {
@@ -228,9 +313,10 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
     URL.revokeObjectURL(item.preview);
   }
   if (added) {
-    useSelection.getState().select(elements.map((element) => element.id));
+    selectAdded(elements.map((element) => element.id));
     // A placer moved the view itself as it went.
     if (place === undefined) revealElements(elements);
+    for (const [reason, of] of inlineCopies) sayInlineCopy(reason, of);
   }
   await Promise.all(shrinking);
 }
@@ -246,6 +332,34 @@ function shrinkMessage(error: unknown): string | undefined {
   return mediaRefusalMessage('upload_failed', true);
 }
 
+/** Label of the button that stores a shrunk video again after its upload missed. */
+export const STORE_AGAIN_LABEL = 'Try again';
+
+/** Puts a missed upload to the person: `message` with Try again; `false` when the notice is closed instead. */
+function askToStoreAgain(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    toast.add({ title: message, type: 'warning', timeout: 0, actionProps: { children: STORE_AGAIN_LABEL, onClick: () => resolve(true) }, onClose: () => resolve(false) });
+  });
+}
+
+/**
+ * Uploads a shrunk video (with the original's first frame); after a miss
+ * that may pass, offers to store the same copy again (`refusal` says the
+ * miss), the video resting out of the queue meanwhile.
+ */
+function storeShrunkVideo(ticket: ShrinkTicket, shrunk: ShrunkVideo, probe: VideoProbe, refusal: (reason: MediaRefusal) => string): Promise<StoreOutcome<UploadedMedia>> {
+  return storeAskingAgain({
+    store: async (): Promise<StoreTry<UploadedMedia>> => {
+      const uploaded = await uploadVideo(shrunk.file, { ...probe, type: shrunk.file.type });
+      return 'missed' in uploaded ? uploaded : { stored: uploaded };
+    },
+    cancelled: () => shrinkCancelled(ticket.id),
+    rest: () => ticket.rest(),
+    resume: () => ticket.resume(),
+    ask: (missed) => askToStoreAgain(refusal(videoMissRefusal(missed))),
+  });
+}
+
 /**
  * Shrinks a video over the limit in the queue, then uploads it (with the
  * original's first frame) and adds it on its own. It is selected only when
@@ -258,12 +372,13 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
   let added = false;
   try {
     const shrunk = await ticket.result;
-    const uploaded = await uploadVideo(shrunk.file, { ...item.probe, type: shrunk.file.type });
-    if (shrinkCancelled(ticket.id)) return;
-    if (typeof uploaded === 'string') {
-      message = { title: mediaRefusalMessage(uploaded, true) };
+    const stored = await storeShrunkVideo(ticket, shrunk, item.probe, (reason) => mediaRefusalMessage(reason, true));
+    if (stored.kind === 'dropped') return;
+    if (stored.kind === 'refused') {
+      message = { title: mediaRefusalMessage(videoMissRefusal(stored.miss), true) };
       return;
     }
+    const uploaded = stored.value;
     if (wouldExceedElementLimit(useBoard.getState().board.content, 1)) {
       message = { title: BOARD_FULL_MESSAGE };
       return;
@@ -272,7 +387,9 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
     added = changeElements((current) => [...current, element], { label: 'Add video' });
     if (!added) return;
     const selection = useSelection.getState();
-    if (selectedBefore.length === 0 && selection.ids === selectedBefore) selection.select([element.id]);
+    if (selection.editing !== null) selectAdded([element.id]);
+    else if (selectedBefore.length === 0 && selection.ids === selectedBefore) selection.select([element.id]);
+    sayInlineCopy(uploaded.inline, 'cover');
     if (shrunk.sound === 'dropped') message = { title: shrinkFailureMessage('sound-dropped') };
   } catch (error) {
     const title = shrinkMessage(error);
@@ -292,7 +409,12 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
  * it was instead.
  */
 export async function replaceImageFile(id: ElementId, file: File): Promise<void> {
-  if (!maybeSession()?.canEdit || !isBoardMediaFile(file)) return;
+  if (!maybeSession()?.canEdit) return;
+  if (!isBoardMediaFile(file)) {
+    sayUnopenedFormats([file]);
+    return;
+  }
+  forgetInlineCopyNotes(saidInlineCopies);
   const original = useBoard.getState().byId.get(id);
   if (original?.type !== 'image' || isElementLocked(original)) return;
   const video = original.video !== undefined;
@@ -316,13 +438,14 @@ export async function replaceImageFile(id: ElementId, file: File): Promise<void>
       const ticket = queueShrink(file);
       try {
         const shrunk = await ticket.result;
-        uploaded = await uploadVideo(shrunk.file, { ...sized.probe, type: shrunk.file.type });
-        if (shrinkCancelled(ticket.id)) return;
+        const outcome = await storeShrunkVideo(ticket, shrunk, sized.probe, (reason) => mediaReplaceRefusalMessage(reason, true));
+        if (outcome.kind === 'dropped') return;
+        uploaded = outcome.kind === 'stored' ? outcome.value : videoMissRefusal(outcome.miss);
         if (shrunk.sound === 'dropped') message = { title: shrinkFailureMessage('sound-dropped'), timeout: 0 };
       } finally {
         ticket.placed();
       }
-    } else uploaded = sized.probe !== undefined ? await uploadVideo(file, sized.probe) : await uploadPicture(file);
+    } else uploaded = sized.probe !== undefined ? await uploadVideoOrRefuse(file, sized.probe) : await uploadPicture(file);
     if (typeof uploaded === 'string') {
       message = { title: mediaReplaceRefusalMessage(uploaded, video) };
       return;
@@ -334,6 +457,7 @@ export async function replaceImageFile(id: ElementId, file: File): Promise<void>
       stored = id;
       useSelection.getState().select([id]);
       announce(REPLACE_MEDIA_MESSAGES.done(video));
+      sayInlineCopy(uploaded.inline, video ? 'cover' : 'image');
       return;
     }
     if (wouldExceedElementLimit(useBoard.getState().whole.content, 1)) {
@@ -345,6 +469,7 @@ export async function replaceImageFile(id: ElementId, file: File): Promise<void>
     if (!changeElements((elements) => [...elements, element], { label: video ? 'Add video' : 'Add picture' })) return;
     stored = element.id;
     useSelection.getState().select([element.id]);
+    sayInlineCopy(uploaded.inline, video ? 'cover' : 'image');
   } catch (error) {
     const title = shrinkMessage(error);
     if (title !== undefined) message = { title, timeout: 0 };

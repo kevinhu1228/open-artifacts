@@ -94,6 +94,7 @@ import { CROP_FIELD_WORDS, CROP_PRESSABLE, cropKeyAction, croppingKeysMessage } 
 import { isTypingTarget } from '../services/keyboard.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { closeSizeFields, openCropFields, useSizeFields } from '../services/size-fields.ts';
+import { dropCropAfterChange } from '../services/crop.ts';
 import { driveFromHandle, surfaceOf } from './drive.ts';
 import { registerInkPath, useInteraction, type ArrowDraft, type GuideLine, type InkLook } from './store.ts';
 import {
@@ -636,6 +637,7 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
     const off = onRemoteChange((next, previous) => {
       if (controller.signal.aborted || !cropTargetChanged(id, next, previous)) return;
       controller.abort();
+      dropCropAfterChange(id, previous);
       finishCrop();
       announce(CROP_IMAGE_CHANGED_ELSEWHERE);
       notify(CROP_IMAGE_CHANGED_ELSEWHERE);

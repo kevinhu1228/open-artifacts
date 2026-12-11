@@ -40,6 +40,7 @@ import { AimBar } from './ui/AimBar.tsx';
 import { AreaChoiceBar } from './ui/AreaChoiceBar.tsx';
 import { SizeFields } from './ui/SizeFields.tsx';
 import { GestureNotice } from './ui/GestureNotice.tsx';
+import { ReplaceHint } from './ui/ReplaceHint.tsx';
 import { BoardContextMenu } from './ui/ContextMenu.tsx';
 import { LinkCard } from './ui/LinkCard.tsx';
 import { SelectionBar } from './ui/SelectionBar.tsx';
@@ -157,6 +158,7 @@ export function App() {
             <SizeFields />
             <FindBar />
             <GestureNotice />
+            <ReplaceHint />
             <VideoShrinkNotice />
             <VersionHistory />
           </>

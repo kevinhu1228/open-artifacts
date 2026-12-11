@@ -54,6 +54,8 @@ import {
   EMBED_HEARTBEAT_MS,
   EMBED_PRESS_MAX_AGE_MS,
   EMBED_REFUSED_MESSAGE,
+  EMBED_SHOT_SETTLE_MS,
+  EMBED_SHOT_TIMEOUT_MS,
   EMBED_SILENCE_MESSAGES,
   EMBED_STARTING_MS,
   EMBED_STOP_MESSAGES,
@@ -250,6 +252,9 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     let looking: ReturnType<typeof setTimeout> | undefined;
     /** Whether this page had focus the last time the frame did not hold it. */
     let inPage = document.hasFocus();
+    /** Pictures asked of the frame and not yet answered, by request number. */
+    const shots = new Map<number, { width: number; height: number; resolve(pixels: ImageData | null): void }>();
+    let lastShot = 0;
     /** What last lost focus on this page (not a frame), since the last look. */
     let lastFocusOut: HTMLElement | SVGElement | null = null;
 
@@ -359,7 +364,12 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
           else redo();
         }
       } else if (message.kind === 'change' || message.kind === 'show') reader?.ask(message);
-      else if (heartbeat.echo(message.n)) {
+      else if (message.kind === 'shot') {
+        const pending = shots.get(message.shot);
+        if (pending === undefined) return;
+        const fits = message.width === pending.width && message.height === pending.height && message.pixels !== null;
+        pending.resolve(fits && message.pixels !== null ? new ImageData(new Uint8ClampedArray(message.pixels), message.width, message.height) : null);
+      } else if (heartbeat.echo(message.n)) {
         setSilent(false);
         if (boardOnEmbed(id)) announceIfIdle(EMBED_SILENCE_MESSAGES.responding);
       }
@@ -449,6 +459,23 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     }, EMBED_HEARTBEAT_MS);
 
     const unregister = registerEmbedFrame(id, {
+      drawable: () => !ended && port !== null,
+      shoot(width, height) {
+        const joined = port;
+        if (ended || joined === null) return Promise.resolve(null);
+        const shot = ++lastShot;
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => finish(null), EMBED_SHOT_SETTLE_MS + EMBED_SHOT_TIMEOUT_MS);
+          function finish(pixels: ImageData | null): void {
+            clearTimeout(timer);
+            shots.delete(shot);
+            resolve(pixels);
+          }
+          shots.set(shot, { width, height, resolve: finish });
+          const message: EmbedBoardMessage = { shot, width, height, settle: EMBED_SHOT_SETTLE_MS };
+          joined.postMessage(message);
+        });
+      },
       use() {
         if (ended) return;
         node.removeAttribute('aria-hidden');
@@ -473,6 +500,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       if (heartRef.current === heartbeat) heartRef.current = null;
       if (stopRef.current === stop) stopRef.current = null;
       unregister();
+      for (const pending of [...shots.values()]) pending.resolve(null);
       reader?.leave();
       clearInterval(poll);
       clearInterval(beats);

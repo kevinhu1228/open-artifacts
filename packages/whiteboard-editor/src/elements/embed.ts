@@ -107,7 +107,9 @@ export type EmbedPortMessage =
   /** The embed asks to bring item `id` into view. */
   | { kind: 'show'; id: string }
   /** The answer to heartbeat ping `n`. */
-  | { kind: 'echo'; n: number };
+  | { kind: 'echo'; n: number }
+  /** The picture asked for by shot request `shot`: `width` × `height` RGBA pixels, or `null` when the page could not be drawn. */
+  | { kind: 'shot'; shot: number; width: number; height: number; pixels: ArrayBuffer | null };
 
 /** A message from the board to an embed's bootstrap on its private port: heartbeat ping `ping`. */
 export interface EmbedPingMessage {
@@ -128,8 +130,25 @@ export interface EmbedAnswerMessage {
   took: boolean;
 }
 
+/** A message from the board to an embed's bootstrap on its private port: draw the page `width` × `height` pixels, after `settle` ms. */
+export interface EmbedShotRequest {
+  shot: number;
+  width: number;
+  height: number;
+  settle: number;
+}
+
+/** The longest edge of an embed's picture, in pixels. */
+export const MAX_EMBED_SHOT_EDGE = 8192;
+
+/** How long an embed's page settles before it is drawn for a picture, in milliseconds. */
+export const EMBED_SHOT_SETTLE_MS = 300;
+
+/** How long the board waits for an embed's picture once its page has settled, in milliseconds. */
+export const EMBED_SHOT_TIMEOUT_MS = 1500;
+
 /** What the board sends an embed's bootstrap on its private port. */
-export type EmbedBoardMessage = EmbedPingMessage | EmbedEnterMessage | EmbedCopyMessage | EmbedAnswerMessage;
+export type EmbedBoardMessage = EmbedPingMessage | EmbedEnterMessage | EmbedCopyMessage | EmbedAnswerMessage | EmbedShotRequest;
 
 /** Whether a posted message offers an embed's private port. */
 export function isEmbedPortOffer(data: unknown): data is EmbedPortOffer {
@@ -139,7 +158,7 @@ export function isEmbedPortOffer(data: unknown): data is EmbedPortOffer {
 /** The message an embed's bootstrap sent on its port, or `undefined` when it is not one. */
 export function readEmbedPortMessage(data: unknown): EmbedPortMessage | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const message = data as { kind?: unknown; age?: unknown; key?: unknown; n?: unknown; edits?: unknown; nth?: unknown; id?: unknown };
+  const message = data as { kind?: unknown; age?: unknown; key?: unknown; n?: unknown; edits?: unknown; nth?: unknown; id?: unknown; shot?: unknown; width?: unknown; height?: unknown; pixels?: unknown };
   const age = typeof message.age === 'number' && Number.isFinite(message.age) ? message.age : Infinity;
   switch (message.kind) {
     case 'press':
@@ -155,9 +174,20 @@ export function readEmbedPortMessage(data: unknown): EmbedPortMessage | undefine
       return typeof message.id === 'string' ? { kind: 'show', id: message.id } : undefined;
     case 'echo':
       return typeof message.n === 'number' ? { kind: 'echo', n: message.n } : undefined;
+    case 'shot': {
+      const { shot, width, height, pixels } = message;
+      if (typeof shot !== 'number' || !isShotEdge(width) || !isShotEdge(height)) return undefined;
+      if (pixels === null) return { kind: 'shot', shot, width, height, pixels: null };
+      return pixels instanceof ArrayBuffer && pixels.byteLength === width * height * 4 ? { kind: 'shot', shot, width, height, pixels } : undefined;
+    }
     default:
       return undefined;
   }
+}
+
+/** Whether a value is a picture edge an embed may draw. */
+function isShotEdge(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= MAX_EMBED_SHOT_EDGE;
 }
 
 /** Whether a posted message is a well-formed save from an embed. */
@@ -193,7 +223,19 @@ var entered=false,hold=Event.prototype.preventDefault,halt=Event.prototype.stopI
 var board=null,canChange=false,readers=[],asked=0,answered=0,whenAnswered;
 function copied(data){if(data.copy===null){board=null;canChange=false;return;}if(typeof data.copy!=='string')return;var next;try{next=fromJson(data.copy);}catch(e){return;}if(!next||typeof next!=='object')return;canChange=data.canChange===true;next.self=data.self;next.canChange=canChange;board=next;each(readers,board);}
 function answer(data){answered=data.answered;var fn=whenAnswered;whenAnswered=undefined;if(fn)each([fn],data.took===true);}
-port.onmessage=function(event){var data=event.data;if(!data)return;if(typeof data.ping==='number')tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=data.enter;else if(typeof data.answered==='number')answer(data);else if('copy' in data)copied(data);};
+function shoot(data){var n=data.shot,w=data.width,h=data.height;function done(pixels){var message={kind:'shot',shot:n,width:w,height:h,pixels:pixels};try{apply(send,port,pixels?[message,[pixels]]:[message]);}catch(e){}}
+function still(from,to){var canvas=document.createElement('canvas'),width=from.naturalWidth||from.width,height=from.naturalHeight||from.height;if(!width||!height)return;canvas.width=width;canvas.height=height;try{canvas.getContext('2d').drawImage(from,0,0);to.setAttribute('src',canvas.toDataURL());}catch(e){}}
+function flatten(from,to){if(!from.width||!from.height||!to.parentNode)return;var flat=document.createElement('img'),look=getComputedStyle(from);try{flat.setAttribute('src',from.toDataURL());}catch(e){return;}flat.setAttribute('style',(to.getAttribute('style')||'')+';position:'+look.position+';left:'+look.left+';top:'+look.top+';display:'+look.display+';margin:'+look.margin+';width:'+from.offsetWidth+'px;height:'+from.offsetHeight+'px');if(to.id)flat.id=to.id;flat.className=to.className;to.parentNode.replaceChild(flat,to);}
+later(function(){try{var root=document.documentElement,cw=Math.max(1,root.clientWidth||w),ch=Math.max(1,root.clientHeight||h),copy=root.cloneNode(true),i,from=root.querySelectorAll('img'),to=copy.querySelectorAll('img');
+for(i=0;i<from.length&&i<to.length;i++){to[i].setAttribute('decoding','sync');if(!/^data:/i.test(to[i].getAttribute('src')||'')){to[i].removeAttribute('srcset');still(from[i],to[i]);}}
+from=root.querySelectorAll('canvas');to=copy.querySelectorAll('canvas');for(i=0;i<from.length&&i<to.length;i++)flatten(from[i],to[i]);
+var gone;while((gone=copy.querySelector('script')))gone.remove();
+var fit=';width:'+cw+'px;height:'+ch+'px',body=copy.querySelector('body');copy.setAttribute('style',(copy.getAttribute('style')||'')+fit);if(body)body.setAttribute('style',(body.getAttribute('style')||'')+fit);
+var NS='http://www.w3.org/2000/svg',outer=document.createElementNS(NS,'svg'),inner=document.createElementNS(NS,'foreignObject');outer.setAttribute('width',String(cw));outer.setAttribute('height',String(ch));inner.setAttribute('width','100%');inner.setAttribute('height','100%');inner.appendChild(copy);outer.appendChild(inner);
+var picture=new Image();picture.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(outer));
+picture.decode().then(function(){var canvas=document.createElement('canvas'),g;canvas.width=w;canvas.height=h;g=canvas.getContext('2d');if(!g)throw new Error('no canvas');var paint=function(){g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(picture,0,0,w,h);};paint();later(function(){try{paint();done(g.getImageData(0,0,w,h).data.buffer);}catch(e){done(null);}},0);}).catch(function(){done(null);});}catch(e){done(null);}},data.settle);}
+function edge(value){return typeof value==='number'&&value>0&&value<=${MAX_EMBED_SHOT_EDGE}&&value===Math.floor(value);}
+port.onmessage=function(event){var data=event.data;if(!data)return;if(typeof data.ping==='number')tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=data.enter;else if(typeof data.answered==='number')answer(data);else if('copy' in data)copied(data);else if(typeof data.shot==='number'&&edge(data.width)&&edge(data.height))shoot(data);};
 parent.postMessage({boardEmbed:'port'},'*',[channel.port2]);
 function keep(event){if(!event.isTrusted||entered)return;apply(hold,event,[]);apply(halt,event,[]);}
 addEventListener('pointerdown',function(event){if(event.isTrusted){entered=true;tell({kind:'press',age:age(event)});}},true);

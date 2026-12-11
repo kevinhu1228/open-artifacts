@@ -2,11 +2,13 @@
  * Cancelling a crop: the frame and crop a picture had when cropping began
  * are kept, so ⌘Z while cropping puts them back (as one undo step) and
  * leaves crop mode. Crops write as they go, so leaving without cancelling
- * keeps them. Also the setters of the Exact crop fields.
+ * keeps them (unless the picture changed elsewhere meanwhile, see
+ * {@link dropCropAfterChange}). Also the setters of the Exact crop fields.
  */
 
-import { DEFAULT_IMAGE_CROP, isElementLocked, type ElementId, type ImageCrop, type ImageElement } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_IMAGE_CROP, isElementLocked, type Board, type ElementId, type ImageCrop, type ImageElement } from '@openartifactsai/whiteboard-core';
 import { CROP_FIELD_WORDS, cropMoves, cropSideTo, cropZoomTo, type CropSide } from '../lib/crop-fields.ts';
+import { framingIn, framingWithoutCrop, type ImageFraming } from '../selection/crop-guard.ts';
 import { cropFrameOnBoard, naturalImageSize, writeImageFrame } from '../selection/transform.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
@@ -16,11 +18,7 @@ import { announce } from './announce.ts';
 /** Said when ⌘Z cancels a crop. */
 export const CROP_CANCELLED_MESSAGE = CROP_FIELD_WORDS.canceled;
 
-/** A picture's frame on the board and its crop. */
-interface Framing {
-  box: Pick<ImageElement, 'x' | 'y' | 'w' | 'h'>;
-  crop: ImageCrop | undefined;
-}
+type Framing = ImageFraming;
 
 /** The picture being cropped and how it was framed when cropping began. */
 let started: { id: ElementId; framing: Framing | undefined } | null = null;
@@ -60,6 +58,22 @@ export function cancelCrop(): boolean {
   selection.setCropping(null);
   announce(CROP_CANCELLED_MESSAGE);
   return true;
+}
+
+/**
+ * Takes back what cropping `id` changed once a change from elsewhere (from
+ * `previous`) changed the picture, wherever that change left it as it was
+ * (`selection/crop-guard.ts`). Called before crop mode ends.
+ */
+export function dropCropAfterChange(id: ElementId, previous: Board): void {
+  const from = started?.id === id ? started.framing : undefined;
+  const before = framingIn(previous, id);
+  if (from === undefined || before === undefined) return;
+  queueMicrotask(() => {
+    const after = framingOf(id);
+    const back = after === undefined ? undefined : framingWithoutCrop(from, before, after);
+    if (back !== undefined && !isElementLocked(pictureOf(id))) writeImageFrame(id, back.box, back.crop, gestureKey('crop-drop', id));
+  });
 }
 
 /** The picture's frame size, its picture's natural size and its crop, when it can be cropped here. */

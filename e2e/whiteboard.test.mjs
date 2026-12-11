@@ -5097,4 +5097,247 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
+
+  describe('whiteboard polish: files and media', { skip: noBrowser }, () => {
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const said = text => `[...document.querySelectorAll('[aria-live], [data-toast]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const otherPicture = '00112233445566778899aabbccddeeff';
+    const openBoard = async (name, elements, { picture = false } = {}) => {
+      const board = tmpDir(name);
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: name, order: Object.keys(elements) }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      if (picture) {
+        fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+        fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'diagram.png', contentType: 'image/png', bytes: bytes.length }));
+        const other = png([200, 30, 30]);
+        fs.writeFileSync(path.join(board, '_blobs', otherPicture), other);
+        fs.writeFileSync(path.join(board, '_blobs', otherPicture + '.json'), JSON.stringify({ name: 'other.png', contentType: 'image/png', bytes: other.length }));
+      }
+      const { url: opened } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const saved = () => Object.fromEntries(fs.readdirSync(path.join(board, 'db/elements')).filter(f => f.endsWith('.json'))
+        .map(f => [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(board, 'db/elements', f), 'utf8'))]));
+      return { board, url: opened + '?open_artifacts_bench=1', saved, stop: () => run.run(['stop', board]) };
+    };
+    // Dispatches drag events carrying these files at a point of the page: `png` files are drawn, `gif` is a 1×1 GIF over 2 MB, the rest are filler bytes.
+    const fileDrag = (p, at, files, { alt = false, types = ['dragenter', 'dragover', 'drop'] } = {}) => p.evaluate(`(async () => {
+      const made = await Promise.all(${JSON.stringify(files)}.map(async f => {
+        if (f.png) {
+          const c = new OffscreenCanvas(f.png[0], f.png[1]);
+          const g = c.getContext('2d');
+          g.fillStyle = f.color ?? '#3a7';
+          g.fillRect(0, 0, f.png[0], f.png[1]);
+          return new File([await c.convertToBlob({ type: 'image/png' })], f.name, { type: 'image/png' });
+        }
+        if (f.gif) {
+          const dot = Uint8Array.from(atob('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='), c => c.charCodeAt(0));
+          const blocks = 8500, filler = new Uint8Array(3 + blocks * 256);
+          filler.set([0x21, 0xfe]);
+          for (let n = 0; n < blocks; n++) filler[2 + n * 256] = 255;
+          return new File([dot.slice(0, 19), filler, dot.slice(19)], f.name, { type: 'image/gif' });
+        }
+        return new File([new Uint8Array(64).fill(7)], f.name, { type: f.type ?? '' });
+      }));
+      const d = new DataTransfer();
+      for (const file of made) d.items.add(file);
+      const [x, y] = ${JSON.stringify(at)};
+      const node = document.elementFromPoint(x, y);
+      for (const type of ${JSON.stringify(types)}) node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: d, clientX: x, clientY: y, altKey: ${alt} }));
+      return true;
+    })()`);
+    const middleOf = (p, selector) => p.evaluate(`(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
+
+    it('puts pictures dropped together in a row beside the first, and keeps the first clear of the top bar', async () => {
+      const { url: entry, saved, stop } = await openBoard('whiteboard-drop-rows', { anchor: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'Anchor' } });
+      const p = await browser.load(entry, { ready });
+      const pictures = () => Object.values(saved()).filter(e => e.type === 'image').sort((a, b) => a.x - b.x);
+      try {
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: -900, y: -500, zoom: 0.5 })`);
+        const [left, top, width, height] = await p.evaluate(`(r => [r.left, r.top, r.width, r.height])(${surface}.getBoundingClientRect())`);
+        await fileDrag(p, [left + width * 0.3, top + height / 2], [1, 2, 3].map(n => ({ name: `shot-${n}.png`, png: [300, 200] })));
+        assert.ok(await until(() => pictures().length === 3 && pictures().every(e => e.src.includes('_blob/')), 10000), `pictures: ${JSON.stringify(pictures())}`);
+        const [a, b, c] = pictures();
+        assert.deepEqual([b.y, c.y], [a.y, a.y], 'the pictures are in one row');
+        assert.equal(b.x, a.x + a.w + 24, 'the second sits 24 to the right of the first');
+        assert.equal(c.x, b.x + b.w + 24, 'the third sits 24 to the right of the second');
+
+        await fileDrag(p, [left + width * 0.7, top + 4], [{ name: 'high.png', png: [300, 200] }]);
+        assert.ok(await until(() => pictures().length === 4, 10000));
+        const high = Object.entries(saved()).find(([, e]) => e.type === 'image' && e.x > c.x)?.[0];
+        assert.ok(high, 'the fourth picture landed');
+        assert.ok(await p.waitFor(`!!document.querySelector('#wb-${high}')`, 5000));
+        const shown = await p.evaluate(`document.querySelector('#wb-${high}').getBoundingClientRect().top`);
+        assert.ok(shown >= top + 55, `a picture dropped under the top bar moves below it (top ${shown}, surface ${top})`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+
+    it('offers to replace a picture a file is dragged over, rings it while Alt is held, and replaces it on an Alt drop', async () => {
+      const { url: entry, saved, stop } = await openBoard('whiteboard-drop-replace', {
+        pic: { type: 'image', x: 0, y: 0, w: 240, h: 200, src: '_blob/' + pictureId },
+      }, { picture: true });
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor("document.querySelector('#wb-pic img')?.naturalWidth > 0", 5000));
+        const apple = await p.evaluate(`/Mac|iPhone|iPad/.test(navigator.platform)`);
+        const at = await middleOf(p, '#wb-pic');
+        const one = [{ name: 'new.png', png: [120, 100], color: '#c33' }];
+        await fileDrag(p, at, one, { types: ['dragenter', 'dragover'] });
+        assert.ok(await p.waitFor(`document.querySelector('[data-wb-replace-hint]')?.textContent === ${JSON.stringify(apple ? 'Hold \u2325 to replace' : 'Hold Alt to replace')}`, 2000),
+          `hint: ${await p.evaluate(`document.querySelector('[data-wb-replace-hint]')?.textContent`)}`);
+        assert.ok(await p.evaluate(`${surface}.classList.contains('wb-drop-over')`), 'the board shows it takes the file');
+        await fileDrag(p, at, one, { types: ['dragover'], alt: true });
+        assert.ok(await p.waitFor(`!!document.querySelector('[data-wb-replace-ring]') && !document.querySelector('[data-wb-replace-hint]')`, 2000), 'holding Alt rings the picture');
+        assert.equal(await p.evaluate(`${surface}.classList.contains('wb-drop-over')`), false, 'the board highlight goes while Alt is held');
+        await fileDrag(p, at, one, { types: ['drop'], alt: true });
+        assert.ok(await until(() => saved().pic.src !== '_blob/' + pictureId, 10000), 'the Alt drop replaced the picture');
+        const { x, y, w } = saved().pic;
+        assert.deepEqual([x, y, w], [0, 0, 240], 'the picture keeps its place and width');
+        assert.equal(Object.keys(saved()).length, 1, 'nothing was added');
+        assert.ok(await p.waitFor(`!document.querySelector('[data-wb-replace-ring], [data-wb-replace-hint]')`, 2000), 'the hint goes on the drop');
+        await fileDrag(p, at, one);
+        assert.ok(await until(() => Object.keys(saved()).length === 2, 10000), 'a drop without Alt adds the file');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+
+    it('lets a dragged file or link pass over web embeds, and keeps a link dropped outside a text field from opening', async () => {
+      const { url: entry, stop } = await openBoard('whiteboard-drag-pass', {
+        web: { type: 'html', x: 0, y: 0, w: 402, h: 326, html: '<!doctype html><title>Page</title><p>Hello</p>' },
+      });
+      const p = await browser.load(entry, { ready });
+      const frame = `getComputedStyle(document.querySelector('#wb-web .wb-html-frame')).pointerEvents`;
+      const drag = (type, flavor, on = 'document.body') => p.evaluate(`(() => {
+        const d = new DataTransfer();
+        if (${JSON.stringify(flavor)} === 'file') d.items.add(new File(['x'], 'a.png', { type: 'image/png' }));
+        else d.setData('text/uri-list', 'https://example.com/');
+        const event = new DragEvent(${JSON.stringify(type)}, { bubbles: true, cancelable: true, composed: true, dataTransfer: d, clientX: 5, clientY: 5 });
+        ${on}.dispatchEvent(event);
+        return { prevented: event.defaultPrevented, effect: d.dropEffect, marked: document.documentElement.hasAttribute('data-wb-file-drag') };
+      })()`);
+      try {
+        assert.ok(await p.waitFor(`!!document.querySelector('#wb-web .wb-html-frame')`, 5000));
+        await clickOn(p, `document.querySelector('#wb-web .wb-html-tab')`);
+        assert.ok(await p.waitFor(`document.querySelector('#wb-web').hasAttribute('data-wb-live')`, 5000), 'the embed is live once selected');
+        assert.notEqual(await p.evaluate(frame), 'none', 'a live embed takes the pointer');
+        assert.equal((await drag('dragenter', 'file')).marked, true, 'a dragged file marks the page');
+        assert.equal(await p.evaluate(frame), 'none', 'the embed lets the file pass');
+        await drag('drop', 'file');
+        assert.equal(await p.evaluate(`document.documentElement.hasAttribute('data-wb-file-drag')`), false, 'the drop clears the mark');
+        assert.notEqual(await p.evaluate(frame), 'none');
+        const over = await drag('dragover', 'link');
+        assert.deepEqual(over, { prevented: true, effect: 'none', marked: true }, 'a link dragged from outside cannot land beside a text field');
+        assert.equal((await drag('drop', 'link')).prevented, true, 'a link dropped on the page does not open');
+        await p.evaluate(`(() => { const field = document.createElement('div'); field.id = 'field'; field.contentEditable = 'true'; document.body.append(field); })()`);
+        assert.equal((await drag('dragover', 'link', `document.getElementById('field')`)).prevented, false, 'a text field still takes the link');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+
+    it('says when a GIF goes in still, and which HEIC or TIFF files cannot be opened', async () => {
+      const { url: entry, saved, stop } = await openBoard('whiteboard-drop-notices', { anchor: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'Anchor' } });
+      const p = await browser.load(entry, { ready });
+      try {
+        const at = await p.evaluate(`(r => [r.left + r.width * 0.7, r.top + r.height / 2])(${surface}.getBoundingClientRect())`);
+        await fileDrag(p, at, [{ name: 'moving.gif', gif: true }]);
+        assert.ok(await p.waitFor(said('GIFs over 2 MB are added as still pictures.'), 10000), 'the still GIF is not mentioned');
+        assert.ok(await until(() => Object.values(saved()).some(e => e.type === 'image'), 10000), 'the GIF went on the board');
+        await fileDrag(p, at, [{ name: 'scan.tiff', type: 'image/tiff' }]);
+        assert.ok(await p.waitFor(said('TIFF files can\u2019t be opened here. Save as JPEG or PNG and try again.'), 10000), 'the unopened TIFF is not mentioned');
+        await fileDrag(p, at, [{ name: 'photo.heic', type: '' }]);
+        assert.ok(await p.waitFor(said('HEIC files can\u2019t be opened here. Save as JPEG or PNG and try again.'), 10000), 'a HEIC known by its name is not mentioned');
+        assert.equal(Object.values(saved()).filter(e => e.type === 'image').length, 1, 'neither went on the board');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+
+    it('lands a picture pasted while typing without ending the typing, and lets Command-Z there take it back until a key is typed', async () => {
+      const { url: entry, saved, stop } = await openBoard('whiteboard-landed-undo', { n: { type: 'note', x: 0, y: 0, w: 220, h: 180, color: 'yellow', text: 'start', tilt: 0 } });
+      const p = await browser.load(entry, { ready });
+      const pictures = () => Object.values(saved()).filter(e => e.type === 'image').length;
+      try {
+        await p.click(...await middleOf(p, '#wb-n'));
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'Return opens the note for typing');
+        await p.evaluate(`(async () => {
+          const c = new OffscreenCanvas(80, 60); c.getContext('2d').fillRect(0, 0, 80, 60);
+          const d = new DataTransfer();
+          d.items.add(new File([await c.convertToBlob({ type: 'image/png' })], 'pasted.png', { type: 'image/png' }));
+          document.activeElement.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }));
+          return true;
+        })()`);
+        assert.ok(await until(() => pictures() === 1 && Object.values(saved()).find(e => e.type === 'image').src.includes('_blob/'), 10000), 'the picture did not land');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await p.evaluate(`document.activeElement?.isContentEditable === true && !!document.activeElement.closest('#wb-n')`), true, 'the typing goes on');
+        assert.deepEqual(await p.evaluate(`window.__openArtifactsWhiteboard.state().selection`), ['n'], 'the picture is not selected');
+        await p.press('z', mod);
+        assert.ok(await until(() => pictures() === 0, 5000), 'Command-Z in the text did not take the picture back');
+        assert.equal(await p.evaluate(`document.activeElement?.isContentEditable === true`), true, 'Command-Z ended the typing');
+        await p.press('z', { ...mod, shift: true });
+        assert.ok(await until(() => pictures() === 1, 5000), 'Shift-Command-Z did not bring the picture again');
+        await p.type('x');
+        assert.ok(await p.waitFor(`document.activeElement?.textContent.includes('x')`, 2000), 'the key was typed');
+        await p.press('z', mod);
+        await new Promise(resolve => setTimeout(resolve, 600));
+        assert.equal(pictures(), 1, 'after a key is typed, Command-Z is the text\u2019s own');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+
+    it('takes back a crop when the picture is swapped elsewhere, keeping the swap, and says so', async () => {
+      const { board, url: entry, saved, stop } = await openBoard('whiteboard-crop-elsewhere', {
+        pic: { type: 'image', x: 0, y: 0, w: 240, h: 200, src: '_blob/' + pictureId },
+      }, { picture: true });
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor("document.querySelector('#wb-pic img')?.naturalWidth > 0", 5000));
+        await p.clickTimes(...await middleOf(p, '#wb-pic'), 2);
+        assert.ok(await p.waitFor("document.querySelector('.wb-crop-handle[data-handle=e]')", 3000), 'a double click crops the picture');
+        const [x, y] = await middleOf(p, '.wb-crop-handle[data-handle=e]');
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        for (const dx of [-20, -40, -60]) await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx, y, button: 'left', buttons: 1 });
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x - 60, y, button: 'left', buttons: 0, clickCount: 1 });
+        assert.ok(await until(() => saved().pic.crop !== undefined), 'the crop is saved as it is dragged');
+        const cropped = saved().pic;
+        fs.writeFileSync(path.join(board, 'db/elements/pic.json'), JSON.stringify({ ...cropped, src: '_blob/' + otherPicture }));
+        assert.ok(await p.waitFor(said('The picture changed while you were cropping, so the crop was not kept.'), 10000), 'the board did not say why cropping stopped');
+        assert.ok(await p.waitFor("!document.querySelector('.wb-crop')", 3000), 'cropping stopped');
+        assert.ok(await until(() => saved().pic.crop === undefined, 5000), `the crop stayed: ${JSON.stringify(saved().pic)}`);
+        const { x: px, y: py, w, h, src } = saved().pic;
+        assert.deepEqual([px, py, w, h], [0, 0, 240, 200], 'the frame is as it was before cropping');
+        assert.ok(src.includes(otherPicture), 'the swap from elsewhere stays');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+
+    it('draws a running web embed into the board picture', async () => {
+      const page = '<!doctype html><title>Swatch</title><style>html,body{margin:0;height:100%;background:rgb(10,200,30)}canvas{position:absolute;left:40px;top:40px}</style>'
+        + '<canvas id=c width=120 height=80></canvas><script>var g=document.getElementById("c").getContext("2d");g.fillStyle="rgb(200,20,180)";g.fillRect(0,0,120,80);</script>';
+      const { url: entry, stop } = await openBoard('whiteboard-embed-picture', { swatch: { type: 'html', x: 0, y: 0, w: 402, h: 326, html: page } });
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`!!document.querySelector('#wb-swatch .wb-html-frame')`, 5000));
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        const picture = await p.evaluate(`window.__openArtifactsWhiteboard.picture('png')`, { timeout: 30000 });
+        assert.ok(picture, 'no picture');
+        const counts = await p.evaluate(`(async () => {
+          const img = new Image();
+          img.src = 'data:image/png;base64,${picture}';
+          await img.decode();
+          const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const { data } = ctx.getImageData(0, 0, img.width, img.height);
+          const near = (i, [r, g, b]) => Math.abs(data[i] - r) < 6 && Math.abs(data[i + 1] - g) < 6 && Math.abs(data[i + 2] - b) < 6;
+          let green = 0, pink = 0;
+          for (let i = 0; i < data.length; i += 4) { if (near(i, [10, 200, 30])) green++; else if (near(i, [200, 20, 180])) pink++; }
+          return { green, pink, size: [img.width, img.height] };
+        })()`);
+        assert.ok(counts.green > 10000, `the page is not in the picture: ${JSON.stringify(counts)}`);
+        assert.ok(counts.pink > 2000, `the page's canvas is not in the picture: ${JSON.stringify(counts)}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await stop(); }
+    });
+  });
 });
