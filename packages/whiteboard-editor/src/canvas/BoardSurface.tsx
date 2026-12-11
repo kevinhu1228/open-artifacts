@@ -23,6 +23,8 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
 import { resizeView, watchHeldPointers } from '../services/resize-view.ts';
 import { installGrowingNotes } from '../services/growing-notes.ts';
+import { installEditFieldUndo } from '../services/edit-field-undo.ts';
+import { editCoalesceKey } from '../elements/TextEditor.tsx';
 import { installTypeIntoSelected } from '../services/type-into-selected.ts';
 import { installPalmRejection } from '../services/palm-rejection.ts';
 import { installFingerTaps } from '../services/finger-taps.ts';
@@ -80,10 +82,12 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
     const stopWatching = watchHeldPointers();
     const stopTypingIn = installTypeIntoSelected(element);
     const stopGrowingNotes = installGrowingNotes();
+    const stopEditFieldUndo = installEditFieldUndo(editCoalesceKey);
     return () => {
       stopWatching();
       stopTypingIn();
       stopGrowingNotes();
+      stopEditFieldUndo();
       observer.disconnect();
       if (surfaceRef.current === element) surfaceRef.current = null;
     };

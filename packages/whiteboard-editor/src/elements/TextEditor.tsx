@@ -37,8 +37,11 @@ import {
   type ElementId,
   type TextProfile,
 } from '@openartifactsai/whiteboard-core';
-import { notify } from '../services/announce.ts';
+import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
 import { stepTextSize } from '../services/actions.ts';
+import { stepEditField } from '../services/edit-field-undo.ts';
+import { undoKeyCommand } from '../services/keyboard.ts';
+import { splitTypingAtPauses } from './typing-pauses.ts';
 import { textSizeKeyStep } from '../lib/text-size-step.ts';
 import { layerOrderShortcutOf } from '../lib/tools.ts';
 import { updateElements, useBoard } from '../state/board.ts';
@@ -56,15 +59,20 @@ import {
   autoformatListShortcut,
   caretListItem,
   copyEditorSelection,
+  elementOf,
   selectedLinkChip,
   indentListSelection,
   isEditorChromeTarget,
   isRunningFormatCommand,
+  linkEditCostInRange,
+  linkRunAround,
+  linkSelectionTo,
   lockEditorLinks,
   needsWholeBulletToggle,
   pastePlainText,
   pasteStoredText,
   placeCaretAtEnd,
+  relinkLink,
   renderIntoEditor,
   runEditCommand,
   selectAllOf,
@@ -75,7 +83,8 @@ import {
   toggleListPreservingCaret,
   type MarkLocks,
 } from './rich-dom.ts';
-import { serializeEditorText, storedTextCost, toggleBulletLines, type ListKind } from './rich-text.ts';
+import { BOLD_ELEMENT_SELECTOR, ITALIC_ELEMENT_SELECTOR, normalizeTextLinkUrl, serializeEditorText, storedTextCost, toggleBulletLines, type ListKind } from './rich-text.ts';
+import { isBareWebAddress, linkTypedAddresses } from './typed-links.ts';
 import type { ViewStyle } from './style.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -562,6 +571,39 @@ function RichTextEditor({
     return storedTextCost(stored, profile) <= room && pasteStoredText(root, stored, profile);
   };
 
+  /** Links the selection to a web address, within the cap; `false` when it cannot. */
+  const linkSelectionToAddress = (address: string): boolean => {
+    const root = box.current;
+    const selection = doc().getSelection();
+    const href = profile.marks === 'on' ? normalizeTextLinkUrl(address) : null;
+    if (!root || href === null || !selection || selection.rangeCount === 0) return false;
+    const added = linkEditCostInRange(root, selection.getRangeAt(0), href);
+    if ([...session.latest.current].length + added > limit || !linkSelectionTo(href, doc())) return false;
+    root.dispatchEvent(new Event('input', { bubbles: true }));
+    announce(LINK_EDIT_MESSAGES.added);
+    return true;
+  };
+
+  /** A web address pasted over words on one line links them, or points the link they are in at it. */
+  const pasteAddressOver = (pasted: string): boolean => {
+    const root = box.current;
+    const selection = doc().getSelection();
+    const chosen = selection?.toString().trim() ?? '';
+    const address = pasted.trim();
+    if (!root || !selection || selection.rangeCount === 0 || chosen === '' || chosen.includes('\n') || isBareWebAddress(chosen) || !isBareWebAddress(address)) return false;
+    const range = selection.getRangeAt(0);
+    const holder = elementOf(range.commonAncestorContainer)?.closest<HTMLElement>('a, code');
+    if (holder == null) return range.cloneContents().querySelector('a, code') === null && linkSelectionToAddress(address);
+    const href = normalizeTextLinkUrl(address);
+    if (holder.tagName !== 'A' || href === null || isBareWebAddress(holder.textContent ?? '')) return false;
+    const run = linkRunAround(root, holder);
+    const grows = run.length * (href.length - (holder.dataset.href ?? '').length);
+    if ([...session.latest.current].length + grows > limit || !run.map((chip) => relinkLink(chip, href, doc())).some(Boolean)) return false;
+    root.dispatchEvent(new Event('input', { bubbles: true }));
+    announce(LINK_EDIT_MESSAGES.changed);
+    return true;
+  };
+
   // Fill the surface, focus it and place the caret once, when the edit starts.
   useLayoutEffect(() => {
     const root = box.current;
@@ -606,6 +648,11 @@ function RichTextEditor({
     const onBeforeInput = (event: InputEvent) => {
       if (isRunningFormatCommand()) return;
       const type = event.inputType;
+      // The Edit menu's Undo and Redo take back a change made from the format bar first, as ⌘Z does.
+      if ((type === 'historyUndo' || type === 'historyRedo') && event.cancelable && stepEditField(type === 'historyUndo' ? 'undo' : 'redo')) {
+        event.preventDefault();
+        return;
+      }
       if (type.startsWith('delete')) setTimeout(settleEmptied, 0);
       if (type.startsWith('format')) {
         event.preventDefault();
@@ -640,6 +687,12 @@ function RichTextEditor({
     };
     root.addEventListener('beforeinput', onBeforeInput);
     const stopArrows = attachTextArrowAutoformat(root);
+    const stopPauses = splitTypingAtPauses(root);
+    // A finished address becomes a link, unless it has brackets or is typed in bold or italic words.
+    const stopTypedLinks = linkTypedAddresses(root, (href) => {
+      const marked = elementOf(root.ownerDocument.getSelection()?.anchorNode)?.closest(`${BOLD_ELEMENT_SELECTOR},${ITALIC_ELEMENT_SELECTOR}`);
+      if (!/[[\]]/.test(href) && marked == null) linkSelectionToAddress(href);
+    });
     const onStoredWords = (event: Event) => {
       const stored = event instanceof CustomEvent ? String(event.detail) : '';
       if (stored !== '' && !insertStored(stored)) notifyOnce(textLimitNotice(limit));
@@ -650,6 +703,8 @@ function RichTextEditor({
     return () => {
       root.removeEventListener('beforeinput', onBeforeInput);
       stopArrows();
+      stopPauses();
+      stopTypedLinks();
       root.removeEventListener(LIST_PRESS_EVENT, onList);
       root.removeEventListener(STORED_WORDS_EVENT, onStoredWords);
       root.ownerDocument.removeEventListener('pointerdown', onPress, true);
@@ -723,6 +778,12 @@ function RichTextEditor({
       }
       return;
     }
+    // ⌘Z and ⇧⌘Z take back (or bring again) a change made from the format bar while the words stay as it left them.
+    const history = undoKeyCommand(event.nativeEvent);
+    if (history !== undefined && stepEditField(history)) {
+      event.preventDefault();
+      return;
+    }
     if (!mod || event.altKey) return;
     // Where Tab indents, ⌘] and ⌘[ indent and outdent too.
     const bracket = keyAction(keys, 'Tab') === 'indent' ? layerOrderShortcutOf(event, false, APPLE) : undefined;
@@ -760,7 +821,7 @@ function RichTextEditor({
     event.stopPropagation();
     event.preventDefault();
     const text = event.clipboardData.getData('text/plain');
-    if (handlers.current.onPasteText?.(text)) return;
+    if (handlers.current.onPasteText?.(text) || pasteAddressOver(text)) return;
     const stored = event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE);
     if (stored !== '' && insertStored(stored)) return;
     insertPlain(text);

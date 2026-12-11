@@ -3154,6 +3154,168 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  describe('undo while typing and links from typed addresses', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'), 'utf8'));
+    const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const heard = (p, text) => p.waitFor(`(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`, 3000);
+    const editing = `document.activeElement?.isContentEditable === true`;
+    const editorHtml = `document.activeElement?.innerHTML ?? ''`;
+
+    before(async () => {
+      board = tmpDir('whiteboard-typing-undo-links');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        s: { type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'yellow', text: 'Plan', tilt: 0 },
+        p: { type: 'note', x: 300, y: 0, w: 220, h: 180, color: 'yellow', text: 'read the docs', tilt: 0 },
+        a: { type: 'note', x: 600, y: 0, w: 260, h: 180, color: 'yellow', text: '', tilt: 0 },
+        l: { type: 'note', x: 0, y: 300, w: 220, h: 180, color: 'yellow', text: '[docs](https://old.example.com) here', tilt: 0 },
+        c: { type: 'note', x: 300, y: 300, w: 260, h: 180, color: 'yellow', text: '', tilt: 0 },
+        r: { type: 'note', x: 600, y: 300, w: 260, h: 180, color: 'yellow', text: '', tilt: 0 },
+        u: { type: 'note', x: 0, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Typing undo and links', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    const paste = (p, text) => p.evaluate(`(() => { const d = new DataTransfer(); d.setData('text/plain', ${JSON.stringify(text)}); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); })()`);
+
+    const startTyping = async (p, id) => {
+      assert.ok(await p.waitFor(byId(id), 10000));
+      const r = await rectOf(p, id);
+      await p.click(r.x + r.w / 2, r.y + r.h / 2);
+      assert.ok(await p.waitFor(`${selection} === '["${id}"]'`, 5000));
+      await p.press('Enter');
+      assert.ok(await p.waitFor(editing, 5000), 'Return opens the note for typing');
+    };
+
+    it('takes back a size change made while typing with Command-Z, and brings it again', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        await startTyping(p, 's');
+        const bits = (process.platform === 'darwin' ? 4 : 2) | 8;
+        await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '>', code: 'Period', windowsVirtualKeyCode: 190, modifiers: bits });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: '>', code: 'Period', windowsVirtualKeyCode: 190, modifiers: bits });
+        const size = "window.__openArtifactsWhiteboard.elements(['s'])[0]?.size ?? null";
+        assert.ok(await p.waitFor(`${size} !== null`, 5000), 'the size steps up');
+        const grown = await p.evaluate(size);
+        await p.press('z', mod);
+        assert.ok(await heard(p, 'Undone'), 'Command-Z says the change was taken back');
+        assert.equal(await p.evaluate(size), null);
+        assert.equal(await p.evaluate(editing), true, 'the note is still being typed in');
+        await p.press('z', { ...mod, shift: true });
+        assert.ok(await heard(p, 'Redone'));
+        assert.equal(await p.evaluate(size), grown);
+        assert.equal(await p.evaluate(`document.activeElement.textContent`), 'Plan');
+        // Typed words come off first (the browser's undo); once they are back as the change left them, the change goes.
+        await p.type('s');
+        assert.ok(await p.waitFor(`document.activeElement.textContent === 'Plans'`, 3000));
+        await p.press('z', { ...mod, commands: ['undo'] });
+        assert.ok(await p.waitFor(`document.activeElement.textContent === 'Plan'`, 3000), 'the typing is undone first');
+        assert.equal(await p.evaluate(size), grown, 'the size stays while the typing is undone');
+        await p.press('z', { ...mod, commands: ['undo'] });
+        assert.ok(await p.waitFor(`${size} === null`, 3000), 'then the size change is taken back');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${editing})`, 5000));
+        // Undoing the board afterwards never brings back what was taken back while typing.
+        for (let press = 0; press < 2; press++) {
+          await p.press('z', mod);
+          await new Promise(resolve => setTimeout(resolve, 300));
+          assert.equal(await p.evaluate(size), null, `board undo ${press + 1} keeps the size taken back`);
+        }
+      } finally { await p.close(); }
+    });
+
+    it('links the selected words when a web address is pasted over them', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        await startTyping(p, 'p');
+        await p.evaluate(`(() => { const t = document.activeElement.querySelector('div')?.firstChild ?? document.activeElement.firstChild; const r = document.createRange(); r.setStart(t, 9); r.setEnd(t, 13); const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+        await p.evaluate(`(() => { const d = new DataTransfer(); d.setData('text/plain', ' https://example.com/docs '); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); })()`);
+        assert.ok(await heard(p, 'Link added'));
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a')?.textContent === 'docs'`, 3000), 'the words stay, as a link');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${editing})`, 5000));
+        assert.ok(await until(() => stored('p').text === 'read the [docs](https://example.com/docs)'), `stored: ${stored('p').text}`);
+      } finally { await p.close(); }
+    });
+
+    it('turns a typed web address into a link once a space follows it', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        await startTyping(p, 'a');
+        await p.type('see https://example.com');
+        assert.equal(await p.evaluate(`document.activeElement.querySelector('a') === null`), true, 'no link while the address is typed');
+        await p.type(' ');
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a')?.textContent === 'https://example.com'`, 3000), 'the space links it');
+        // Undoing the link leaves the address as typed, with the caret after the space.
+        await p.press('z', { ...mod, commands: ['undo'] });
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a') === null`, 3000), 'undo takes the link off');
+        assert.equal(await p.evaluate(`(() => { const s = document.getSelection(); const r = document.createRange(); r.selectNodeContents(document.activeElement); r.setEnd(s.anchorNode, s.anchorOffset); return s.isCollapsed && r.toString(); })()`), 'see https://example.com ');
+        await p.press('z', { ...mod, shift: true, commands: ['redo'] });
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a')?.textContent === 'https://example.com'`, 3000), 'redo links it again');
+        await p.type('now');
+        assert.ok(await p.waitFor(`document.activeElement.textContent.endsWith('https://example.com now')`, 3000), 'typing goes on after the link');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${editing})`, 5000));
+        assert.ok(await until(() => stored('a').text === 'see [https://example.com](https://example.com) now'), `stored: ${stored('a').text}`);
+      } finally { await p.close(); }
+    });
+
+    it('points a link at a web address pasted over words inside it', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        await startTyping(p, 'l');
+        await p.evaluate(`(() => { const t = document.activeElement.querySelector('a').firstChild; const r = document.createRange(); r.setStart(t, 1); r.setEnd(t, 3); const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+        await paste(p, 'https://example.com/new');
+        assert.ok(await heard(p, 'Link changed'));
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${editing})`, 5000));
+        assert.ok(await until(() => stored('l').text === '[docs](https://example.com/new) here'), `stored: ${stored('l').text}`);
+      } finally { await p.close(); }
+    });
+
+    it('links a web address pasted on its own at the caret, and one typed before Return', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        await startTyping(p, 'c');
+        await paste(p, 'https://example.net ');
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a')?.textContent === 'https://example.net'`, 3000), 'the pasted address is linked');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${editing})`, 5000));
+        await startTyping(p, 'r');
+        await p.type('go https://example.org');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement.querySelector('a')?.textContent === 'https://example.org'`, 3000), 'Return links the typed address');
+        await p.press('Escape');
+        assert.ok(await until(() => stored('c').text.includes('[https://example.net](https://example.net)')), `stored: ${stored('c').text}`);
+        assert.ok(await until(() => stored('r').text.startsWith('go [https://example.org](https://example.org)')), `stored: ${stored('r').text}`);
+      } finally { await p.close(); }
+    });
+
+    it('undoes typing that started after a pause as a step of its own', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        await startTyping(p, 'u');
+        await p.type('ab');
+        await new Promise(resolve => setTimeout(resolve, 1400));
+        await p.type('cd');
+        assert.ok(await p.waitFor(`document.activeElement.textContent === 'abcd'`, 3000));
+        await p.press('z', { ...mod, commands: ['undo'] });
+        assert.ok(await p.waitFor(`document.activeElement.textContent === 'ab'`, 3000), `one undo takes back the words after the pause: ${await p.evaluate('document.activeElement.textContent')}`);
+        await p.press('Escape');
+      } finally { await p.close(); }
+    });
+  });
+
   describe('drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');
