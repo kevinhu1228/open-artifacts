@@ -340,6 +340,8 @@ function SaveStatus() {
   const status = useBoard((state) => state.status);
   const pending = useBoard((state) => state.pending);
   const refusal = useBoard((state) => state.refusal);
+  const saveWhy = useBoard((state) => state.saveWhy);
+  const saveOverdue = useBoard((state) => state.saveOverdue);
   const shellDraws = useShellDraws((state) => state.draws.has('saved'));
   // Saving shows only after a moment, so quick saves do not flicker.
   const [slow, setSlow] = useState(false);
@@ -355,6 +357,8 @@ function SaveStatus() {
   let shown: { label: string; icon: ReactNode } | null = null;
   if (refusal) shown = { label: refusal, icon: <TriangleAlert className="size-3.5 text-danger" aria-hidden="true" /> };
   else if (status === 'cached') shown = { label: pending > 0 ? LIVE_MESSAGES.cachedEdits : LIVE_MESSAGES.cached, icon: <CloudOff className="size-3.5" aria-hidden="true" /> };
+  else if (saveWhy !== null) shown = { label: saveWhy, icon: <CloudOff className="size-3.5" aria-hidden="true" /> };
+  else if (saveOverdue) shown = { label: 'Could not save', icon: <TriangleAlert className="size-3.5 text-danger" aria-hidden="true" /> };
   else if (status === 'offline') shown = { label: 'Offline: changes will save when you reconnect', icon: <CloudOff className="size-3.5" aria-hidden="true" /> };
   else if (status === 'error') shown = { label: 'Could not save', icon: <TriangleAlert className="size-3.5 text-danger" aria-hidden="true" /> };
   else if (slow && !shellDraws) shown = { label: 'Saving…', icon: <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> };

@@ -63,6 +63,7 @@ describe('host handshake', () => {
   it('saved: the page\'s save state and leaveLosesWork, to every host, declared or not', () => {
     assert.deepEqual(savedMessage({}), { openArtifacts: 'saved', state: null, leaveLosesWork: false }, 'nothing reported yet');
     assert.deepEqual(savedMessage({ saved: 'saving', leaveLosesWork: true }), { openArtifacts: 'saved', state: 'saving', leaveLosesWork: true });
+    assert.deepEqual(savedMessage({ saved: 'waiting', leaveLosesWork: true }), { openArtifacts: 'saved', state: 'reconnecting', leaveLosesWork: true }, 'hosts hear waiting edits as reconnecting');
     const undeclared = hostOf(hello(), 'https://evil.example', false)!;
     const message = savedMessage({ saved: 'unsaved', leaveLosesWork: true });
     assert.deepEqual(toHostMessage(undeclared, message), message);

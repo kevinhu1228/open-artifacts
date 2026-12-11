@@ -108,9 +108,11 @@ export const CHROME_READY_TIMEOUT_MS = 10_000;
 /**
  * The page's save state. `saving`: edits are on their way, including edits still waiting out the page's write debounce
  * (the Shell shows "Saving…" only when it lasts). `unsaved`: the page could not save them (the Shell shows a failure,
- * with a retry when the page offers `save_now`); never send it for edits that are merely waiting.
+ * with a retry when the page offers `save_now`); never send it for edits that are merely waiting. `waiting`: edits are
+ * kept on the page because they cannot be saved just now (the store is out of reach, the browser is offline); the page
+ * says why in {@link ChromeReport.savedWhy}.
  */
-export type ChromeSaved = 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'readonly';
+export type ChromeSaved = 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'readonly' | 'waiting';
 
 /** Why a page action or export format is disabled. */
 export type ChromeWhy = 'older_version' | 'agent_working' | 'draft_open' | 'comments_on' | 'needs_agent' | 'unsaved' | 'other';
@@ -253,6 +255,8 @@ export interface ChromeReport {
   exports?: boolean;
   /** Save state; absent while the page has none (loading, or nothing to save). */
   saved?: ChromeSaved;
+  /** Why edits wait (with `saved: 'waiting'`; at most 300 characters): the Shell shows it on its save state and reads it out. */
+  savedWhy?: string;
   /** Leaving now loses work: the Shell asks before closing. */
   leaveLosesWork?: boolean;
   /** Page actions (at most 18). */

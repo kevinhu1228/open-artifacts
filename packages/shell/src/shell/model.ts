@@ -335,7 +335,9 @@ export function browserAddress(href: string, place: string | null): string {
  * whether leaving now loses work. Every host gets it, declared or not: it carries nothing the person typed.
  */
 export function savedMessage(report: Pick<ChromeReport, 'saved' | 'leaveLosesWork'>): Extract<ShellToHost, { openArtifacts: 'saved' }> {
-  return { openArtifacts: 'saved', state: report.saved ?? null, leaveLosesWork: report.leaveLosesWork === true };
+  // Hosts know edits that wait to be saved as reconnecting.
+  const state = report.saved === 'waiting' ? 'reconnecting' : (report.saved ?? null);
+  return { openArtifacts: 'saved', state, leaveLosesWork: report.leaveLosesWork === true };
 }
 
 /** The page request a destination's pick sends the agent (data: the host's label and id, quoted). */
@@ -811,7 +813,7 @@ export function devBoot(
 
 // ---- the page's report (chrome protocol) --------------------------------------------------------------------------
 
-const SAVED: readonly ChromeSaved[] = ['saved', 'saving', 'unsaved', 'reconnecting', 'readonly'];
+const SAVED: readonly ChromeSaved[] = ['saved', 'saving', 'unsaved', 'reconnecting', 'readonly', 'waiting'];
 const WHY: readonly ChromeWhy[] = ['older_version', 'agent_working', 'draft_open', 'comments_on', 'needs_agent', 'unsaved', 'other'];
 const ACTION_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 /** Formats a page may list, and variants per format (Design's PNG has nine). */
@@ -848,6 +850,8 @@ export function normalizeReport(raw: unknown): ChromeReport {
     if (typeof raw[key] === 'boolean') out[key] = raw[key];
   }
   if (SAVED.includes(raw.saved as ChromeSaved)) out.saved = raw.saved as ChromeSaved;
+  const savedWhy = out.saved === 'waiting' ? shortText(raw.savedWhy, 300) : undefined;
+  if (savedWhy) out.savedWhy = savedWhy;
   if (Array.isArray(raw.actions)) {
     const seen = new Set<string>();
     const actions: ChromeAction[] = [];
@@ -1016,17 +1020,20 @@ export function menuActions(report: ChromeReport): ChromeAction[] {
 export const SAVING_SHOWN_AFTER_MS = 500;
 
 /** What the save indicator shows. */
-export type SaveIndicator = 'none' | 'saving' | 'reconnecting' | 'unsaved' | 'retry' | 'readonly';
+export type SaveIndicator = 'none' | 'saving' | 'reconnecting' | 'unsaved' | 'retry' | 'readonly' | 'waiting';
 
 /**
  * The save indicator: Read-only always; Saving…
  * and Reconnecting… only for pages that declare `save_now` (others save
  * too often for it to be worth a flicker); a failed save always, as a
- * retry button when `save_now` can run.
+ * retry button when `save_now` can run; edits waiting to be saved always
+ * (Changes waiting, with the page's why).
  */
 export function saveIndicator(report: ChromeReport): SaveIndicator {
   const save = actionOf(report, 'save_now');
   switch (report.saved) {
+    case 'waiting':
+      return 'waiting';
     case 'readonly':
       return 'readonly';
     case 'unsaved':

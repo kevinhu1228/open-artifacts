@@ -6,7 +6,7 @@
  * the left, and the embedding page's main action on the right.
  */
 
-import { PanelLeft, CloudAlert, History, House, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
+import { PanelLeft, CloudAlert, CloudOff, History, House, LoaderCircle, Lock, MessageSquare, RotateCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { StatusDot } from '../../components/OwnerBadge.tsx';
@@ -65,6 +65,8 @@ function useLasting(active: boolean, ms: number): boolean {
 /** The page's save state (the header indicator): Saving…, a retry after a failed save, Read-only. */
 function SaveState() {
   const indicated = useShell(s => s.boot?.type === 'docs' && s.report.saved === 'reconnecting' ? 'reconnecting' : saveIndicator(s.report));
+  const why = useShell(s => s.report.savedWhy);
+  const canSaveNow = useShell(s => s.report.actions?.some(action => action.id === 'save_now' && action.disabled !== true) === true);
   // Saving… only once a save lasts, so the bar does not flicker on every edit.
   const lasting = useLasting(indicated === 'saving', SAVING_SHOWN_AFTER_MS);
   const state = indicated === 'saving' && !lasting ? 'none' : indicated;
@@ -78,6 +80,27 @@ function SaveState() {
           <span className="max-sm:hidden">{t(state)}</span>
         </span>
       );
+    case 'waiting': {
+      // The why is read out with the state; it also shows on hover.
+      const face = (
+        <>
+          <CloudOff className="size-3.5 shrink-0" />
+          <span className="max-sm:hidden">{t('changesWaiting')}</span>
+          {why ? <span className="sr-only">{why}</span> : null}
+        </>
+      );
+      return (
+        <span role="status" data-shell-save-state="waiting" title={why} className={quiet}>
+          {canSaveNow ? (
+            <Button size="sm" variant="ghost" title={why ?? t('saveNowTitle')} onClick={() => runAction('save_now')}>
+              {face}
+            </Button>
+          ) : (
+            face
+          )}
+        </span>
+      );
+    }
     case 'unsaved':
       return (
         <span role="status" data-shell-save-state="unsaved" title={t('notSavedTitle')} className={cn(quiet, 'text-danger')}>

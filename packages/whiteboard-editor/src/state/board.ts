@@ -35,6 +35,10 @@ export interface BoardState {
   pending: number;
   /** A fatal load error. */
   error: string | null;
+  /** Why edits wait on this page (the store is out of reach, the browser is offline), while they do. */
+  saveWhy: string | null;
+  /** The store stayed out of reach too long: the waiting edits count as not saved. */
+  saveOverdue: boolean;
   /** The initial camera, visible elements and toolbar can be shown. */
   revealed: boolean;
 }
@@ -93,6 +97,8 @@ export const useBoard = create<BoardState>()(() => ({
   refusal: null,
   pending: 0,
   error: null,
+  saveWhy: null,
+  saveOverdue: false,
   revealed: false,
 }));
 
@@ -113,7 +119,7 @@ export function onOpenPageGone(listener: (name: string) => void): () => void {
 }
 
 /** Replaces the whole board (from the sync engine). Keeps identity when nothing changed. */
-export function setBoardSnapshot(whole: Board, status?: Partial<Pick<BoardState, 'status' | 'refusal' | 'pending' | 'error'>>): void {
+export function setBoardSnapshot(whole: Board, status?: Partial<Pick<BoardState, 'status' | 'refusal' | 'pending' | 'error' | 'saveWhy' | 'saveOverdue'>>): void {
   const current = useBoard.getState();
   const next: Partial<BoardState> = { ...status };
   let gone: string | undefined;

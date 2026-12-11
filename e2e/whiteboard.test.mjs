@@ -5070,4 +5070,31 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
+
+  describe('whiteboard polish: edits that wait to be saved', { skip: noBrowser }, () => {
+    it('says why edits wait while the store cannot be reached, and saves them once it can', { timeout: 60000 }, async () => {
+      const board = tmpDir('whiteboard-save-wait');
+      const file = path.join(board, 'db/elements/box.json');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Wait', order: ['box'] }));
+      fs.writeFileSync(file, JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 200, h: 100, color: 'yellow', text: 'Box' }));
+      const why = 'Not saved yet: the server could not be reached. Keep this page open while it tries again.';
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready, ignore: [/net::ERR_INTERNET_DISCONNECTED/, /Failed to fetch/, /WebSocket connection to .* failed/, /ERR_NETWORK_CHANGED/] });
+      try {
+        const at = await p.evaluate(`(() => { const r = document.querySelector('#wb-box').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 12]; })()`);
+        await p.click(...at);
+        assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.state().selection) === '["box"]'`, 5000), 'the box is selected');
+        await p.cdp('Network.enable', {});
+        await p.cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        await p.press('ArrowRight');
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('[role="status"]')].some(node => node.getAttribute('aria-label') === ${JSON.stringify(why)})`, 20000), 'the page says why the move waits');
+        assert.equal(JSON.parse(fs.readFileSync(file)).x, 0, 'nothing saved yet');
+        await p.cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        assert.ok(await until(() => JSON.parse(fs.readFileSync(file)).x !== 0, 20000), 'the move is saved once the store can be reached');
+        assert.ok(await p.waitFor(`![...document.querySelectorAll('[role="status"]')].some(node => node.getAttribute('aria-label') === ${JSON.stringify(why)})`, 10000), 'and the reason goes');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+  });
 });

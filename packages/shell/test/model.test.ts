@@ -313,6 +313,13 @@ describe('the page report (chrome protocol)', async () => {
     assert.equal(saveIndicator({ saved: 'saved', actions: [{ id: 'save_now' }] }), 'none');
   });
 
+  it('shows edits waiting to be saved, with the page\'s why', () => {
+    assert.equal(saveIndicator({ saved: 'waiting' }), 'waiting');
+    assert.deepEqual(normalizeReport({ saved: 'waiting', savedWhy: 'Not saved yet' }), { saved: 'waiting', savedWhy: 'Not saved yet' });
+    assert.equal(normalizeReport({ saved: 'saving', savedWhy: 'Not saved yet' }).savedWhy, undefined, 'a why only goes with waiting');
+    assert.equal(normalizeReport({ saved: 'waiting', savedWhy: 'x'.repeat(400) }).savedWhy?.length, 300);
+  });
+
   it('lists one export row per format or variant', () => {
     const rows = exportEntries({ formats: [{ format: 'pdf', interactive: true }, { format: 'png', variants: [{ id: 'this_slide' }, { id: 'all', label: 'All', disabled: true }] }] });
     assert.deepEqual(

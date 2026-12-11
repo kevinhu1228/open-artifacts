@@ -60,7 +60,7 @@ import {
   type SyncTransport,
 } from '@openartifactsai/whiteboard-core';
 import { onBoardFontsLoaded } from '../lib/fonts.ts';
-import { shellSaved } from './save-state.ts';
+import { createSaveWait, shellSaved } from './save-state.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';
 import { PAGE_MESSAGES, setPageHistory, switchPage } from './pages.ts';
 import { useHistory } from '../state/history.ts';
@@ -509,26 +509,44 @@ export function startSync(options: SyncOptions = {}): () => void {
     clearTimeout(moreTimer);
     for (const id of [storageToast, moreToast]) if (id !== undefined) toast.close(id);
   });
+  // Edits kept on this page while the store is out of reach: say why, and count down to calling them not saved.
+  const saveWait = createSaveWait();
+  let overdueTimer: ReturnType<typeof setTimeout> | undefined;
   const publish = (): void => {
     const snapshot = doc.getSnapshot();
     tellStorage(snapshot);
+    const now = Date.now();
+    const wait = saveWait(snapshot, navigator.onLine !== false, now);
+    clearTimeout(overdueTimer);
+    overdueTimer = wait.overdueAt === undefined ? undefined : setTimeout(publish, Math.max(0, wait.overdueAt - now));
     setBoardSnapshot(shown(), {
       status: storeStatus(snapshot),
       refusal: snapshot.refusal ?? null,
       pending: snapshot.pending,
       error: snapshot.loadState === 'failed' ? snapshot.message : null,
+      saveWhy: wait.why ?? null,
+      saveOverdue: wait.overdue,
     });
     if (snapshot.notice && snapshot.notice.id !== lastNotice) {
       lastNotice = snapshot.notice.id;
       toast.add({ title: snapshot.notice.message });
     }
     setShellReport({
-      saved: shellSaved(snapshot),
+      saved: shellSaved(snapshot, wait),
+      savedWhy: wait.why,
       leaveLosesWork: snapshot.pending > 0,
       hasContent: snapshot.value.content.elements.length > 0,
     });
     publishHistory();
   };
+  // Going offline or online changes what the board says about waiting edits.
+  window.addEventListener('online', publish);
+  window.addEventListener('offline', publish);
+  stops.push(() => {
+    clearTimeout(overdueTimer);
+    window.removeEventListener('online', publish);
+    window.removeEventListener('offline', publish);
+  });
   stops.push(
     doc.subscribe((change) => {
       const { board: previous, byId: byIdBefore } = useBoard.getState();
