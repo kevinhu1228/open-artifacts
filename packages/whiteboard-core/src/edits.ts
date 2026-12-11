@@ -13,7 +13,7 @@ import { followPastedLinks, relinkCopies, type CopiedLinkBoards } from './anchor
 import { carriedArrowEnds, findStickerHost, gridArrangePositions, type CarriedArrowEnds } from './attachments.ts';
 import { normalizeElementOrKeep } from './derived.ts';
 import { elementsBounds, rotatedBoundingBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
-import { copiedGroupFate, everyArrowEndId, groupBoundsCells, remapCopiedGroups } from './groups.ts';
+import { copiedGroupFate, everyArrowEndId, groupBoundsCells, remapCopiedGroups, withElementGroups } from './groups.ts';
 import { clampElementText } from './image-source.ts';
 import { escapedJsonByteLength } from './json.ts';
 import { withStrokeWidths } from './stroke-widths.ts';
@@ -40,6 +40,7 @@ import {
   type BoardContent,
   type BoardElement,
   type ElementId,
+  type HtmlElement,
   type LinkElement,
   type NoteElement,
   type ShapeElement,
@@ -614,8 +615,12 @@ export function duplicateSelection<T extends BoardContent>(
  * new group. `boards` says which board the elements were copied from and
  * which they land on, so their links keep pointing where they did
  * ({@link relinkCopies}); pasting what was cut back onto its own board also
- * moves the board's links to it onto the pasted copies. Returns the content
- * and the pasted ids.
+ * moves the board's links to it onto the pasted copies. A pasted embed
+ * keeps its access to the board only when this board already has the same
+ * embed with that access, or when it is the cut being pasted back. Pasting
+ * the cut also joins the arrows it left hanging to the pasted copies
+ * (outside any group), when each of their ends is there. Returns the
+ * content, the pasted ids and the joined arrows' ids.
  */
 export function pasteElements<T extends BoardContent>(
   content: T,
@@ -624,17 +629,55 @@ export function pasteElements<T extends BoardContent>(
   dy: number,
   keepState = false,
   boards: CopiedLinkBoards = {},
-): { content: T; newIds: ElementId[] } {
+  cut: PastedCut = {},
+): { content: T; newIds: ElementId[]; rejoined: ElementId[] } {
   const room = MAX_BOARD_ELEMENTS - content.elements.length;
-  const { copies, idMap } = copyElements(elements, dx, dy, (element) => (keepState ? omitAuthorshipFields(element) : copyableElementFields(element)));
+  const granted = embedAccessKeys(content.elements);
+  const access = (element: BoardElement): BoardElement => {
+    const key = embedAccessKey(element);
+    if (key === undefined || granted.has(key) || (keepState && cut.access?.has(key) === true)) return element;
+    const { board: _board, ...rest } = element as HtmlElement;
+    return rest;
+  };
+  const { copies, idMap } = copyElements(elements, dx, dy, (element) => access(keepState ? omitAuthorshipFields(element) : copyableElementFields(element)));
   copyArrows(elements, copies, idMap, dx, dy, keepState);
   const complete = keptCopiesRelinked(reattachCopiedStickers(copies, elements, idMap), idMap, room, boards);
   const added = remapCopiedGroups(complete, () => 'new');
-  if (added.length === 0) return { content, newIds: [] };
+  if (added.length === 0) return { content, newIds: [], rejoined: [] };
   const sameBoard = boards.from === undefined || boards.here === undefined || boards.from === boards.here;
   const kept = new Map([...idMap].filter(([, copy]) => added.some((element) => element.id === copy)));
   const existing = keepState && sameBoard && kept.size > 0 ? followPastedLinks(content.elements, kept) : content.elements;
-  return { content: { ...content, elements: [...existing, ...added] }, newIds: added.map((element) => element.id) };
+  const ends = new Map([...content.elements.map((element): [ElementId, ElementId] => [element.id, element.id]), ...kept]);
+  const joined = (keepState ? (cut.hanging ?? []) : [])
+    .flatMap((arrow) => copyArrowWithEnds(withElementGroups(arrow, []), ends, dx, dy, true) ?? [])
+    .slice(0, Math.max(0, room - added.length));
+  return {
+    content: { ...content, elements: [...existing, ...added, ...joined] },
+    newIds: added.map((element) => element.id),
+    rejoined: joined.map((element) => element.id),
+  };
+}
+
+/** What a cut leaves behind for its paste: the arrows it left hanging and the board access its embeds had. */
+export interface PastedCut {
+  hanging?: readonly ArrowElement[];
+  access?: ReadonlySet<string>;
+}
+
+/** The key of an embed's access to its board (the access with the embed's markup); `undefined` without access. */
+function embedAccessKey(element: BoardElement): string | undefined {
+  return element.type === 'html' && element.board !== undefined ? `${element.board}\n${element.html}` : undefined;
+}
+
+/** The keys of the board access the embeds among `elements` have. */
+export function embedAccessKeys(elements: readonly BoardElement[]): Set<string> {
+  return new Set(elements.flatMap((element) => embedAccessKey(element) ?? []));
+}
+
+/** The arrows that cutting `cut` from `elements` leaves hanging: attached to something cut, not cut themselves. */
+export function arrowsLeftHanging(elements: readonly BoardElement[], cut: readonly BoardElement[]): ArrowElement[] {
+  const ids = new Set(cut.map((element) => element.id));
+  return elements.filter((element): element is ArrowElement => element.type === 'arrow' && !ids.has(element.id) && !everyArrowEndId(element, (id) => !ids.has(id)));
 }
 
 /**

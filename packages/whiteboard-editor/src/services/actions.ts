@@ -27,7 +27,8 @@ import {
   withArrowLineStyle,
   arrowNeedsEndsMessage,
   captureRotationStart,
-  collectMoveIdsWithAttached,
+  elementsToCopy,
+  idsTakenAlong,
   collectMovingSet,
   duplicateSelection,
   elementLayoutBox,
@@ -214,7 +215,8 @@ export function addElements(elements: readonly BoardElement[], label: string, op
 
 /**
  * Deletes elements with what goes along (section content, group members,
- * stickers on them, arrows attached to them). Locked elements stay.
+ * stickers on them, arrows attached to them). Locked elements stay, and so
+ * do the stickers on them.
  */
 export function deleteIds(ids: ReadonlySet<ElementId>, message?: string): boolean {
   if (!ensureEditable() || ids.size === 0) return false;
@@ -222,7 +224,7 @@ export function deleteIds(ids: ReadonlySet<ElementId>, message?: string): boolea
   const unlocked = withoutLockedIds(elements, ids);
   if (unlocked.size === 0) return refuse(LOCKED_MESSAGE);
   const measures = currentMeasures();
-  const expanded = withoutLockedIds(elements, collectMoveIdsWithAttached(elements, unlocked, measures));
+  const expanded = idsTakenAlong(elements, unlocked, measures, true);
   const before = useBoard.getState().board.content;
   const after = removeElements(before, expanded);
   const gone = topLevelSelectedIds(elements, expanded, measures);
@@ -259,7 +261,7 @@ export function duplicateIds(ids: ReadonlySet<ElementId>, offset: number = DUPLI
   const elements = boardElements();
   if (onlyArrowsMissingEnds(elements, ids)) return void refuse(arrowNeedsEndsMessage('duplicate'));
   const measures = currentMeasures();
-  const source = collectMoveIdsWithAttached(elements, ids, measures);
+  const source = new Set(elementsToCopy(elements, ids, measures).map((element) => element.id));
   let newIds: ElementId[] = [];
   editContent(
     (content) => {

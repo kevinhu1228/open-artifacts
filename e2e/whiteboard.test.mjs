@@ -3316,6 +3316,114 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  describe('copying and cutting with arrows and locks', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const centreOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const saved = () => Object.fromEntries(fs.readdirSync(path.join(board, 'db/elements')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(board, 'db/elements', f), 'utf8'))]));
+    const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    // Arrows saved between notes with these words.
+    const arrowsBetween = (from, to) => {
+      const all = saved();
+      return Object.values(all).filter(e => e.type === 'arrow' && all[e.from]?.text === from && all[e.to]?.text === to).length;
+    };
+    const notesSaying = text => Object.values(saved()).filter(e => e.type === 'note' && e.text === text).length;
+
+    before(async () => {
+      board = tmpDir('whiteboard-copy-arrows-locks');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const note = (x, y, text, extra = {}) => ({ type: 'note', x, y, w: 180, h: 180, color: 'yellow', text, tilt: 0, ...extra });
+      const els = {
+        a: note(0, 0, 'A'), b: note(300, 0, 'B'), c: note(600, 0, 'C'),
+        ab: { type: 'arrow', from: 'a', to: 'b' }, bc: { type: 'arrow', from: 'b', to: 'c' },
+        sec: { type: 'container', x: 0, y: 400, w: 800, h: 400, text: 'Keep' },
+        k: note(50, 480, 'Locked', { locked: true }),
+        st: { type: 'sticker', x: 100, y: 530, w: 48, h: 48, glyph: '👍' },
+        n: note(400, 480, 'Free'),
+        x: note(0, 1000, 'X'), y: note(300, 1000, 'Y'), xy: { type: 'arrow', from: 'x', to: 'y' },
+        lk: note(600, 1000, 'Held', { locked: true }),
+        pic: { type: 'image', x: 900, y: 0, w: 120, h: 120, src: 'data:image/svg+xml;base64,PHN2Zy8+', locked: true },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Copy with arrows and locks', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    const pick = async (p, ...ids) => {
+      await p.click(...await centreOf(p, ids[0]));
+      for (const id of ids.slice(1)) await p.click(...await centreOf(p, id), { shift: true });
+      assert.ok(await p.waitFor(`${selection} === ${JSON.stringify(JSON.stringify(ids))}`, 3000), `selected ${await p.evaluate(selection)}`);
+    };
+    const clipboardEvent = (p, type) => p.evaluate(`(() => { window.__d = window.__d ?? new DataTransfer(); document.dispatchEvent(new ClipboardEvent('${type}', { bubbles: true, cancelable: true, clipboardData: window.__d })); return true; })()`);
+
+    it('copies and duplicates the arrows running between the copied items, not ones to items left out', async () => {
+      const p = await browser.load(entry, { ready: byId('ab') });
+      try {
+        await pick(p, 'a', 'b');
+        await clipboardEvent(p, 'copy');
+        await clipboardEvent(p, 'paste');
+        assert.ok(await until(() => arrowsBetween('A', 'B') === 2), `pasted arrows A→B: ${arrowsBetween('A', 'B')}`);
+        await p.press('d', mod);
+        assert.ok(await until(() => arrowsBetween('A', 'B') === 3), `duplicated arrows A→B: ${arrowsBetween('A', 'B')}`);
+        // Option-drag (Alt-drag) one of the selected duplicates: the copy takes their arrow too, and the three copies are selected.
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().selection.length === 3`, 3000), `selected after Command-D: ${await p.evaluate(selection)}`);
+        const dup = await p.evaluate(`window.__openArtifactsWhiteboard.elements(window.__openArtifactsWhiteboard.state().selection).find(e => e?.type === 'note')?.id`);
+        const from = await centreOf(p, dup);
+        await p.dragMouse(from, [from[0] + 40, from[1] + 260], { alt: true });
+        assert.ok(await until(() => arrowsBetween('A', 'B') === 4), `dragged copies of arrows A→B: ${arrowsBetween('A', 'B')}`);
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().selection.length === 3`, 3000), `selected after the drag: ${await p.evaluate(selection)}`);
+        assert.equal(arrowsBetween('B', 'C'), 1, 'an arrow to an item left out came along');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('leaves a locked note and the sticker on it when its section is deleted', async () => {
+      const p = await browser.load(entry, { ready: byId('st') });
+      try {
+        await p.evaluate(`${surface}.focus(); location.hash = '#element=sec'; 1`);
+        assert.ok(await p.waitFor(`${selection} === '["sec"]'`, 3000), `selected ${await p.evaluate(selection)}`);
+        await p.press('Delete');
+        assert.ok(await until(() => !saved().sec && !saved().n), 'the section and its free note were not deleted');
+        assert.ok(saved().k && saved().st, `the locked note or its sticker went: ${Object.keys(saved())}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('cuts around a locked item and joins the hanging arrow again when the cut is pasted', async () => {
+      const p = await browser.load(entry, { ready: byId('xy') });
+      try {
+        await pick(p, 'x', 'lk');
+        await clipboardEvent(p, 'cut');
+        assert.ok(await until(() => !saved().x && !saved().xy), 'the cut note and its arrow are still there');
+        assert.ok(saved().lk, 'the locked note was cut');
+        await clipboardEvent(p, 'paste');
+        assert.ok(await until(() => notesSaying('X') === 1), 'the cut note was not pasted');
+        assert.ok(await until(() => arrowsBetween('X', 'Y') === 1), 'the arrow to the cut note did not come back');
+        assert.equal(notesSaying('Held'), 1, 'the locked note was copied with the cut');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('pastes an address over a locked picture as its own item, leaving the picture unlinked', async () => {
+      const p = await browser.load(entry, { ready: byId('pic') });
+      try {
+        await p.evaluate(`${surface}.focus(); location.hash = '#element=pic'; 1`);
+        assert.ok(await p.waitFor(`${selection} === '["pic"]'`, 3000));
+        const before = Object.keys(saved()).length;
+        await p.evaluate(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'https://example.com/pic'); document.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); })()`);
+        assert.ok(await until(() => Object.keys(saved()).length === before + 1), 'the address was not pasted');
+        assert.equal(saved().pic.href, undefined, 'the locked picture took the link');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');

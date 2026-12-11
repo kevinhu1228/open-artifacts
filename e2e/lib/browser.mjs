@@ -14,7 +14,7 @@
 // …`); a call on a tab that is gone fails with what became of it (closed by the test, crashed, let go of, Chrome gone).
 // Input goes through the DevTools protocol as real events: `page.click`, `page.clickTimes` (2 = a word, 3 = a
 // paragraph), `page.rightClick` (a context menu), `page.hover` (the mouse over a point, nothing pressed),
-// `page.dragMouse` (pressed, moved, let go), `page.dragDrop` (a drag of something `draggable`, dropped), `page.type` (keys, to whatever has focus), `page.press` (a named key or a
+// `page.dragMouse` (pressed, moved, let go; `alt` holds Option or Alt), `page.dragDrop` (a drag of something `draggable`, dropped), `page.type` (keys, to whatever has focus), `page.press` (a named key or a
 // shortcut) and `page.typeIme` (composed text, as pinyin sends it). Over a frame of another origin the mouse waits
 // for the tab to draw what its document holds first (`drawn` below): Chrome sends a press to an out-of-process frame by
 // the last frame it drew, so a press sent right after a dialog or menu was added over a frame, or right after the tab
@@ -696,16 +696,17 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * Drag with the real mouse from `[x, y]` to `[toX, toY]`: press, move there in `steps` moves, release. A page that
      * waits for the pointer to move some way before it starts a drag sees it start. `button` is 'left', 'right' or 'middle'.
      */
-    async function dragMouse([x, y], [toX, toY], { steps = 10, button = 'left' } = {}) {
+    async function dragMouse([x, y], [toX, toY], { steps = 10, button = 'left', alt = false } = {}) {
       const buttons = { left: 1, right: 2, middle: 4 }[button];
+      const modifiers = alt ? 1 : 0;
       [x, y] = await drawn(x, y);
-      await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      await onTop('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount: 1 });
+      await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+      await onTop('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount: 1, modifiers });
       for (let n = 1; n <= steps; n++) {
-        await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + ((toX - x) * n) / steps, y: y + ((toY - y) * n) / steps, button, buttons });
+        await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + ((toX - x) * n) / steps, y: y + ((toY - y) * n) / steps, button, buttons, modifiers });
         await sleep(16);
       }
-      await onTop('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y: toY, button, buttons: 0, clickCount: 1 });
+      await onTop('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y: toY, button, buttons: 0, clickCount: 1, modifiers });
     }
     /** The params of the next `method` event on the tab's own session, within `ms`. */
     const nextEvent = (method, ms) => new Promise((resolve, reject) => {

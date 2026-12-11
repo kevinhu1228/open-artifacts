@@ -29,7 +29,9 @@ import {
   clipboardTextIsFileNames,
   createElementId,
   elementLayoutBox,
-  elementsMovingTogether,
+  arrowsLeftHanging,
+  elementsToCopy,
+  embedAccessKeys,
   findFreePasteOffset,
   fittedBoxPatch,
   isElementLocked,
@@ -51,8 +53,10 @@ import {
   wouldExceedElementLimit,
   type BoardClipboardCopy,
   type BoardElement,
+  type PastedCut,
   type ElementId,
   type ShapeElement,
+  withoutLockedIds,
 } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
@@ -150,6 +154,8 @@ let lastCopy: BoardClipboardCopy | undefined;
 
 /** The ids last cut, so pasting them back is a move (locks and groups kept). */
 let cutIds: Set<ElementId> | undefined;
+/** What the last cut left for its paste: its hanging arrows and its embeds' board access. */
+let cutLeft: PastedCut = {};
 
 /** True when the menu's Paste has something to paste. */
 export function canPasteFromMenu(): boolean {
@@ -161,11 +167,12 @@ export function canPasteFromMenu(): boolean {
 /* ------------------------------------------------------------------------ */
 
 /** What copying the selection puts on the clipboard; `undefined` (with a reason when there is one) when nothing can be copied. */
-function copyOfSelection(): BoardClipboardCopy | undefined {
-  const ids = selectedIds();
-  if (ids.size === 0) return undefined;
+function copyOfSelection(cut = false): BoardClipboardCopy | undefined {
+  const selected = selectedIds();
+  if (selected.size === 0) return undefined;
   const elements = boardElements();
-  const copied = elementsMovingTogether(elements, ids, currentMeasures());
+  // A cut leaves locked items (and the stickers on them) where they are.
+  const copied = cut ? elementsToCopy(elements, withoutLockedIds(elements, selected), currentMeasures(), true) : elementsToCopy(elements, selected, currentMeasures());
   if (copied.length === 0) {
     refuse(arrowNeedsEndsMessage('copy'));
     return undefined;
@@ -198,8 +205,10 @@ function mayCut(): boolean {
 
 /** Removes what was just cut and remembers it, so pasting it back is a move. */
 function finishCut(copy: BoardClipboardCopy): void {
+  const left: PastedCut = { hanging: arrowsLeftHanging(boardElements(), copy.data), access: embedAccessKeys(copy.data) };
   deleteIds(selectedIds(), CUT_MESSAGE);
   cutIds = new Set(copy.data.map((element) => element.id));
+  cutLeft = left;
 }
 
 /**
@@ -238,8 +247,9 @@ function copyThroughCommand(text: string, write: (event: ClipboardEvent) => bool
 /** The menu's Copy or Cut: puts the selection on the clipboard (and removes it for Cut). */
 export function copySelectionCommand(kind: 'copy' | 'cut'): boolean {
   cutIds = undefined;
+  cutLeft = {};
   if (kind === 'cut' && !mayCut()) return false;
-  const copy = copyOfSelection();
+  const copy = copyOfSelection(kind === 'cut');
   if (!copy) return false;
   if (!copyThroughCommand(copy.text, (event) => writeCopy(event, copy))) return refuse(clipboardCommandFailedMessage(kind));
   if (kind === 'cut') finishCut(copy);
@@ -317,7 +327,9 @@ async function withoutForeignUploads(items: readonly BoardElement[]): Promise<{ 
  */
 export async function pasteBoardElements(items: readonly BoardElement[], at?: Point | null, imageFile?: File, from: string | undefined = thisBoardId()): Promise<boolean> {
   const cut = cutIds;
+  const fromCut = cutLeft;
   cutIds = undefined;
+  cutLeft = {};
   if (items.length === 0 || !ensureEditable()) return false;
   const center = at ?? pointerOrCenter();
   const { kept, left } = await withoutForeignUploads(items);
@@ -340,7 +352,7 @@ export async function pasteBoardElements(items: readonly BoardElement[], at?: Po
     (content) => {
       const asMove = isPastingCutItems(kept, cut, content.elements);
       const boards = { ...(from !== undefined ? { from } : {}), ...(here !== undefined ? { here } : {}) };
-      const result = pasteElements(content, stickersForPaste(kept, cut, content.elements, viewerAuthor().id, measures), free.dx, free.dy, asMove, boards);
+      const result = pasteElements(content, stickersForPaste(kept, cut, content.elements, viewerAuthor().id, measures), free.dx, free.dy, asMove, boards, asMove ? fromCut : {});
       newIds = result.newIds;
       return result.content;
     },
@@ -364,11 +376,11 @@ export function pasteFromMenu(at?: Point | null): boolean {
   return true;
 }
 
-/** True when the selected picture is on screen and may take a pasted web link. */
+/** True when the selected picture is on screen, unlocked, and may take a pasted web link. */
 function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
   const selected = selectedElements();
   const [only] = selected;
-  if (selected.length !== 1 || only?.type !== 'image' || only.video !== undefined || only.sketch !== undefined || only.href !== undefined) return undefined;
+  if (selected.length !== 1 || only?.type !== 'image' || only.video !== undefined || only.sketch !== undefined || only.href !== undefined || isElementLocked(only)) return undefined;
   const box = elementLayoutBox(only, currentMeasures());
   const { camera, width, height } = useCamera.getState();
   const view = visibleRect(camera, width, height);
@@ -432,6 +444,7 @@ export function installClipboard(): () => void {
   const onCopy = (event: ClipboardEvent): void => {
     if (event.defaultPrevented || belongsToText(event) || hasPageTextSelection()) return;
     cutIds = undefined;
+    cutLeft = {};
     const copy = copyOfSelection();
     if (!copy) return;
     event.preventDefault();
@@ -441,10 +454,11 @@ export function installClipboard(): () => void {
   const onCut = (event: ClipboardEvent): void => {
     if (event.defaultPrevented || belongsToText(event) || hasPageTextSelection()) return;
     cutIds = undefined;
+    cutLeft = {};
     if (selectedIds().size === 0) return;
     event.preventDefault();
     if (!mayCut()) return;
-    const copy = copyOfSelection();
+    const copy = copyOfSelection(true);
     if (copy && writeCopy(event, copy)) finishCut(copy);
   };
 

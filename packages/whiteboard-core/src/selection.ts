@@ -28,6 +28,7 @@ import {
   MIN_ELEMENT_SIZE,
   arrowEndIds,
   elementTurn,
+  isElementLocked,
   isRotatableElement,
   normalizeTurnDegrees,
   withElementTurn,
@@ -54,6 +55,7 @@ const isContainerElement = (element: BoardElement): element is ContainerElement 
  * content of moving sections, and whole groups when `withGroups`), plus
  * arrows whose ends all move and at least one end is held by a moving
  * section or group (a free end counts when a moving section carries it).
+ * Nothing in `leaving` joins, except an arrow attached to what moves.
  */
 export function collectMoveIds(
   elements: readonly BoardElement[],
@@ -61,12 +63,13 @@ export function collectMoveIds(
   measures?: ElementMeasures,
   withGroups = false,
   hosts: Map<ElementId, ElementId | undefined> = new Map(),
+  leaving: ReadonlySet<ElementId> = new Set(),
 ): Set<ElementId> {
-  const { ids: moveIds, frames, held } = collectMovingSet(elements, ids, measures, { stickers: false, groups: withGroups, hosts });
+  const { ids: moveIds, frames, held } = collectMovingSet(elements, ids, measures, { stickers: false, groups: withGroups, hosts, among: (id) => !leaving.has(id) });
   for (const cell of withGroups ? selectionGroupCells(elements, moveIds) : []) if (cell.group !== undefined) for (const id of cell.ids) held.add(id);
   const attachedEnds = carriedArrowEnds(elements, new Set(), frames);
   for (const element of elements) {
-    if (element.type !== 'arrow' || moveIds.has(element.id)) continue;
+    if (element.type !== 'arrow' || moveIds.has(element.id) || (leaving.has(element.id) && !arrowEndIds(element).some((id) => moveIds.has(id)))) continue;
     const ends = [
       [element.from, attachedEnds.get(element.id)?.from !== undefined],
       [element.to, attachedEnds.get(element.id)?.to !== undefined],
@@ -84,6 +87,33 @@ export function collectMoveIds(
 export function collectMoveIdsWithAttached(elements: readonly BoardElement[], ids: ReadonlySet<ElementId>, measures?: ElementMeasures): Set<ElementId> {
   const moveIds = collectMoveIds(elements, ids, measures, true);
   return new Set([...moveIds, ...stickersOnHosts(moveIds, elements, measures)]);
+}
+
+/**
+ * The ids that copying, cutting, duplicating or deleting `ids` takes along:
+ * what moves with them (whole groups, section content) and the stickers on
+ * it. `leaveLocked` leaves every locked item behind, with the stickers on it.
+ */
+export function idsTakenAlong(elements: readonly BoardElement[], ids: ReadonlySet<ElementId>, measures?: ElementMeasures, leaveLocked = false): Set<ElementId> {
+  const locked = new Set(leaveLocked ? elements.filter(isElementLocked).map((element) => element.id) : []);
+  const staying = new Set([...locked, ...(locked.size > 0 ? stickersOnHosts(locked, elements, measures) : [])]);
+  const taken = collectMoveIds(elements, ids, measures, true, new Map(), staying);
+  for (const id of stickersOnHosts(taken, elements, measures)) if (!staying.has(id)) taken.add(id);
+  return taken;
+}
+
+/**
+ * What a copy or a duplicate of `ids` holds: {@link idsTakenAlong}, plus
+ * every arrow running between two different items in it. Arrows come only
+ * with all the items they are attached to.
+ */
+export function elementsToCopy(elements: readonly BoardElement[], ids: ReadonlySet<ElementId>, measures?: ElementMeasures, leaveLocked = false): BoardElement[] {
+  const taken = idsTakenAlong(elements, ids, measures, leaveLocked);
+  const between = elements.filter(
+    (element) => element.type === 'arrow' && typeof element.from === 'string' && typeof element.to === 'string' && element.from !== element.to && taken.has(element.from) && taken.has(element.to),
+  );
+  for (const arrow of between) taken.add(arrow.id);
+  return elements.filter((element) => taken.has(element.id) && (element.type !== 'arrow' || everyArrowEndId(element, (id) => taken.has(id))));
 }
 
 /** The elements that move with `ids` (arrows only when both attached ends move). */

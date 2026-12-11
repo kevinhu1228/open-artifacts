@@ -12,6 +12,8 @@ import {
   newArrowEnds,
   nextNoteBeside,
   normalizeBoardContent,
+  arrowsLeftHanging,
+  embedAccessKeys,
   pasteElements,
   pastePlacementOffset,
   patchElement,
@@ -33,7 +35,9 @@ import {
   applyResizeDrag,
   captureRotationStart,
   collectMoveIds,
+  elementsToCopy,
   findFreePasteOffset,
+  idsTakenAlong,
   rotatableSelection,
   rotateElements,
   rotationKeyStep,
@@ -171,6 +175,29 @@ describe('copies', () => {
     assert.equal((next.elements[0] as NoteElement).x, 5);
   });
 
+  it('joins the arrows a cut left hanging to the pasted copies, only when pasting the cut', () => {
+    const board: BoardElement[] = [note('a', 0, 0), note('b', 300, 0), arrow('ab', 'a', 'b')];
+    const hanging = arrowsLeftHanging(board, [board[1]!]);
+    assert.deepEqual(hanging.map((element) => element.id), ['ab']);
+    const left: BoardContent = { elements: [note('a', 0, 0)] };
+    const moved = pasteElements(left, [note('b', 300, 0)], 10, 10, true, {}, { hanging });
+    const [pasted] = moved.newIds;
+    assert.equal(moved.rejoined.length, 1);
+    const joined = moved.content.elements.find((element) => element.id === moved.rejoined[0]) as ArrowElement;
+    assert.deepEqual([joined.from, joined.to], ['a', pasted]);
+    assert.equal(pasteElements(left, [note('b', 300, 0)], 10, 10, false, {}, { hanging }).rejoined.length, 0);
+  });
+
+  it('keeps an embed\'s board access only where the board already grants it or when the cut is pasted back', () => {
+    const embed: HtmlElement = { type: 'html', id: 'e', x: 0, y: 0, w: 200, h: 100, html: '<p>hi</p>', board: 'change' };
+    const access = (result: { content: BoardContent; newIds: string[] }): unknown =>
+      (result.content.elements.find((element) => element.id === result.newIds[0]) as HtmlElement).board;
+    assert.equal(access(pasteElements({ elements: [] }, [embed], 0, 0)), undefined);
+    assert.equal(access(pasteElements({ elements: [embed] }, [embed], 20, 20)), 'change');
+    assert.equal(access(pasteElements({ elements: [] }, [embed], 0, 0, true, {}, { access: embedAccessKeys([embed]) })), 'change');
+    assert.equal(access(pasteElements({ elements: [] }, [embed], 0, 0, false, {}, { access: embedAccessKeys([embed]) })), undefined);
+  });
+
   it('restamps pasted stickers and drops copied votes', () => {
     const host = note('n', 0, 0);
     const vote: StickerElement = { type: 'sticker', id: 'v', x: 10, y: 10, w: 48, h: 48, glyph: '🙂', art: FACE_STICKER_ART, authorId: 'u1' };
@@ -237,6 +264,18 @@ describe('selection', () => {
   it('moves a section with its content and the arrows held inside', () => {
     const elements: BoardElement[] = [section('sec', 0, 0, 800, 600), note('a', 50, 50), note('b', 300, 50), arrow('x', 'a', 'b'), note('out', 1000, 0)];
     assert.deepEqual([...collectMoveIds(elements, new Set(['sec']))].sort(), ['a', 'b', 'sec', 'x']);
+  });
+
+  it('copies the arrows running between two copied items, not ones to items left out', () => {
+    const elements: BoardElement[] = [note('a', 0, 0), note('b', 300, 0), note('c', 600, 0), arrow('ab', 'a', 'b'), arrow('bc', 'b', 'c'), arrow('aa', 'a', 'a')];
+    assert.deepEqual(elementsToCopy(elements, new Set(['a', 'b'])).map((element) => element.id), ['a', 'b', 'ab']);
+  });
+
+  it('leaves locked items and the stickers on them out of a cut or delete', () => {
+    const vote: StickerElement = { type: 'sticker', id: 'k', x: 70, y: 70, w: 48, h: 48, glyph: '👍', on: ['a', 0, 0, 20, 20] };
+    const elements: BoardElement[] = [section('sec', 0, 0, 800, 600), note('a', 50, 50, { locked: true }), vote, note('b', 300, 50)];
+    assert.deepEqual([...idsTakenAlong(elements, new Set(['sec']), undefined, true)].sort(), ['b', 'sec']);
+    assert.deepEqual([...idsTakenAlong(elements, new Set(['sec']))].sort(), ['a', 'b', 'k', 'sec']);
   });
 
   it('drops a sticker riding on a selected host from the top level', () => {
