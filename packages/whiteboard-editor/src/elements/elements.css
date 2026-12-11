@@ -209,6 +209,11 @@
   box-shadow: 0 2px 4px rgb(0 0 0 / 0.08), 0 12px 28px rgb(0 0 0 / 0.16);
 }
 
+/* Items rising over the rest (a dragged note and what goes up with it, a note grown over something as typed). */
+.wb-el[data-wb-rising] {
+  z-index: 2;
+}
+
 /* Strokes a stylus's eraser swept (tools/eraser.ts), until it lifts. */
 .wb-el[data-wb-erasing] {
   visibility: hidden;

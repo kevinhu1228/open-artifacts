@@ -59,6 +59,7 @@ export * from './arrows/labels.ts';
 export * from './arrows/weight.ts';
 export * from './arrows/end-snap.ts';
 export * from './arrows/bend-drag.ts';
+export * from './arrows/lift.ts';
 export * from './drawn-svg/xml.ts';
 export * from './drawn-svg/svg-geometry.ts';
 export * from './drawn-svg/vetting.ts';

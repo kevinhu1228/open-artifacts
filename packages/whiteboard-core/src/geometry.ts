@@ -611,9 +611,11 @@ export function elementBoundsWithTitle(element: BoardElement, measures?: Element
 /* -------------------------------------------------------------------------- */
 
 /**
- * Arranges rectangles in a near-square grid (reading order: rows, then
- * columns), each centered in a cell as large as the largest item, starting
- * at the top-left of their current bounds. Returns new top-left positions.
+ * Tidies rectangles into a grid, each centered in a cell as large as the
+ * largest item, starting at the top-left of their current bounds. Items
+ * level with each other form a row: when the rows read as a table they
+ * keep their rows and order along them; otherwise they fill a near-square
+ * grid in that reading order. Returns new top-left positions.
  */
 export function gridLayoutOfRects(items: ReadonlyArray<{ id: ElementId; rect: Box }>, gap = 24): Map<ElementId, Point> {
   const positions = new Map<ElementId, Point>();

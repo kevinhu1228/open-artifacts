@@ -2937,6 +2937,105 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  // A selected arrow dragged by its line lets go of its items; a note typed taller rises over what it grows onto; Tidy up keeps rows.
+  describe('arrows lifted, notes growing and tidy rows', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'), 'utf8'));
+    const order = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/meta.json'), 'utf8')).order;
+    const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+
+    before(async () => {
+      board = tmpDir('whiteboard-lift-grow-tidy');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        l: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 100, h: 60, color: 'white', text: 'L' },
+        r: { type: 'shape', kind: 'rect', x: 400, y: 0, w: 100, h: 60, color: 'white', text: 'R' },
+        a: { type: 'arrow', from: 'l', to: 'r', head: 'end', dash: false, color: 'ink' },
+        n: { type: 'note', x: 0, y: 200, w: 180, h: 180, color: 'yellow', text: 'Grow', tilt: 0 },
+        s: { type: 'shape', kind: 'rect', x: 0, y: 400, w: 180, h: 120, color: 'blue', text: '' },
+        t1: { type: 'shape', kind: 'rect', x: 600, y: 200, w: 100, h: 60, color: 'white', text: '1' },
+        t2: { type: 'shape', kind: 'rect', x: 760, y: 208, w: 100, h: 60, color: 'white', text: '2' },
+        t3: { type: 'shape', kind: 'rect', x: 900, y: 195, w: 100, h: 60, color: 'white', text: '3' },
+        t4: { type: 'shape', kind: 'rect', x: 1080, y: 203, w: 100, h: 60, color: 'white', text: '4' },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Lift, grow, tidy', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('moves a selected arrow whole by its line, letting go of its items, as one undo step', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('l')} && ${byId('r')}`, 10000));
+        const [l, r] = [await rectOf(p, 'l'), await rectOf(p, 'r')];
+        const on = [l.x + l.w + (r.x - l.x - l.w) * 0.25, l.y + l.h / 2];
+        await p.click(...on);
+        assert.ok(await p.waitFor(`${selection} === '["a"]'`, 5000), 'a click on the line selects the arrow');
+        await new Promise(done => setTimeout(done, 600)); // not a double click
+        await p.dragMouse(on, [on[0], on[1] - 120]);
+        const loose = () => { const a = stored('a'); return Array.isArray(a.from) && Array.isArray(a.to); };
+        assert.ok(await until(loose), `the arrow let go of both items: ${JSON.stringify(stored('a'))}`);
+        const moved = stored('a');
+        assert.ok(moved.from[1] < 0 && moved.to[1] < 0, 'it moved up whole');
+        await p.press('z', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+        assert.ok(await until(() => stored('a').from === 'l' && stored('a').to === 'r'), 'one undo joins it to its items again');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('lifts a note typed taller over the shape it grows onto', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('n')} && ${byId('s')}`, 10000));
+        assert.ok(order().indexOf('n') < order().indexOf('s'), 'the shape starts over the note');
+        const n = await rectOf(p, 'n');
+        await p.click(n.x + n.w / 2, n.y + 30);
+        assert.ok(await p.waitFor(`${selection} === '["n"]'`, 5000));
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'Return opens the note for typing');
+        await p.press('End', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+        for (let line = 0; line < 14; line++) { await p.press('Enter'); await p.type('more'); }
+        assert.ok(await p.waitFor(`${byId('n')}.hasAttribute('data-wb-rising')`, 5000), 'while typed into, the note is drawn over the shape it grew onto');
+        await p.press('Escape');
+        assert.ok(await until(() => order().indexOf('n') > order().indexOf('s')), `the note rose over the shape: ${order()}`);
+        assert.ok(await p.waitFor(`!${byId('n')}.hasAttribute('data-wb-rising')`, 5000), 'no longer drawn as rising once typing ends');
+        await p.press('z', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+        assert.ok(await until(() => order().indexOf('n') < order().indexOf('s') && stored('n').text === 'Grow'), `one undo takes back the typing and the rise: ${order()}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('tidies a row of items into one row, in their order', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('t4')}`, 10000));
+        const first = await rectOf(p, 't1');
+        await p.click(first.x + first.w / 2, first.y + first.h / 2);
+        for (const id of ['t2', 't3', 't4']) {
+          const box = await rectOf(p, id);
+          await p.click(box.x + box.w / 2, box.y + box.h / 2, { shift: true });
+        }
+        assert.ok(await p.waitFor(`JSON.parse(${selection}).length === 4`, 5000), 'four items are selected');
+        const last = await rectOf(p, 't4');
+        await p.rightClick(last.x + last.w / 2, last.y + last.h / 2);
+        const row = `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.includes('Tidy up'))`;
+        assert.ok(await p.waitFor(row, 5000), 'the menu offers Tidy up');
+        await p.evaluate(`${row}.click()`);
+        const ys = () => ['t1', 't2', 't3', 't4'].map(id => stored(id).y);
+        assert.ok(await until(() => new Set(ys()).size === 1), `one row: ${ys()}`);
+        const xs = ['t1', 't2', 't3', 't4'].map(id => stored(id).x);
+        assert.deepEqual(xs, [...xs].sort((a, b) => a - b), 'in their order along the row');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');

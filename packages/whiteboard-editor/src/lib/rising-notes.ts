@@ -1,6 +1,7 @@
 /**
  * Notes rise as they are dragged: a picked note carried onto something drawn
- * above it is put back on top, with what is stuck to it. Which items go up
+ * above it is put back on top, with what is stuck to it. A note that grows
+ * over something as it is typed into rises the same way. Which items go up
  * together is fixed when the drag starts ({@link notesThatRise}); each step
  * then lifts them over the highest item they have come to cover
  * ({@link riseStep}).
@@ -20,6 +21,7 @@ import {
   type Box,
   type ElementId,
   type ElementMeasures,
+  type NoteElement,
 } from '@openartifactsai/whiteboard-core';
 
 /** What goes up with dragged notes: each item with the box it started at, or `undefined` for what only tags along (arrows, things resting on a note). */
@@ -151,4 +153,37 @@ export function inOrder<T extends BoardContent>(content: T, order: readonly Elem
     .sort((a, b) => a.rank - b.rank)
     .map((each) => each.element);
   return sorted.every((element, index) => element === content.elements[index]) ? content : { ...content, elements: sorted };
+}
+
+/**
+ * How a note being typed into rises over what it has grown to cover:
+ * `start` is the note as it was when typing began and `startBox` its bounds
+ * then. What lay on it then (and what lies wholly on those, and the
+ * stickers on them) goes up with it. `all` lists the pile;
+ * `undefined` while it covers nothing new.
+ */
+export function growingNoteRise(content: BoardContent, start: NoteElement, startBox: Box, measures?: ElementMeasures): { step: RiseOver; all: ElementId[] } | undefined {
+  const { elements } = content;
+  const others = elements.flatMap((element) => {
+    if (element.id === start.id || element.type === 'container') return [];
+    const box = boundsOf(element, elements, measures);
+    return box === undefined ? [] : [{ id: element.id, box, line: element.type === 'arrow' }];
+  });
+  const declared: Box = { x: start.x, y: start.y, w: start.w, h: start.h };
+  const onIt = others.filter(({ box }) => overlap(box, declared) || boxContainsBox(startBox, box));
+  const along = new Set<ElementId>([start.id]);
+  for (const other of others) {
+    if (onIt.some((below) => below.id === other.id || (!below.line && boxContainsBox(below.box, other.box)))) along.add(other.id);
+  }
+  for (const id of stickersOnHosts(along, elements, measures)) along.add(id);
+  const pile = pileFrom(elements, (element) => element.type === 'note' && element.id === start.id, along, measures);
+  const rising: RisingNotes = new Map([...pile.keys()].map((id) => [id, id === start.id ? declared : undefined]));
+  const step = riseStep(content, rising, new Set(rising.keys()), measures);
+  return step === undefined ? undefined : { step, all: [...rising.keys()] };
+}
+
+/** `content` with a note being typed into lifted over what it has grown to cover (see {@link growingNoteRise}). */
+export function withGrowingNoteRisen<T extends BoardContent>(content: T, start: NoteElement, startBox: Box, measures?: ElementMeasures): T {
+  const rise = growingNoteRise(content, start, startBox, measures);
+  return rise === undefined || rise.step.ids.size === 0 ? content : reorderElements(content, rise.step.ids, { over: rise.step.over });
 }

@@ -36,6 +36,7 @@ import {
   unionBounds,
   withoutLockedIds,
   withoutLockedIdsUnlessAll,
+  type ArrowElement,
   type BoardElement,
   type Box,
   type CarriedArrowEnds,
@@ -53,9 +54,10 @@ import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
-import { setLiftedElements } from '../elements/view-state.ts';
+import { setLiftedElements, setRisingElements } from '../elements/view-state.ts';
 import { videoClickedRecently } from '../elements/video-playback.ts';
 import { inOrder, notesThatRise, withNotesRisen, type RisingNotes } from '../lib/rising-notes.ts';
+import { ARROW_LIFT_DISTANCE_PX, arrowLiftOnPress, liftedArrowAt, type LiftDrag } from './arrow-lift.ts';
 import { scrollAtEdges } from './edge-scroll.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { panGesture } from './hand.ts';
@@ -520,10 +522,13 @@ function moveGesture(move: MoveState): Gesture {
     window.removeEventListener('keydown', onShift, true);
     window.removeEventListener('keyup', onShift, true);
     useInteraction.getState().reset();
+    setRisingElements([]);
   };
   window.addEventListener('keydown', onShift, true);
   window.addEventListener('keyup', onShift, true);
   useInteraction.getState().setTransform('move');
+  // A dragged note and what goes up with it are drawn over the rest while the drag lasts.
+  if (move.rising !== undefined) setRisingElements(move.rising.notes.keys());
   return {
     cursor: 'grabbing',
     move(next) {
@@ -545,6 +550,42 @@ function moveGesture(move: MoveState): Gesture {
         },
         { label: move.label, coalesce: move.key },
       );
+    },
+  };
+}
+
+/** The drag a pointer sample makes on an arrow pressed at `press`. */
+function liftDrag(press: PointerSample, next: PointerSample): LiftDrag {
+  return { from: press.board, to: next.board, free: hasModifier(next.event), straight: next.event.shiftKey, pointerType: next.event.pointerType };
+}
+
+/**
+ * Moves an arrow lifted off its items (see `tools/arrow-lift.ts`) as one
+ * undo step; dropped back on its items it stays as it was. Undoes on
+ * cancel.
+ */
+function liftedArrowGesture(arrow: ArrowElement, lifted: ArrowElement, press: PointerSample): Gesture {
+  const key = gestureKey('move', arrow.id);
+  const put = (next: ArrowElement): void => {
+    editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === arrow.id ? next : element)) }), { label: 'Move', coalesce: key });
+  };
+  let moved = false;
+  useInteraction.getState().setTransform('move');
+  return {
+    cursor: 'grabbing',
+    move(next) {
+      scrollAtEdges();
+      const placed = liftedArrowAt(arrow, lifted, liftDrag(press, next), hitContext());
+      moved = placed !== undefined;
+      put(placed ?? arrow);
+    },
+    up(end) {
+      useInteraction.getState().reset();
+      if (moved) announce(movedMessage(end.board.x - press.board.x, end.board.y - press.board.y));
+    },
+    cancel() {
+      useInteraction.getState().reset();
+      put(arrow);
     },
   };
 }
@@ -665,10 +706,18 @@ export function selectPress(sample: PointerSample): Gesture | null {
     };
   }
 
+  // A press on the line of an arrow selected alone may move it whole, letting go of its items.
+  const lifted = !event.altKey && !isGathering() && event.pointerType !== 'touch' ? arrowLiftOnPress(hit, selection, sample.board, context) : undefined;
   let move: Gesture | null = null;
   return {
     move(next) {
       if (move) return move.move?.(next);
+      if (lifted !== undefined && hit.type === 'arrow') {
+        if (Math.hypot(next.screen.x - sample.screen.x, next.screen.y - sample.screen.y) < ARROW_LIFT_DISTANCE_PX) return;
+        move = liftedArrowGesture(hit, lifted, sample);
+        move.move?.(next);
+        return;
+      }
       if (!pastThreshold(sample.screen, next.screen, next.event)) return;
       const state = startMove(hit.id, sample.board, { additive: event.shiftKey && !event.altKey, duplicate: event.altKey });
       if (!state) {

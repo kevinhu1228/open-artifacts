@@ -22,6 +22,8 @@ export interface ElementItemProps extends BoardListItemProps {
   'data-wb-locked'?: true;
   /** Set while the element is being dragged (it casts a lifted shadow). */
   'data-wb-lifted'?: true;
+  /** Set while the element rises: drawn over the rest. */
+  'data-wb-rising'?: true;
   /** Set while a stylus's eraser has swept the element (it is hidden until the eraser lifts). */
   'data-wb-erasing'?: true;
 }
@@ -42,6 +44,7 @@ export function useItemProps(element: BoardElement): ElementItemProps {
   const pos = useElementView((state) => state.reading.get(element.id));
   const size = useElementView((state) => state.readingSize);
   const lifted = useElementView((state) => state.lifted.has(element.id));
+  const rising = useElementView((state) => state.rising.has(element.id));
   const erasing = useElementView((state) => state.erasing.has(element.id));
   const hints = useCurrentItemHints((state) => (state.id === element.id ? state.describedBy : undefined));
   return {
@@ -52,6 +55,7 @@ export function useItemProps(element: BoardElement): ElementItemProps {
     'data-wb-type': element.type,
     ...(element.locked ? { 'data-wb-locked': true as const } : {}),
     ...(lifted ? { 'data-wb-lifted': true as const } : {}),
+    ...(rising ? { 'data-wb-rising': true as const } : {}),
     ...(erasing ? { 'data-wb-erasing': true as const } : {}),
   };
 }

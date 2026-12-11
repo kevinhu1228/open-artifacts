@@ -5,6 +5,8 @@
  * - `frozen`: sections that must not grow to fit their contents right now
  *   (a section being resized keeps the size the person drags it to);
  * - `lifted`: elements drawn with the "picked up" look while dragged;
+ * - `rising`: elements drawn over the rest while they rise (a dragged note
+ *   and what goes up with it, or a note that grew over something as typed);
  * - `erasing`: strokes a stylus's eraser has swept, hidden until it lifts;
  * - `reading` / `readingSize`: each element's position in reading order,
  *   which the layer computes once for every view's spoken label;
@@ -20,6 +22,7 @@ import type { ElementId } from '@openartifactsai/whiteboard-core';
 export interface ElementViewState {
   frozen: ReadonlySet<ElementId> | null;
   lifted: ReadonlySet<ElementId>;
+  rising: ReadonlySet<ElementId>;
   erasing: ReadonlySet<ElementId>;
   reading: ReadonlyMap<ElementId, number>;
   readingSize: number;
@@ -32,6 +35,7 @@ const NONE: ReadonlySet<ElementId> = new Set();
 export const useElementView = create<ElementViewState>()(() => ({
   frozen: null,
   lifted: NONE,
+  rising: NONE,
   erasing: NONE,
   reading: new Map(),
   readingSize: 0,
@@ -46,6 +50,14 @@ export function setFrozenSections(ids: ReadonlySet<ElementId> | null): void {
 /** Sets the elements drawn lifted (being dragged). */
 export function setLiftedElements(ids: ReadonlySet<ElementId>): void {
   useElementView.setState({ lifted: ids.size === 0 ? NONE : ids });
+}
+
+/** Sets the elements drawn over the rest while they rise (none when empty). */
+export function setRisingElements(ids: Iterable<ElementId>): void {
+  const next = new Set(ids);
+  const { rising } = useElementView.getState();
+  if (next.size === rising.size && [...next].every((id) => rising.has(id))) return;
+  useElementView.setState({ rising: next.size === 0 ? NONE : next });
 }
 
 /** Sets the strokes hidden under the eraser (`null` shows them all again). */
