@@ -12,6 +12,9 @@ import { blobFilenames } from '../store.ts';
 import type { DocStore } from './store.ts';
 
 export const UPLOADS_FILE = '.uploads.json';
+
+/** The doc folder (`<artifact>/doc`), where the records are kept. */
+export type DocFolder = Pick<DocStore, 'root'>;
 /** How long a file just added stays undeletable: a picture on its way into the text is not yet named by it. */
 export const SETTLE_MS = 10 * 60 * 1000;
 /** How many upload records a doc keeps; the oldest go first. */
@@ -48,7 +51,7 @@ function asRecord(value: unknown): UploadRecord | null {
   return Number.isNaN(Date.parse(record.at)) ? null : { by: record.by, at: record.at };
 }
 
-function readRecords(store: DocStore): Map<string, UploadRecord> {
+function readRecords(store: DocFolder): Map<string, UploadRecord> {
   let raw: unknown = null;
   try {
     raw = JSON.parse(fs.readFileSync(path.join(store.root, UPLOADS_FILE), 'utf8'));
@@ -60,7 +63,7 @@ function readRecords(store: DocStore): Map<string, UploadRecord> {
   }));
 }
 
-function writeRecords(store: DocStore, files: WorkspaceDirectory, records: Map<string, UploadRecord>): void {
+function writeRecords(store: DocFolder, files: WorkspaceDirectory, records: Map<string, UploadRecord>): void {
   while (records.size > UPLOADS_MAX) records.delete(records.keys().next().value!);
   const file = files.resolve(path.join(store.root, UPLOADS_FILE), false);
   const temporary = `${file}.${process.pid}.tmp`;
@@ -69,7 +72,7 @@ function writeRecords(store: DocStore, files: WorkspaceDirectory, records: Map<s
 }
 
 /** Remembers that `by` added upload `id` now; adding the same bytes again counts from now. */
-export function noteUpload(store: DocStore, files: WorkspaceDirectory, id: string, by: string, now = Date.now()): void {
+export function noteUpload(store: DocFolder, files: WorkspaceDirectory, id: string, by: string, now = Date.now()): void {
   if (!BLOB_ID.test(id) || !by) return;
   const records = readRecords(store);
   records.delete(id);

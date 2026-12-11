@@ -30,6 +30,12 @@ import {
   verdictOf,
 } from './doc-files.ts';
 
+/** Refusals that mean this page has no file list at all, rather than a failed read. */
+const NOT_HERE = new Set(['unavailable', 'not_granted', 'capability_disabled', 'capability_removed']);
+
+/** How long a delete waits for the page's own writes to land before it gives up on them. */
+const SETTLE_WAIT_MS = 10_000;
+
 /** How long the list waits after a change before reading again. */
 const REFRESH_MS = 1200;
 
@@ -76,7 +82,7 @@ export function FilesList(): ReactNode {
       if (call === reads.current && mounted.current) setShown({ at: 'ready', ...listing });
     } catch (error) {
       if (call !== reads.current || !mounted.current) return;
-      setShown(was => (was.at === 'ready' ? was : { at: 'failed', here: !(error instanceof CallDenied && error.reason === 'not_writer') }));
+      setShown(was => (was.at === 'ready' ? was : { at: 'failed', here: !(error instanceof CallDenied && NOT_HERE.has(error.reason)) }));
     }
   }, []);
 
@@ -121,9 +127,14 @@ export function FilesList(): ReactNode {
         break;
       }
       setProgress({ nth: index + 1, n: chosen.length });
-      try {
-        await docClient().settled();
-      } catch {
+      const landed = await Promise.race([
+        docClient().settled().then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), SETTLE_WAIT_MS)),
+      ]);
+      if (!landed) {
         tally.stopped = 'unsaved';
         break;
       }
@@ -216,7 +227,7 @@ export function FilesList(): ReactNode {
     );
     body = (
       <>
-        {notIn.length > 0 ? section(FILES_WORDS.notIn, notIn, shown.owner ? FILES_WORDS.othersOpen : FILES_WORDS.onlyYours, deleteAll) : null}
+        {notIn.length > 0 ? section(FILES_WORDS.notIn, notIn, !shown.edit ? undefined : shown.owner ? FILES_WORDS.othersOpen : FILES_WORDS.onlyYours, deleteAll) : null}
         {inDoc.length > 0 ? section(FILES_WORDS.inDoc, inDoc) : null}
       </>
     );

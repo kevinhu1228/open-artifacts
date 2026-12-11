@@ -108,6 +108,14 @@ describe('a doc’s files', () => {
     const refused = host.call({ sess: page.sess!, member: { verb: 'update', object: 'project', payload: { kind: 'delete-file', file: used } } }, 'page-a', editor);
     assert.equal(refused.verdict, 'deny');
     assert.equal((refused as { reason?: string }).reason, 'in_use');
+    // Someone who only comments sees the list, and deletes nothing.
+    const commenter: Viewer = { id: 'guest-cy', name: 'Cy', role: 'commenter' };
+    const looked = host.call({ sess: 'read', member: { verb: 'read', object: 'project', payload: { kind: 'files' } } }, 'page-b', commenter) as unknown as { verdict: string; edit: boolean; files: unknown[] };
+    assert.equal(looked.verdict, 'allow');
+    assert.equal(looked.edit, false);
+    assert.equal(looked.files.length, 1);
+    const barred = host.call({ sess: 'read', member: { verb: 'update', object: 'project', payload: { kind: 'delete-file', file: used } } }, 'page-b', commenter);
+    assert.equal((barred as { reason?: string }).reason, 'not_writer');
     await assert.rejects(deleteAsset(root, used), /still named/);
     assert.ok(existsSync(join(root, '_blobs')) && readdirSync(join(root, '_blobs')).some(name => name.startsWith(used)));
     void store;

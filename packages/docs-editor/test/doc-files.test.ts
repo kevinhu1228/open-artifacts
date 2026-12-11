@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { type DocFile, type FilesListing, addedWords, binState, deleteToasts, fileKind, fileLine, fileSections, nextSettle, readListing, sizeWords, verdictOf } from '../src/history/doc-files.ts';
 
 const file = (over: Partial<DocFile> = {}): DocFile => ({ id: 'a'.repeat(32), contentType: 'image/png', bytes: 12_000, by: 'me', addedAt: null, use: 'none', settlesAt: 0, ...over });
-const listing = (files: DocFile[], over: Partial<FilesListing> = {}): FilesListing => ({ files, viewer: 'me', owner: false, ahead: 0, ...over });
+const listing = (files: DocFile[], over: Partial<FilesListing> = {}): FilesListing => ({ files, viewer: 'me', owner: false, edit: true, ahead: 0, ...over });
 
 describe('the doc’s files panel', () => {
   it('names each kind and size as the list shows them', () => {
@@ -51,6 +51,7 @@ describe('the doc’s files panel', () => {
     assert.equal(binState(fresh, { ...list, ahead: 6000 }, false, now), 'ready');
     assert.equal(binState(shown, { ...list, owner: true }, false, now), undefined);
     assert.equal(binState(gone, list, false, now), 'ready');
+    assert.equal(binState(gone, { ...list, edit: false, owner: true }, false, now), undefined);
     assert.equal(nextSettle(list, now), now + 5000);
   });
 

@@ -435,10 +435,8 @@ export class DocHost {
     // The deleted tabs (`payload.kind: 'deleted'`) are for those who can restore them.
     if (member.verb === 'read' && object === 'project' && payload.kind === 'deleted' && !canEdit(viewer.role)) return deny('not_writer', 'Only editors can see and restore deleted tabs.');
     // The doc's files, and taking one nothing uses out for everyone.
-    if (member.verb === 'read' && object === 'project' && payload.kind === 'files') {
-      if (!canEdit(viewer.role)) return deny('not_writer', 'Only editors see the doc’s files.');
-      return { verdict: 'allow', files: listFiles(this.store, this.files()) as unknown as DocJsonObject[], viewer: viewer.id, owner: viewer.role === 'owner', now: Date.now() } as unknown as DocCallAnswer;
-    }
+    if (member.verb === 'read' && object === 'project' && payload.kind === 'files')
+      return { verdict: 'allow', files: listFiles(this.store, this.files()) as unknown as DocJsonObject[], viewer: viewer.id, owner: viewer.role === 'owner', edit: canEdit(viewer.role), now: Date.now() } as unknown as DocCallAnswer;
     if (member.verb === 'update' && object === 'project' && payload.kind === 'delete-file') {
       if (!canEdit(viewer.role)) return deny('not_writer', 'This link cannot edit the doc.');
       const result = deleteUpload(this.store, this.files(), typeof payload.file === 'string' ? payload.file : '', { id: viewer.id, owner: viewer.role === 'owner' });

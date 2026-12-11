@@ -64,9 +64,7 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
   useEffect(() => {
     const at = host.current;
     if (!at) return;
-    const onError = (event: Event) => {
-      const img = event.target;
-      if (!(img instanceof HTMLImageElement)) return;
+    const missing = (img: HTMLImageElement) => {
       const box = img.closest<HTMLElement>('.doc-media') ?? img;
       const miss = document.createElement('span');
       miss.className = 'inline-flex min-h-16 w-full items-center justify-center rounded border border-dashed border-line px-3 py-4 text-[12px] text-fg-muted';
@@ -75,7 +73,12 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
       miss.title = missWords;
       box.replaceChildren(miss);
     };
+    const onError = (event: Event) => {
+      if (event.target instanceof HTMLImageElement) missing(event.target);
+    };
     at.addEventListener('error', onError, true);
+    // One that failed before this listened (its bytes already known to be gone).
+    for (const img of at.querySelectorAll<HTMLImageElement>('img[src]')) if (img.complete && img.naturalWidth === 0 && !img.classList.contains('ProseMirror-separator')) missing(img);
     return () => at.removeEventListener('error', onError, true);
   }, [missWords]);
 

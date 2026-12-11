@@ -19,6 +19,8 @@ export interface FilesListing {
   /** Who is asking, and whether they may delete anyone's file (else only their own). */
   viewer: string;
   owner: boolean;
+  /** Whether this person may change the doc at all (else the list is only to look at). */
+  edit: boolean;
   /** The server's clock less the page's when the list was read. */
   ahead: number;
 }
@@ -106,7 +108,7 @@ export function addedWords(at: string | null, who: string | null, now: Date = ne
 }
 
 /** Whether this person may delete the file at all: nothing shows it, and it is theirs unless they may delete anyone's. */
-export const mayDelete = (file: DocFile, listing: Pick<FilesListing, 'viewer' | 'owner'>): boolean => file.use !== 'in' && (listing.owner || file.by === listing.viewer);
+export const mayDelete = (file: DocFile, listing: Pick<FilesListing, 'viewer' | 'owner' | 'edit'>): boolean => listing.edit && file.use !== 'in' && (listing.owner || file.by === listing.viewer);
 
 /** Whether the file has waited long enough since it was added. */
 export const settled = (file: DocFile, listing: Pick<FilesListing, 'ahead'>, now = Date.now()): boolean => now + listing.ahead >= file.settlesAt;
@@ -188,6 +190,7 @@ export function readListing(answer: Record<string, unknown>, pageNow = Date.now(
     files: out,
     viewer: typeof answer.viewer === 'string' ? answer.viewer : '',
     owner: answer.owner === true,
+    edit: answer.edit === true,
     ahead: typeof answer.now === 'number' ? answer.now - pageNow : 0,
   };
 }

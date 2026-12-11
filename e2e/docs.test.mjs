@@ -3010,8 +3010,14 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
     await ctx.cli.json(['update', root, JSON.stringify(insert(spareTab, 'Spare words.'))]);
     await ctx.cli.json(['update', root, JSON.stringify(insert(spareTab, `![Old](blob/${old})`))]);
     await call('delete', root, { ref: { object: 'file', id: spareTab } });
-    // Who added each, and when: one just now (held back for its first minutes).
-    fs.writeFileSync(path.join(root, 'doc', '.uploads.json'), JSON.stringify({ [fresh]: { by: 'someone', at: new Date().toISOString() } }));
+    // The agent's uploads count as the owner's, from when they arrived.
+    const records = path.join(root, 'doc', '.uploads.json');
+    const kept = JSON.parse(fs.readFileSync(records, 'utf8'));
+    assert.deepEqual([shown, spare, fresh, old].map(id => kept[id]?.by), ['owner', 'owner', 'owner', 'owner'], 'the uploads are not recorded as the owner’s');
+    // Aged past their first minutes, but one added just now by someone else (held back for those minutes).
+    const aged = new Date(Date.now() - 11 * 60_000).toISOString();
+    fs.writeFileSync(records, JSON.stringify({ [shown]: { by: 'owner', at: aged }, [spare]: { by: 'owner', at: aged }, [old]: { by: 'owner', at: aged }, [fresh]: { by: 'someone', at: new Date().toISOString() } }));
+    let fresh2 = null;
     const { browser, page } = await opened(url, 'Second words');
     const row = id => `document.querySelector('[data-testid="files-row"][data-file="${id}"]')`;
     try {
@@ -3044,15 +3050,48 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
       await clickInEditor(page, `document.querySelector('[data-testid="files-confirm-delete"]')`);
       assert.ok(await page.waitFor(`document.body.textContent.includes('2 files deleted')`, 10000), 'no "2 files deleted"');
       assert.ok(await page.waitFor(`!${row(shown)} && !${row(old)} && !!${row(fresh)}`, 5000), 'Delete all took the wrong files');
+      // Pasted in the page: added by its person, by name.
+      await clickInEditor(page, `document.querySelector('[data-testid="rail-tab-files"]')`);
+      const pasted = png([250, 200, 0], { width: 12, height: 12 }).toString('base64');
+      assert.ok((await page.evaluateAll(`(async () => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(each => each.textContent === 'Second words from the agent.');
+        if (!p) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().collapse(p.firstChild, p.firstChild.data.length);
+        const data = new DataTransfer();
+        data.items.add(new File([Uint8Array.from(atob(${JSON.stringify(pasted)}), c => c.charCodeAt(0))], 'yellow.png', { type: 'image/png' }));
+        p.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        return true;
+      })()`)).includes(true), 'could not paste');
+      const yours = `[...document.querySelectorAll('[data-testid="files-in"] [data-testid="files-row"]')].find(r => /Added .+ by \\S/.test(r.textContent))`;
+      assert.ok(await page.waitFor(`!!${yours}`, 15000), `the pasted picture is not listed with who added it: ${(await page.evaluateAll(`document.querySelector('[data-testid="files-list"]')?.textContent ?? null`)).filter(Boolean)}`);
+      const pastedId = (await page.evaluateAll(`${yours}?.dataset.file ?? null`)).find(Boolean);
+      assert.equal(JSON.parse(fs.readFileSync(records, 'utf8'))[pastedId]?.by, 'owner', 'the page’s upload is not recorded as its person’s');
       // The deleted tab brought back: its picture, gone for everyone, is a placeholder, not an error.
       await call('batch', root, { batch: [{ verb: 'create', object: 'file', payload: { undelete: spareTab } }] });
-      const back = await browser.load(`${url}#${spareTab}`, { ready: textIn('Spare words'), ignore: [/\/favicon\.ico$/] });
+      // In a browser of its own: this one keeps the pictures the list showed.
+      fresh2 = await launch();
+      // (The picture's own request is the 404 it should be.)
+      const back = await fresh2.load(`${url}#${spareTab}`, { ready: textIn('Spare words'), ignore: [/\/favicon\.ico$/, new RegExp(`/_blob/${old}$`)] });
       assert.ok(await back.waitFor(`!!document.querySelector('.doc-text img, .doc-text figure')`, 10000), `no picture in the tab brought back: ${(await back.evaluateAll('document.querySelector(".doc-text")?.innerHTML.slice(0, 400) ?? null')).filter(Boolean)}`);
+      // Its version, previewed, says so in the picture's place too.
+      await clickOn(back, buttonNamed('Version history'));
+      assert.ok(await back.waitFor(`!!document.querySelector('[data-testid="history-version"] button[aria-pressed]')`, 10000), 'no versions');
+      const toggle = `document.querySelector('[data-testid="history-group-toggle"][aria-label^="Show"]')`;
+      if (await back.waitFor(`!!${toggle}`, 1500)) await clickInEditor(back, toggle);
+      const rows = Math.max(0, ...(await back.evaluateAll(`document.querySelectorAll('[data-testid="history-version"]').length`)).filter(n => typeof n === 'number'));
+      let missed = false;
+      for (let at = 0; at < rows && !missed; at++) {
+        await clickInEditor(back, `document.querySelectorAll('[data-testid="history-version"]')[${at}].querySelector('button[aria-pressed]')`);
+        missed = await back.waitFor(`document.querySelector('[data-testid="version-image-miss"]')?.textContent === 'Image isn’t available for this version'`, 2000);
+      }
+      assert.ok(missed, `no version preview says the picture is gone (${rows} rows): ${(await back.evaluateAll(`document.querySelector('[data-version-preview]')?.innerHTML.slice(0, 600) ?? null`)).filter(Boolean)}`);
       await new Promise(resolve => setTimeout(resolve, 800));
       assert.deepEqual(back.problems, [], 'a picture deleted for everyone errors where it was used');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
+      await fresh2?.close();
     }
   });
 

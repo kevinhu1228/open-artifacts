@@ -63,7 +63,10 @@ import { readEdits } from './agent.ts';
 import { SheetRefusalError } from '@openartifactsai/sheets-core';
 import { SheetStore } from './sheets/store.ts';
 import { SheetsCommandError, assertSheetFor, isSheetsCommand, runSheetCall, sheetCallOf, type SheetCall } from './sheets/cli.ts';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { runDocAction } from './docs/actions.ts';
+import { docDirOf } from './docs/store.ts';
+import { noteUpload } from './docs/uploads.ts';
 import { DocsCommandError, docCommandOf, isDocsCommand, printDocAnswer, type DocCommand, type DocsCommand } from './docs/cli.ts';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -311,6 +314,8 @@ async function cmdUpload(args: Args): Promise<void> {
     if (tooLarge !== null) throw new UsageError(tooLarge);
     const groupKey = isSystem ? await prepareSystemUpload(root, group, name, bytes.length) : assetKey(group ?? '');
     const blob = await store.putBlob(bytes, mimeOf(name));
+    // A doc remembers who added each file and when: the agent's go in as the owner's, held back from deleting a while.
+    if (detected === 'docs') noteUpload({ root: docDirOf(root) }, new WorkspaceDirectory(root), blob.id, 'owner');
     if (group === undefined) {
       console.log(`/_blob/${blob.id}\t${blob.contentType.split(';')[0]}\t${blob.size}\t${name}`);
       const next = detected === 'motion' ? motionUploadNext(name, blob.contentType.split(';')[0] ?? '', `/_blob/${blob.id}`) : null;
