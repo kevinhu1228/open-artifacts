@@ -36,6 +36,8 @@ export interface MarkdownContext {
   lenient?: boolean;
   /** What `![alt](src)` shows, as a `media` atom's attrs; null leaves it a link. A `blob/<id>` needs none of this. */
   image?: (alt: string, src: string) => Record<string, unknown> | null;
+  /** The type of the stored file a `blob/<id>` names, so a video written back as `![…](blob/…)` stays a video. */
+  mediaType?: (ref: string) => string | null | undefined;
   /** Footnote keys the tab already uses: a `[^1]` in the source gets a key of its own beside them. */
   footnoteKeys?: ReadonlySet<number>;
 }
@@ -671,7 +673,10 @@ class InlineParser {
 
   /** The attrs of the `media` atom `![alt](src)` makes: the doc's own image by its `blob/<id>`, or what the reader makes of it. */
   private imageAttrs(alt: string, src: string): Record<string, unknown> | null {
-    if (BLOB_REF.test(src)) return { blob: src, ...(alt ? { alt } : {}) };
+    if (BLOB_REF.test(src)) {
+      const mime = this.context.mediaType?.(src);
+      return { blob: src, ...(alt ? { alt } : {}), ...(mime ? { mime } : {}) };
+    }
     return this.context.image?.(alt, src) ?? null;
   }
 

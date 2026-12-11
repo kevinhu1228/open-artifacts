@@ -16,7 +16,9 @@ its blank tab replaced. Files up to 64 MB.
 
 The file's pictures come along and are kept in the folder, under `_blobs/`. In the outline one is `<media
 blob='blob/<id>' …/>`, and in markdown `![description](blob/<id>)`, which you can move with the text or write again
-elsewhere in the doc.
+elsewhere in the doc. A video the person added in the page (an MP4 or WebM up to 20 MB) is the same `media` with
+`mime='video/mp4'` or `'video/webm'`; `![description](blob/<id>)` of an MP4 or WebM file you uploaded puts in a video
+that plays in the page.
 
 | Format | Comes across | Stays behind |
 |---|---|---|
@@ -48,7 +50,8 @@ menu asks for every format. PDF offers A4 and US Letter. The same panel includes
 - **Word** (`docx`), **PDF** (`pdf`) and a **page to print** (`html`), to send, attach or print: `{ok, out, format,
   bytes, pages?, notes?}`. `--out`'s extension also says which; with no `--out` the file goes into the folder's
   `exports/`, named after the doc. Several tabs are one file, each tab on its own page; `--tab` takes one. The
-  paper defaults to this computer's region. Pictures go in; links inside the doc jump to their heading or tab.
+  paper defaults to this computer's region. Pictures go in; links inside the doc jump to their heading or tab. A
+  video can't play in a file: Word, PDF, the print page and plain text show `[video: its file name]` where it stood.
 - **Plain text** (`text`, a `.txt` file): the words only, with no styles or pictures. A list item starts with its
   bullet, number or box, a table row is its cells with a tab between, and a footnote is `[n]` with its note under
   the tab's words.

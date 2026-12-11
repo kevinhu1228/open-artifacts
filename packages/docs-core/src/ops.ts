@@ -94,6 +94,8 @@ export interface ApplyOptions {
   chips?: Chips;
   /** The writer (for `mention user: me`); chip keys → ids are collected in `markdown.keys`. */
   markdown?: MarkdownContext;
+  /** The type of the stored file a `blob/<id>` names, read by the host from the file itself. */
+  mediaType?: (ref: string) => string | null | undefined;
   /**
    * An agent's suggestion (`"suggest"` on the payload): every op proposes its change under this id, for the person to
    * accept or reject, instead of making it. `info` is recorded when the id is new.
@@ -246,6 +248,15 @@ export interface ApplyResult {
   decisions: Decision[];
 }
 
+
+/** The types of the stored files the tab's pictures and videos name, by their `blob/<id>`. */
+function mediaTypesIn(blocks: Block[]): Map<string, string> {
+  const types = new Map<string, string>();
+  for (const { block } of walk(blocks))
+    for (const item of block.inline ?? [])
+      if (isAtom(item) && item.atom === 'media' && typeof item.attrs?.blob === 'string' && typeof item.attrs.mime === 'string') types.set(item.attrs.blob, item.attrs.mime);
+  return types;
+}
 /** Applies ops to a copy of the doc. Throws a Refusal (with opIndex) and leaves the doc as it was. */
 export function applyOps(source: DocState, ops: unknown[], session: Session, options: ApplyOptions = {}): ApplyResult {
   const doc = clone(source);
@@ -259,6 +270,9 @@ export function applyOps(source: DocState, ops: unknown[], session: Session, opt
   const decisions: Decision[] = [];
   // Suggestions the page started or added to in this write (`suggest` on an op).
   const proposed = new Set<string>();
+  // A `blob/<id>` in markdown is a video when the tab already shows that file as one, or the host reads it as one.
+  const host = options.mediaType;
+  options = { ...options, markdown: { mediaType: ref => mediaTypesIn(doc.blocks).get(ref) ?? host?.(ref), ...options.markdown } };
   try {
     ops.forEach((raw, index) => {
       if (!isRecord(raw)) throw new Refusal('bad_op', `op ${index} is not an object`);

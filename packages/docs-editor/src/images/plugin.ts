@@ -1,16 +1,18 @@
 /**
- * The editor's side of pictures: upload boxes, picture files pasted or dropped into the text, Enter into a selected
- * picture's bar, a double-click to show a picture larger and a right-click for its menu.
+ * The editor's side of pictures and videos: upload boxes, files pasted or dropped into the text, Enter into a selected
+ * picture's bar or a video's controls, a double-click to show a picture larger and a right-click for its menu.
  */
+import { announce } from '@openartifactsai/editor-kit';
 import { NodeSelection, Plugin } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { useEditor } from '../editor/format.ts';
 import { canViewLarger, openPictureMenu, pictureTarget, viewLarger } from './actions.ts';
 import { pagePoint } from '../tables/store.ts';
 import type { ImageTarget } from './store.ts';
-import { IMAGE_TYPES, VIDEO_TYPES } from './geometry.ts';
+import { IMAGE_TYPES, isVideoType, VIDEO_TYPES } from './geometry.ts';
 import { pendingPlugin } from './pending.ts';
 import { addImageFiles, canAddImages, filesOf } from './upload.ts';
+import { focusPlayer } from './video-player.ts';
 
 /** True when pasted HTML says more than the picture beside it (an office app puts both on the clipboard). */
 function htmlHasText(html: string): boolean {
@@ -44,14 +46,29 @@ function filesPlugin(): Plugin {
   });
 }
 
-/** Enter on a selected picture moves into its bar's controls. */
+/** Said when a picture or a video is selected. */
+export const MEDIA_SELECTED = { image: 'Image selected', video: 'Video selected, press Enter to move into its controls' };
+
+/** Enter on a selected picture moves into its bar's controls, on a video into the video's own; selecting one says so. */
 function enterBarPlugin(): Plugin {
   return new Plugin({
+    view: () => ({
+      update(view, previous) {
+        const { selection } = view.state;
+        if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'media') return;
+        if (previous.selection instanceof NodeSelection && previous.selection.from === selection.from) return;
+        announce(isVideoType(selection.node.attrs.mime) ? MEDIA_SELECTED.video : MEDIA_SELECTED.image);
+      },
+    }),
     props: {
       handleKeyDown(view, event) {
         if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
         const { selection } = view.state;
         if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'media') return false;
+        if (isVideoType(selection.node.attrs.mime) && focusPlayer(view.nodeDOM(selection.from) as Element | null)) {
+          event.preventDefault();
+          return true;
+        }
         const control = view.dom.ownerDocument.querySelector<HTMLElement>('[data-image-bar] button:not([disabled])');
         if (!control) return false;
         event.preventDefault();

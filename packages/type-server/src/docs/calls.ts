@@ -51,6 +51,7 @@ import {
   walk,
 } from '@openartifactsai/docs-core';
 import { CommentStore } from '@openartifactsai/server-sdk/comments';
+import { docBlobType } from './blobs.ts';
 import { type DeletedTabInfo, DocStore, type EnumDef, FIRST_TAB_NAME, LOCKED_WORDS, MANIFEST_FILE, RESTORED_TAB_NAME, SESSIONS_FILE, StoreError, TABS_DIR, type UndeleteResult } from './store.ts';
 
 /** Who a call is made by: the owner (and the agent acting for them) or a guest. */
@@ -822,6 +823,7 @@ class Runner {
     try {
       result = applyOps(doc, ops, this.session, {
         guards: this.guards,
+        mediaType: ref => docBlobType(path.dirname(this.store.root), ref),
         ...(ifRev !== undefined ? { ifRev: Number(ifRev) } : {}),
         markdown: { me: { id: this.user.id, name: this.user.name }, keys },
         ...(suggest ? { suggest } : {}),

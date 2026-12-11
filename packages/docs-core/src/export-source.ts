@@ -5,7 +5,7 @@
  * The notes are `{code, what, count}`, which the page's export flow turns into its "Exported without 1 image" and "1 item was simplified" messages.
  */
 import { DocAnchors, githubSlug, type LinkTarget, uniqueSlugs } from './anchors.ts';
-import { imageInfo } from './blobs.ts';
+import { imageInfo, isVideoMime } from './blobs.ts';
 import { CONTENTS_PER_FILE, contentsGrouped, contentsOf, isContents } from './contents.ts';
 import { type Atom, type Block, HIGHLIGHT_COLORS, type Inline, isAtom, type Marks, sameMarks, walk } from './model.ts';
 import type { DocFont } from './styles.ts';
@@ -242,6 +242,8 @@ function atomText(item: Atom, source: ExportSource): string {
       return index >= 0 ? (source.enums[String(attrs.enum)]?.[index] ?? '') : '';
     }
     case 'media':
+      // A file can't play a video: it says one stood here, by its name.
+      if (isVideoMime(attrs.mime)) return typeof attrs.name === 'string' && attrs.name ? `[video: ${attrs.name}]` : '[video]';
       return String(attrs.alt ?? attrs.caption ?? '');
     case 'footnote':
       return '';
@@ -271,7 +273,7 @@ export function segmentsOf(inline: Inline[], source: ExportSource, notes: Export
           out.push({ text: '', image, ...(item.marks ? { marks: item.marks } : {}) });
           continue;
         }
-        noteImage(notes);
+        if (!isVideoMime(item.attrs?.mime)) noteImage(notes);
       }
       const text = atomText(item, source);
       if (!text) continue;

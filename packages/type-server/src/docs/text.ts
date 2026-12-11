@@ -3,14 +3,14 @@
  * separated by a blank line; a list item starts with its bullet, number or box; a table row is its cells with a tab
  * between; a footnote is `[n]` in the text and its note under the tab's words.
  */
-import { type Block, type ExportSource, ExportNotes, footnoteAtomKey, footnoteNumbers, isAtom, isContents, type Inline, noteKeyOf, opensWithName, segmentsOf } from '@openartifactsai/docs-core';
+import { type Block, type ExportSource, ExportNotes, footnoteAtomKey, footnoteNumbers, isAtom, isContents, isVideoMime, type Inline, noteKeyOf, opensWithName, segmentsOf } from '@openartifactsai/docs-core';
 
 interface TextContext {
   source: ExportSource;
   numbers: Map<number, number>;
 }
 
-/** The words of a run of text, chips as they read; a picture has none. */
+/** The words of a run of text, chips as they read; a picture has none, and a video says it stood there. */
 function lineOf(inline: Inline[], context: TextContext): string {
   let out = '';
   const pending: Inline[] = [];
@@ -25,7 +25,7 @@ function lineOf(inline: Inline[], context: TextContext): string {
       if (number) out += `[${number}]`;
       continue;
     }
-    if (isAtom(item) && item.atom === 'media') continue;
+    if (isAtom(item) && item.atom === 'media' && !isVideoMime(item.attrs?.mime)) continue;
     pending.push(item);
   }
   flush();

@@ -72,6 +72,15 @@ export function refusalMessages(refused: readonly { kind: MediaRefusal; name: st
   return [...kinds.entries()].map(([kind, files]) => (files.length === 1 ? ONE[files[0]!.kind](files[0]!.name) : MANY[kind](files.length)));
 }
 
+const many = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/** Said once the added pictures and videos are in. */
+export function addedMessage(images: number, videos: number): string {
+  if (images && videos) return `${many(images, 'image')} and ${many(videos, 'video')} added`;
+  if (videos) return videos === 1 ? 'Video added' : `${many(videos, 'video')} added`;
+  return images === 1 ? 'Image added' : `${many(images, 'image')} added`;
+}
+
 /** Said when more files were given than one add takes. */
 export const firstOfMessage = (given: number, max = MAX_IMAGE_FILES): string => `Adding the first ${max} of ${given} ${given === 1 ? 'file' : 'files'}.`;
 

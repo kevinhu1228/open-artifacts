@@ -113,7 +113,7 @@ export function deleteImage(target: ImageTarget): void {
   tr.setSelection(Selection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size))));
   view.dispatch(tr.scrollIntoView());
   view.focus();
-  announce('Image removed');
+  announce(isVideoType(node.attrs.mime) ? 'Video removed' : 'Image removed');
 }
 
 export function openAltText(target: ImageTarget): void {

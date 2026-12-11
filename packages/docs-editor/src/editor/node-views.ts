@@ -1,10 +1,12 @@
 /** How the editor draws what plain DOM can't: check boxes, chips, pictures and blocks still being written. */
 import { type ChipLookup, chipText, shownDate, tabOfRef } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
+import { NodeSelection } from 'prosemirror-state';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
 import { nameOfPerson, usePeopleNames } from '../app/people.ts';
 import { getDocs, useDocs } from '../app/store.ts';
 import { isVideoType } from '../images/geometry.ts';
+import { playerTakes, type VideoPlayer, videoPlayer } from '../images/video-player.ts';
 import { schema } from './schema.ts';
 
 /** The URL a picture's bytes are at. */
@@ -122,46 +124,61 @@ class MediaView implements NodeView {
   dom: HTMLElement;
   /** The picture, or the video when the stored file is one. */
   private shown: HTMLImageElement | HTMLVideoElement;
+  /** The video's own controls, around it. */
+  private player: VideoPlayer | null = null;
   private node: PMNode;
+  private readonly view: EditorView;
+  private readonly getPos: () => number | undefined;
 
-  constructor(node: PMNode) {
+  constructor(node: PMNode, view: EditorView, getPos: () => number | undefined) {
     this.node = node;
+    this.view = view;
+    this.getPos = getPos;
     this.dom = document.createElement('span');
     this.dom.className = 'doc-media';
     this.shown = this.make(isVideoType(node.attrs.mime));
-    this.dom.append(this.shown);
+    this.dom.append(this.player?.dom ?? this.shown);
     this.draw();
   }
 
   private make(video: boolean): HTMLImageElement | HTMLVideoElement {
+    this.player = null;
     if (!video) {
       const img = document.createElement('img');
       img.draggable = false;
       return img;
     }
-    const player = document.createElement('video');
-    player.controls = true;
-    player.playsInline = true;
-    player.preload = 'metadata';
-    player.draggable = false;
-    return player;
+    const element = document.createElement('video');
+    element.playsInline = true;
+    element.preload = 'metadata';
+    element.draggable = false;
+    this.player = videoPlayer(document, element, {
+      name: typeof this.node.attrs.name === 'string' ? this.node.attrs.name : '',
+      editable: () => this.view.editable,
+      leave: () => {
+        const at = this.getPos();
+        const { state } = this.view;
+        if (at !== undefined) this.view.dispatch(state.tr.setSelection(new NodeSelection(state.doc.resolve(at))));
+        this.view.focus();
+      },
+    });
+    return element;
   }
 
   private draw(): void {
     const { attrs } = this.node;
     const video = isVideoType(attrs.mime);
     if (video !== this.shown instanceof HTMLVideoElement) {
+      const was = this.player?.dom ?? this.shown;
       const next = this.make(video);
-      this.shown.replaceWith(next);
+      was.replaceWith(this.player?.dom ?? next);
       this.shown = next;
     }
     this.dom.dataset.kind = video ? 'video' : 'image';
     const src = mediaSrc(attrs);
     if (this.shown.getAttribute('src') !== src) this.shown.src = src;
-    const label = (attrs.alt as string | null) ?? '';
-    if (this.shown instanceof HTMLImageElement) this.shown.alt = label;
-    else if (label || attrs.name) this.shown.setAttribute('aria-label', label || `Video: ${String(attrs.name)}`);
-    else this.shown.removeAttribute('aria-label');
+    if (this.shown instanceof HTMLImageElement) this.shown.alt = (attrs.alt as string | null) ?? '';
+    else this.player?.rename(typeof attrs.name === 'string' ? attrs.name : '');
     const width = attrs.width as string | number | null;
     this.dom.dataset.size = typeof width === 'string' ? width : '';
     const align = attrs.align as string | null;
@@ -182,16 +199,9 @@ class MediaView implements NodeView {
     }
   }
 
-  /** The video's own controls take their clicks and keys; the editor keeps the rest. */
+  /** The video's own controls take their presses and keys; the editor keeps the frame. */
   stopEvent(event: Event): boolean {
-    if (!(this.shown instanceof HTMLVideoElement) || event.target !== this.shown) return false;
-    if (event instanceof KeyboardEvent) return false;
-    if (event instanceof MouseEvent) {
-      // The control bar is the bottom of the frame.
-      const box = this.shown.getBoundingClientRect();
-      return event.clientY >= box.bottom - 48;
-    }
-    return false;
+    return playerTakes(event);
   }
 
   update(node: PMNode): boolean {
@@ -303,7 +313,7 @@ const drawEmbed = (node: PMNode) => {
 /** Node views the editor always has; more are added by the features that draw blocks themselves. */
 export const baseNodeViews: Record<string, NodeViewConstructor> = {
   listItem: (node, view, getPos) => (node.attrs.checked === null ? (undefined as unknown as NodeView) : new CheckItemView(node, view, getPos)),
-  media: node => new MediaView(node),
+  media: (node, view, getPos) => new MediaView(node, view, getPos),
   date: node => new AtomChipView(node, drawDate),
   mention: node => new AtomChipView(node, drawMention, true),
   dropdown: node => new AtomChipView(node, drawDropdown),

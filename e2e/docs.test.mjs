@@ -997,19 +997,21 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await page.waitFor(`document.body.textContent.includes('“talk.mov” isn’t a supported file type. Use a PNG, JPEG, GIF, or WebP image, or an MP4 or WebM video.')`, 5000), 'the movie was not refused by name');
       assert.ok((await page.evaluateAll(paste([['clip.mp4', 'video/mp4', video]]))).includes(true), 'could not paste');
       assert.ok(await page.waitFor(`document.querySelector('.doc-media[data-kind="video"] video')?.videoWidth === 320`, 15000), 'the video did not load in the page');
-      // It plays: muted, so the page may start it without a click.
-      const played = await page.evaluateAll(`(async () => {
-        const player = document.querySelector('.doc-media video');
-        if (!player) return null;
-        player.muted = true;
-        await player.play();
-        await new Promise(done => setTimeout(done, 700));
-        player.pause();
-        return player.currentTime > 0.2 && player.controls;
-      })()`);
-      assert.ok(played.includes(true), 'the video did not play');
+      // At rest a round Play shows over the first frame; it starts the video and gives the bar the keyboard.
+      await clickInEditor(page, `document.querySelector('.doc-video[data-state="rest"] .doc-video-start[aria-label="Play video: clip.mp4"]')`);
+      assert.ok(await page.waitFor(`document.querySelector('.doc-video')?.dataset.state === 'playing' && document.querySelector('.doc-media video').currentTime > 0.2`, 5000), 'Play did not start the video');
+      assert.ok(await page.waitFor(`document.activeElement?.closest?.('.doc-video-bar') && document.activeElement.getAttribute('aria-label') === 'Pause'`, 3000), 'the bar did not take the keyboard');
+      await page.press('k');
+      assert.ok(await page.waitFor(`document.querySelector('.doc-video')?.dataset.state === 'paused' && document.querySelector('.doc-media video').paused`, 3000), 'k did not pause the video');
+      assert.ok(await page.waitFor(`/^0:0\\d \\/ 0:03$/.test(document.querySelector('.doc-video-time')?.textContent ?? '')`, 3000), 'the bar does not show the time');
+      // Escape gives the keyboard back to the page with the video selected; Enter goes back into its controls.
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`document.querySelector('.doc-media')?.classList.contains('doc-selected') && !document.activeElement?.closest?.('.doc-video-bar')`, 3000), 'Escape did not leave the controls');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`!!document.activeElement?.closest?.('.doc-video-bar')`, 3000), 'Enter did not move into the controls');
+      await page.press('Escape');
       // The bar names the video's own actions and leaves out what only a picture has.
-      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      await clickInEditor(page, `document.querySelector('.doc-media video')`);
       assert.ok(await page.waitFor(`!!document.querySelector('[data-image-bar] button[aria-label="Replace video"]') && !document.querySelector('[data-image-bar] button[aria-label="Crop image"]')`, 5000), 'the bar does not fit a video');
       await page.close?.();
       const again = await browser.load(url, { ready: textIn('The clip goes here.'), ignore: [/\/favicon\.ico$/] });

@@ -10,7 +10,7 @@ import { maybeSession } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { schema } from '../editor/schema.ts';
-import { firstOfMessage, isVideoType, judgeImageFile, MAX_IMAGE_FILES, type MediaRefusal, PICK_TYPES, pixelDims, placeholderBox, refusalMessages, VIDEO_TYPES } from './geometry.ts';
+import { addedMessage, firstOfMessage, isVideoType, judgeImageFile, MAX_IMAGE_FILES, type MediaRefusal, PICK_TYPES, pixelDims, placeholderBox, refusalMessages, VIDEO_TYPES } from './geometry.ts';
 import { addPending, liveUploads, markReplacing, pendingPos, removePending } from './pending.ts';
 import { dropPlace } from './place.ts';
 
@@ -127,11 +127,6 @@ function verdicts(files: readonly File[]): { taken: File[]; refused: { kind: Med
   return { taken, refused };
 }
 
-function addedMessage(files: readonly File[]): string {
-  const videos = files.filter(file => VIDEO_TYPES.has(file.type.toLowerCase())).length;
-  const noun = videos === 0 ? 'image' : videos === files.length ? 'video' : 'file';
-  return files.length === 1 ? `${noun === 'video' ? 'Video' : 'Image'} added` : `${files.length} ${noun}s added`;
-}
 
 const failMessage = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Try again in a moment.');
 
@@ -197,7 +192,7 @@ export function addImageFiles(view: EditorView, files: readonly File[], at?: num
       }
     }
     sayRefusals(later);
-    if (added.length) announce(addedMessage(added));
+    if (added.length) announce(addedMessage(added.filter(file => !VIDEO_TYPES.has(file.type.toLowerCase())).length, added.filter(file => VIDEO_TYPES.has(file.type.toLowerCase())).length));
   })();
   return true;
 }
