@@ -6,7 +6,8 @@
  * are dropped on the way.
  *
  * The adapter owns the page: `search` lists the matches in reading order,
- * `reveal` brings one into view (`false` when it is gone), `paint`
+ * `startAt` picks the one a new query starts from (the first one when it
+ * does not say), `reveal` brings one into view (`false` when it is gone), `paint`
  * highlights them, `clear` takes the highlights away. `subscribe` tells
  * the controller when the searched content changed.
  */
@@ -25,6 +26,8 @@ export interface FindMatch {
 /** What the controller needs from the page. */
 export interface FindAdapter {
   search(query: string, signal: AbortSignal): FindMatch[] | Promise<FindMatch[]>;
+  /** Which of a new query's matches to start from (an index into them; anything else starts from the first). */
+  startAt?(matches: readonly FindMatch[]): number;
   reveal(match: FindMatch, signal: AbortSignal): Promise<boolean | void>;
   paint(matches: readonly FindMatch[], current: number): void;
   clear(): void;
@@ -125,7 +128,9 @@ export function createFindController(adapter: FindAdapter, options: { debounceMs
     if (newQuery || matches.length === 0) revealedKey = undefined;
     searchedQuery = query;
     const kept = keepKey === undefined ? -1 : matches.findIndex((match) => match.key === keepKey);
-    index = matches.length === 0 ? -1 : kept !== -1 ? kept : newQuery ? 0 : Math.min(Math.max(index, 0), matches.length - 1);
+    const start = newQuery ? (adapter.startAt?.(found) ?? 0) : 0;
+    const first = matches[start] === undefined ? 0 : start;
+    index = matches.length === 0 ? -1 : kept !== -1 ? kept : newQuery ? first : Math.min(Math.max(index, 0), matches.length - 1);
     publish(placed({ query, total: matches.length, current: index + 1, capped, searching: false }));
     adapter.paint(matches, index);
     if (newQuery) void reveal();

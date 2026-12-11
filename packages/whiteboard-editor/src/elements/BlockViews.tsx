@@ -111,7 +111,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
     ...(element.author ? { paddingBottom: noteAuthorBottomPadding } : {}),
   };
   return (
-    <div {...item} {...describedBy(item['aria-describedby'], marks.id)} className="wb-el wb-note" style={style}>
+    <div {...item} {...describedBy(item['aria-describedby'], marks.id)} className="wb-el wb-note" data-wb-fill={element.color} style={style}>
       <div ref={ref} className="wb-note-paper" style={paper}>
         {editing ? (
           <TextEditor
@@ -172,6 +172,7 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
       {...item}
       {...describedBy(item['aria-describedby'], marks.id)}
       className={element.hollow ? 'wb-el wb-shape wb-hollow' : 'wb-el wb-shape'}
+      data-wb-fill={element.hollow ? undefined : element.color}
       style={style}
       data-wb-cut={cut || undefined}
       data-wb-open={open || undefined}

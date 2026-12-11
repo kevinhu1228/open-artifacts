@@ -4,17 +4,24 @@
  * steps through them (Enter / ⇧Enter in the field, ⌘G / ⇧⌘G or F3 / ⇧F3
  * anywhere, the arrow buttons) and tints them in place (`board-find.ts`).
  *
- * ⌘F takes over the browser's own find, which cannot see past the view.
- * ⌘G stays "group" while items are selected on an editable board and the
- * keyboard is on the board; F3 always steps. Escape closes the bar and puts
- * the keyboard back where it was, or on the board when the view moved.
- * A modal dialog or full screen keeps the bar shut.
+ * ⌘F takes over the browser's own find, which cannot see past the view;
+ * Find in the zoom menu opens it too. Text selected when it opens (short,
+ * on one line) fills the field. ⌘G stays "group" while items are selected
+ * on an editable board and the keyboard is on the board; F3 always steps.
+ * Escape closes the bar and puts the keyboard back where it was: into the
+ * text being edited, with its caret, unless something else was pressed
+ * meanwhile; on the button of the menu find was picked in; on the board
+ * when the view moved. A modal dialog or full screen keeps the bar shut.
  */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { isComposingKey } from '@openartifactsai/ui/keys';
+import { isElementLocked } from '@openartifactsai/whiteboard-core';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { focusBoardHome } from '../elements/embed-control.ts';
+import { elementDomId } from '../elements/item.tsx';
+import { sameCamera } from '../lib/camera.ts';
 import { isApplePlatform } from '../lib/tools.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { isTypingTarget } from '../services/keyboard.ts';
@@ -24,6 +31,7 @@ import { useSelection } from '../state/selection.ts';
 import { Card, TipGroup, ToolButton } from '../ui/chrome.tsx';
 import { createBoardFindAdapter, FIND_BAR_ATTR } from './board-find.ts';
 import { createFindController, type FindController } from './find-controller.ts';
+import { focusHome, restoreTextSelection, saveTextSelection, selectedTextForFind } from './find-focus.ts';
 import {
   CLOSE_FIND_BAR_LABEL,
   FIND_IN_PAGE_LABEL,
@@ -58,26 +66,123 @@ function subscribeBoardWords(listener: () => void): () => void {
   return () => stops.forEach((stop) => stop());
 }
 
+/** Text the field starts with; a new object each time, so the same text fills it again. */
+interface FindSeed {
+  text: string;
+}
+
+/** Opens the bar from elsewhere on the page (the zoom menu's Find); set while the bar is mounted. */
+let requestFindBar: (() => void) | null = null;
+
+/** Opens the find bar, as ⌘F does. */
+export function openFindBar(): void {
+  requestFindBar?.();
+}
+
+/**
+ * The way back into the text being edited in `box` when find opens over
+ * it: edits that item again with the caret where it was (the text
+ * unchanged), when the item is still there, picked and editable, and
+ * nothing else is being edited. Says whether the keyboard got back there.
+ */
+function returnToText(box: Element | null): (() => boolean) | null {
+  const editing = useSelection.getState().editing;
+  if (editing?.kind !== 'element' || !(box instanceof HTMLElement) || !box.matches('.wb-edit')) return null;
+  const id = editing.id;
+  if (!document.getElementById(elementDomId(id))?.contains(box)) return null;
+  const caret = saveTextSelection(box);
+  return () => {
+    const element = useBoard.getState().byId.get(id);
+    const picked = useSelection.getState();
+    if (element === undefined || !picked.ids.includes(id) || picked.editing !== null || !canEditBoard() || isElementLocked(element)) return false;
+    flushSync(() => useSelection.getState().edit({ kind: 'element', id }));
+    const editor = document.getElementById(elementDomId(id))?.querySelector<HTMLElement>('.wb-edit');
+    if (!editor) return false;
+    editor.focus({ preventScroll: true });
+    if (caret !== null) restoreTextSelection(editor, caret);
+    return document.activeElement === editor;
+  };
+}
+
+/** Pressing anywhere but the bar while it is open: the way back into the text is off. */
+const NO_WAY_BACK = (): boolean => false;
+
 /** The find bar and its keys; mount once the board is ready. */
 export function FindBar() {
   const controller = useMemo(() => createFindController(createBoardFindAdapter(subscribeBoardWords)), []);
   const [open, setOpen] = useState(false);
+  const [seed, setSeed] = useState<FindSeed | null>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const openedFrom = useRef<HTMLElement | null>(null);
+  const backToText = useRef<(() => boolean) | null>(null);
   const cameraAtOpen = useRef(useCamera.getState().camera);
   const openRef = useRef(open);
   openRef.current = open;
 
   useEffect(() => () => controller.dispose(), [controller]);
 
+  const openBar = (): void => {
+    if (findBlocked()) return;
+    const active = document.activeElement;
+    const fromBar = active?.closest(`[${FIND_BAR_ATTR}]`) != null;
+    if (!fromBar) {
+      const home = active instanceof HTMLElement && active !== document.body ? focusHome(active) : null;
+      openedFrom.current = home instanceof HTMLElement ? home : null;
+      backToText.current = returnToText(active);
+      cameraAtOpen.current = useCamera.getState().camera;
+    }
+    const text = fromBar ? '' : selectedTextForFind(document);
+    if (!openRef.current || text !== '') {
+      flushSync(() => {
+        setSeed(text === '' ? null : { text });
+        setOpen(true);
+      });
+    }
+    const focusField = (): void => {
+      fieldRef.current?.focus();
+      fieldRef.current?.select();
+    };
+    focusField();
+    requestAnimationFrame(() => {
+      if (document.activeElement !== fieldRef.current) focusField();
+    });
+  };
+  const openBarRef = useRef(openBar);
+  openBarRef.current = openBar;
+
+  useEffect(() => {
+    requestFindBar = () => openBarRef.current();
+    return () => {
+      requestFindBar = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPress = (event: PointerEvent): void => {
+      if (backToText.current === null) return;
+      if (event.target instanceof Element && event.target.closest(`[${FIND_BAR_ATTR}]`) !== null) return;
+      backToText.current = NO_WAY_BACK;
+    };
+    window.addEventListener('pointerdown', onPress, true);
+    return () => window.removeEventListener('pointerdown', onPress, true);
+  }, [open]);
+
   const close = (): void => {
-    setOpen(false);
     controller.clear();
     const from = openedFrom.current;
+    const back = backToText.current;
     openedFrom.current = null;
-    const moved = useCamera.getState().camera !== cameraAtOpen.current;
-    if (!moved && from?.isConnected) from.focus({ preventScroll: true });
-    else focusBoardHome();
+    backToText.current = null;
+    const moved = !sameCamera(useCamera.getState().camera, cameraAtOpen.current);
+    let landed = false;
+    if (!moved && back !== null) landed = back();
+    else if (!moved && from?.isConnected) {
+      from.focus({ preventScroll: true });
+      landed = document.activeElement === from;
+    }
+    setOpen(false);
+    if (!landed) focusBoardHome();
   };
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -90,16 +195,7 @@ export function FindBar() {
         if (findBlocked()) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!openRef.current) {
-          const active = document.activeElement;
-          openedFrom.current = active instanceof HTMLElement && active !== document.body ? active : null;
-          cameraAtOpen.current = useCamera.getState().camera;
-          setOpen(true);
-        }
-        requestAnimationFrame(() => {
-          fieldRef.current?.focus();
-          fieldRef.current?.select();
-        });
+        openBarRef.current();
         return;
       }
       const direction = findStepDirection(event, apple);
@@ -115,14 +211,19 @@ export function FindBar() {
   }, [controller]);
 
   if (!open) return null;
-  return <FindBarCard controller={controller} fieldRef={fieldRef} onClose={() => closeRef.current()} />;
+  return <FindBarCard controller={controller} fieldRef={fieldRef} seed={seed} onClose={() => closeRef.current()} />;
 }
 
 /** The card itself: field, counter, step and close buttons. */
-function FindBarCard({ controller, fieldRef, onClose }: { controller: FindController; fieldRef: RefObject<HTMLInputElement | null>; onClose: () => void }) {
+function FindBarCard({ controller, fieldRef, seed, onClose }: { controller: FindController; fieldRef: RefObject<HTMLInputElement | null>; seed: FindSeed | null; onClose: () => void }) {
   const readStatus = useMemo(() => steadyFindStatus(controller.status), [controller]);
   const status = useSyncExternalStore(controller.subscribe, readStatus, readStatus);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(seed?.text ?? '');
+  useLayoutEffect(() => {
+    if (seed === null) return;
+    setQuery(seed.text);
+    controller.setQuery(seed.text);
+  }, [seed, controller]);
   const count = findCountText(status);
   const nothingFound = status.total === 0;
   const disabledTip = findStepDisabledTip(status);

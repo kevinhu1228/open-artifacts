@@ -4,8 +4,9 @@
  * way the browser draws them, the keys that open the bar and step through
  * matches, and what the bar's counter says.
  *
- * Matching ignores case, treats the no-break spaces as spaces, final sigma
- * as sigma and curly quotes as straight ones. A run whose white space
+ * Matching ignores case, accents, full and half width and the two kana,
+ * treats the no-break spaces as spaces, final sigma as sigma and curly
+ * quotes as straight ones. A run whose white space
  * collapses (normal CSS text) is searched with the query's own space runs
  * collapsed to one space too.
  */
@@ -18,6 +19,9 @@ export const MAX_FIND_MATCHES = 1000;
 export const MAX_FIND_QUERY_CHARS = 200;
 /** How long typing settles before a search, ms. */
 export const FIND_DEBOUNCE_MS = 120;
+
+/** Selected text longer than this does not fill the field when the bar opens. */
+export const MAX_FIND_PREFILL_CHARS = 200;
 
 /** Name of the bar, its field and placeholder. */
 export const FIND_IN_PAGE_LABEL = 'Find in page';
@@ -49,11 +53,64 @@ const NEEDS_SLOW_FOLD = /[Σ\ud800-\udfff]/;
 const FIND_SPACE_RUN = /[ \t\n\r\f   ]+/g;
 
 /**
+ * The code units whose accents, width or kana find looks past: Latin
+ * letters with marks, Greek with tonos, Cyrillic Io, the extended Latin
+ * and Greek blocks, katakana, and the full- and half-width forms.
+ */
+const LOOSE_UNITS: readonly (readonly [number, number])[] = [
+  [0x00c0, 0x024f],
+  [0x0386, 0x03ce],
+  [0x0401, 0x0401],
+  [0x0451, 0x0451],
+  [0x1e00, 0x1fff],
+  [0x30a1, 0x30f6],
+  [0xff01, 0xff9d],
+];
+/** Katakana that has a hiragana twin this far below it. */
+const KATAKANA_FIRST = 0x30a1;
+const KATAKANA_LAST = 0x30f6;
+const KANA_DISTANCE = 0x60;
+/** Half-width voiced and semi-voiced sound marks: the kana before one is left alone. */
+const HALF_WIDTH_SOUND_MARKS = new Set([0xff9e, 0xff9f]);
+const COMBINING_MARK = /\p{Mn}/gu;
+/** Text with a unit at or past the first loose one (most text has none, and skips the walk). */
+const MAY_BE_LOOSE = /[\u00c0-\uffff]/;
+
+const isLooseUnit = (code: number): boolean => LOOSE_UNITS.some(([first, last]) => code >= first && code <= last);
+const isKatakana = (code: number): boolean => code >= KATAKANA_FIRST && code <= KATAKANA_LAST;
+
+/** One loose unit as find compares it: no accent, ordinary width, katakana as hiragana; always one unit. */
+function plainUnit(unit: string): string {
+  let plain = unit;
+  if (!isKatakana(unit.charCodeAt(0))) {
+    const bare = unit.normalize('NFKD').replace(COMBINING_MARK, '');
+    if (bare.length === 1 && bare !== ' ') plain = bare;
+  }
+  const code = plain.charCodeAt(0);
+  return isKatakana(code) ? String.fromCharCode(code - KANA_DISTANCE) : plain;
+}
+
+/** `text` with every loose unit made plain (see {@link plainUnit}), unit for unit. */
+function plainLetters(text: string): string {
+  let plain = '';
+  let changed = false;
+  for (let at = 0; at < text.length; at++) {
+    const unit = text[at]!;
+    const code = unit.charCodeAt(0);
+    const next = isLooseUnit(code) && !HALF_WIDTH_SOUND_MARKS.has(text.charCodeAt(at + 1)) ? plainUnit(unit) : unit;
+    changed ||= next !== unit;
+    plain += next;
+  }
+  return changed ? plain : text;
+}
+
+/**
  * Text folded for comparing, one UTF-16 unit per unit of the input (so
  * offsets into the folded text are offsets into the original).
  */
-export function foldForFind(text: string): string {
+export function foldForFind(raw: string): string {
   const fold = (value: string): string => value.replace(FIND_FOLD_PATTERN, (char) => FIND_FOLD_MAP.get(char) ?? char);
+  const text = MAY_BE_LOOSE.test(raw) ? plainLetters(raw) : raw;
   const lower = text.toLowerCase();
   if (lower.length === text.length && !NEEDS_SLOW_FOLD.test(text)) return fold(lower);
   let folded = '';
@@ -224,6 +281,17 @@ export function findStepDirection(event: FindKeyPress, apple: boolean): 1 | -1 |
 export function ownsFindStepChord(event: FindKeyPress, state: { selected: number; editable: boolean; typing: boolean }): boolean {
   if (event.key === 'F3') return true;
   return state.selected === 0 || !state.editable || state.typing;
+}
+
+/**
+ * The text a find opened over a selection starts with: the selection
+ * trimmed, its space runs as one space; nothing when it is longer than
+ * {@link MAX_FIND_PREFILL_CHARS} or runs over more than one line.
+ */
+export function findPrefill(selected: string): string {
+  const text = selected.trim();
+  if (text.length > MAX_FIND_PREFILL_CHARS || /[\r\n]/.test(text)) return '';
+  return collapseFindSpaces(text);
 }
 
 /* ------------------------------------------------------------------------ */

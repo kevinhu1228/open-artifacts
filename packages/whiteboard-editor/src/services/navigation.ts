@@ -234,6 +234,18 @@ export function revealElements(elements: readonly BoardElement[]): void {
   if (bounds) revealBox(bounds);
 }
 
+/**
+ * Brings elements into view in the middle of it, when they are not all in
+ * view already (find moving to a match); in view, nothing moves.
+ */
+export function centreElementsIfHidden(elements: readonly BoardElement[]): void {
+  const bounds = contentBounds(elements);
+  if (!bounds) return;
+  const { camera, viewport, insets } = viewGeometry();
+  if (panCameraToReveal(camera, bounds, viewport, insets) === camera) return;
+  setCamera(panCameraToReveal(centerCameraOn(camera, bounds, viewport, insets), bounds, viewport, insets));
+}
+
 /** The board point at the middle of the view (between the chrome insets). */
 export function viewCenter(): Point {
   const state = useCamera.getState();

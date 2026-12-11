@@ -3439,6 +3439,105 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  describe('find in page', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const field = `document.querySelector('.wb-find-bar input')`;
+    const count = `document.querySelector('.wb-find-bar [role="status"] [aria-hidden="true"]')?.textContent`;
+    const camera = p => p.evaluate('window.__openArtifactsWhiteboard.state().camera');
+
+    before(async () => {
+      board = tmpDir('whiteboard-find');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        near: { type: 'note', x: 0, y: 0, w: 220, h: 180, color: 'yellow', text: 'Alpha beta gamma', tilt: 0 },
+        far: { type: 'note', x: 5000, y: 3000, w: 220, h: 180, color: 'peach', text: 'Distant beta', tilt: 0 },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Find', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('opens over a selected word with it, starts at the note in view, and goes back into the note with the word selected on Escape', async () => {
+      const p = await browser.load(entry, { ready: byId('near') });
+      try {
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: -200, y: -200, zoom: 1 }); 1`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const edit = `document.querySelector('#wb-near .wb-edit')`;
+        const startEditing = async () => {
+          await p.click(...await p.evaluate(`(() => { const r = ${byId('near')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+          await p.press('Enter');
+          assert.ok(await p.waitFor(`${edit} && document.activeElement === ${edit}`, 3000), 'Enter opens the note for typing');
+          assert.ok(await p.evaluate(`(() => { const box = ${edit}; const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); for (let t = texts.nextNode(); t; t = texts.nextNode()) { const at = t.nodeValue.indexOf('beta'); if (at >= 0) { getSelection().setBaseAndExtent(t, at, t, at + 4); return true; } } return false; })()`), 'the word is selected');
+        };
+        await startEditing();
+        const before = await camera(p);
+        await p.press('f', mod);
+        assert.ok(await p.waitFor(`${field} && document.activeElement === ${field} && ${field}.value === 'beta'`, 3000), `the field starts with the selected word: ${await p.evaluate(`${field}?.value`)}`);
+        assert.ok(await p.waitFor(`${count} === '1/2'`, 3000), `starts at the picked note in view: ${await p.evaluate(count)}`);
+        assert.deepEqual(await camera(p), before, 'the note in view does not move the view');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-find-bar') && document.activeElement === ${edit}`, 3000), 'Escape goes back into the note');
+        assert.equal(await p.evaluate('getSelection().toString()'), 'beta', 'with the word selected again');
+
+        // Pressing somewhere else while the bar is open: no way back into the text.
+        await p.press('Escape');
+        await startEditing();
+        await p.press('f', mod);
+        assert.ok(await p.waitFor(`document.activeElement === ${field}`, 3000));
+        await p.evaluate(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); ${field}.focus(); 1`);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-find-bar')`, 3000));
+        assert.equal(await p.evaluate(`!!${edit}`), false, 'the note is not opened again');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('puts a match out of view in the middle of it, ringed while too small to read', async () => {
+      const p = await browser.load(entry, { ready: byId('near') });
+      try {
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: -200, y: -200, zoom: 0.4 }); 1`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await p.press('f', mod);
+        assert.ok(await p.waitFor(`document.activeElement === ${field}`, 3000));
+        await p.type('distant');
+        assert.ok(await p.waitFor(`${count} === '1/1'`, 3000));
+        assert.ok(await p.waitFor(`${byId('far')}.hasAttribute('data-wb-find-ring')`, 3000), 'the small match is ringed');
+        const placed = await p.evaluate(`(() => { const s = document.querySelector('.wb-surface').getBoundingClientRect(); const r = ${byId('far')}.getBoundingClientRect(); return { dx: r.x + r.width / 2 - (s.x + s.width / 2), dy: r.y + r.height / 2 - (s.y + s.height / 2), ring: parseFloat(getComputedStyle(${byId('far')}).outlineWidth) }; })()`);
+        assert.ok(Math.abs(placed.dx) < 40 && Math.abs(placed.dy) < 80, `the match is in the middle of the view: ${JSON.stringify(placed)}`);
+        const { zoom } = await camera(p);
+        assert.ok(Math.abs(placed.ring * zoom - 3) < 0.5, `the ring is 3px on screen: ${placed.ring} at ${zoom}`);
+        await p.evaluate(`(() => { const c = window.__openArtifactsWhiteboard.state().camera; window.__openArtifactsWhiteboard.setCamera({ x: c.x, y: c.y, zoom: 1 }); })(); 1`);
+        assert.ok(await p.waitFor(`!${byId('far')}.hasAttribute('data-wb-find-ring')`, 3000), 'readable again: no ring');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-find-bar') && !document.querySelector('[data-wb-find-ring]')`, 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('opens from Find in the zoom menu and gives the keyboard back to the zoom button', async () => {
+      const p = await browser.load(entry, { ready: byId('near') });
+      try {
+        const zoomButton = `[...document.querySelectorAll('button')].find(b => /^Zoom /.test(b.getAttribute('aria-label') ?? ''))`;
+        await p.click(...await p.evaluate(`(() => { const r = ${zoomButton}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        const item = `[...document.querySelectorAll('[role="menuitem"]')].find(i => i.textContent.trim().startsWith('Find'))`;
+        assert.ok(await p.waitFor(`!!${item}`, 3000), 'the zoom menu has Find');
+        await p.click(...await p.evaluate(`(() => { const r = ${item}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        assert.ok(await p.waitFor(`document.activeElement === ${field}`, 3000), 'Find opens the bar with the field focused');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await p.evaluate(`document.activeElement === ${field}`), true, 'the closing menu does not take the keyboard back');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-find-bar') && document.activeElement === ${zoomButton}`, 3000), `the keyboard goes back to the zoom button: ${await p.evaluate('document.activeElement?.outerHTML.slice(0, 120)')}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('pasting from other apps', { skip: noBrowser }, () => {
     let board, entry, fixed;
     const byId = id => `document.querySelector('#wb-${id}')`;

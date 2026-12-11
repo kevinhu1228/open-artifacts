@@ -35,6 +35,7 @@ import { useCollabPeers } from '../collab/peers.ts';
 import { BoardTimer } from './Timer.tsx';
 import { useVersionHistoryEntry } from './VersionHistory.tsx';
 import { toggleVersionHistory } from '../services/version-history.ts';
+import { openFindBar } from '../find/FindBar.tsx';
 import { Card, ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, ChromeSubmenu, Tip } from './chrome.tsx';
 
 /** The top-right pill. */
@@ -202,6 +203,10 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
           <UndoItems canUndo={canUndo} canRedo={canRedo} />
         </>
       )}
+      <ChromeMenuSeparator />
+      <ChromeMenuItem shortcut={`${mod}F`} onSelect={openFindBar}>
+        Find
+      </ChromeMenuItem>
       <ChromeMenuSeparator />
       <FollowItems />
       <ChromeMenuItem checked={keysOn} onSelect={() => usePreferences.getState().setLetterKeys(!keysOn)}>

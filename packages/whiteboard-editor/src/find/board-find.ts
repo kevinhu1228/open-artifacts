@@ -10,16 +10,23 @@
  * text. A match on another page opens that page before it is shown, and
  * the count reads out the page's name.
  *
- * Revealing a match first brings its item into view and marks it as the
- * current match (a shape whose text is cut opens for it), then, two frames
- * later, moves the view by the least amount that shows the match itself
- * clear of the chrome and of the find bar.
+ * A new query starts from the match nearest the view: the first of an
+ * item's matches, by how far its words are outside what shows (a picked
+ * item in view first, then reading order); with none on the open page,
+ * the first match on a later page.
+ *
+ * Revealing a match first brings its item into the middle of the view
+ * when it is not all in view, and marks it as the current match (a shape
+ * whose text is cut opens for it), then, two frames later, moves the view
+ * by the least amount that shows the match itself clear of the chrome and
+ * of the find bar. A match whose words stand too small on screen to see
+ * gets a ring round its item, kept up to date as the zoom changes.
  */
 
 import { boardPages, orderElementsForReading, pageElements, type ElementId } from '@openartifactsai/whiteboard-core';
 import { screenToBoard } from '../lib/camera.ts';
 import { elementDomId } from '../elements/item.tsx';
-import { revealBox, revealElements } from '../services/navigation.ts';
+import { centreElementsIfHidden, revealBox } from '../services/navigation.ts';
 import { openPage } from '../services/pages.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -38,6 +45,14 @@ export { FIND_BAR_ATTR } from './find-dom.ts';
 const BAR_GAP_PX = 8;
 /** The attribute on the item that holds the current match (a cut shape opens for it while the find bar has focus). */
 export const FIND_HIT_ATTR = 'data-wb-found';
+/** The attribute on the item of a current match too small to see, ringed. */
+export const FIND_RING_ATTR = 'data-wb-find-ring';
+/** Words shorter than this on screen, px, are too small to see. */
+const SMALL_WORDS_PX = 9;
+/** The height taken for words that have no box, board units. */
+const WORDS_HEIGHT_FALLBACK = 16;
+/** The ring's width and its gap from the item, on screen, px. */
+const RING_PX = 3;
 
 /** Moves the current-match mark to `node` (or takes it away). */
 function markFound(node: Element | null): void {
@@ -73,6 +88,55 @@ function clearView(): DOMRect | null {
   return new DOMRect(surface.left + insets.left, surface.top + insets.top, Math.max(0, surface.width - insets.left - insets.right), Math.max(0, surface.height - insets.top - insets.bottom));
 }
 
+/** How far a rectangle's center is outside another, px (0 inside it). */
+function centerOutside(rect: DOMRect, view: DOMRect): number {
+  const past = (value: number, low: number, high: number): number => (value < low ? low - value : value > high ? value - high : 0);
+  return Math.hypot(past(rect.left + rect.width / 2, view.left, view.right), past(rect.top + rect.height / 2, view.top, view.bottom));
+}
+
+/** The part of an item that holds its words (the item itself when none does). */
+function wordsOf(item: Element): Element {
+  return item.matches(FIND_WORDS_SELECTOR) ? item : (item.querySelector(FIND_WORDS_SELECTOR) ?? item);
+}
+
+/**
+ * Rings the item of a current match whose words are too small on screen
+ * to see, and keeps it right as the zoom changes (measured a frame after,
+ * once the view has caught up); `ring(null)` takes it away.
+ */
+function createSmallMatchRing(): (target: { node: HTMLElement; range: AbstractRange } | null) => void {
+  let target: { node: HTMLElement; range: AbstractRange } | null = null;
+  let stopWatching: (() => void) | undefined;
+  let measuring = false;
+  const unring = (node: Element): void => {
+    node.removeAttribute(FIND_RING_ATTR);
+    if (node instanceof HTMLElement) node.style.removeProperty('--wb-find-ring');
+  };
+  const place = (): void => {
+    for (const ringed of document.querySelectorAll(`[${FIND_RING_ATTR}]`)) if (ringed !== target?.node) unring(ringed);
+    if (target === null) return;
+    const { zoom } = useCamera.getState().camera;
+    const height = rangeRect(target.range)?.height ?? WORDS_HEIGHT_FALLBACK * zoom;
+    if (height >= SMALL_WORDS_PX) return unring(target.node);
+    target.node.setAttribute(FIND_RING_ATTR, '');
+    target.node.style.setProperty('--wb-find-ring', `${RING_PX / zoom}px`);
+  };
+  const measureSoon = (): void => {
+    if (measuring) return;
+    measuring = true;
+    requestAnimationFrame(() => {
+      measuring = false;
+      place();
+    });
+  };
+  return (next) => {
+    target = next;
+    stopWatching?.();
+    stopWatching = target === null ? undefined : useCamera.subscribe((state, previous) => state.camera.zoom !== previous.camera.zoom && measureSoon());
+    place();
+  };
+}
+
 /** Moves the view by the least amount that shows a client rectangle. */
 function showClientRect(rect: DOMRect): void {
   const surface = surfaceNode()?.getBoundingClientRect();
@@ -85,6 +149,7 @@ function showClientRect(rect: DOMRect): void {
 /** Creates the board's find adapter. `subscribe` hears when the searched words may have changed. */
 export function createBoardFindAdapter(subscribe: (listener: () => void) => () => void): FindAdapter {
   let query = '';
+  const ring = createSmallMatchRing();
   const rangesFor = (id: ElementId): AbstractRange[] => {
     const node = itemNode(id);
     return node ? findWordRanges(node, query) : [];
@@ -111,6 +176,26 @@ export function createBoardFindAdapter(subscribe: (listener: () => void) => () =
       }
       return matches;
     },
+    startAt(found) {
+      const view = clearView();
+      const { page: open, whole } = useBoard.getState();
+      const picked = new Set(useSelection.getState().ids);
+      let best = -1;
+      let bestScore = Number.POSITIVE_INFINITY;
+      if (view !== null) {
+        found.forEach((match, at) => {
+          if (match.nth !== 0 || (match.page !== undefined && match.page !== open)) return;
+          const node = itemNode(match.id);
+          if (!node) return;
+          const score = centerOutside(wordsOf(node).getBoundingClientRect(), view) || (picked.has(match.id) ? -1 : 0);
+          if (score < bestScore) [best, bestScore] = [at, score];
+        });
+      }
+      if (best !== -1) return best;
+      const pages = boardPages(whole.content);
+      const later = new Set(pages.slice(pages.findIndex((listed) => listed.id === open) + 1).map((listed) => listed.id));
+      return found.findIndex((match) => match.page !== undefined && later.has(match.page));
+    },
     describe: (match) => (match.page === undefined ? undefined : boardPages(useBoard.getState().whole.content).find((listed) => listed.id === match.page)?.name),
     async reveal(match, signal) {
       if (match.page !== undefined && match.page !== useBoard.getState().page) {
@@ -120,13 +205,15 @@ export function createBoardFindAdapter(subscribe: (listener: () => void) => () =
       }
       const element = useBoard.getState().byId.get(match.id);
       if (!element) return false;
-      revealElements([element]);
+      centreElementsIfHidden([element]);
       await nextFrame();
       await nextFrame();
       if (signal.aborted) return undefined;
-      markFound(itemNode(match.id));
+      const node = itemNode(match.id);
+      markFound(node);
       const range = rangesFor(match.id)[match.nth];
       if (range === undefined) return false;
+      ring(node instanceof HTMLElement ? { node, range } : null);
       for (let attempt = 0; attempt < 2; attempt++) {
         const rect = rangeRect(range);
         const view = clearView();
@@ -142,7 +229,10 @@ export function createBoardFindAdapter(subscribe: (listener: () => void) => () =
       return undefined;
     },
     paint(matches, current) {
-      if (matches[current] === undefined) markFound(null);
+      if (matches[current] === undefined) {
+        markFound(null);
+        ring(null);
+      }
       const ranges: AbstractRange[] = [];
       let currentRange: AbstractRange | null = null;
       const cache = new Map<ElementId, AbstractRange[]>();
@@ -159,6 +249,7 @@ export function createBoardFindAdapter(subscribe: (listener: () => void) => () =
     clear() {
       query = '';
       markFound(null);
+      ring(null);
       clearFindHighlights();
     },
     subscribe,

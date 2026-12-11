@@ -13,6 +13,7 @@ import {
   findCountMessage,
   findCountText,
   findOffsets,
+  findPrefill,
   findStepDirection,
   findStepDisabledTip,
   foldForFind,
@@ -55,6 +56,29 @@ describe('find text', () => {
     assert.equal(foldForFind('οδος'), 'οδοσ');
     const astral = 'a😀B';
     assert.equal(foldForFind(astral).length, astral.length);
+  });
+
+  it('looks past accents, full and half width and the two kana, keeping offsets', () => {
+    // Escapes: Caf\u00e9, \u00c9t\u00e9, \u03ac\u03bb\u03c6\u03b1, \u0401\u0436, full-width ABC1, katakana and half-width katakana.
+    assert.deepEqual(findOffsets('Caf\u00e9 au lait', 'cafe'), [0]);
+    assert.deepEqual(findOffsets('cafe', 'caf\u00e9'), [0]);
+    assert.deepEqual(findOffsets('\u00c9t\u00e9', 'ete'), [0]);
+    assert.deepEqual(findOffsets('\u03ac\u03bb\u03c6\u03b1', '\u03b1\u03bb\u03c6\u03b1'), [0]);
+    assert.deepEqual(findOffsets('\u0401\u0436', '\u0435\u0436'), [0]);
+    assert.deepEqual(findOffsets('x \uff21\uff22\uff23\uff11', 'abc1'), [2]);
+    assert.deepEqual(findOffsets('\u30ab\u30bf\u30ab\u30ca', '\u304b\u305f\u304b\u306a'), [0]);
+    assert.deepEqual(findOffsets('\uff76\uff80', '\u304b\u305f'), [0]);
+    // A half-width kana before a sound mark is left as written.
+    assert.deepEqual(findOffsets('\uff76\uff9e', '\u304b'), []);
+    for (const text of ['Caf\u00e9', '\uff21\uff22', '\u30ab\u30bf', '\uff76\uff9e\uff80', 'a\u{1f600}\u00e9']) assert.equal(foldForFind(text).length, text.length);
+  });
+
+  it('fills the field with short one-line selections only', () => {
+    assert.equal(findPrefill('  red   apple '), 'red apple');
+    assert.equal(findPrefill('two\nlines'), '');
+    assert.equal(findPrefill('x'.repeat(200)), 'x'.repeat(200));
+    assert.equal(findPrefill('x'.repeat(201)), '');
+    assert.equal(findPrefill('   '), '');
   });
 
   it('finds every match, case-blind and not overlapping', () => {
@@ -239,6 +263,29 @@ describe('find controller', () => {
     await settle();
     assert.equal(find.status().current, 3);
     assert.deepEqual(page.revealed, ['a|0', 'a|1', 'c|0', 'a|0', 'c|0']);
+    find.dispose();
+  });
+
+  it('starts a new query where the page says, and keeps the place when the same query searches again', async () => {
+    const page = fakePage({ a: 'red', b: 'red', c: 'red' });
+    let start = 2;
+    const find = createFindController({ ...page.adapter, startAt: () => start }, { debounceMs: 0 });
+    find.setQuery('red');
+    await settle();
+    assert.equal(find.status().current, 3);
+    assert.deepEqual(page.revealed, ['c|0']);
+    start = 0;
+    page.change();
+    await settle();
+    assert.equal(find.status().current, 3, 'a search of the same query keeps the match');
+    start = -1;
+    find.setQuery('re');
+    await settle();
+    assert.equal(find.status().current, 1, 'no place to start: the first match');
+    start = 7;
+    find.setQuery('r');
+    await settle();
+    assert.equal(find.status().current, 1, 'past the matches: the first match');
     find.dispose();
   });
 
