@@ -187,7 +187,7 @@ function writeCopy(event: ClipboardEvent, copy: BoardClipboardCopy): boolean {
   if (!data) return false;
   try {
     data.setData('text/plain', copy.text);
-    data.setData('text/html', artifactClipboardHtml(boardClipboardPayload(copy, thisBoardId()), copy.text));
+    data.setData('text/html', artifactClipboardHtml(boardClipboardPayload(copy, thisBoardId()), copy.text, copy.html));
   } catch {
     return false;
   }

@@ -3413,14 +3413,14 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
-    it('copies words in reading order with list marks and link addresses, keeping line breaks in the HTML', async () => {
+    it('copies words in reading order with list marks and link addresses, and as paragraphs, titles and lists in the HTML', async () => {
       const p = await browser.load(entry, { ready: byId('p1') });
       try {
         await p.evaluate(`${surface}.focus(); location.hash = '#group=grp'; 1`);
         assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().selection.length === 2`, 3000), `selected ${await p.evaluate(selection)}`);
         const copied = await p.evaluate(`(() => { const d = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: d })); return { text: d.getData('text/plain'), html: d.getData('text/html') }; })()`);
         assert.equal(copied.text, 'Intro\nPlan\n\u2022 ship docs (https://example.com/docs)\n\u2022 test');
-        assert.ok(copied.html.includes('Intro<br>Plan<br>'), copied.html.slice(-200));
+        assert.ok(copied.html.endsWith('"><p>Intro</p><h2>Plan</h2><ul><li>ship <a href="https://example.com/docs">docs</a></li><li>test</li></ul></span>'), copied.html.slice(-200));
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
