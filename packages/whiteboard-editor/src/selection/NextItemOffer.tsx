@@ -6,7 +6,7 @@
  */
 
 import { useEffect } from 'react';
-import { blockColorHex, roundedPolygonPathData, shapeFillPaint, type NextItem } from '@openartifactsai/whiteboard-core';
+import { noteFillColor, roundedPolygonPathData, shapeFillPaint, type NextItem } from '@openartifactsai/whiteboard-core';
 import { paperTextColor } from '../export/look.ts';
 import { useCamera } from '../state/camera.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -46,7 +46,7 @@ function OfferView({ next }: { next: NextItem }) {
       <i style={{ inset: hitInset }} />
       <svg width={next.w} height={next.h} viewBox={`0 0 ${next.w} ${next.h}`}>
         {next.type === 'note' ? (
-          <path d={`M0 0H${next.w}V${next.h}H0Z`} fill={blockColorHex(next.color)} />
+          <path d={`M0 0H${next.w}V${next.h}H0Z`} fill={noteFillColor(next.color)} />
         ) : (
           <path d={roundedPolygonPathData(next.kind, next.w, next.h, true)} fill={shapeFillPaint(next)} />
         )}

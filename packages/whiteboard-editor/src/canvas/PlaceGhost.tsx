@@ -16,7 +16,7 @@ import {
   DEFAULT_STICKER_SIZE,
   FACE_STICKER_ART,
   NOTE_SHADOWS,
-  blockColorHex,
+  noteFillColor,
   boxShadowCss,
   defaultShapeSize,
   inkColorOnFill,
@@ -147,7 +147,7 @@ function BlockGhost({ ghost }: { ghost: Exclude<Ghost, { kind: 'sticker' }> }): 
   }
   if (ghost.kind === 'note') {
     const author = viewerAuthor().id;
-    const fill = blockColorHex(author !== null ? noteColorForAuthor(author) : useTool.getState().noteColor);
+    const fill = noteFillColor(author !== null ? noteColorForAuthor(author) : useTool.getState().noteColor);
     const half = NOTE_TEMPLATE_SIZE / 2;
     return (
       <div className="wb-el wb-note" style={{ left: -half, top: -half, width: NOTE_TEMPLATE_SIZE, '--wb-note-fill': fill, '--wb-note-shadow': boxShadowCss(NOTE_SHADOWS[scheme]) } as React.CSSProperties}>

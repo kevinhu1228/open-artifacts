@@ -35,8 +35,9 @@ import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEn
 import { forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
+  FILL_TONE_STORED,
+  FILL_TONES,
   INK_COLOR_NAMES,
-  NOTE_COLORS,
   DEFAULT_TEXT_STYLE,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_PIXEL_RANGE,
@@ -47,7 +48,8 @@ import {
   ARROW_LINE_STYLES,
   arrowHeads,
   arrowLineStyle,
-  blockColorHex,
+  fillTone,
+  noteFillColor,
   normalizeBoardTextSize,
   textStyleForSize,
   capitalizeFirstLetter,
@@ -57,6 +59,7 @@ import {
   isElementLocked,
   MAX_ALT_CHARS,
   selectionChromeFor,
+  shapeFillForColor,
   showsTextPlaceholder,
   tableCellFill,
   tableFillPaint,
@@ -70,6 +73,7 @@ import {
   type BoardInk,
   type BoardTextSize,
   type Box,
+  type ColorScheme,
   type DrawingStyle,
   type ElementId,
   type ElementMeasures,
@@ -92,6 +96,7 @@ import { isRichTextItem, markAcrossState, markSomewhere, type RichTextItem, type
 import { tableCellItems, toggleSelectedItemsMark, toggleTableMark } from '../services/text-marks.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { colorName } from '../lib/color-names.ts';
+import { tableHeadColors } from '../export/look.ts';
 import { TABLE_HEAT_LABELS, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
 import { ALIGN_SHORTCUT_LETTERS, BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, isApplePlatform, type AlignEdge } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, type BlockKind } from '../selection/kind-change.ts';
@@ -312,6 +317,8 @@ interface BarModel {
         label: string;
         /** The color every item shows (none when mixed, hollow or without header). */
         current: string | undefined;
+        /** How the swatches are painted. */
+        look: FillLook;
         none: { kind: 'shape' | 'table'; on: boolean } | undefined;
       }
     | undefined;
@@ -394,6 +401,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
       ? {
           label: onlyTables ? 'Header color' : 'Fill color',
           current: fillShown ? sharedFill : undefined,
+          look: onlyTables ? 'table' : shapes.length + tables.length === fillable.length ? 'shape' : 'note',
           none:
             shapes.length > 0 && shapes.length === fillable.length
               ? { kind: 'shape', on: allHollow }
@@ -611,8 +619,25 @@ function inkSwatches(added: readonly BoardInk[] | undefined, scheme: Parameters<
   ];
 }
 
-/** The fill swatches: the block palette. */
-const FILL_SWATCHES: readonly Swatch[] = NOTE_COLORS.map((name) => ({ name, value: blockColorHex(name), label: capitalizeFirstLetter(name) }));
+/** How a selection draws its fills: as notes, as shapes, or as table headers. */
+type FillLook = 'note' | 'shape' | 'table';
+
+/** A fill as a selection of that look draws it. */
+function drawnFill(look: FillLook, stored: FillColor, scheme: ColorScheme): string {
+  return look === 'table' ? tableHeadColors({ color: stored }, scheme).fill : look === 'shape' ? shapeFillForColor(stored) : noteFillColor(stored);
+}
+
+/** The fill swatches: the palette, each painted by `drawn`; a swatch's name is what picking it stores. */
+function fillSwatches(drawn: (stored: FillColor) => string): Swatch[] {
+  return FILL_TONES.map((tone) => ({ name: FILL_TONE_STORED[tone], value: drawn(FILL_TONE_STORED[tone]), label: capitalizeFirstLetter(tone) }));
+}
+
+/** The swatch a stored fill picks out: the palette color it is, else itself. */
+function fillSwatchName(stored: string | undefined): string | undefined {
+  if (stored === undefined) return undefined;
+  const tone = fillTone(stored);
+  return tone !== undefined ? FILL_TONE_STORED[tone] : stored;
+}
 
 /* ------------------------------------------------------------------------ */
 /* Controls                                                                 */
@@ -883,13 +908,15 @@ function TextColorButton({ current, side }: SideProps & { current: string | unde
 /** Fill color (Header color for tables), with None for shapes (hollow) and tables (no header row). */
 function FillButton({ fill, side }: SideProps & { fill: NonNullable<BarModel['fill']> }) {
   const none = fill.none;
+  const scheme = useColorScheme();
+  const swatches = useMemo(() => fillSwatches((stored) => drawnFill(fill.look, stored, scheme)), [fill.look, scheme]);
   return (
     <ColorSwatchButton
       label={fill.label}
       side={side}
-      swatches={FILL_SWATCHES}
-      current={fill.current}
-      paint={fill.current === undefined ? undefined : blockColorHex(fill.current as FillColor)}
+      swatches={swatches}
+      current={fillSwatchName(fill.current)}
+      paint={fill.current === undefined ? undefined : drawnFill(fill.look, fill.current as FillColor, scheme)}
       none={none ? { on: none.on, onPick: () => (none.kind === 'shape' ? setShapeFill('none') : setTableHeader(null)) } : undefined}
       onPick={(name) => setFillColor(name as FillColor)}
     />
@@ -931,7 +958,8 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
   const rowHeat = takesRowHeat(table, row);
   const heatAxis: TableAxis | undefined = table.heat?.cols?.[col] !== undefined ? 'cols' : rowHeat && table.heat?.rows?.[row] !== undefined ? 'rows' : undefined;
   const heatLine = heatAxis === 'cols' ? col : row;
-  const fillSwatches = useMemo<Swatch[]>(() => [{ name: NONE, value: NONE_SWATCH, label: 'None' }, ...FILL_SWATCHES], []);
+  const cellSwatches = useMemo(() => fillSwatches((stored) => tableFillPaint(stored, scheme).fill), [scheme]);
+  const withNone = useMemo<Swatch[]>(() => [{ name: NONE, value: NONE_SWATCH, label: 'None' }, ...cellSwatches], [cellSwatches]);
   return (
     <ChromePopover
       open={open}
@@ -944,8 +972,8 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
       {rowHeat ? (
         <SwatchRow
           label="Cell color"
-          swatches={fillSwatches}
-          current={fill === '' ? NONE : fill}
+          swatches={withNone}
+          current={fill === '' ? NONE : fillSwatchName(fill)}
           onPick={(name) => {
             setOpen(false);
             setTableCellFill(table.id, [{ row, col }], name === NONE ? '' : (name as FillColor));
@@ -963,8 +991,8 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
           <div className="px-1 pt-1 text-[12px] leading-4 text-chrome-muted">Heat map color</div>
           <SwatchRow
             label="Heat map color"
-            swatches={FILL_SWATCHES}
-            current={table.heat?.[heatAxis]?.[heatLine]}
+            swatches={cellSwatches}
+            current={fillSwatchName(table.heat?.[heatAxis]?.[heatLine])}
             onPick={(name) => pickTableHeatColor(table.id, heatAxis, heatLine, name as FillColor)}
             size={18}
             className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"

@@ -14,7 +14,7 @@ import { Lock } from 'lucide-react';
 import {
   NOTE_SHADOWS,
   TEXT_PROFILES,
-  blockColorHex,
+  noteFillColor,
   boardPages,
   boxShadowCss,
   chipColorOn,
@@ -92,7 +92,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
   const marks = useLineMarksHint(element, editing !== null);
   const font = paperFont(element.size);
   const ref = useMeasureNode<HTMLDivElement>(element.id, 'h', `${element.text}|${element.w}|${element.size ?? ''}|${editing !== null}|${element.author ?? ''}`);
-  const fill = blockColorHex(element.color);
+  const fill = noteFillColor(element.color);
   const style: ViewStyle = {
     left: element.x,
     top: element.y,

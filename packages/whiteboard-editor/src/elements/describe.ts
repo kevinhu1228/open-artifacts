@@ -6,10 +6,10 @@
  */
 
 import { sketchNotDrawnName, sketchNotDrawnWhy, sketchWordsText } from '../lib/screen-sketch.ts';
+import { colorName } from '../lib/color-names.ts';
 import {
   DEFAULT_TEXT_PROFILE,
   LINE_MARKS,
-  NOTE_COLORS,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_STYLES,
   arrowDirectedEnds,
@@ -21,8 +21,10 @@ import {
   elementLayoutBox,
   elementPlainText,
   elementsWithinBox,
+  fillTone,
   htmlDocumentTitle,
   imageAltText,
+  isSameBlockColor,
   isTimerRunning,
   linkKindLabel,
   linkCardFace,
@@ -37,6 +39,9 @@ import {
   type ArrowEnd,
   type LineMark,
   type BoardElement,
+  type FillTone,
+  type TableAxis,
+  type TableElement,
   type ElementId,
   type ElementMeasures,
   type ElementsById,
@@ -118,14 +123,33 @@ export function describeLineMarks(element: BoardElement, pageName?: (href: strin
   return under === undefined ? undefined : `Underlined: ${under}.`;
 }
 
-/** Whether a fill is one of the named palette colors (spoken by name). */
-export function isNamedPaletteColor(color: string): color is (typeof NOTE_COLORS)[number] {
-  return (NOTE_COLORS as readonly string[]).includes(color);
+/** Palette colors spoken by the palette's name rather than the name they are stored by. */
+const RENAMED_TONES: readonly FillTone[] = ['gray', 'orange', 'red', 'teal'];
+
+/** The color a note or filled shape is spoken with ("orange"), or `''`: hollow shapes and colors of one's own say none. */
+export function spokenFillWord(element: BoardElement): string {
+  if (element.type !== 'note' && element.type !== 'shape') return '';
+  if (element.type === 'shape' && element.hollow === true) return '';
+  const tone = fillTone(element.color);
+  return tone !== undefined && (RENAMED_TONES.includes(tone) || element.color === tone) ? tone : '';
+}
+
+/** A fill's name as a menu shows it: the palette's name, else a plain name for the color. */
+export function fillColorLabel(color: string): string {
+  const tone = fillTone(color);
+  return tone !== undefined ? capitalizeFirstLetter(tone) : (colorName(color) ?? color.toUpperCase());
+}
+
+/** Which way a table's heat map runs (by column first), if any line has one. */
+function tableHeatAxis(table: TableElement): TableAxis | undefined {
+  const head = table.head ? tableRowIds(table)[0] : undefined;
+  return (['cols', 'rows'] as const).find((axis) => Object.keys(table.heat?.[axis] ?? {}).some((line) => !(axis === 'rows' && line === head)));
 }
 
 /** The spoken kind of an element ("yellow sticky note", "large text", "video"…), lowercase. */
 export function describeElementKind(element: BoardElement): string {
-  const color = 'color' in element && typeof element.color === 'string' && isNamedPaletteColor(element.color) ? `${element.color} ` : '';
+  const word = spokenFillWord(element);
+  const color = word === '' ? '' : `${word} `;
   switch (element.type) {
     case 'note':
       return `${color}sticky note`;
@@ -221,7 +245,10 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
       const rows = tableRowIds(element).length;
       const cols = tableColumnIds(element).length;
       const text = quoteSpokenText(elementPlainText(element));
-      return `Table, ${rows} ${rows === 1 ? 'row' : 'rows'} by ${cols} ${cols === 1 ? 'column' : 'columns'}${text ? `, ${text}` : ''}`;
+      const name = `Table, ${rows} ${rows === 1 ? 'row' : 'rows'} by ${cols} ${cols === 1 ? 'column' : 'columns'}${text ? `, ${text}` : ''}`;
+      const headed = element.head && !isSameBlockColor(element.color, 'white') ? `${name}, header row: ${fillColorLabel(element.color)}` : name;
+      const heat = tableHeatAxis(element);
+      return heat === undefined ? headed : `${headed}, with a heat map by ${heat === 'rows' ? 'row' : 'column'}`;
     }
     case 'image': {
       const alt = quoteImageAlt(element);

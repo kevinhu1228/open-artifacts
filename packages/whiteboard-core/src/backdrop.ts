@@ -8,7 +8,7 @@
 
 import { elementBounds, elementLayoutBox, rotatePointAround, type Box, type ElementMeasures } from './geometry.ts';
 import { elementTurn, type BoardElement, type ElementId, type NoteElement, type ShapeElement } from './schema.ts';
-import { blockColorHex, darkInkColor, shapeFillColor, strongerContrastColor, type ColorScheme } from './theme.ts';
+import { noteFillColor, darkInkColor, shapeFillColor, strongerContrastColor, type ColorScheme } from './theme.ts';
 import { drawingLookPaper, imageDrawingLook } from './drawn-svg/looks.ts';
 
 /** Slack (board units) when deciding that text sits inside or overlaps a backdrop. */
@@ -78,7 +78,7 @@ export function textBackdropColors(elements: readonly BoardElement[], measures?:
       const inside = backdropBox !== undefined && textBox !== undefined && isRotatedBoxInside(backdrop, backdropBox, element, textBox);
       if (inside && paper !== undefined) backdropColorByTextId.set(element.id, paper);
       else if (inside && isTextBackdropElement(backdrop))
-        backdropColorByTextId.set(element.id, backdrop.type === 'shape' ? shapeFillColor(backdrop) : blockColorHex(backdrop.color));
+        backdropColorByTextId.set(element.id, backdrop.type === 'shape' ? shapeFillColor(backdrop) : noteFillColor(backdrop.color));
       break;
     }
   }
@@ -110,7 +110,7 @@ function isSolidFilled(element: BoardElement): element is NoteElement | ShapeEle
 function isPlate(element: BoardElement): boolean {
   if (element.type === 'image' || element.type === 'html') return true;
   if (!isSolidFilled(element)) return false;
-  const fill = element.type === 'shape' ? shapeFillColor(element) : blockColorHex(element.color);
+  const fill = element.type === 'shape' ? shapeFillColor(element) : noteFillColor(element.color);
   return strongerContrastColor(fill, darkInkColor(GRAPHITE_INK), GRAPHITE_INK) === GRAPHITE_INK;
 }
 

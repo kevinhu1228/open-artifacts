@@ -24,7 +24,7 @@ import {
   arrowLegHandles,
   arrowStrokeLook,
   drawingPlacement,
-  blockColorHex,
+  noteFillColor,
   cachedStrokePath,
   elementBounds,
   elementLayoutBox,
@@ -356,7 +356,7 @@ function DotOfferMarks({ offer, scheme, zoom }: { offer: DotOffer; scheme: Color
   return (
     <g className="wb-sel-dot-offer" style={style}>
       {next.type === 'note' ? (
-        <path d={`M${next.x} ${next.y}h${next.w}v${next.h}h${-next.w}Z`} fill={blockColorHex(next.color)} transform={`rotate(${next.tilt} ${next.x + next.w / 2} ${next.y + next.h / 2})`} />
+        <path d={`M${next.x} ${next.y}h${next.w}v${next.h}h${-next.w}Z`} fill={noteFillColor(next.color)} transform={`rotate(${next.tilt} ${next.x + next.w / 2} ${next.y + next.h / 2})`} />
       ) : (
         <path d={roundedPolygonPathData(next.kind, next.w, next.h, true)} fill={shapeFillPaint(next)} transform={`translate(${next.x} ${next.y})`} />
       )}

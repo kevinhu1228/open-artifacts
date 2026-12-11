@@ -1534,6 +1534,60 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
+  it('offers nine fill colors painted as the picked items draw them, stores the palette colors and draws notes, shapes and headers in their own shades', { skip: noBrowser }, async () => {
+    const board = tmpDir('whiteboard-fills');
+    const elements = {
+      n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'peach', text: 'Note', tilt: 0 },
+      s: { type: 'shape', kind: 'rect', x: 260, y: 0, w: 160, h: 100, color: 'white', text: 'Shape' },
+      t: { type: 'table', x: 0, y: 260, head: true, color: 'blue', cols: { c1: { at: 1 }, c2: { at: 2 } }, rows: { r1: { at: 1, c1: 'Head', c2: 'Two' }, r2: { at: 2, c1: 'a', c2: 'b' } } },
+    };
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Fills', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+    const saved = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const fillButton = '[data-wb-bar="selection"] button[aria-label="Fill color"]';
+    const swatches = group => `[...document.querySelectorAll('[role=radiogroup][aria-label="${group}"] [role=radio]')].map(b => [b.getAttribute('aria-label'), getComputedStyle(b.firstElementChild).backgroundColor])`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor(at('.wb-elements [data-wb-id="n"]'), 10000));
+      assert.equal(await p.evaluate(`getComputedStyle(${at('.wb-elements [data-wb-id="n"] .wb-note')} ?? ${at('.wb-elements [data-wb-id="n"]')}).getPropertyValue('--wb-note-fill').trim()`), '#f6b293', 'a peach note draws the palette orange');
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="n"]')));
+      assert.ok(await p.waitFor(at(fillButton), 5000));
+      await p.evaluate(`${at(fillButton)}.click()`);
+      assert.ok(await p.waitFor(`document.querySelectorAll('[role=radiogroup][aria-label="Fill color"] [role=radio]').length === 9`, 3000));
+      const noteSwatches = await p.evaluate(swatches('Fill color'));
+      assert.deepEqual(noteSwatches.map(([label]) => label), ['Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+      assert.deepEqual(noteSwatches[0], ['Gray', 'rgb(194, 194, 194)']);
+      assert.equal(await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Orange"]')}.getAttribute('aria-checked')`), 'true', 'peach is the palette orange');
+      await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Red"]')}.click()`);
+      assert.ok(await until(() => saved('n').color === '#f49090'), 'Red is stored as its hex');
+
+      await p.press('Escape');
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="s"]')));
+      assert.ok(await p.waitFor(`${at(fillButton)} && !${at('[role=radiogroup][aria-label="Fill color"]')}`, 5000));
+      await p.evaluate(`${at(fillButton)}.click()`);
+      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Fill color"]'), 3000));
+      const shapeSwatches = await p.evaluate(swatches('Fill color'));
+      assert.deepEqual(shapeSwatches.find(([label]) => label === 'Orange'), ['Orange', 'rgb(241, 138, 89)'], 'a shape selection shows the shape shades');
+      assert.equal(await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Gray"]')}.getAttribute('aria-checked')`), 'true', 'white is the palette gray');
+      await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Teal"]')}.click()`);
+      assert.ok(await until(() => saved('s').color === '#77ddc7'));
+
+      await p.press('Escape');
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="t"] [data-wb-row="r2"][data-wb-col="c2"]')));
+      const headerButton = '[data-wb-bar="selection"] button[aria-label="Header color"]';
+      assert.ok(await p.waitFor(at(headerButton), 5000));
+      await p.evaluate(`${at(headerButton)}.click()`);
+      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Header color"]'), 3000));
+      const headSwatches = await p.evaluate(swatches('Header color'));
+      assert.deepEqual(headSwatches.find(([label]) => label === 'Blue'), ['Blue', 'rgb(204, 227, 253)'], 'a table selection shows the header shades');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
   it('replaces a picture with a chosen file, keeping its width and taking the new shape', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-replace');
     const elements = { pic: { type: 'image', x: 350, y: 0, w: 130, h: 120, src: '_blob/' + pictureId, href: 'https://example.org/' } };

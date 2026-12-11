@@ -52,7 +52,7 @@ import {
   arrowFlowsBackward,
   arrowHeads,
   arrowTextKnockouts,
-  blockColorHex,
+  noteFillColor,
   boardInkColor,
   chipColorOn,
   containerTitleBandHeight,
@@ -363,7 +363,7 @@ function paintNote(scope: PaintScope, el: NoteElement, turn: number): void {
   ctx.rotate((el.tilt * Math.PI) / 180);
   const angle = ((el.tilt + turn) * Math.PI) / 180;
   ctx.translate(-w / 2, -h / 2);
-  ctx.fillStyle = blockColorHex(el.color);
+  ctx.fillStyle = noteFillColor(el.color);
   for (const shadow of NOTE_SHADOWS[options.scheme]) {
     ctx.shadowColor = shadow.ink;
     ctx.shadowBlur = shadow.blur * options.frame.scale;

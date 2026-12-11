@@ -22,7 +22,7 @@ import { copiedLinesHtml, copiedRunsHtml, escapeClipboardHtml } from './copied-h
 import { htmlPieces } from './html-tags.ts';
 import type { ElementMeasures } from './geometry.ts';
 import { tableCellGrid, tableColumnIds, tableRowIds, tableToTsv } from './table.ts';
-import { tableCellFill } from './table-tints.ts';
+import { tableCellFill, tableCellToneFill } from './table-tints.ts';
 import { blockColorHex, contrastRatio, parseRgbaColor, strongerContrastColor } from './theme.ts';
 import { TEXT_PROFILE_BY_ELEMENT_TYPE, plainTextOfMarkup, textLinesWithSpans } from './text/markup.ts';
 import { breakMarkdownLinkSyntax } from './text-limits.ts';
@@ -357,8 +357,8 @@ export function tableClipboardHtml(table: TableElement): string | undefined {
   const cellTag = (rowIndex: number, columnIndex: number, runs: readonly CopiedRun[]): string => {
     const tag = table.head && rowIndex === 0 ? 'th' : 'td';
     const fill = tableCellFill(table, rowIds[rowIndex] ?? '', columnIds[columnIndex] ?? '');
-    // A stored hex goes out as stored; a palette name as its color.
-    const hex = HEX_COLOR_PATTERN.test(fill) ? fill : fill === '' ? undefined : blockColorHex(fill);
+    // A palette color goes out as a light board draws it in a table; a color of one's own as stored.
+    const hex = fill === '' ? undefined : (tableCellToneFill(fill, 'light') ?? (HEX_COLOR_PATTERN.test(fill) ? fill : blockColorHex(fill)));
     const solid = hex !== undefined && HEX_COLOR_PATTERN.test(hex) ? hex : undefined;
     const style = (solid !== undefined ? `background-color:${solid};color:${strongerContrastColor(solid, '#ffffff', '#000000')};` : '') + align;
     const light = solid !== undefined && contrastRatio(BLACK, parseRgbaColor(solid) ?? BLACK) >= 7;

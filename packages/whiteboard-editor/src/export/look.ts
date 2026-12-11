@@ -23,6 +23,7 @@ import {
   shapeFillForColor,
   shapeTextColor,
   tableCellValue,
+  tableToneFill,
   tableColumnIds,
   tableRowIds,
   themedInkColor,
@@ -131,7 +132,9 @@ export const TABLE_RADIUS = 12;
 /** Grid line color of tables. */
 export const TABLE_LINE_COLORS: Readonly<Record<ColorScheme, string>> = { light: 'rgba(0,0,0,.08)', dark: 'rgba(255,255,255,.08)' };
 /** Header fill of tables with a white header. */
-export const TABLE_HEAD_FILLS: Readonly<Record<ColorScheme, string>> = { light: '#f6f6f6', dark: '#202020' };
+export const TABLE_HEAD_FILLS: Readonly<Record<ColorScheme, string>> = { light: '#f3f3f3', dark: '#252525' };
+/** Header text of tables with a white header and no ink of their own. */
+export const TABLE_PLAIN_HEAD_INKS: Readonly<Record<ColorScheme, string>> = { light: '#515151', dark: '#c2c2c2' };
 /** How strongly a header color tints the paper. */
 export const TABLE_HEAD_TINT_ALPHA = 0.25;
 
@@ -140,20 +143,27 @@ function rgbToHex({ r, g, b }: Rgba): string {
   return `#${[r, g, b].map((channel) => Math.round(channel * 255).toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** Colors of a table's header row: its fill, text and code chips. */
+/**
+ * Colors of a table's header row: its fill, text and code chips. A palette
+ * color takes the table's shade of it, white a plain gray (with gray text
+ * unless the table has an ink), a color of one's own tints the paper.
+ */
 export function tableHeadColors(table: Pick<TableElement, 'color' | 'ink'>, scheme: ColorScheme): { fill: string; ink: string; chip: string } {
+  const white = isSameBlockColor(table.color, 'white');
   const color = parseRgbaColor(shapeFillForColor(table.color));
   const paper = parseRgbaColor(BOARD_THEME_COLORS[scheme].paper);
   const fill =
-    isSameBlockColor(table.color, 'white') || color === undefined || paper === undefined
+    (white ? undefined : tableToneFill(table.color, scheme)) ??
+    (white || color === undefined || paper === undefined
       ? TABLE_HEAD_FILLS[scheme]
       : rgbToHex({
           r: TABLE_HEAD_TINT_ALPHA * color.r + (1 - TABLE_HEAD_TINT_ALPHA) * paper.r,
           g: TABLE_HEAD_TINT_ALPHA * color.g + (1 - TABLE_HEAD_TINT_ALPHA) * paper.g,
           b: TABLE_HEAD_TINT_ALPHA * color.b + (1 - TABLE_HEAD_TINT_ALPHA) * paper.b,
           a: 1,
-        });
-  return { fill, ink: table.ink !== undefined ? themedInkColor(table.ink, scheme) : boardInkColor(scheme), chip: chipColorOn(fill) };
+        }));
+  const ink = table.ink !== undefined ? themedInkColor(table.ink, scheme) : white ? TABLE_PLAIN_HEAD_INKS[scheme] : boardInkColor(scheme);
+  return { fill, ink, chip: chipColorOn(fill) };
 }
 
 /** The weight of a table's header text (at least medium). */

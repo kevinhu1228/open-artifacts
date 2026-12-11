@@ -81,14 +81,16 @@ describe('copied items as HTML', () => {
     assert.ok(html.startsWith("<p>'=1+1</p><p>bold docs (https://example.com/d)</p><table"), html);
   });
 
-  it('keeps a stored fill as stored and turns a palette name into its color', () => {
-    const base = table([['a', 'b']], { head: false });
+  it('keeps a stored fill as stored and writes a palette color as a light table draws it', () => {
+    const base = table([['a', 'b', 'c', 'd']], { head: false });
     const [row] = tableRowIds(base);
-    const [first, second] = tableColumnIds(base);
-    const filled: TableElement = { ...base, fills: { [row ?? '']: { [first ?? '']: '#e0e0e0', [second ?? '']: 'blue' } } };
+    const [first, second, third, fourth] = tableColumnIds(base);
+    const filled: TableElement = { ...base, fills: { [row ?? '']: { [first ?? '']: '#f4e187', [second ?? '']: 'blue', [third ?? '']: '#f49090', [fourth ?? '']: 'white' } } };
     const html = tableClipboardHtml(filled) ?? '';
-    assert.match(html, /background-color:#e0e0e0;/);
-    assert.match(html, /background-color:#9DC8F7;/);
+    assert.match(html, /background-color:#f4e187;/, 'an old stored hex stays as stored');
+    assert.match(html, /background-color:#cce3fd;/);
+    assert.match(html, /background-color:#f9bebe;/, 'the palette red is a palette color');
+    assert.match(html, /background-color:#e0e0e0;/, 'white is the palette gray');
   });
 
   it('shows the copy HTML inside the clipboard span, and the text when there is none', () => {

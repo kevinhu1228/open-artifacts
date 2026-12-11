@@ -14,7 +14,7 @@
 import { canonicalValuesEqual } from './json.ts';
 import { HEX_COLOR_PATTERN, type FillColor, type TableElement, type TableHeat } from './schema.ts';
 import { tableCellValue, tableColumnIds, tableRowIds, type TableAxis } from './table.ts';
-import { BOARD_THEME_COLORS, contrastTextColorOn, mixHexColors, shapeFillForColor, type ColorScheme } from './theme.ts';
+import { BOARD_THEME_COLORS, contrastTextColorOn, fillTone, mixHexColors, shapeFillForColor, tableToneFill, type ColorScheme } from './theme.ts';
 
 /** How strongly a named fill tints the paper. */
 export const TABLE_FILL_TINT = 0.25;
@@ -135,8 +135,19 @@ export function tableHeatLevels(table: TableHeatSource): TableCellMap<TableHeatL
   return levels;
 }
 
-/** The paint of a cell fill. */
+/**
+ * The table's shade of a cell fill, when it is a palette color: a name, or
+ * the palette's red or teal (any other stored hex is a color of one's own).
+ */
+export function tableCellToneFill(color: FillColor, scheme: ColorScheme): string | undefined {
+  const tone = fillTone(color);
+  return tone === undefined || (HEX_COLOR_PATTERN.test(color) && tone !== 'red' && tone !== 'teal') ? undefined : tableToneFill(color, scheme);
+}
+
+/** The paint of a cell fill: a palette color in the table's shade of it, a color of one's own as it is. */
 export function tableFillPaint(color: FillColor, scheme: ColorScheme): TableCellPaint {
+  const tone = tableCellToneFill(color, scheme);
+  if (tone !== undefined) return { fill: tone };
   if (HEX_COLOR_PATTERN.test(color)) return { fill: color, ink: contrastTextColorOn(color) };
   return { fill: mixHexColors(BOARD_THEME_COLORS[scheme].paper, shapeFillForColor(color), TABLE_FILL_TINT) };
 }
