@@ -10,6 +10,7 @@ import { type DocTransport, type ShadowCause, TabSync } from '../sync/tab-sync.t
 import { type OwnRun, type PutBack, ownRuns, putBackOps, takenRuns } from '../sync/kept-text.ts';
 import { learnNames } from './people.ts';
 import { getDocs, orderedTabs, setDocs, useDocs } from './store.ts';
+import { markTabChanged } from '../tabs/changed.ts';
 
 type Json = Record<string, unknown>;
 
@@ -181,6 +182,7 @@ export class DocClient {
   private heard(frame: DocFrame): void {
     switch (frame.kind) {
       case 'tab': {
+        if (frame.by === 'agent') markTabChanged(frame.tab);
         const open = this.open.get(frame.tab);
         // The person's own words in the blocks an agent's write names, to see once it is read whether it took them out.
         // A frame already read is in the shadow: its words are gone from it by now.

@@ -4,6 +4,7 @@ import { getDocs, useDocs } from '../app/store.ts';
 import { useVersionHistory } from '../history/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { selectionContext } from './selection-context.ts';
+import { useSuggestMode } from '../suggest/mode.ts';
 
 /** Publish only the visible tab's addressing information. Text stays in the doc. */
 export function publishViewContext(room: RoomCapability): () => void {
@@ -18,7 +19,7 @@ export function publishViewContext(room: RoomCapability): () => void {
     const editor = useEditor.getState();
     if (!file || !sync) return;
     const context = {
-      mode: writable && !useVersionHistory.getState().preview ? 'edit' : 'read',
+      mode: writable && !useVersionHistory.getState().preview && !useSuggestMode.getState().viewing ? 'edit' : 'read',
       tab: activeTab, node: file.content.id, rev: sync.serverRev,
       ...(editor.tab === activeTab && editor.state ? selectionContext(editor.state) : { selected: [] }),
       dirty: sync.hasLocalChanges || !!editor.view?.composing, edits: sync.editCount,

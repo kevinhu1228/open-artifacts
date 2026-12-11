@@ -685,6 +685,39 @@ describe(TYPE, { skip: skip() }, () => {
     assert.equal(stop.code, 0, stop.stderr);
   });
 
+  it('a tab the agent changed is marked in the tab list until it is opened, and a tab row counts its open comments', T, async () => {
+    const root = path.join(tmpDir('docs-changed'), 'changed');
+    const born = await ctx.cli.json(['create', root, JSON.stringify({
+      name: 'Trip',
+      doc: { markdown: '# Trip\n\nThe ferry leaves at nine.' },
+      batch: [
+        { $lid: 'notes', verb: 'create', object: 'file', payload: { name: 'Notes' } },
+        { verb: 'create', object: 'node', payload: { parent: { object: 'file', id: '$lid:notes' }, markdown: 'Bring the tickets.' } },
+      ],
+    })]);
+    const { notes } = born.lids;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const trigger = `document.querySelector('button[title="Document tabs"]')`;
+    const row = `document.querySelector('[role=tree] [role=treeitem]:has([data-tab-row="${notes}"])')`;
+    try {
+      const page = await browser.load(url, { ready: textIn('The ferry leaves'), ignore: [/\/favicon\.ico$/] });
+      assert.equal((await ctx.cli.run(['comment-add', root, 'Paper or phone?', '--tab', notes, '--on', 'tickets'])).code, 0);
+      await ctx.cli.json(['update', root, JSON.stringify({ tab: notes, ops: [{ op: 'replace', target: { kind: 'find', text: 'tickets' }, source: { text: 'paper tickets' } }] })]);
+      assert.ok(await page.waitFor(`${trigger}?.getAttribute('aria-description') === 'A tab has changed'`, 10000), 'the tabs button does not say a tab has changed');
+      await clickInEditor(page, trigger);
+      assert.ok(await page.waitFor(`${row}?.getAttribute('aria-label') === 'Notes, changed'`, 5000), 'the Notes row is not marked changed');
+      assert.ok(await page.waitFor(`${row}?.querySelector('[data-testid="tab-comment-count"]')?.textContent === '1' && ${row}.textContent.includes('1 open comment')`, 5000), 'the Notes row does not count its open comment');
+      await clickInEditor(page, `document.querySelector('[role=tree] [data-tab-row="${notes}"]')`);
+      assert.ok(await page.waitFor(textIn('paper tickets'), 5000), 'Notes did not open');
+      assert.ok(await page.waitFor(`!${trigger}?.hasAttribute('aria-description')`, 5000), 'the mark stays once the tab is opened');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('find counts dropdown chips here and in other tabs, Replace all leaves them, and a renamed option is found by its new name', { ...T, skip: chromeSkip() }, async () => {
     const root = path.join(tmpDir('docs-chips'), 'orchard');
     const born = await ctx.cli.json(['create', root, JSON.stringify({
@@ -704,7 +737,7 @@ describe(TYPE, { skip: skip() }, () => {
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const bar = "document.querySelector('[aria-label=\"Find and replace\"]')";
     const shows = (status, others) =>
-      `document.querySelector('#doc-find-query')?.nextElementSibling?.textContent === ${JSON.stringify(status)} && ${bar}.querySelector(${JSON.stringify(`[aria-label="${others}"]`)})`;
+      `document.querySelector('#doc-find-query')?.nextElementSibling?.textContent === ${JSON.stringify(status)} && ${bar}.querySelector('[data-testid="find-in-other-tabs"]')?.textContent === ${JSON.stringify(others)}`;
     const nowhereElse = `${bar}?.innerText.includes('No matches in other tabs')`;
     const search = async text => {
       await clickInEditor(page, "document.querySelector('#doc-find-query')");
@@ -719,13 +752,13 @@ describe(TYPE, { skip: skip() }, () => {
       await page.press('h', { ...mod, shift: true });
       assert.ok(await page.waitFor(bar));
       await search('pruning');
-      assert.ok(await page.waitFor(shows('1 of 2', '1 tab with matches')), 'the chip here and the one in Rows are counted');
+      assert.ok(await page.waitFor(shows('1 of 2', '1 in another tab')), 'the chip here and the one in Rows are counted');
       assert.ok(await page.waitFor("document.querySelector('.doc-dropdown.doc-find-match')"));
 
       await clickInEditor(page, "document.querySelector('#doc-find-replacement')");
       await page.type('Thinning');
       await clickInEditor(page, buttonNamed('Replace all'));
-      assert.ok(await page.waitFor(`${shows('1 of 1', '1 tab with matches')} && (${buttonNamed('Replace all')})?.disabled`), 'only the chip is left, and it cannot be replaced');
+      assert.ok(await page.waitFor(`${shows('1 of 1', '1 in another tab')} && (${buttonNamed('Replace all')})?.disabled`), 'only the chip is left, and it cannot be replaced');
       const text = (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
       assert.match(text, /Thinning waits for a dry week/);
       assert.match(text, /Stage: Pruning/);
@@ -733,7 +766,7 @@ describe(TYPE, { skip: skip() }, () => {
       await call('batch', root, { batch: [{ verb: 'update', ref: { object: 'enum', id: stages }, payload: { kind: 'value', value: { name: 'Stage', options: [{ name: 'Shaping' }, { name: 'Picking' }] } } }] });
       assert.ok(await page.waitFor(`document.querySelector('#doc-find-query')?.nextElementSibling?.textContent === 'No matches' && ${nowhereElse}`), 'the old name is gone here and in Rows');
       await search('shaping');
-      assert.ok(await page.waitFor(shows('1 of 1', '1 tab with matches')), 'the new name is found here and in Rows');
+      assert.ok(await page.waitFor(shows('1 of 1', '1 in another tab')), 'the new name is found here and in Rows');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
@@ -1160,6 +1193,31 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       await page.press('End');
       await page.type(' Firm.');
       assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 2`, 10000), 'the typed words did not become a second suggestion');
+      // The words of one of the two selected: the menu offers them on their own.
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'));
+        const walker = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        for (let node = walker?.nextNode(); node; node = walker.nextNode()) {
+          const at = node.data.indexOf('Firm');
+          if (at < 0) continue;
+          p.closest('[contenteditable]').focus();
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + 4);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return true;
+        }
+        return null;
+      })()`)).includes(true), 'could not select the typed words');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
+      assert.ok(await page.waitFor(item('Accept suggestions'), 5000), 'the menu does not ask whose');
+      await clickInEditor(page, item('Accept suggestions'));
+      assert.ok(await page.waitFor(`${item('In your selection')}?.textContent.includes('1')`, 5000), 'the selection is not offered');
+      await page.press('Escape');
+      await page.press('Escape');
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('We meet'))`);
       await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
       assert.ok(await page.waitFor(item('Accept suggestions'), 5000), 'the menu does not ask whose');
       await clickInEditor(page, item('Accept suggestions'));
@@ -1182,6 +1240,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     const { url } = await ctx.cli.json(['open', root, '--json']);
     const browser = await launch();
     const pane = `document.querySelector('[data-testid="viewing-pane"]')`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const pick = word => `[...document.querySelectorAll('[role="menuitemradio"], [role="menuitemcheckbox"], [role="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
     try {
       const page = await browser.load(url, { ready: textIn('We meet on'), ignore: [/\/favicon\.ico$/] });
@@ -1210,6 +1269,13 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await page.waitFor(`${pane}?.textContent.includes('We meet on Monday.')`, 5000), 'Viewing does not show the text');
       assert.ok((await page.evaluateAll(`${pane} ? !${pane}.textContent.includes('Tuesday') && !document.querySelector('[contenteditable="true"]') : null`)).includes(true), 'Viewing shows the suggestion, or the editor is still there');
       assert.ok(await page.waitFor(`document.querySelector('[data-doc-page-card="view"] button[aria-label^="Viewing"]')`, 5000), 'the mode button does not say Viewing');
+      // The page's own controls and keys do nothing to a text that isn't there, and throw nothing.
+      await page.press('b', mod);
+      for (const label of await page.evaluateAll(`[...document.querySelectorAll('[data-doc-foot] button:not([disabled])')].map(button => button.getAttribute('aria-label')).filter(Boolean).slice(0, 3)`).then(all => all.find(Array.isArray) ?? [])) {
+        await clickInEditor(page, `document.querySelector('[data-doc-foot] button[aria-label=${JSON.stringify(label)}]')`);
+        await page.press('Escape');
+      }
+      assert.ok(await page.waitFor(`${pane}?.textContent.includes('We meet on Monday.')`, 5000), 'Viewing went away');
       // A write while Viewing shows at once.
       await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'find', text: '$95k' }, source: { text: '$80k' } }] })]);
       assert.ok(await page.waitFor(`${pane}?.textContent.includes('$80k')`, 10000), 'Viewing does not follow a new write');
@@ -3678,6 +3744,8 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       await page.type('#1d3f8f');
       await page.press('Enter');
       assert.ok(await page.waitFor(`${panel}?.textContent.includes('Poor contrast')`, 5000), 'a dark fill under dark text is not called poor');
+      // The panel grows by the contrast line and may move to fit: let it settle before pressing in it.
+      await new Promise(resolve => setTimeout(resolve, 400));
       await clickInEditor(page, `[...${panel}.querySelectorAll('button')].find(button => button.textContent === 'Use a readable shade')`);
       assert.ok(await page.waitFor(`${panel}?.textContent.includes('Good contrast')`, 5000), 'the readable shade does not read well');
       assert.ok(

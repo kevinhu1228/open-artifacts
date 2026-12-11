@@ -15,6 +15,7 @@ import { pickFilesToImport } from './import-file.ts';
 import { setTabsUi, useTabsUi } from './state.ts';
 import { TabList, useTabsFitOnPage } from './TabList.tsx';
 import { displayNames, tabTree } from './tree.ts';
+import { CHANGED_DOT, TAB_CHANGED_WORDS, useSomeTabChanged } from './changed.ts';
 
 const close = () => setTabsUi({ pickerOpen: false });
 
@@ -39,15 +40,20 @@ export function TabPicker(): ReactNode {
   const onPage = useTabsOnPage() && writable;
   const name = !onPage && activeTab ? names.get(activeTab) : undefined;
   const held = name !== undefined && (names.size > 1 || name !== LONE_BLANK_TAB);
+  const changed = useSomeTabChanged();
 
   const trigger = (
     <ChromeButton
       aria-label={name ? `${name}, tabs` : 'Tabs'}
+      aria-description={changed ? TAB_CHANGED_WORDS.some : undefined}
       title="Document tabs"
       data-testid="tabs-trigger"
       className="group/readout min-w-0 max-w-64 shrink gap-0 px-2 data-[popup-open]:bg-chrome-hover"
     >
-      <Menu className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+      <span className="relative flex shrink-0">
+        <Menu className="size-4" strokeWidth={1.75} aria-hidden />
+        {changed ? <span aria-hidden="true" data-tab-changed="" className={cn(CHANGED_DOT, 'absolute -right-0.5 -top-0.5')} /> : null}
+      </span>
       <span
         data-card-fold={held ? 'held-open' : 'shut-at-rest'}
         className={cn('-mr-1.5 grid transition-[grid-template-columns,opacity] duration-150 ease-out motion-reduce:transition-none', held ? 'grid-cols-[1fr]' : FOLD_SHUT)}

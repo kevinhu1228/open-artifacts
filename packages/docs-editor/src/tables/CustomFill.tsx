@@ -12,17 +12,24 @@ const TAB = 'rounded-md px-2.5 py-1 text-[13px] font-medium outline-none focus-v
 
 /** Opens the Custom tab beside the cell at `cellPos` (the selection's cell when null). */
 export function openCustomFill(view: EditorView, cellPos: number | null, current: string | null | undefined, pick: (value: string) => void): void {
-  let cell: Element | null = null;
-  if (cellPos !== null) {
-    const dom = view.nodeDOM(cellPos);
-    cell = dom instanceof Element ? dom : null;
-  } else {
-    const { node } = view.domAtPos(view.state.selection.from);
-    cell = (node instanceof Element ? node : node.parentElement)?.closest('td, th') ?? null;
-  }
+  const pos = cellPos ?? view.state.selection.from;
+  const find = (): Element | null => {
+    if (cellPos !== null) {
+      const dom = view.nodeDOM(cellPos);
+      return dom instanceof Element ? dom : null;
+    }
+    const { node } = view.domAtPos(pos);
+    return (node instanceof Element ? node : node.parentElement)?.closest('td, th') ?? null;
+  };
+  const cell = find();
   if (!cell) return;
   const ground = getComputedStyle(cell.querySelector('p') ?? cell).color || null;
-  askCustomFill({ anchor: cell, current: current ?? null, ground, pick });
+  let last: Element = cell;
+  const anchor = () => {
+    if (!last.isConnected) last = find() ?? last;
+    return last;
+  };
+  askCustomFill({ anchor, current: current ?? null, ground, pick });
 }
 
 export function CustomFillPanel(): ReactNode {

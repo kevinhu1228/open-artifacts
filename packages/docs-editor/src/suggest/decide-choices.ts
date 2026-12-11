@@ -48,5 +48,7 @@ export function decideChoices(cards: readonly Decidable[], selected: readonly st
   const oneKind = groups.length + (others ? 1 : 0) === 1;
   if (oneKind && !partial) return [];
   const all: DecideChoice = { whose: 'everyone', ids: cards.map(card => card.id) };
-  return [...(partial ? [{ whose: 'selection' as const, ids: inSelection }] : []), ...groups, ...(oneKind ? [] : [all])];
+  // All the agent's, or all yours: that row already holds every one of them.
+  const allInOneRow = oneKind && groups.length === 1;
+  return [...(partial ? [{ whose: 'selection' as const, ids: inSelection }] : []), ...groups, ...(allInOneRow ? [] : [all])];
 }

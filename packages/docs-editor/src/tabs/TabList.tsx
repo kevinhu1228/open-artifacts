@@ -14,6 +14,8 @@ import { TabRenameInput } from './TabRenameInput.tsx';
 import { TabRowMenu } from './TabRowMenu.tsx';
 import { canMove, displayNames, type DropZone, dropMove, flatten, type FlatTab, type TabNode, tabTree } from './tree.ts';
 import { PeerDots } from '../presence/PeerDots.tsx';
+import { CHANGED_DOT, TAB_CHANGED_WORDS, useChangedTabs } from './changed.ts';
+import { TabCommentCount } from './TabCommentCount.tsx';
 
 const DRAG_TYPE = 'application/x-docs-tab';
 const INDENT_REM = 0.875;
@@ -54,6 +56,7 @@ function visibleRows(tree: readonly TabNode[], isOpen: (node: TabNode) => boolea
 }
 
 export function TabList({ onOpened, className }: TabListProps): ReactNode {
+  const changed = useChangedTabs(state => state.tabs);
   const files = useDocs(state => state.project?.files);
   const activeTab = useDocs(state => state.activeTab);
   const writable = useDocs(state => state.writable);
@@ -175,7 +178,7 @@ export function TabList({ onOpened, className }: TabListProps): ReactNode {
               aria-level={depth + 1}
               aria-selected={active}
               aria-expanded={fold ? opened : undefined}
-              aria-label={name}
+              aria-label={changed.has(id) ? TAB_CHANGED_WORDS.row(name) : name}
               className="relative"
               {...dragProps(id)}
             >
@@ -216,7 +219,13 @@ export function TabList({ onOpened, className }: TabListProps): ReactNode {
                     className={cn('flex h-full min-w-0 flex-1 items-center rounded-[6px] px-1 text-left text-[14px] outline-none focus-visible:outline-2 focus-visible:outline-chrome-focus', active && 'font-medium')}
                     onClick={() => open(id)}
                   >
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className={cn('min-w-0 truncate', !changed.has(id) && 'flex-1')}>{name}</span>
+                    {changed.has(id) ? (
+                      <span aria-hidden="true" className="flex flex-1 items-center pl-1.5" data-tab-changed="">
+                        <span className={CHANGED_DOT} />
+                      </span>
+                    ) : null}
+                    <TabCommentCount tab={id} />
                     <PeerDots tabId={id} className="ml-1 inline-flex shrink-0" />
                   </button>
                 )}

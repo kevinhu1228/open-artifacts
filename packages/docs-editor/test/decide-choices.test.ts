@@ -34,6 +34,17 @@ describe('accepting or rejecting many suggestions at once', () => {
     );
   });
 
+  it('keeps Everyone’s beside the selection when they are all someone else’s', () => {
+    const choices = decideChoices([card('a', 'other'), card('b', 'other')], ['a']);
+    assert.deepEqual(
+      choices.map(choice => [choice.whose, choice.ids]),
+      [
+        ['selection', ['a']],
+        ['everyone', ['a', 'b']],
+      ],
+    );
+  });
+
   it('names the row', () => {
     assert.equal(allLabel('accept', 3), 'Accept all 3');
     assert.equal(allLabel('reject', null), 'Reject suggestions');

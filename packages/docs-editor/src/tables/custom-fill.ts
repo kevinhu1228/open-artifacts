@@ -7,7 +7,8 @@ export const READABLE = 4.5;
 
 export interface FillAsk {
   /** The cell the panel sits by. */
-  anchor: Element;
+  /** The cell the panel sits by, found again each time (the editor may draw it anew once its colour changes). */
+  anchor: () => Element | null;
   /** The cells' fill now (`#rrggbb`), if they share one. */
   current: string | null;
   /** The colour of the cells' text, to weigh the fill against. */
