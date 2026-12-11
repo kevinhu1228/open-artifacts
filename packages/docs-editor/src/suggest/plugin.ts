@@ -12,7 +12,9 @@ import { isSyncedTransaction } from '../editor/binding.ts';
 import { isBreakNode, schema } from '../editor/schema.ts';
 import { refreshOpenSuggestions } from './model.ts';
 import { rangesOf, suggestionAt } from './positions.ts';
-import { getSuggest, setSuggest } from './store.ts';
+import { getSuggest, setSuggest, showNotice } from './store.ts';
+import { useSuggestMode } from './mode.ts';
+import { announce } from '@openartifactsai/editor-kit';
 
 /** What the page tells the plugin to draw. */
 export interface SuggestUi {
@@ -26,6 +28,53 @@ interface SuggestPluginState extends SuggestUi {
   selectSerial: number;
   signs: DecorationSet;
   marks: DecorationSet;
+}
+
+const SUGGEST_MARKS = new Set([schema.marks.suggestIns, schema.marks.suggestDel, schema.marks.suggestFormat]);
+
+/** Said when an undo or redo put back words whose suggestion the doc no longer has. */
+export const UNDO_LEFT_SUGGESTED = 'Undo restored the saved text, but not the suggested text.';
+
+const isHistory = (tr: Transaction): boolean => !!tr.getMeta('history$');
+
+/**
+ * Undo or redo (not in Suggesting) can bring back words of a suggestion an edit took out, marks and all; the page never
+ * writes suggestion marks outside Suggesting, so the doc would turn the whole step down. In what the step put back,
+ * what a suggestion added stays out and what it struck or reformatted comes back as plain text.
+ */
+function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorState): Transaction | null {
+  const ranges: Array<[number, number]> = [];
+  steps.forEach((step, at) => {
+    const later = steps.slice(at + 1);
+    step.mapping.maps.forEach((map, index) => {
+      map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+        if (newEnd <= newStart) return;
+        let from = step.mapping.slice(index + 1).map(newStart, -1);
+        let to = step.mapping.slice(index + 1).map(newEnd, 1);
+        for (const next of later) [from, to] = [next.mapping.map(from, -1), next.mapping.map(to, 1)];
+        if (to > from) ranges.push([from, to]);
+      });
+    });
+  });
+  if (!ranges.length) return null;
+  const tr = state.tr;
+  const added: Array<[number, number]> = [];
+  for (const [from, to] of ranges)
+    state.doc.nodesBetween(Math.max(0, from), Math.min(state.doc.content.size, to), (node, pos) => {
+      if (typeof node.attrs.suggestId === 'string' && node.attrs.suggestId) tr.setNodeMarkup(pos, undefined, { ...node.attrs, suggestId: null, suggestOp: null });
+      for (const mark of node.marks) {
+        if (!SUGGEST_MARKS.has(mark.type)) continue;
+        const start = Math.max(pos, from);
+        const end = Math.min(pos + node.nodeSize, to);
+        if (end <= start) continue;
+        if (mark.type === schema.marks.suggestIns) added.push([start, end]);
+        else tr.removeMark(start, end, mark);
+      }
+      return true;
+    });
+  const merged = added.sort((a, b) => b[0] - a[0]).filter((range, at, all) => at === 0 || range[1] <= all[at - 1]![0]);
+  for (const [from, to] of merged) tr.delete(from, to);
+  return tr.docChanged ? tr : null;
 }
 
 export const suggestKey = new PluginKey<SuggestPluginState>('docSuggest');
@@ -144,6 +193,16 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
     state: {
       init: (_config, state) => ({ highlight: null, editSerial: 0, selectSerial: 0, signs: signsOf(state.doc), marks: DecorationSet.empty }),
       apply,
+    },
+    appendTransaction(transactions, _before, state) {
+      if (useSuggestMode.getState().suggesting || !transactions.some(tr => tr.docChanged && isHistory(tr) && !isSyncedTransaction(tr))) return null;
+      const tr = withoutPutBackSuggestions(transactions, state);
+      if (!tr) return null;
+      queueMicrotask(() => {
+        showNotice(UNDO_LEFT_SUGGESTED);
+        announce(UNDO_LEFT_SUGGESTED);
+      });
+      return tr;
     },
     props: {
       decorations(state) {

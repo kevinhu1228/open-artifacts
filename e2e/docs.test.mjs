@@ -1265,6 +1265,41 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  // Undo of an edit that took a suggestion's words out put them back with their suggestion marks; the doc turned the
+  // whole step down (an exception on the page) and the editor kept showing a suggestion the doc did not have.
+  it('undoing an edit that took a suggestion out brings back the saved words, not the suggested ones, and says so', T, async () => {
+    const root = path.join(tmpDir('docs-took'), 'took');
+    const source = path.join(tmpDir('docs-took-src'), 'took.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const meet = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('We meet'))`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, meet);
+      await page.press('End');
+      await page.press('Home', { shift: true });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('Backspace');
+      assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]')`, 5000), 'the suggestion is still there');
+      assert.ok(await until(async () => !(await onDisk()).includes('We meet'), 8000), 'the edit did not reach the disk');
+      await page.press('z', mod);
+      assert.ok(await page.waitFor(`(${notice}).includes('Undo restored the saved text, but not the suggested text.')`, 5000), 'the undo does not say the suggested words stay out');
+      assert.ok(await page.waitFor(`${meet}?.textContent === 'We meet on Monday.' && !document.querySelector('.doc-text [data-suggest-id]')`, 5000), 'the editor does not show the saved words alone');
+      assert.ok(await until(async () => (await onDisk()).includes('We meet on Monday.'), 8000), `the saved words are not back on disk: ${await onDisk()}`);
+      assert.deepEqual(JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions, []);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('with suggestions of different people, Accept suggestions asks whose: yours, or everyone’s', T, async () => {
     const root = path.join(tmpDir('docs-whose'), 'whose');
     const source = path.join(tmpDir('docs-whose-src'), 'whose.md');
