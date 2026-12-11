@@ -16,13 +16,15 @@
  * - an upload listed for {@link UPLOAD_MAX_AGE_MS} is dropped.
  */
 
-import { create } from 'zustand';
 import type { JsonValue, RoomCapability } from '@openartifactsai/runtime';
 import { maybeSession } from '../services/session.ts';
 import { flushSync } from '../services/sync.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
 import { GESTURE_TOPIC } from './gesture-wire.ts';
 import { encodeUploads, hearUploads, nextUploadExpiry, readUploads, sweepUploads, type HeardUploads, type UploadBox } from './upload-wire.ts';
+import { NO_HEARD, useUploads } from './upload-store.ts';
+
+export { useUploads, type OwnUpload } from './upload-store.ts';
 
 /** How long after a change the list is told, ms. */
 export const UPLOAD_SEND_DELAY_MS = 100;
@@ -32,24 +34,6 @@ export const UPLOAD_BEAT_MS = 1000;
 export const UPLOAD_STORED_BEATS = 2;
 /** Longest an upload stays listed, ms. */
 export const UPLOAD_MAX_AGE_MS = 300_000;
-
-/** One of this page's uploads in progress. */
-export interface OwnUpload extends UploadBox {
-  /** The picture itself (an object URL), when known. */
-  preview?: string;
-}
-
-interface UploadsState {
-  /** This page's uploads in progress. */
-  own: readonly OwnUpload[];
-  /** Other pages' uploads, as heard. */
-  heard: HeardUploads;
-}
-
-const NO_HEARD: HeardUploads = new Map();
-
-/** Upload placeholders: this page's and those heard. */
-export const useUploads = create<UploadsState>()(() => ({ own: [], heard: NO_HEARD }));
 
 /* ------------------------------------------------------------------------ */
 /* Telling                                                                  */

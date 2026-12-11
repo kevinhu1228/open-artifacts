@@ -15,8 +15,8 @@ import {
   wouldExceedElementLimit,
   type Box,
 } from '@openartifactsai/whiteboard-core';
-import { useUploads } from '../collab/uploads.ts';
-import { FIND_BAR_ATTR } from '../find/board-find.ts';
+import { useUploads } from '../collab/upload-store.ts';
+import { FIND_BAR_ATTR } from '../find/find-dom.ts';
 import { sameCamera, type Point } from '../lib/camera.ts';
 import { pointerHeldRecently } from '../lib/held-pointers.ts';
 import { useBoard } from '../state/board.ts';

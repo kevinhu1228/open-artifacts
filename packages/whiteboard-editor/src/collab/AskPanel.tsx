@@ -20,6 +20,7 @@ import { middleCut } from '../lib/middle-cut.ts';
 import { announce } from '../services/announce.ts';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
+import { roomForNewItem } from '../services/room.ts';
 import { useAsk, type AskScope } from '../state/ask.ts';
 import { useSelection } from '../state/selection.ts';
 import { Card, ChromeButton, Tip } from '../ui/chrome.tsx';
@@ -215,7 +216,7 @@ export function AskPanel() {
     event.stopPropagation();
     const files = [...event.dataTransfer.files];
     // Pictures and videos still go on the board; text files are attached.
-    if (files.some(isBoardMediaFile)) void import('../services/files.ts').then(({ insertFiles }) => insertFiles(files));
+    if (files.some(isBoardMediaFile)) void import('../services/files.ts').then(({ insertFiles }) => insertFiles(files, undefined, roomForNewItem));
     else offerFilesToAsk(files);
   };
   const onPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>): void => {

@@ -9,6 +9,9 @@
 
 import { createFindRunBuilder, matchesInRun, whiteSpaceMode, type FindTextRun } from './find-text.ts';
 
+/** The attribute that marks the find bar. */
+export const FIND_BAR_ATTR = 'data-wb-find';
+
 /** The highlight of every match. */
 export const FIND_HIGHLIGHT = 'wb-find';
 /** The highlight of the current match. */

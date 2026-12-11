@@ -26,15 +26,14 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import type { FindAdapter, FindMatch } from './find-controller.ts';
-import { clearFindHighlights, findTextRanges, nextFrame, paintFindHighlights, rangeRect, rectsOverlap } from './find-dom.ts';
+import { FIND_BAR_ATTR, clearFindHighlights, findTextRanges, nextFrame, paintFindHighlights, rangeRect, rectsOverlap } from './find-dom.ts';
 import { countInWords, elementWords } from './page-words.ts';
 
 /** The parts of an item that hold its words. */
 export const FIND_WORDS_SELECTOR = '.wb-note-paper, .wb-shape-text, .wb-el.wb-text, .wb-container-title-text, .wb-table td, .wb-table th, .wb-sketch-word, .wb-alt';
 /** Parts inside them that are not its words. */
 export const FIND_SKIP_SELECTOR = '.wb-sr, .sr-only, [aria-hidden="true"]:not(.wb-alt), [contenteditable]:not([contenteditable="false"]), .wb-note-author, .wb-container-hint, [data-wb-chrome]';
-/** The attribute that marks the find bar. */
-export const FIND_BAR_ATTR = 'data-wb-find';
+export { FIND_BAR_ATTR } from './find-dom.ts';
 /** Room kept between the find bar and a match revealed under it, px. */
 const BAR_GAP_PX = 8;
 /** The attribute on the item that holds the current match (a cut shape opens for it while the find bar has focus). */

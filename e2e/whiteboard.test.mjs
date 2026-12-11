@@ -3860,6 +3860,42 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       }
     });
 
+    it('places a note with Enter where there is room: in the middle of the view, then beside the picked note, tops lined up', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      const camera = await p.evaluate(`window.__openArtifactsWhiteboard.state().camera`);
+      try {
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: 20000, y: 20000, zoom: 1 }); 1`);
+        const known = new Set(Object.keys(saved()));
+        const notes = () => Object.entries(saved()).filter(([id, e]) => !known.has(id) && e.type === 'note');
+        const middle = await p.evaluate(`(() => { const c = window.__openArtifactsWhiteboard.state().camera; const r = ${surface}.getBoundingClientRect(); return { x: c.x + r.width / 2 / c.zoom, y: c.y + r.height / 2 / c.zoom }; })()`);
+        const enterWithNoteTool = async () => {
+          const before = new Set(notes().map(([id]) => id));
+          await p.evaluate(`document.querySelector('[aria-label="Board tools"] button[aria-label="Note"]').click(); ${surface}.focus(); 1`);
+          await p.press('Enter');
+          assert.ok(await until(() => notes().length === before.size + 1, 4000), 'Enter did not add a note');
+          await p.press('Escape');
+          return notes().find(([id]) => !before.has(id))[1];
+        };
+        const first = await enterWithNoteTool();
+        // Near the middle of the view (between the bars), which is empty here.
+        assert.ok(Math.abs(first.x + first.w / 2 - middle.x) < 80 && Math.abs(first.y + first.h / 2 - middle.y) < 80, `first at ${first.x},${first.y}, the middle at ${middle.x},${middle.y}`);
+        const second = await enterWithNoteTool();
+        assert.equal(second.y, first.y, 'tops lined up');
+        assert.ok(Math.abs(second.x - (first.x + first.w + 40)) <= 12, `second at ${second.x}, expected right of the first at ${first.x + first.w + 40}`);
+        const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+        for (let undo = 0; undo < 6 && notes().length > 0; undo += 1) {
+          await p.press('z', mod);
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+        assert.equal(notes().length, 0, 'the notes were not undone');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera(${JSON.stringify(camera)}); 1`);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await p.close();
+      }
+    });
+
     it('keeps the description of a picture copied from a page', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {

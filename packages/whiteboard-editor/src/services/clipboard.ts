@@ -95,7 +95,7 @@ import { offerEditMenuCommands, type EditMenuCommand } from '../lib/edit-menu.ts
 import { drawnHeight } from '../lib/drawn-height.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
-import type { RoomPlacer } from './room.ts';
+import { roomForNewItem, type RoomPlacer } from './room.ts';
 import { convertElementKind } from '../selection/kind-change.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
 
@@ -331,13 +331,11 @@ export function copySelectionAsText(): boolean {
 
 /**
  * Hands pasted files to the file importer, loaded on first use (it pulls in
- * the toast kit, which the clipboard's pure helpers do not need); `'room'`
- * places them where there is room beside the selection or in view.
+ * the toast kit, which the clipboard's pure helpers do not need).
  */
-async function insertMediaFiles(files: readonly File[], at?: Point, place?: RoomPlacer | 'room'): Promise<void> {
+async function insertMediaFiles(files: readonly File[], at?: Point, place?: RoomPlacer): Promise<void> {
   const { insertFiles } = await import('./files.ts');
-  const placer = place === 'room' ? (await import('./room.ts')).roomForNewItem : place;
-  await insertFiles(files, at, placer);
+  await insertFiles(files, at, place);
 }
 
 /**
@@ -346,9 +344,9 @@ async function insertMediaFiles(files: readonly File[], at?: Point, place?: Room
  * down and to the right; otherwise, or with no pointer on the board, where
  * there is room beside the selection or in view.
  */
-function pastedMediaPlacer(files: readonly File[], text: string, html: string): RoomPlacer | 'room' {
+function pastedMediaPlacer(files: readonly File[], text: string, html: string): RoomPlacer {
   const at = clipboardTextIsFileNames(files, text, html) ? pointerOnBoard() : undefined;
-  if (at === undefined) return 'room';
+  if (at === undefined) return roomForNewItem;
   const step = pasteStep(useCamera.getState().camera.zoom);
   const elements = useBoard.getState().board.content.elements;
   return (size, placed) => {
@@ -626,7 +624,7 @@ function tidyPasteEvent(event: ClipboardEvent): void {
 /** Pastes picture and video files while text is being typed: they go on the board, the text stays as it is. */
 export function pasteFilesFromText(files: readonly File[]): void {
   const media = files.filter(isBoardMediaFile);
-  if (media.length > 0 && canEditBoard()) void insertMediaFiles(media, undefined, 'room');
+  if (media.length > 0 && canEditBoard()) void insertMediaFiles(media, undefined, roomForNewItem);
 }
 
 /** Installs the board's copy, cut and paste handling; returns a function that removes it. */

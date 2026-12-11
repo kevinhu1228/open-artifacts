@@ -46,7 +46,7 @@
 
 import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
-import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_STICKER_SIZE, FACE_STICKER_ART, isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, isApplePlatform, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { embedEnterAction, enterEmbed, focusBoardHome, isInSelectionBar, runEmbedAgain } from '../elements/embed-control.ts';
@@ -64,7 +64,7 @@ import { usePreferences } from '../state/preferences.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { hitContext } from '../tools/hit.ts';
-import { boardSnaps, createNoteAt, createShapeAt, createTableAt, createTextAt, placeElement } from '../tools/place.ts';
+import { boardSnaps, createNoteAt, createShapeAt, createTableAt, createTextAt, newItemBox, placeElement } from '../tools/place.ts';
 import { snappedNoteCenter } from '../tools/snap.ts';
 import { placeSticker } from '../tools/sticker.ts';
 import {
@@ -96,6 +96,7 @@ import { maybeSession } from './session.ts';
 import { pressSelectAll, selectAllFromEditMenu } from '../lib/edit-menu.ts';
 import { groupKeyStep } from './group-keys.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
+import { roomForNewItem } from './room.ts';
 import { announceZoom, setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
 import { focusAfterKeyCommand } from '../lib/key-focus.ts';
 import { textSizeKeyStep } from '../lib/text-size-step.ts';
@@ -517,24 +518,33 @@ function enterSelection(event: KeyboardEvent): boolean {
   return actOnSelection(enter);
 }
 
-/** Enter with a placing tool armed: places one in the middle of the view. */
+/** Enter with a placing tool armed: places one where there is room beside the selection or in view (a vote: the middle of the view). */
 function placeWithTool(): boolean {
   const tool = useTool.getState();
-  const center = viewCenter();
   switch (tool.tool) {
     case 'note':
-      return placeElement(createNoteAt(snappedNoteCenter(center, boardSnaps(), hitContext())), { label: 'Add note' });
+      return placeElement(createNoteAt(snappedNoteCenter(pointWithRoom('note'), boardSnaps(), hitContext())), { label: 'Add note' });
     case 'text':
-      return placeElement(createTextAt(center), { label: 'Add text' });
+      return placeElement(createTextAt(pointWithRoom('text')), { label: 'Add text' });
     case 'shape':
-      return placeElement(createShapeAt(tool.shapeKind, center), { label: 'Add shape' });
+      return placeElement(createShapeAt(tool.shapeKind, pointWithRoom(tool.shapeKind)), { label: 'Add shape' });
     case 'table':
-      return placeElement(createTableAt(center), { label: 'Add table' });
-    case 'sticker':
-      return tool.sticker !== undefined && placeSticker(tool.sticker, center) !== undefined;
+      return placeElement(createTableAt(pointWithRoom('table')), { label: 'Add table' });
+    case 'sticker': {
+      if (tool.sticker === undefined) return false;
+      const at = tool.sticker.art === FACE_STICKER_ART ? viewCenter() : roomForNewItem({ w: DEFAULT_STICKER_SIZE, h: DEFAULT_STICKER_SIZE }, []);
+      return placeSticker(tool.sticker, at) !== undefined;
+    }
     default:
       return false;
   }
+}
+
+/** The point to create a tool's new item at so that it lands where there is room beside the selection or in view. */
+function pointWithRoom(kind: Parameters<typeof newItemBox>[0]): Point {
+  const box = newItemBox(kind);
+  const middle = roomForNewItem({ w: box.w, h: box.h }, []);
+  return { x: middle.x - box.w / 2 - box.x, y: middle.y - box.h / 2 - box.y };
 }
 
 /**

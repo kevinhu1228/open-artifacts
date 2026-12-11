@@ -22,6 +22,7 @@ import {
 import { DRAW_TOOLS, MORE_SHAPE_KINDS, BASIC_SHAPE_KINDS, shapesButtonTools, toolPickForShapeKind, isApplePlatform, modKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
 import { addBoardInk, removeBoardInk } from '../services/commands.ts';
 import { insertFiles } from '../services/files.ts';
+import { roomForNewItem } from '../services/room.ts';
 import { waitForFileChoice } from '../lib/file-choice.ts';
 import { colorName } from '../lib/color-names.ts';
 import { useAgent } from '../services/agent.ts';
@@ -113,7 +114,7 @@ function BoardToolbar({ touch }: { touch: boolean }) {
               event.target.value = '';
               if (files.length === 0) return;
               picker.chosen();
-              void insertFiles(files);
+              void insertFiles(files, undefined, roomForNewItem);
             }}
           />
           <ChromeDivider />
