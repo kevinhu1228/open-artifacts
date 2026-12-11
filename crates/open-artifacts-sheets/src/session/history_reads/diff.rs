@@ -5,15 +5,17 @@
 //!    their own when a sheet is then deleted, removed, brought back, made anew or renamed, else the first operations
 //!    of the one edit.
 //! 2. The sheets: those deleted and kept, in the order now; those undeleted (a deleted one made anew too), in the order
-//!    of every sheet now; those removed for good (`removedAs`: the target does not have them, or makes them anew), in
+//!    of every sheet now (one that places views now is removed for good); those removed for good (`removedAs`: the
+//!    target does not have them, or makes them anew), in
 //!    the order of every sheet now; those made anew (without the lines the edits taken back made) (their sheet and its
 //!    last runs of rows and columns, `workbook/rebuild.rs`, without dropdowns whose ids are not well formed, cell tables
 //!    the target does not show, nor any merged range when the lines' moves have turned the corners of one about), in
 //!    the target's order; the names; the order of all sheets, when it changed.
 //! 3. The lines: the rest of those of the sheets made anew, in the target's order; then of each other sheet whose lines
 //!    change, in the target's order: merged ranges unmerged (those the target does not have, and those whose lines
-//!    differ there, in the order of every line, deleted ones too, among the lines both have had; not merged again),
-//!    groups and cell tables taken away (not those the lines take away), formats
+//!    differ there, in the order of every line, deleted ones too, among the lines both have had; not merged again;
+//!    every one when lines move and one the target has differs so, the cell tables the target has then taken away
+//!    too), groups and cell tables taken away (not those the lines take away), formats
 //!    on lines the edits taken back made put back to none, frozen lines unfrozen; rows and columns undeleted,
 //!    columns and rows moved (as few as can be: the longest run already in order stays, the earliest one among
 //!    equals, lines that cannot move in it), rows and columns deleted.
@@ -31,9 +33,11 @@
 //! Cells and merged ranges go in the order of the texts of their ids (row, then column). A sheet is made anew when
 //! what differs on it cannot be set by operations: a group, a dropdown, a cell table or a named view whose id is not
 //! well formed, or its protections or connected table. When one such sheet has had no line inserted, deleted,
-//! undeleted or moved by the edits taken back, every sheet the edits changed is made anew, a deleted one too. When the
-//! operations found so would still name an object by an id that is not well formed (a conditional format, a placement,
-//! …), every sheet they change is made anew instead; what is still not well formed then is refused by the caller.
+//! undeleted or moved by the edits taken back, every sheet the edits changed is made anew, a deleted one too; when its
+//! lines were changed but are now as the target has them, so are they, but for one there now that the edits only
+//! deleted or brought back. When the operations found so would still name an object by an id that is not well formed
+//! (a conditional format, a placement, …), every sheet they change is made anew instead, leaving out what is not well
+//! formed; what still is then is refused by the caller.
 
 use std::collections::BTreeMap;
 
@@ -116,10 +120,23 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
         anew.iter().filter(|id| live(now, id).is_some()).cloned().collect();
     // (Those made anew for an id the engine would not make, `forced`, do not take the others with them.)
     anew.extend(forced.iter().cloned());
-    if differing.iter().any(|id| !taken.iter().any(|ops| ops.iter().any(|op| moves_lines_of(op, id)))) {
+    // One whose lines the edits taken back changed but left as the target has them takes along the sheets they
+    // changed, but for one there now that they only deleted or brought back.
+    let same_lines = |id: &str| match (live(now, id), live(target, id)) {
+        (Some(n), Some(t)) => {
+            let same = |a: &Axis, b: &Axis| a.all() == b.all() && a.all().iter().all(|&l| a.contains(l) == b.contains(l));
+            same(&n.rows, &t.rows) && same(&n.columns, &t.columns)
+        }
+        _ => false,
+    };
+    let no_lines = differing.iter().any(|id| !taken.iter().any(|ops| ops.iter().any(|op| moves_lines_of(op, id))));
+    if no_lines || differing.iter().any(|id| same_lines(id)) {
         for ops in taken {
             for op in ops.iter() {
                 let Some(id) = rebuild::sheet_of(op) else { continue };
+                if !no_lines && matches!(op, Op::DeleteSheet { .. } | Op::UndeleteSheet { .. }) && live(now, &id).is_some() {
+                    continue;
+                }
                 if live(target, &id).is_some() {
                     anew.insert(id);
                 }
@@ -152,9 +169,11 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
     // 2. The sheets.
     let mut sheets = Vec::new();
     let removed = |s: &Sheet| anew.contains(&s.id) || live(target, &s.id).is_none() && !deleted(target, &s.id);
+    // A sheet the target has deleted that places views now is removed for good.
     for s in &now.sheets {
         if !removed(s) && deleted(target, &s.id) {
-            sheets.push(Op::DeleteSheet { sheet_id: s.id.clone(), removed_as: None });
+            let removed_as = (!s.placements.is_empty()).then(|| s.name.clone());
+            sheets.push(Op::DeleteSheet { sheet_id: s.id.clone(), removed_as });
         }
     }
     // A deleted sheet made anew is brought back first, and removed with the others.
@@ -184,7 +203,8 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
         without_lines(&mut stripped.sheets[index], &made_lines(&target.bases, taken, &t.id));
         let ops: Vec<Op> = rebuild::rebuild(&stripped, index)
             .into_iter()
-            .filter_map(only_well_formed)
+            // (Only once the operations have named an object by an id the engine would not make.)
+            .filter_map(|op| if forced.is_empty() { Some(op) } else { only_well_formed(op) })
             .filter_map(|op| match op {
                 // When the lines' moves have turned the corners of one range about, none is merged again.
                 Op::MergeCells { sheet_id, ranges } => (!ranges
@@ -600,28 +620,21 @@ fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<
     let id = || s.id.clone();
     let mut first = Vec::new();
     // Merged ranges the target does not have, and those whose cells differ in the target (not merged again).
-    let mut unmerged: Vec<_> = s
-        .merged_ranges
-        .iter()
-        .filter(|r| {
-            // Lines one of the two has not had (made after the target) are left out.
-            let both = |c: Option<(Vec<LineId>, Vec<LineId>)>| {
-                c.map(|(rows, columns)| {
-                    let keep = |lines: Vec<LineId>, a: &Axis, b: &Axis| {
-                        lines.into_iter().filter(|&l| a.knows(l) && b.knows(l)).collect::<Vec<_>>()
-                    };
-                    (keep(rows, &s.rows, &t.rows), keep(columns, &s.columns, &t.columns))
-                })
+    // Lines one of the two has not had (made after the target) are left out.
+    let both = |c: Option<(Vec<LineId>, Vec<LineId>)>| {
+        c.map(|(rows, columns)| {
+            let keep = |lines: Vec<LineId>, a: &Axis, b: &Axis| {
+                lines.into_iter().filter(|&l| a.knows(l) && b.knows(l)).collect::<Vec<_>>()
             };
-            !t.merged_ranges.contains(r) || both(covered(bases, s, r)) != both(covered(bases, t, r))
+            (keep(rows, &s.rows, &t.rows), keep(columns, &s.columns, &t.columns))
         })
-        .cloned()
-        .collect();
-    // By the texts of their ids, as cells are.
-    unmerged.sort_by_cached_key(range_key);
-    if !unmerged.is_empty() {
-        first.push(Op::UnmergeCells { sheet_id: id(), ranges: unmerged });
-    }
+    };
+    let cells_differ = |r: &&crate::workbook::layout::RangeIds| {
+        t.merged_ranges.contains(r) && both(covered(bases, s, r)) != both(covered(bases, t, r))
+    };
+    let differing = s.merged_ranges.iter().any(|r| cells_differ(&r));
+    let mut unmerged: Vec<_> =
+        s.merged_ranges.iter().filter(|r| !t.merged_ranges.contains(r) || cells_differ(r)).cloned().collect();
     let gone = |now: &BTreeMap<IdKey, (String, Group)>, then: &BTreeMap<IdKey, (String, Group)>| -> Vec<GroupToSet> {
         now.iter().filter(|(k, _)| !then.contains_key(*k)).map(|(_, (group_id, _))| GroupToSet { group_id: group_id.clone(), group: None }).collect()
     };
@@ -633,7 +646,7 @@ fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<
     if !groups.is_empty() {
         first.push(Op::SetColumnGroups { sheet_id: id(), groups });
     }
-    let tables: Vec<CellTableToSet> = s
+    let mut tables: Vec<CellTableToSet> = s
         .cell_tables
         .iter()
         .filter(|(k, (_, table))| !t.cell_tables.contains_key(*k) && shown(bases, s, table))
@@ -650,6 +663,22 @@ fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<
         ops.push(Op::UndeleteColumns { sheet_id: id(), columns: runs_of(&columns, bases) });
     }
     let column_moves = moves(&s.columns, &t.columns, &columns, made);
+    let row_moves = moves(&s.rows, &t.rows, &rows, made);
+    // When lines move and the cells of a merged range the target has differ there, every merged range is unmerged,
+    // and the cell tables the target has are taken away too (and set again with the others).
+    if differing && !(column_moves.is_empty() && row_moves.is_empty()) {
+        unmerged = s.merged_ranges.clone();
+        for (k, (cell_table_id, table)) in &s.cell_tables {
+            if t.cell_tables.contains_key(k) && shown(bases, s, table) {
+                tables.push(CellTableToSet { cell_table_id: cell_table_id.clone(), cell_table: None });
+            }
+        }
+    }
+    // By the texts of their ids, as cells are.
+    unmerged.sort_by_cached_key(range_key);
+    if !unmerged.is_empty() {
+        first.insert(0, Op::UnmergeCells { sheet_id: id(), ranges: unmerged });
+    }
     if !column_moves.is_empty() {
         let moves = column_moves
             .into_iter()
@@ -657,7 +686,6 @@ fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<
             .collect();
         ops.push(Op::MoveColumns { sheet_id: id(), moves });
     }
-    let row_moves = moves(&s.rows, &t.rows, &rows, made);
     if !row_moves.is_empty() {
         let moves = row_moves
             .into_iter()
