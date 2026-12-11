@@ -37,7 +37,6 @@ import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit
 import {
   FILL_TONE_STORED,
   FILL_TONES,
-  INK_COLOR_NAMES,
   DEFAULT_TEXT_STYLE,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_PIXEL_RANGE,
@@ -64,6 +63,9 @@ import {
   tableCellFill,
   tableFillPaint,
   themedInkColor,
+  inkPalette,
+  inkSwatchName,
+  toneInkFor,
   unionBounds,
   withoutLockedIds,
   withoutLockedIdsUnlessAll,
@@ -83,6 +85,8 @@ import {
   type InkColor,
   type TableAxis,
   type TableElement,
+  type TextBackdrop,
+  type TextElement,
   type TextAlign,
 } from '@openartifactsai/whiteboard-core';
 import { ScrubNumberField } from '@openartifactsai/ui';
@@ -96,7 +100,8 @@ import { isRichTextItem, markAcrossState, markSomewhere, type RichTextItem, type
 import { tableCellItems, toggleSelectedItemsMark, toggleTableMark } from '../services/text-marks.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { colorName } from '../lib/color-names.ts';
-import { tableHeadColors } from '../export/look.ts';
+import { tableHeadColors, textInkColor } from '../export/look.ts';
+import { useElementView } from '../elements/view-state.ts';
 import { TABLE_HEAT_LABELS, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
 import { ALIGN_SHORTCUT_LETTERS, BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, isApplePlatform, type AlignEdge } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, type BlockKind } from '../selection/kind-change.ts';
@@ -311,7 +316,8 @@ interface BarModel {
     chip: string;
     align: TextAlign | undefined;
   } | undefined;
-  textColor: { current: string | undefined } | undefined;
+  /** The free texts the text color works on, and the color they share. */
+  textColor: { current: string | undefined; texts: readonly TextElement[] } | undefined;
   fill:
     | {
         label: string;
@@ -352,7 +358,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
   const shapes = selected.filter((element) => element.type === 'shape');
   const arrows = selected.filter((element) => element.type === 'arrow');
   const tables = selected.filter((element) => element.type === 'table');
-  const texts = selected.filter((element) => element.type === 'text');
+  const texts = selected.filter((element): element is TextElement => element.type === 'text');
   const kindable = selected.filter(isKindChangeable);
   const drawings = styleMenuDrawings(selected, elements, isUnreadableDrawing);
   const richTargets = selected.filter((element) => isRichTextItem(element) || element.type === 'table');
@@ -396,7 +402,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
     textItem: only !== undefined && isRichTextItem(only) ? only : undefined,
     kind: kindable.length > 0 && nonArrows.every(isKindChangeable) ? { current: sameValue(kindable.map(blockKindOf)) } : undefined,
     text: textShown ? { size, px, chip, align: sameValue(richTargets.map(textAlignOf)) } : undefined,
-    textColor: styleableBy(texts, false) ? { current: sameValue(texts.map((text) => (text.type === 'text' ? text.color : undefined))) } : undefined,
+    textColor: styleableBy(texts, false) ? { current: sameValue(texts.map((text) => text.color)), texts } : undefined,
     fill: styleableBy(fillable, true)
       ? {
           label: onlyTables ? 'Header color' : 'Fill color',
@@ -604,19 +610,39 @@ function BlockKindIcon({ kind }: { kind: BlockKind }) {
   return kind === 'text' ? <Type aria-hidden="true" /> : <ShapeKindIcon kind={kind} />;
 }
 
-/** The ink swatches: the palette (themed) and the board's own colors. */
-function useInkSwatches(): Swatch[] {
+/** The ink swatches around the current ink, each painted by `drawn` (themed when left out). */
+function useInkSwatches(current: string | undefined, drawn?: (ink: string) => string): Swatch[] {
   const scheme = useColorScheme();
   const added = useBoard((state) => state.board.content.inks);
-  return useMemo(() => inkSwatches(added, scheme), [added, scheme]);
+  return useMemo(() => inkSwatches(current, added, drawn ?? ((ink) => themedInkColor(ink, scheme))), [current, added, drawn, scheme]);
 }
 
-/** Palette inks then board inks, drawn for the scheme. */
-function inkSwatches(added: readonly BoardInk[] | undefined, scheme: Parameters<typeof themedInkColor>[1]): Swatch[] {
+/** The plain ink and the nine tones, then the board's own inks; a swatch's name is the ink it stands for. */
+function inkSwatches(current: string | undefined, added: readonly BoardInk[] | undefined, drawn: (ink: string) => string): Swatch[] {
+  const palette = inkPalette(current);
+  const shown = new Set(palette.map((entry) => entry.ink.toLowerCase()));
   return [
-    ...INK_COLOR_NAMES.map((name) => ({ name, value: themedInkColor(name, scheme), label: capitalizeFirstLetter(name) })),
-    ...(added ?? []).map((entry) => ({ name: entry.color, value: themedInkColor(entry.color, scheme), label: colorName(entry.color) ?? entry.color.toUpperCase() })),
+    ...palette.map(({ ink, tone }) => ({ name: ink, value: drawn(ink), label: tone === undefined ? DEFAULT_INK_LABEL : capitalizeFirstLetter(tone) })),
+    ...(added ?? [])
+      .filter((entry) => !shown.has(inkSwatchName(entry.color)))
+      .map((entry) => ({ name: entry.color, value: drawn(entry.color), label: colorName(entry.color) ?? entry.color.toUpperCase() })),
   ];
+}
+
+/** The label of the plain-ink swatch. */
+const DEFAULT_INK_LABEL = 'Default';
+
+/** The swatch a stored ink picks out. */
+function currentInkSwatch(stored: string | undefined): string | undefined {
+  return stored === undefined ? undefined : inkSwatchName(stored);
+}
+
+/** One backdrop the texts all share (the first one's, when they sit on the same kind), else none. */
+function sharedTextBackdrop(backdrops: readonly (TextBackdrop | undefined)[]): TextBackdrop | undefined {
+  const [first] = backdrops;
+  const alike = (backdrop: TextBackdrop | undefined): boolean =>
+    backdrop === first || (backdrop !== undefined && first !== undefined && backdrop.paper === first.paper && (backdrop.paper || backdrop.color === first.color));
+  return backdrops.every(alike) ? first : undefined;
 }
 
 /** How a selection draws its fills: as notes, as shapes, or as table headers. */
@@ -887,20 +913,26 @@ function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | und
   );
 }
 
-/** Text color (free text): a chip with a T on it. */
-function TextColorButton({ current, side }: SideProps & { current: string | undefined }) {
+/** Text color (free text): a chip with a T on it; each color is shown as the texts would draw it. */
+function TextColorButton({ textColor, side }: SideProps & { textColor: NonNullable<BarModel['textColor']> }) {
   const scheme = useColorScheme();
-  const swatches = useInkSwatches();
-  const paint = current === undefined ? undefined : themedInkColor(current, scheme);
+  const { current, texts } = textColor;
+  const backdrops = useElementView((state) => state.backdrops);
+  const shared = useMemo(() => sharedTextBackdrop(texts.map((text) => backdrops.get(text.id))), [texts, backdrops]);
+  const size = texts[0]?.size;
+  const drawn = useMemo(() => (ink: string) => textInkColor({ color: ink, size }, shared, scheme), [size, shared, scheme]);
+  const swatches = useInkSwatches(current, drawn);
+  const painted = new Set(texts.map((text) => drawn(text.color)));
+  const paint = painted.size === 1 ? [...painted][0] : undefined;
   return (
     <ColorSwatchButton
       label="Text color"
       side={side}
       swatches={swatches}
-      current={current}
+      current={currentInkSwatch(current)}
       paint={paint}
       mark={<span className={`text-[11px] font-semibold leading-none ${paint === undefined ? '' : 'text-white mix-blend-difference'}`}>T</span>}
-      onPick={(name) => paintTextColor(name as InkColor)}
+      onPick={(name) => paintTextColor(toneInkFor(name) as InkColor)}
     />
   );
 }
@@ -1006,22 +1038,22 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
 /** Drawing ink, for a selection of drawings (with whatever else takes a line color). */
 function InkButton({ stroke, side }: SideProps & { stroke: StrokeModel }) {
   const scheme = useColorScheme();
-  const swatches = useInkSwatches();
+  const swatches = useInkSwatches(stroke.color);
   return (
     <ColorSwatchButton
       label="Ink color"
       side={side}
       swatches={swatches}
-      current={stroke.color}
+      current={currentInkSwatch(stroke.color)}
       paint={stroke.color === undefined ? undefined : themedInkColor(stroke.color, scheme)}
-      onPick={(name) => paintLines(name as InkColor, 'ink')}
+      onPick={(name) => paintLines(toneInkFor(name) as InkColor, 'ink')}
     />
   );
 }
 
 /** Border (shapes) or Line (arrows): the line style, then its color. */
 function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel }) {
-  const swatches = useInkSwatches();
+  const swatches = useInkSwatches(stroke.color);
   const border = stroke.kind === 'border';
   const name = border ? 'Border' : 'Line';
   const styles: readonly LineStyle[] = border ? ['none', 'solid'] : ARROW_LINE_STYLES;
@@ -1051,8 +1083,8 @@ function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel })
       <SwatchRow
         label={border ? 'Border color' : 'Line color'}
         swatches={swatches}
-        current={stroke.color}
-        onPick={(color) => paintLines(color as InkColor, stroke.kind)}
+        current={currentInkSwatch(stroke.color)}
+        onPick={(color) => paintLines((border && color === stroke.color ? color : toneInkFor(color)) as InkColor, stroke.kind)}
         size={18}
         className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"
       />
@@ -1447,7 +1479,7 @@ export function SelectionBar(): ReactNode {
   const videoControl = model.video !== undefined ? <VideoControls key="video" id={model.video} side={side} /> : null;
   const kindControl = model.kind && !cell ? <KindPicker key="kind" current={model.kind.current} side={side} /> : null;
   const sizeControl = model.text ? <TextSizeMenu key="size" current={model.text.size} px={model.text.px} chip={model.text.chip} side={side} /> : null;
-  const textColorControl = model.textColor ? <TextColorButton key="text-color" current={model.textColor.current} side={side} /> : null;
+  const textColorControl = model.textColor ? <TextColorButton key="text-color" textColor={model.textColor} side={side} /> : null;
   const alignControl = model.text ? <TextAlignMenu key="align" current={model.text.align} side={side} /> : null;
   const fillControl = model.fill ? <FillButton key="fill" fill={model.fill} side={side} /> : null;
   const cellTable = cell && editing?.kind === 'cell' && selected[0]?.type === 'table' ? selected[0] : undefined;

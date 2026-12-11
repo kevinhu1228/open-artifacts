@@ -10,13 +10,13 @@
  * - `erasing`: strokes a stylus's eraser has swept, hidden until it lifts;
  * - `reading` / `readingSize`: each element's position in reading order,
  *   which the layer computes once for every view's spoken label;
- * - `backdrops`: the fill behind each free text (so its ink reads on it).
+ * - `backdrops`: what each free text sits on (so its ink reads on it).
  *
  * The layer writes `reading` and `backdrops`; other areas call the setters.
  */
 
 import { create } from 'zustand';
-import type { ElementId } from '@openartifactsai/whiteboard-core';
+import type { ElementId, TextBackdrop } from '@openartifactsai/whiteboard-core';
 
 /** The element layer's view state (see the module comment). */
 export interface ElementViewState {
@@ -26,7 +26,7 @@ export interface ElementViewState {
   erasing: ReadonlySet<ElementId>;
   reading: ReadonlyMap<ElementId, number>;
   readingSize: number;
-  backdrops: ReadonlyMap<ElementId, string>;
+  backdrops: ReadonlyMap<ElementId, TextBackdrop>;
 }
 
 const NONE: ReadonlySet<ElementId> = new Set();

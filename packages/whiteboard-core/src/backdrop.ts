@@ -55,8 +55,21 @@ export function isRotatedBoxInside(outer: BoardElement, outerBox: Box, inner: Bo
  * drawing whose look lays paper behind it is a backdrop in that paper's tone.
  */
 export function textBackdropColors(elements: readonly BoardElement[], measures?: ElementMeasures, scheme?: ColorScheme): Map<ElementId, string> {
+  return new Map([...textBackdrops(elements, measures, scheme)].map(([id, backdrop]) => [id, backdrop.color]));
+}
+
+/** What a free text sits on. */
+export interface TextBackdrop {
+  /** The fill or paper color (hex). */
+  color: string;
+  /** A drawing's paper, rather than a note or a filled shape. */
+  paper: boolean;
+}
+
+/** {@link textBackdropColors}, telling a drawing's paper from a note or shape. */
+export function textBackdrops(elements: readonly BoardElement[], measures?: ElementMeasures, scheme?: ColorScheme): Map<ElementId, TextBackdrop> {
   const backdrops: Array<{ el: BoardElement; seen: Box }> = [];
-  const backdropColorByTextId = new Map<ElementId, string>();
+  const backdropByTextId = new Map<ElementId, TextBackdrop>();
   for (const element of elements) {
     const bounds = element.type === 'text' || isOpaqueElement(element) ? elementBounds(element, measures) : undefined;
     if (bounds === undefined) continue;
@@ -76,13 +89,13 @@ export function textBackdropColors(elements: readonly BoardElement[], measures?:
       const look = scheme !== undefined && backdrop.type === 'image' ? imageDrawingLook(backdrop) : undefined;
       const paper = look !== undefined && scheme !== undefined ? drawingLookPaper(look, scheme) : undefined;
       const inside = backdropBox !== undefined && textBox !== undefined && isRotatedBoxInside(backdrop, backdropBox, element, textBox);
-      if (inside && paper !== undefined) backdropColorByTextId.set(element.id, paper);
+      if (inside && paper !== undefined) backdropByTextId.set(element.id, { color: paper, paper: true });
       else if (inside && isTextBackdropElement(backdrop))
-        backdropColorByTextId.set(element.id, backdrop.type === 'shape' ? shapeFillColor(backdrop) : noteFillColor(backdrop.color));
+        backdropByTextId.set(element.id, { color: backdrop.type === 'shape' ? shapeFillColor(backdrop) : noteFillColor(backdrop.color), paper: false });
       break;
     }
   }
-  return backdropColorByTextId;
+  return backdropByTextId;
 }
 
 /* -------------------------------------------------------------------------- */

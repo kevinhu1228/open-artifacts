@@ -366,8 +366,9 @@
   white-space: inherit;
 }
 
-/* An empty text's placeholder: laid out like its text, faint, with a faint underline. */
+/* An empty text's placeholder: laid out like its text, in the plain ink (faint), with a faint underline. */
 .wb-text-hint {
+  color: var(--wb-faint, currentColor);
   opacity: 0.6;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);

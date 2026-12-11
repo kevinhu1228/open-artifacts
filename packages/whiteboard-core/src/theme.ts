@@ -7,7 +7,7 @@
  * so they are pure and work in Node (exports, checks) as in the page.
  */
 
-import { FILL_COLOR_ALIASES, HEX_COLOR_PATTERN, type FillColor, type InkColor, type InkColorName, type NoteColor, type ShapeElement } from './schema.ts';
+import { FILL_COLOR_ALIASES, HEX_COLOR_PATTERN, INK_COLOR_NAMES, textStyleForSize, type BoardTextSize, type FillColor, type HexColor, type InkColor, type InkColorName, type NoteColor, type ShapeElement } from './schema.ts';
 
 /** Light or dark board. */
 export type ColorScheme = 'light' | 'dark';
@@ -43,6 +43,18 @@ export const DARK_INK_COLORS: Readonly<Record<InkColorName, string>> = {
   green: '#B7DFA4',
   purple: '#CDB6EC',
 };
+
+/** A named ink's text on a ground: a shade for small text and one for large text, each weighed against the ink itself. */
+const NAMED_INK_TEXT_SHADES: Readonly<Record<InkColorName, { small: string; large: string }>> = {
+  ink: { small: DARK_THEME_INK, large: DARK_THEME_INK },
+  terracotta: { small: '#A54518', large: '#C6613F' },
+  blue: { small: '#196AB1', large: INK_COLORS.blue },
+  green: { small: '#0F7744', large: INK_COLORS.green },
+  purple: { small: '#7555B7', large: INK_COLORS.purple },
+};
+
+/** Text this many px or larger reads as large text. */
+const LARGE_TEXT_PX = 24;
 
 /** Shape fills (stronger than note fills). */
 export const SHAPE_FILL_COLORS: Readonly<Record<NoteColor, string>> = {
@@ -132,6 +144,38 @@ export const TABLE_TONE_FILLS: Readonly<Record<ColorScheme, Readonly<Record<Fill
     purple: '#2e1d6b',
     pink: '#51102c',
   },
+};
+
+/** The nine palette tones as inks: each is stored as its own hex. */
+export const INK_TONE_STORED: Readonly<Record<FillTone, HexColor>> = {
+  gray: '#797979',
+  red: '#dc3c3d',
+  orange: '#d25f25',
+  yellow: '#f2a600',
+  green: '#10a122',
+  teal: '#019c7f',
+  blue: '#257de0',
+  purple: '#785ee8',
+  pink: '#ce447d',
+};
+
+/** A tone ink's lines on a dark board. */
+const INK_TONE_ON_DARK: Readonly<Record<FillTone, string>> = {
+  gray: '#b3b3b3',
+  red: '#f49090',
+  orange: '#f39e77',
+  yellow: '#f2a600',
+  green: '#72d071',
+  teal: '#53d3b7',
+  blue: '#84b9f3',
+  purple: '#b8abf7',
+  pink: '#f297bb',
+};
+
+/** The two shades a tone ink's text can take on a ground; the one that reads better there is used. */
+const INK_TONE_TEXT_SHADES: Readonly<Record<'bright' | 'deep', Readonly<Record<FillTone, string>>>> = {
+  bright: { gray: '#a4a4a4', red: '#f17778', orange: '#f18a59', yellow: '#e49c06', green: '#53c556', teal: '#00c2c9', blue: '#6aabf1', purple: '#a89af0', pink: '#ee7fac' },
+  deep: { gray: '#5e5e5e', red: '#a42528', orange: '#90370f', yellow: '#895902', green: '#006c10', teal: '#006674', blue: '#1757ac', purple: '#5437b8', pink: '#902552' },
 };
 
 /** Paper, grid and default ink of each scheme. */
@@ -291,13 +335,20 @@ function oklabToLinear({ l, a, b }: Oklab): [number, number, number] {
   return applyMatrix(OKLAB_STEPS.fromCones, cones);
 }
 
-const fitsSrgb = (linear: readonly number[]): boolean => linear.every((value) => value >= -1e-6 && value <= 1 + 1e-6);
+/** How far an encoded sRGB channel may fall outside 0–1 and still count as shown. */
+const GAMUT_SLACK = 1 / 512;
+
+const fitsSrgb = (linear: readonly number[]): boolean =>
+  linear.every((value) => {
+    const encoded = linearToSrgb(value);
+    return encoded >= -GAMUT_SLACK && encoded <= 1 + GAMUT_SLACK;
+  });
 
 /** The color at lightness `l` with the hue of `from`, its chroma lowered as far as sRGB needs; channels on the 8-bit grid. */
 function shadeAtLightness(from: Oklab, l: number, alpha: number): Rgba {
   let [low, high] = [0, 1];
   if (!fitsSrgb(oklabToLinear({ l, a: from.a, b: from.b }))) {
-    for (let step = 0; step < 20; step++) {
+    for (let step = 0; step < 18; step++) {
       const middle = (low + high) / 2;
       if (fitsSrgb(oklabToLinear({ l, a: from.a * middle, b: from.b * middle }))) low = middle;
       else high = middle;
@@ -310,9 +361,12 @@ function shadeAtLightness(from: Oklab, l: number, alpha: number): Rgba {
 }
 
 function rgbaToHex({ r, g, b, a }: Rgba): string {
-  const pair = (value: number): string => Math.round(clampChannel(value) * 255).toString(16).padStart(2, '0');
+  const pair = (value: number): string => Math.round(clampChannel(value) * 255).toString(16).padStart(2, '0').toUpperCase();
   return `#${pair(r)}${pair(g)}${pair(b)}${a < 1 ? pair(a) : ''}`;
 }
+
+/** A walk toward lighter or darker moves this far in OKLab lightness per step, then narrows in. */
+const LIGHTNESS_STEP = 1 / 256;
 
 const readableCache = new Map<string, string>();
 const READABLE_CACHE_LIMIT = 5000;
@@ -340,26 +394,27 @@ function findReadableShade(color: string, need: number, grounds: readonly string
   const worst = (shade: Rgba): number => Math.min(...backs.map((ground) => contrastRatio(shade, ground)));
   if (worst(start) >= need - 1e-9) return undefined;
   const lab = rgbaToOklab(start);
-  const passes = (l: number): boolean => worst(shadeAtLightness(lab, l, start.a)) >= need - 1e-9;
+  const at = (l: number): Rgba => shadeAtLightness(lab, l, start.a);
+  const reads = (shade: Rgba): boolean => worst(shade) >= need - 1e-9;
   const toward = (end: number): { shade: Rgba; moved: number } | undefined => {
-    const step = (end - lab.l) / 256;
-    if (step === 0) return undefined;
-    let [failing, passing] = [lab.l, Number.NaN];
-    for (let index = 1; index <= 256; index++) {
-      const l = index === 256 ? end : lab.l + step * index;
-      if (passes(l)) {
-        passing = l;
-        break;
-      }
+    // Against a single ground, a direction whose far end does not read is not walked.
+    if (backs.length === 1 && !reads(at(end))) return undefined;
+    const direction = Math.sign(end - lab.l);
+    let [failing, l] = [lab.l, lab.l];
+    while (l !== end) {
       failing = l;
+      l = Math.abs(end - l) <= LIGHTNESS_STEP ? end : l + direction * LIGHTNESS_STEP;
+      if (!reads(at(l))) continue;
+      let passing = l;
+      for (let round = 0; round < 12; round++) {
+        const middle = (failing + passing) / 2;
+        if (reads(at(middle))) passing = middle;
+        else failing = middle;
+      }
+      const shade = at(passing);
+      return { shade, moved: Math.abs(rgbaToOklab(shade).l - lab.l) };
     }
-    if (Number.isNaN(passing)) return undefined;
-    for (let round = 0; round < 14; round++) {
-      const middle = (failing + passing) / 2;
-      if (passes(middle)) passing = middle;
-      else failing = middle;
-    }
-    return { shade: shadeAtLightness(lab, passing, start.a), moved: Math.abs(passing - lab.l) };
+    return undefined;
   };
   const [lighter, darker] = [toward(1), toward(0)];
   const pick =
@@ -431,9 +486,52 @@ export function tableToneFill(color: string, scheme: ColorScheme): string | unde
   return tone === undefined ? undefined : TABLE_TONE_FILLS[scheme][tone];
 }
 
+/** The palette tone an ink is (it is stored as that tone's hex), or `undefined`. */
+export function inkTone(color: string): FillTone | undefined {
+  const lower = color.toLowerCase();
+  return FILL_TONES.find((tone) => INK_TONE_STORED[tone] === lower);
+}
+
+/** What picking a palette ink stores: a named ink or tone name as that tone's hex (terracotta is the orange tone), anything else as it is. */
+export function toneInkFor(color: string): string {
+  const name = color === 'terracotta' ? 'orange' : color;
+  return (FILL_TONES as readonly string[]).includes(name) ? INK_TONE_STORED[name as FillTone] : color;
+}
+
+/** An ink as the palette knows it: a named ink by name (also when stored as that ink's hex), else its lowercase hex. */
+export function inkSwatchName(color: string): string {
+  const lower = inkColorHex(color).toLowerCase();
+  return INK_COLOR_NAMES.find((name) => INK_COLORS[name].toLowerCase() === lower) ?? lower;
+}
+
+/** One entry of the ink palette: the plain ink, or a tone. */
+export interface InkPaletteEntry {
+  ink: string;
+  tone?: FillTone;
+}
+
+/**
+ * The ink palette: the plain ink, then the nine tones as their hexes. A
+ * current ink of the same tone (a named ink, say) stands in for that tone so
+ * it shows as picked.
+ */
+export function inkPalette(current?: string): InkPaletteEntry[] {
+  const known = current === undefined ? undefined : inkSwatchName(current);
+  return [
+    { ink: 'ink' },
+    ...FILL_TONES.map((tone): InkPaletteEntry => {
+      const hex = INK_TONE_STORED[tone];
+      return { ink: known !== undefined && toneInkFor(known).toLowerCase() === hex ? known : hex, tone };
+    }),
+  ];
+}
+
 /** An ink on a dark board. */
 export function darkInkColor(color: string): string {
-  return DARK_INK_COLORS[paletteColorName(color, INK_COLORS) as InkColorName] ?? lightenTowardDarkInk(color);
+  const named = DARK_INK_COLORS[paletteColorName(color, INK_COLORS) as InkColorName];
+  if (named !== undefined) return named;
+  const tone = inkTone(color);
+  return tone !== undefined ? INK_TONE_ON_DARK[tone] : lightenTowardDarkInk(color);
 }
 
 /** A fill as a dark board draws colored outlines and section tints. */
@@ -459,10 +557,72 @@ export function contrastTextColorOn(fill: string): string {
   return strongerContrastColor(hex, LIGHT_CONTRAST_TEXT, DARK_CONTRAST_TEXT);
 }
 
-/** An ink drawn on a fill: the plain ink switches to the readable text color. */
-export function inkColorOnFill(color: string, fill: string | undefined, scheme: ColorScheme): string {
-  if (fill === undefined) return themedInkColor(color, scheme);
-  return strongerContrastColor(fill, paletteColorName(color, INK_COLORS) === 'ink' ? contrastTextColorOn(fill) : inkColorHex(color), themedInkColor(color, scheme));
+function isSmallText(size: BoardTextSize | undefined): boolean {
+  return size === undefined || textStyleForSize(size).px < LARGE_TEXT_PX;
+}
+
+/** `color` made readable for `use` on `ground`, then on `ground` and `alsoOn` together. */
+function readableOn(color: string, use: ContrastUse, ground: string, alsoOn?: string): string {
+  const onGround = readableColor(color, use, [ground]);
+  return alsoOn === undefined ? onGround : readableColor(onGround, use, [ground, alsoOn]);
+}
+
+/**
+ * An ink's text on a ground (a hex). A tone ink takes its bright or deep
+ * shade, whichever reads better there, made readable; a named ink takes its
+ * small- or large-text shade or itself, whichever reads better, made
+ * readable on the ground and beside the ground's chips; other colors are kept.
+ */
+export function inkOnGround(ink: string, ground: string, size?: BoardTextSize): string {
+  const tone = inkTone(ink);
+  if (tone !== undefined) return readableOn(strongerContrastColor(ground, INK_TONE_TEXT_SHADES.bright[tone], INK_TONE_TEXT_SHADES.deep[tone]), 'text', ground);
+  const name = paletteColorName(ink, INK_COLORS);
+  if (!Object.hasOwn(NAMED_INK_TEXT_SHADES, name)) return inkColorHex(ink);
+  const shades = NAMED_INK_TEXT_SHADES[name as InkColorName];
+  const small = isSmallText(size);
+  return readableOn(strongerContrastColor(ground, small ? shades.small : shades.large, inkColorHex(ink)), small ? 'text' : 'largeText', ground, chipColorOn(ground));
+}
+
+/** The plain text color on a fill, made readable on it and beside its chips. */
+export function readableTextOn(fill: string): string {
+  return readableOn(contrastTextColorOn(fill), 'text', fill, chipColorOn(fill));
+}
+
+/**
+ * An ink's text on the board's paper or, given `fill`, over that fill. On
+ * the paper, tone inks (and every ink on a light board) are fitted to it,
+ * and other inks on a dark board take their dark version. Over a fill the
+ * plain ink turns to the fill's text color and other inks are fitted to the
+ * fill; whichever of that and the paper's version reads better on the fill
+ * is used.
+ */
+export function inkTextColor(ink: string, scheme: ColorScheme, fill?: string, size?: BoardTextSize): string {
+  const onPaper = scheme === 'dark' && inkTone(ink) === undefined ? darkInkColor(ink) : inkOnGround(ink, BOARD_THEME_COLORS[scheme].paper, size);
+  if (fill === undefined) return onPaper;
+  return strongerContrastColor(fill, paletteColorName(ink, INK_COLORS) === 'ink' ? readableTextOn(fill) : inkOnGround(ink, fill, size), onPaper);
+}
+
+/** {@link inkTextColor} over `fill`, then made readable on it. */
+export function inkTextOnFill(ink: string, fill: string, scheme: ColorScheme, size?: BoardTextSize): string {
+  return readableColor(inkTextColor(ink, scheme, fill, size), 'text', [fill]);
+}
+
+/** Below this luminance a fitted ink reads as black rather than as its color. */
+const NEAR_BLACK_LUMINANCE = 0.02;
+/** A channel spread (max − min) from which an ink counts as colorful. */
+const COLORFUL_SPREAD = 1 / 6;
+
+/**
+ * The words of free text on a drawing's paper: its ink fitted to the paper,
+ * unless that drives a colorful ink near black (then the ink as on the board).
+ */
+export function inkTextOnPaper(ink: string, paper: string, scheme: ColorScheme, size?: BoardTextSize): string {
+  const fitted = inkTextOnFill(ink, paper, scheme, size);
+  const own = parseRgbaColor(inkColorHex(ink));
+  const got = parseRgbaColor(fitted);
+  if (own === undefined || got === undefined) return fitted;
+  const colorful = Math.max(own.r, own.g, own.b) - Math.min(own.r, own.g, own.b) >= COLORFUL_SPREAD;
+  return colorful && relativeLuminance(got) < Math.min(NEAR_BLACK_LUMINANCE, relativeLuminance(own)) ? inkTextColor(ink, scheme, undefined, size) : fitted;
 }
 
 /** A shape fill for a fill color. */
@@ -481,10 +641,10 @@ export function shapeFillPaint(shape: Pick<ShapeElement, 'color' | 'hollow'>): s
   return shape.hollow === true ? 'none' : shapeFillColor(shape);
 }
 
-/** A shape's text color. */
-export function shapeTextColor(shape: Pick<ShapeElement, 'color' | 'hollow' | 'ink'>, scheme: ColorScheme): string {
-  if (shape.hollow === true) return shape.ink !== undefined ? themedInkColor(shape.ink, scheme) : boardInkColor(scheme);
-  return shape.ink !== undefined ? inkColorHex(shape.ink) : contrastTextColorOn(shapeFillColor(shape));
+/** A shape's text color: on the paper when hollow, else on its fill. */
+export function shapeTextColor(shape: Pick<ShapeElement, 'color' | 'hollow' | 'ink' | 'size'>, scheme: ColorScheme): string {
+  if (shape.hollow === true) return shape.ink !== undefined ? inkTextColor(shape.ink, scheme, undefined, shape.size) : boardInkColor(scheme);
+  return shape.ink !== undefined ? inkOnGround(shape.ink, shapeFillColor(shape), shape.size) : readableTextOn(shapeFillColor(shape));
 }
 
 /** A shape's outline paint: none, its exact color (`solid`), or themed. */

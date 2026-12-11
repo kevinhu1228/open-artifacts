@@ -15,8 +15,6 @@ import {
   boardInkColor,
   chipColorOn,
   columnWidth,
-  contrastTextColorOn,
-  inkColorHex,
   isSameBlockColor,
   parseRgbaColor,
   roundedRoutePath,
@@ -27,7 +25,15 @@ import {
   tableColumnIds,
   tableRowIds,
   themedInkColor,
+  inkOnGround,
+  inkTextColor,
+  inkTextOnFill,
+  inkTextOnPaper,
+  noteFillColor,
+  readableTextOn,
   type ArrowGeometry,
+  type BoardTextSize,
+  type TextBackdrop,
   type ArrowHeadKind,
   type Box,
   type ColorScheme,
@@ -49,15 +55,27 @@ export function textAlignOf(element: { type: string; textAlign?: TextAlign }): T
   return element.textAlign ?? (element.type === 'shape' ? 'center' : 'left');
 }
 
-/** The text color of a note or shape: its ink, else the color that reads on its fill. */
+/** The text color of a note or shape: its ink fitted to its fill, else the text color that reads there. */
 export function paperTextColor(element: NoteElement | ShapeElement, scheme: ColorScheme): string {
   if (element.type === 'shape') return shapeTextColor(element, scheme);
-  return element.ink !== undefined ? inkColorHex(element.ink) : contrastTextColorOn(element.color);
+  const fill = noteFillColor(element.color);
+  return element.ink !== undefined ? inkOnGround(element.ink, fill, element.size) : readableTextOn(fill);
 }
 
-/** The color an element draws its ink in (arrows and their labels). */
+/** The color an element draws its lines in (arrows, drawings and their previews). */
 export function elementInkColor(element: { color: string }, scheme: ColorScheme): string {
   return themedInkColor(element.color, scheme);
+}
+
+/** The color an arrow's label is written in: its ink as text on the paper. */
+export function labelInkColor(element: { color: string }, scheme: ColorScheme): string {
+  return inkTextColor(element.color, scheme);
+}
+
+/** The color of a free text's words: its ink on the paper, over the note or shape it sits on, or fitted to the drawing paper under it. */
+export function textInkColor(element: { color: string; size?: BoardTextSize }, backdrop: TextBackdrop | undefined, scheme: ColorScheme): string {
+  if (backdrop === undefined) return inkTextColor(element.color, scheme, undefined, element.size);
+  return backdrop.paper ? inkTextOnPaper(element.color, backdrop.color, scheme, element.size) : inkTextColor(element.color, scheme, backdrop.color, element.size);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -148,7 +166,7 @@ function rgbToHex({ r, g, b }: Rgba): string {
  * color takes the table's shade of it, white a plain gray (with gray text
  * unless the table has an ink), a color of one's own tints the paper.
  */
-export function tableHeadColors(table: Pick<TableElement, 'color' | 'ink'>, scheme: ColorScheme): { fill: string; ink: string; chip: string } {
+export function tableHeadColors(table: Pick<TableElement, 'color' | 'ink' | 'size'>, scheme: ColorScheme): { fill: string; ink: string; chip: string } {
   const white = isSameBlockColor(table.color, 'white');
   const color = parseRgbaColor(shapeFillForColor(table.color));
   const paper = parseRgbaColor(BOARD_THEME_COLORS[scheme].paper);
@@ -162,7 +180,7 @@ export function tableHeadColors(table: Pick<TableElement, 'color' | 'ink'>, sche
           b: TABLE_HEAD_TINT_ALPHA * color.b + (1 - TABLE_HEAD_TINT_ALPHA) * paper.b,
           a: 1,
         }));
-  const ink = table.ink !== undefined ? themedInkColor(table.ink, scheme) : white ? TABLE_PLAIN_HEAD_INKS[scheme] : boardInkColor(scheme);
+  const ink = table.ink !== undefined ? inkTextOnFill(table.ink, fill, scheme, table.size) : white ? TABLE_PLAIN_HEAD_INKS[scheme] : boardInkColor(scheme);
   return { fill, ink, chip: chipColorOn(fill) };
 }
 

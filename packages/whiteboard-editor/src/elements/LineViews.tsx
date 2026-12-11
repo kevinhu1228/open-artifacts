@@ -43,7 +43,7 @@ import {
   type PlacedArrowLabel,
   type StrokeElement,
 } from '@openartifactsai/whiteboard-core';
-import { arrowPathData, elementInkColor } from '../export/look.ts';
+import { arrowPathData, elementInkColor, labelInkColor } from '../export/look.ts';
 import { isRightToLeftText } from '../export/text-layout.ts';
 import { reportMeasure } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -175,6 +175,7 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
   const look = arrowStrokeLook(element.weight);
   const { line, ends } = weightedArrowLine(drawing.line, heads, look);
   const color = elementInkColor(element, scheme);
+  const labelInk = labelInkColor(element, scheme);
   const bounds = arrowLineBounds(drawing.line);
   const pad = LINE_PAD + Math.max(0, look.width - ARROW_STROKE.width) * 2;
   const x0 = Math.min(bounds.x0, label?.x ?? Infinity) - pad;
@@ -218,14 +219,14 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
                 {labelLines}
               </text>
             ) : null}
-            <text className="wb-arrow-label" fill={color} textAnchor="middle" data-wb-id={element.id} data-wb-label="" data-rtl={rightToLeft || undefined}>
+            <text className="wb-arrow-label" fill={labelInk} textAnchor="middle" data-wb-id={element.id} data-wb-label="" data-rtl={rightToLeft || undefined}>
               {labelLines}
             </text>
           </>
         ) : null}
       </svg>
       {editing && label ? (
-        <div className="wb-el wb-arrow-edit" style={{ left: label.x + label.w / 2, top: label.y + label.h / 2, '--wb-ink': color } as ViewStyle}>
+        <div className="wb-el wb-arrow-edit" style={{ left: label.x + label.w / 2, top: label.y + label.h / 2, '--wb-ink': labelInk } as ViewStyle}>
           <TextEditor
             target={editing}
             value={element.label ?? ''}

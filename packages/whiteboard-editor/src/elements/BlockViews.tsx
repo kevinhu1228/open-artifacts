@@ -22,7 +22,6 @@ import {
   containerTitleScaleForZoom,
   containerTitleScaledGap,
   CONTAINER_TITLE_GAP_SCALED,
-  inkColorOnFill,
   namedTextSize,
   noteAuthorBottomPadding,
   overflowFitSize,
@@ -39,7 +38,7 @@ import {
   type ShapeElement,
   type TextElement,
 } from '@openartifactsai/whiteboard-core';
-import { paperTextColor, textAlignOf } from '../export/look.ts';
+import { paperTextColor, textAlignOf, textInkColor } from '../export/look.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -220,8 +219,9 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
     ...rotationStyle(element),
     ...fontStyle(font),
     ...alignStyle(element.textAlign ?? 'left'),
-    '--wb-ink': inkColorOnFill(element.color, backdrop, scheme),
-    ...(backdrop !== undefined ? { '--wb-paper-chip': chipColorOn(backdrop) } : {}),
+    '--wb-ink': textInkColor(element, backdrop, scheme),
+    ...(hinted ? { '--wb-faint': textInkColor({ color: 'ink' }, backdrop, scheme) } : {}),
+    ...(backdrop !== undefined ? { '--wb-paper-chip': chipColorOn(backdrop.color) } : {}),
   };
   const className = `wb-el wb-text wb-text-${namedTextSize(element.size)}${element.wrap !== undefined ? ' wb-text-wrap' : ''}${hinted ? ' wb-text-hinted' : ''}`;
   return (

@@ -30,10 +30,11 @@ import {
   nestedSectionTitleRoom,
   orderElementsForReading,
   sectionGrowthForContents,
-  textBackdropColors,
+  textBackdrops,
   withoutSectionHeights,
   type BoardElement,
   type ElementId,
+  type TextBackdrop,
 } from '@openartifactsai/whiteboard-core';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -179,9 +180,12 @@ function sameNumberMap(a: ReadonlyMap<ElementId, number>, b: ReadonlyMap<Element
   return true;
 }
 
-function sameStringMap(a: ReadonlyMap<ElementId, string>, b: ReadonlyMap<ElementId, string>): boolean {
+function sameBackdrops(a: ReadonlyMap<ElementId, TextBackdrop>, b: ReadonlyMap<ElementId, TextBackdrop>): boolean {
   if (a.size !== b.size) return false;
-  for (const [id, value] of a) if (b.get(id) !== value) return false;
+  for (const [id, value] of a) {
+    const other = b.get(id);
+    if (other?.color !== value.color || other.paper !== value.paper) return false;
+  }
   return true;
 }
 
@@ -217,10 +221,10 @@ function LayerBookkeeping() {
       // Reading order and backdrops.
       const view = useElementView.getState();
       const reading = new Map(orderElementsForReading(elements, measures).map((element, index) => [element.id, index + 1] as const));
-      const backdrops = textBackdropColors(elements, measures, useTheme.getState().scheme);
+      const backdrops = textBackdrops(elements, measures, useTheme.getState().scheme);
       const patch: Partial<typeof view> = {};
       if (!sameNumberMap(view.reading, reading)) Object.assign(patch, { reading, readingSize: reading.size });
-      if (!sameStringMap(view.backdrops, backdrops)) patch.backdrops = backdrops;
+      if (!sameBackdrops(view.backdrops, backdrops)) patch.backdrops = backdrops;
       if (Object.keys(patch).length > 0) useElementView.setState(patch);
     };
     const schedule = () => {

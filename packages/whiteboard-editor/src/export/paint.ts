@@ -70,7 +70,6 @@ import {
   stickerDrawingKey,
   stickerDrawingOf,
   imageCropNormalizedViewport,
-  inkColorOnFill,
   isEmojiStickerArt,
   isSvgBase64DataUrl,
   layoutBoxResolver,
@@ -100,7 +99,7 @@ import {
   tableCellPaints,
   tableColumnIds,
   tableRowIds,
-  textBackdropColors,
+  textBackdrops,
   textWithListPrefixes,
   themedInkColor,
   withMeasuredNoteHeights,
@@ -118,6 +117,7 @@ import {
   type ShapeElement,
   type StickerElement,
   type TableElement,
+  type TextBackdrop,
   type TextElement,
 } from '@openartifactsai/whiteboard-core';
 import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
@@ -136,6 +136,7 @@ import {
   arrowPathData,
   elementInkColor,
   faceStickerRingWidth,
+  labelInkColor,
   paperTextColor,
   rectPathData,
   stickerOutlineShadows,
@@ -144,6 +145,7 @@ import {
   tableHeadWeight,
   tableTintDividers,
   textAlignOf,
+  textInkColor,
   type TableCellDividers,
 } from './look.ts';
 import { clipToRect, drawRasterTextLines, layoutRasterTextLines, rasterTableRowHeight, traceRoundedRect, type RasterLine, type TextLook } from './raster-text.ts';
@@ -271,7 +273,7 @@ interface PaintScope {
   ctx: Ctx;
   options: PaintOptions;
   byId: ElementsById;
-  backdrops: ReadonlyMap<string, string>;
+  backdrops: ReadonlyMap<string, TextBackdrop>;
   dark: boolean;
   palette: (typeof BOARD_THEME_COLORS)[ColorScheme];
 }
@@ -343,7 +345,7 @@ function paintArrowLabel(scope: PaintScope, el: ArrowElement, line: ArrowGeometr
       placed.lines.forEach((text, index) => ctx.strokeText(text, cx, top + index * lineHeight));
     }
   }
-  ctx.fillStyle = elementInkColor(el, options.scheme);
+  ctx.fillStyle = labelInkColor(el, options.scheme);
   placed.lines.forEach((text, index) => ctx.fillText(text, cx, top + index * lineHeight));
   ctx.textAlign = 'left';
 }
@@ -453,8 +455,8 @@ function paintText(scope: PaintScope, el: TextElement): void {
   const backdrop = backdrops.get(el.id);
   const look: TextLook = {
     ...textStyleForSize(el.size),
-    ink: inkColorOnFill(el.color, backdrop, options.scheme),
-    chip: backdrop !== undefined ? chipColorOn(backdrop) : defaultChipColor(options.scheme),
+    ink: textInkColor(el, backdrop, options.scheme),
+    chip: backdrop !== undefined ? chipColorOn(backdrop.color) : defaultChipColor(options.scheme),
   };
   const lines = layoutRasterTextLines(ctx, el.text, look, el.wrap ?? Infinity, textAlignOf(el));
   ctx.save();
@@ -907,7 +909,7 @@ export function drawBoardCanvas(options: PaintOptions): HTMLCanvasElement {
     ctx,
     options,
     byId: new Map(elements.map((element) => [element.id, element])),
-    backdrops: textBackdropColors(withMeasuredNoteHeights(elements, measures), measures, scheme),
+    backdrops: textBackdrops(withMeasuredNoteHeights(elements, measures), measures, scheme),
     dark: scheme === 'dark',
     palette,
   };

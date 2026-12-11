@@ -19,7 +19,7 @@ import {
   noteFillColor,
   boxShadowCss,
   defaultShapeSize,
-  inkColorOnFill,
+  inkTextColor,
   noteColorForAuthor,
   type ShapeElement,
   type ShapeKind,
@@ -140,7 +140,7 @@ function BlockGhost({ ghost }: { ghost: Exclude<Ghost, { kind: 'sticker' }> }): 
   const scheme = useColorScheme();
   if (ghost.kind === 'text') {
     return (
-      <div className="wb-el wb-text wb-text-body" style={{ left: 0, top: TEXT_TEMPLATE_Y, '--wb-ink': inkColorOnFill('ink', undefined, scheme) } as React.CSSProperties}>
+      <div className="wb-el wb-text wb-text-body" style={{ left: 0, top: TEXT_TEMPLATE_Y, '--wb-ink': inkTextColor('ink', scheme) } as React.CSSProperties}>
         Text
       </div>
     );

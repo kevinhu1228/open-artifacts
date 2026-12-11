@@ -1588,6 +1588,58 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
+  it('offers the plain ink and nine tones for text, painted as the text would draw, and fits inks to what they sit on', { skip: noBrowser, timeout: 60000 }, async () => {
+    const board = tmpDir('whiteboard-inks');
+    const elements = {
+      card: { type: 'note', x: 400, y: 0, w: 320, h: 200, color: 'purple', text: '', tilt: 0 },
+      tx: { type: 'text', x: 0, y: 40, text: 'On the paper', color: 'terracotta' },
+      tn: { type: 'text', x: 440, y: 40, text: 'On the note', color: 'blue' },
+      nb: { type: 'note', x: 0, y: 260, w: 160, h: 160, color: 'blue', text: 'Inked', ink: 'terracotta', tilt: 0 },
+    };
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Inks', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+    const saved = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const words = id => `getComputedStyle(${at(`.wb-elements [data-wb-id="${id}"]`)}).color`;
+    const colorButton = '[data-wb-bar="selection"] button[aria-label="Text color"]';
+    const swatch = label => `[role=radiogroup][aria-label="Text color"] [aria-label="${label}"]`;
+    const paintOf = label => `getComputedStyle(${at(swatch(label))}.firstElementChild).backgroundColor`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor(at('.wb-elements [data-wb-id="tn"][data-wb-backdrop]'), 10000), 'the text on the note knows its backdrop');
+      assert.equal(await p.evaluate(words('tx')), 'rgb(165, 69, 24)', 'terracotta small text deepens on the paper');
+      assert.equal(await p.evaluate(`getComputedStyle(${at('.wb-elements [data-wb-id="nb"]')}).getPropertyValue('--wb-paper-text').trim().toLowerCase()`), '#8f3400', 'a note ink is fitted to the note');
+
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="tx"]')));
+      assert.ok(await p.waitFor(at(colorButton), 5000));
+      await p.evaluate(`${at(colorButton)}.click()`);
+      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Text color"]'), 3000));
+      const labels = await p.evaluate(`[...document.querySelectorAll('[role=radiogroup][aria-label="Text color"] [role=radio]')].map(b => b.getAttribute('aria-label'))`);
+      assert.deepEqual(labels, ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+      assert.equal(await p.evaluate(`${at(swatch('Orange'))}.getAttribute('aria-checked')`), 'true', 'terracotta is the orange tone');
+      assert.equal(await p.evaluate(paintOf('Orange')), 'rgb(165, 69, 24)', 'the swatch shows the color as the text draws it');
+      await p.evaluate(`${at(swatch('Red'))}.click()`);
+      assert.ok(await until(() => saved('tx').color === '#dc3c3d'), 'Red is stored as its tone hex');
+      assert.ok(await p.waitFor(`${words('tx')} === 'rgb(164, 37, 40)'`, 3000), 'the red tone draws in its deep shade on light paper');
+
+      await p.press('Escape');
+      await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="tn"]')));
+      assert.ok(await p.waitFor(at(colorButton), 5000));
+      await p.evaluate(`${at(colorButton)}.click()`);
+      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Text color"]'), 3000));
+      assert.equal(await p.evaluate(`${at(swatch('Blue'))}.getAttribute('aria-checked')`), 'true');
+      assert.equal(await p.evaluate(paintOf('Blue')), await p.evaluate(words('tn')), 'on a note the swatch takes the note into account too');
+      await p.press('Escape');
+
+      await p.colorScheme('dark');
+      assert.ok(await p.waitFor(`${words('tx')} === 'rgb(241, 119, 120)'`, 3000), 'on a dark board a tone ink draws in its bright shade');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
   it('replaces a picture with a chosen file, keeping its width and taking the new shape', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-replace');
     const elements = { pic: { type: 'image', x: 350, y: 0, w: 130, h: 120, src: '_blob/' + pictureId, href: 'https://example.org/' } };

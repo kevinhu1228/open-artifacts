@@ -14,7 +14,7 @@
 import { canonicalValuesEqual } from './json.ts';
 import { HEX_COLOR_PATTERN, type FillColor, type TableElement, type TableHeat } from './schema.ts';
 import { tableCellValue, tableColumnIds, tableRowIds, type TableAxis } from './table.ts';
-import { BOARD_THEME_COLORS, contrastTextColorOn, fillTone, mixHexColors, shapeFillForColor, tableToneFill, type ColorScheme } from './theme.ts';
+import { BOARD_THEME_COLORS, contrastTextColorOn, fillTone, inkTextOnFill, mixHexColors, shapeFillForColor, tableToneFill, type ColorScheme } from './theme.ts';
 
 /** How strongly a named fill tints the paper. */
 export const TABLE_FILL_TINT = 0.25;
@@ -48,7 +48,7 @@ export type TableCellMap<V> = Record<string, Record<string, V>>;
 export type TableHeatSource = Pick<TableElement, 'cols' | 'rows' | 'head' | 'heat'>;
 
 /** The table fields fills and heat maps read. */
-export type TableTintSource = TableHeatSource & Pick<TableElement, 'fills'>;
+export type TableTintSource = TableHeatSource & Pick<TableElement, 'fills'> & Partial<Pick<TableElement, 'ink' | 'size'>>;
 
 const NUMBER_PATTERN = /^([-+−]?)([$€£]?)([-+−]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(%?)$/;
 const INLINE_WRAPPER_PATTERN = /^([*_`]+)(.+)\1$/s;
@@ -160,6 +160,11 @@ export function tableHeatPaint(color: FillColor, level: number, scheme: ColorSch
   return { fill, ink: contrastTextColorOn(fill) };
 }
 
+/** A filled cell's paint with the table's ink fitted to the fill, when the fill sets no text color of its own. */
+function withTableInk(paint: TableCellPaint, table: TableTintSource, scheme: ColorScheme): TableCellPaint {
+  return paint.ink === undefined && table.ink !== undefined ? { ...paint, ink: inkTextOnFill(table.ink, paint.fill, scheme, table.size) } : paint;
+}
+
 /** The paint of every tinted cell: its fill, or else its heat-map shade. The header row keeps the header's color. */
 export function tableCellPaints(table: TableTintSource, scheme: ColorScheme): TableCellMap<TableCellPaint> {
   const paints: TableCellMap<TableCellPaint> = {};
@@ -169,7 +174,7 @@ export function tableCellPaints(table: TableTintSource, scheme: ColorScheme): Ta
   const bodyRowIds = new Set(tableBodyRowIds(table));
   for (const [rowId, cells] of Object.entries(table.fills ?? {})) {
     if (!bodyRowIds.has(rowId)) continue;
-    for (const [columnId, color] of Object.entries(cells)) setCell(paints, rowId, columnId, tableFillPaint(color, scheme));
+    for (const [columnId, color] of Object.entries(cells)) setCell(paints, rowId, columnId, withTableInk(tableFillPaint(color, scheme), table, scheme));
   }
   return paints;
 }
