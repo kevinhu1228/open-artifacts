@@ -149,7 +149,7 @@ export function lookAt(d: LookAsk): void {
           if (drawn) await drawn.then(undefined, () => undefined);
           else if (renderState.ok && name !== null) {
             away = true;
-            look = ask(name, d.id, s.lo, s.hi, at, (x) => drawOwn(s.base + Math.max(s.lo, Math.min(s.hi - 1 / 240, x))));
+            look = ask(name, d.id, s.lo, s.hi, at, (x) => drawOwn(s.base + Math.max(s.lo, Math.min(s.hi - 1 / 240, x))), d.face === true);
             lost = lostIn(name, s.lo, s.hi);
           }
         } catch (error) {

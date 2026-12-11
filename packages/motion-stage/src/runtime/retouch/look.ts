@@ -7,7 +7,7 @@ import type { TypeKey } from './type-style.ts';
 /** Pictures and drawings: an inline one still takes a fill, a corner and a border. */
 const REPLACED = new Set(['img', 'svg', 'canvas', 'video']);
 
-/** What a person may set by hand that this stage lays. A picked typeface is not among them. */
+/** What a person may set by hand that this stage lays. */
 export type Key = 'fill' | 'ink' | 'size' | 'move' | 'turn' | 'tall' | 'radius' | 'hidden' | TypeKey | PaintKey;
 export const KEYS: readonly Key[] = ['fill', 'ink', 'size', 'move', 'turn', 'tall', 'radius', 'hidden', ...TYPE_KEYS, ...PAINT_KEYS];
 /** Where a thing stands: what a person sets by pulling it on the picture. */
@@ -118,6 +118,7 @@ function readLook(cs: CSSStyleDeclaration, el: Element): Seen {
     leading: type.leading,
     tracking: type.tracking,
     align: type.align,
+    face: type.face,
     svgfill: null,
     svgstroke: null,
   };

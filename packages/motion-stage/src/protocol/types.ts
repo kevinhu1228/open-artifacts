@@ -61,6 +61,8 @@ export interface StageFaces {
   fonts: StageFace[];
   /** The family that heads each stack, from the film's scenes.json fonts or a person's choice. */
   slots: Partial<Record<StackName, string>>;
+  /** The typefaces picked for single lines (`retouched.json` face), each by its id, with the family its files go by. */
+  picks?: Record<string, string>;
 }
 
 export interface NarrationLimits {
@@ -324,7 +326,7 @@ export type HostToStage =
   /** A record of what is laid over the film (modules/laid.json, parsed), tried at once on the moment on show; null: the one it loaded with. */
   | { type: 'laid'; record: LaidRecord | null }
   /** How the film itself draws the thing `id` names in the stretch on show; `t`: the moment on show, if not the last asked. */
-  | { type: 'look'; seq: number; id: string; t: PlaySeconds | null }
+  | { type: 'look'; seq: number; id: string; t: PlaySeconds | null; face?: true }
   /** A person's titles (modules/hand-titles.json, its text), drawn over the film from now on. null: none. */
   | { type: 'titles'; text: string | null }
   /** Words being typed on the picture; null: none any more. */

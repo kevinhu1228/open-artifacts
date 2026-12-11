@@ -8,7 +8,7 @@
 import { findLayer, hitTestLayers, isLayerOnAt, type LayerHitTest } from '@openartifactsai/motion-stage/layers';
 import type { LayerRow, LayersReport, StageToHost } from '@openartifactsai/motion-stage/protocol';
 import { toast } from '@openartifactsai/ui';
-import { EMPTY_LAYER_MOTION_CHOICE, playSeconds, serializeRetouchedRecord } from '@openartifactsai/motion-core';
+import { EMPTY_LAYER_MOTION_CHOICE, TEXT_SETTINGS, playSeconds, serializeRetouchedRecord } from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
 import { seekTo } from '../engine/actions.ts';
 import { useFilm, selectDuration, selectParts, selectSceneReports } from '../stores/film.ts';
@@ -194,7 +194,9 @@ function askStyles(row: LayerRow | null): void {
   }
   stylesSeq += 1;
   useLayers.setState({ styles: { id: row.id, seq: stylesSeq, state: 'reading', look: useLayers.getState().styles?.id === row.id ? (useLayers.getState().styles?.look ?? null) : null } });
-  filmEngine()?.send({ type: 'look', seq: stylesSeq, id: row.id, t: report.at });
+  // Where lines may take a typeface, the stack the line's code names is read as its typeface.
+  const faces: number = TEXT_SETTINGS.faces;
+  filmEngine()?.send({ type: 'look', seq: stylesSeq, id: row.id, t: report.at, ...(faces > 0 ? { face: true as const } : {}) });
 }
 
 function looked(message: Extract<StageToHost, { type: 'looked' }>): void {

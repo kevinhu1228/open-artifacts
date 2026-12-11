@@ -24,7 +24,7 @@ const LAYER_DRAWN: readonly string[] = ['', 'graphic', 'drawing', 'group', 'line
 const LAYER_EFFECTS: readonly string[] = ['fade', 'grow', 'left', 'right', 'top', 'bottom'];
 const PROPERTIES: readonly string[] = RETOUCH_PROPERTIES;
 const ALIGNS: readonly string[] = TEXT_ALIGNS;
-const OWN_TEXT_STYLES: readonly string[] = ['weight', 'italic', 'px', 'tracking', 'ink'] satisfies OwnTextStyle[];
+const OWN_TEXT_STYLES: readonly string[] = ['weight', 'italic', 'px', 'tracking', 'ink', 'face'] satisfies OwnTextStyle[];
 
 function isMotion(value: unknown): value is LayerMotion {
   return isFields(value) && isNullable(value['how'], (how: unknown): how is string[] => isListOf(how, isOneOf(LAYER_EFFECTS))) && isNumber(value['from']) && isNumber(value['to']);
@@ -126,6 +126,7 @@ export function isAskedLook(value: unknown): value is AskedLook {
     (value['leading'] === 'normal' || isNullable(value['leading'], isNumber)) &&
     isNullable(value['tracking'], isNumber) &&
     isNullable(value['align'], isOneOf(ALIGNS)) &&
+    isNullable(value['face'], isString) &&
     isString(value['cls']) &&
     isNullable(value['kin'], isString) &&
     isNumber(value['at']) &&
@@ -140,7 +141,8 @@ export function isAskedLook(value: unknown): value is AskedLook {
     isListOf(value['lapsed'], isOneOf(PROPERTIES)) &&
     isString(value['family']) &&
     (value['own'] === undefined || isListOf(value['own'], isOneOf(OWN_TEXT_STYLES))) &&
-    (value['linePx'] === undefined || (isNumber(value['linePx']) && value['linePx'] > 0))
+    (value['linePx'] === undefined || (isNumber(value['linePx']) && value['linePx'] > 0)) &&
+    (value['shows'] === undefined || isNullable(value['shows'], isString))
   );
 }
 

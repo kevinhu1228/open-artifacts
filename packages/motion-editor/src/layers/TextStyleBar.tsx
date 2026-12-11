@@ -10,7 +10,7 @@ import { ALargeSmall, Bold, Check, ChevronDown, Italic, MoveHorizontal, RotateCc
 import { announce, isApplePlatform } from '@openartifactsai/editor-kit';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, FoldDivider, FoldGroup, FoldToolbar, TipButton, TipGroup, ToolButton, type FoldBand } from '@openartifactsai/editor-kit/react';
 import { ColorPicker, NumberInput, SelectInput, Tabs, isComposingKey } from '@openartifactsai/ui';
-import { TEXT_ALIGNS, type TextBox } from '@openartifactsai/motion-core';
+import { LINE_FONT_WORDS, TEXT_ALIGNS, type TextBox } from '@openartifactsai/motion-core';
 import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { useComments } from '../comments/comments.ts';
@@ -25,6 +25,8 @@ import { useLayers } from './store.ts';
 import { stretchTakesRetouch } from './stretch.ts';
 import { closeTextBar, useTextBar } from './text-bar.ts';
 import { alignKey, boldItalicKey, commonSizes, nextSizeStep, placeTextBar, sizeStepKey, styleChipLabel, textBarApplies, textRowForWord, wordEdges, type Edges, type TextBarPlace } from './text-bar-place.ts';
+import { LineFontMenu } from './LineFontMenu.tsx';
+import { loadBuiltinPreview, previewFontFamily, useFontPreviews } from '../style/font-previews.ts';
 import { sizeRowPreviewPx } from './text-size-styles.ts';
 import { TEXT_KEYS, useTextStyles, type TextStyleModel, type TypeNumberControl } from './text-style-model.ts';
 import { ALIGN_ICONS } from './TextStyleGroup.tsx';
@@ -206,7 +208,7 @@ function TextStyleBar({ row, edges, view }: { row: LayerRow; edges: Edges; view:
 }
 
 /** Whether the chip has fields to hold: weight, size, line height or letter spacing. */
-const hasStyleFields = (model: TextStyleModel): boolean => weightOffered(model) || model.px !== null || model.leading !== null || model.tracking !== null;
+const hasStyleFields = (model: TextStyleModel): boolean => model.font !== null || weightOffered(model) || model.px !== null || model.leading !== null || model.tracking !== null;
 
 const weightOffered = (model: TextStyleModel): boolean => model.weight !== null && model.weights.length > 0 && !model.owns('weight');
 
@@ -239,7 +241,7 @@ function StyleChip({ model }: { model: TextStyleModel }): ReactElement {
   const [pane, setPane] = useState<'styles' | 'custom'>('styles');
   const weightText = weightOffered(model) && model.weight !== null ? (model.italic === true ? words.italicName(words.weightName(model.weight)) : words.weightName(model.weight)) : null;
   const sizes = model.sizes;
-  const label = sizes?.worn != null ? words.SIZE_STYLE_NAMES[sizes.worn] : styleChipLabel(weightText, model.px?.value ?? null, words.SPACING);
+  const label = sizes?.worn != null ? words.SIZE_STYLE_NAMES[sizes.worn] : styleChipLabel(weightText, model.px?.value ?? null, model.font !== null ? LINE_FONT_WORDS.label : words.SPACING);
   const fields = <StyleFields model={model} />;
   return (
     <ChromePopover
@@ -275,6 +277,10 @@ function StyleChip({ model }: { model: TextStyleModel }): ReactElement {
 /** The film's own sizes, each drawn as it sets words, after the line's own style where it wears none of them. */
 function SizeStyleList({ model, close }: { model: TextStyleModel; close: () => void }): ReactElement | null {
   const sizes = model.sizes;
+  const loaded = useFontPreviews((state) => state.loaded);
+  useEffect(() => {
+    for (const size of sizes?.rows ?? []) if (size.drawn !== null) loadBuiltinPreview(size.drawn);
+  }, [sizes?.rows]);
   if (sizes === null) return null;
   const px = model.px?.value ?? null;
   const own = sizes.worn === null && !model.owns('px');
@@ -301,7 +307,16 @@ function SizeStyleList({ model, close }: { model: TextStyleModel; close: () => v
         row(
           size.name,
           sizes.worn === size.name,
-          <span style={{ fontSize: sizeRowPreviewPx(size.px), fontWeight: size.weight, fontStyle: size.italic === 1 ? 'italic' : undefined }}>{words.SIZE_STYLE_NAMES[size.name]}</span>,
+          <span
+            style={{
+              fontSize: sizeRowPreviewPx(size.px),
+              fontWeight: size.weight,
+              fontStyle: size.italic === 1 ? 'italic' : undefined,
+              fontFamily: size.drawn === null ? undefined : previewFontFamily(loaded, { face: size.drawn, google: false, name: size.drawn.name }),
+            }}
+          >
+            {words.SIZE_STYLE_NAMES[size.name]}
+          </span>,
           String(Math.round(size.px)),
           () => sizes.pick(size.name),
         ),
@@ -310,10 +325,15 @@ function SizeStyleList({ model, close }: { model: TextStyleModel; close: () => v
   );
 }
 
-/** The fields of the Custom pane: weight, size, line height and letter spacing. */
+/** The fields of the Custom pane: font, weight, size, line height and letter spacing. */
 function StyleFields({ model }: { model: TextStyleModel }): ReactElement {
   return (
     <div className="grid grid-cols-2 gap-2" data-video-text-bar-fields="" aria-label={model.sizes === null ? undefined : words.CUSTOM_TEXT_STYLE}>
+      {model.font !== null ? (
+        <div className="col-span-2 flex">
+          <LineFontMenu font={model.font} />
+        </div>
+      ) : null}
       {weightOffered(model) && model.weight !== null ? (
         <SelectInput
           aria-label={words.WEIGHT}

@@ -17,6 +17,25 @@ const inSvg = (id: string): boolean => {
   return tail === 'text' || tail === 'tspan' || tail === 'textpath';
 };
 
+/**
+ * What a size knows of the line's typeface, where lines may take one: the typeface each slot shows (`shows`), the
+ * typeface the line's code names and the one it shows, and the typeface picked for the line.
+ */
+export interface SizeFaces {
+  shows(typeface: string): unknown;
+  named: string;
+  was: string;
+  picked: string | undefined;
+}
+
+/** Whether a size sets the line in the typeface it shows now (a size that names no stack keeps any). */
+export const keepsTypeface = (faces: SizeFaces, size: TextSizeStyle): boolean =>
+  size.face === undefined || faces.named === size.face || faces.shows(faces.was) === faces.shows(size.face);
+
+/** Whether the line wears a size's typeface: its own where none is picked, else the pick. */
+const wearsTypeface = (faces: SizeFaces, size: TextSizeStyle): boolean =>
+  faces.picked === undefined ? keepsTypeface(faces, size) : size.face !== undefined && faces.shows(faces.picked) === faces.shows(size.face);
+
 /** The sizes a line may take: those within the range its size field allows; null with fewer than two. */
 export function sizeStyleRows(sizes: readonly TextSizeStyle[], id: string, range: { min: number; max: number } | null): TextSizeStyle[] | null {
   if (range === null || inSvg(id)) return null;
@@ -24,12 +43,27 @@ export function sizeStyleRows(sizes: readonly TextSizeStyle[], id: string, range
   return rows.length < 2 ? null : rows;
 }
 
-/** The size the line wears: its size and line height are one's. null where none, or its words set their own size. */
-export function wornSizeStyle(rows: readonly TextSizeStyle[], shown: { px: number | null; leading: number | 'normal' | null }, wordsOwnSize: boolean): TextSizeName | null {
+/**
+ * The size the line wears: its size and line height are one's, and (where lines may take a typeface) its typeface.
+ * null where none, or its words set their own size.
+ */
+export function wornSizeStyle(
+  rows: readonly TextSizeStyle[],
+  shown: { px: number | null; leading: number | 'normal' | null },
+  wordsOwnSize: boolean,
+  faces: SizeFaces | null = null,
+): TextSizeName | null {
   const px = shown.px;
   if (wordsOwnSize || px === null) return null;
   const leading = shown.leading;
-  return rows.find((row) => Math.abs(row.px - px) < 0.5 && (leading === null || Math.abs(leadingNumber(row.leading) - leadingNumber(leading)) < 0.006))?.name ?? null;
+  return (
+    rows.find(
+      (row) =>
+        Math.abs(row.px - px) < 0.5 &&
+        (leading === null || Math.abs(leadingNumber(row.leading) - leadingNumber(leading)) < 0.006) &&
+        (faces === null || wearsTypeface(faces, row)),
+    )?.name ?? null
+  );
 }
 
 /** What the line shows now, besides the film's own look: what a pick keeps of Bold and Italic set by hand. */
@@ -47,10 +81,11 @@ export interface ShownType {
 /**
  * What dresses a line in a size: each style the film gives the line, set to the size's, or null (back to the film's)
  * where the two are one. Bold set on a line whose size is not bold stays when the new size is not bold either, and so
- * does Italic set on a line whose size is upright.
+ * does Italic set on a line whose size is upright. Where lines may take a typeface (`faces`), the line takes the
+ * size's, or its own back where the size keeps the one it shows.
  */
-export function sizeStyleChanges(style: TextSizeStyle, film: TypeLook, shown?: ShownType): Array<[RetouchProperty, number | null]> {
-  const changes: Array<[RetouchProperty, number | null]> = [];
+export function sizeStyleChanges(style: TextSizeStyle, film: TypeLook, shown?: ShownType, faces: SizeFaces | null = null): Array<[RetouchProperty, number | string | null]> {
+  const changes: Array<[RetouchProperty, number | string | null]> = [];
   const filmPx = film.px;
   const samePx = filmPx !== null && Math.abs(style.px - filmPx) < 0.05;
   const orFilm = (value: number, filmValue: number | 'normal' | null): number | null =>
@@ -70,6 +105,7 @@ export function sizeStyleChanges(style: TextSizeStyle, film: TypeLook, shown?: S
   if (film.italic !== null) changes.push(['italic', italic === film.italic ? null : italic]);
   if (film.leading !== null) changes.push(['leading', style.leading === 'normal' && film.leading === 'normal' ? null : orFilm(leadingNumber(style.leading), film.leading)]);
   if (film.tracking !== null) changes.push(['tracking', orFilm(style.tracking, film.tracking)]);
+  if (faces !== null) changes.push(['face', keepsTypeface(faces, style) ? null : (style.face ?? null)]);
   return changes;
 }
 

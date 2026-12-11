@@ -75,7 +75,12 @@ function isFace(value: unknown): value is StageFace {
 function isFaces(value: unknown): value is StageFaces {
   if (!isFields(value) || !isListOf(value['fonts'], isFace)) return false;
   const slots = value['slots'];
-  return isFields(slots) && ['sans', 'serif', 'mono', 'display'].every((stack) => isOptional(slots[stack], isString));
+  const picks = value['picks'];
+  return (
+    isFields(slots) &&
+    ['sans', 'serif', 'mono', 'display'].every((stack) => isOptional(slots[stack], isString)) &&
+    (picks === undefined || (isFields(picks) && Object.values(picks).every(isString)))
+  );
 }
 
 function isLimits(value: unknown): value is NarrationLimits {
@@ -196,7 +201,7 @@ export function isHostToStage(value: unknown): value is HostToStage {
     case 'laid':
       return isNullable(message['record'], isLaidRecordShape);
     case 'look':
-      return isNumber(message['seq']) && isString(message['id']) && isNullable(message['t'], isNumber);
+      return isNumber(message['seq']) && isString(message['id']) && isNullable(message['t'], isNumber) && (message['face'] === undefined || message['face'] === true);
     case 'titles':
       return isNullable(message['text'], isString);
     case 'typing':

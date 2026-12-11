@@ -171,10 +171,15 @@ export interface TypeLook {
   leading: number | 'normal' | null;
   tracking: number | null;
   align: TextAlign | null;
+  /**
+   * Its typeface: the stack it wears (`sans`, `serif`, `mono`, `display`), or the first family its font stack names.
+   * Where the page offers typefaces, a stack its own code names takes the place of what that stack came to.
+   */
+  face: string | null;
 }
 
 /** A style of a line of words that its words may each set for themselves. */
-export type OwnTextStyle = 'weight' | 'italic' | 'px' | 'tracking' | 'ink';
+export type OwnTextStyle = 'weight' | 'italic' | 'px' | 'tracking' | 'ink' | 'face';
 
 /** How the film itself draws the thing an id names, read with no change by hand on the stage. */
 export interface AskedLook extends TypeLook {
@@ -204,4 +209,6 @@ export interface AskedLook extends TypeLook {
    * in ems of the line's size, and shown in pixels by it. Absent: `px` says it, or there is none to tell.
    */
   linePx?: number;
+  /** Asked with typefaces offered: what `face` came to, as the line shows it; null where `face` is. */
+  shows?: string | null;
 }

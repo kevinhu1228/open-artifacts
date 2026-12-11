@@ -11,7 +11,10 @@ import { typeRule } from './type-style.ts';
  * stage, by an attribute on the element), every word is read before and after, and everything is put back.
  */
 
-export const OWN_TEXT_STYLES: readonly OwnTextStyle[] = ['weight', 'italic', 'px', 'tracking', 'ink'];
+export const OWN_TEXT_STYLES: readonly OwnTextStyle[] = ['weight', 'italic', 'px', 'tracking', 'ink', 'face'];
+
+/** The made-up typeface a trial lays: a picked one is laid only where this load has its files. */
+const TRIAL_TYPEFACE = 'Own Style Trial';
 
 /** The attribute the trial's rules go by; on the line only while one style is tried. */
 const TRYING = 'data-film-trying';
@@ -29,6 +32,8 @@ function shownOf(cs: CSSStyleDeclaration, key: OwnTextStyle, art: boolean): stri
       return cs.letterSpacing;
     case 'ink':
       return art ? cs.fill : cs.color;
+    case 'face':
+      return cs.fontFamily;
     default: {
       const never: never = key;
       return never;
@@ -66,6 +71,8 @@ export function trialValue(key: OwnTextStyle, now: number | string): number | st
       return (Number.isFinite(n) ? n : 0) + 0.25;
     case 'ink':
       return String(now).toLowerCase() === '#123456' ? '#654321' : '#123456';
+    case 'face':
+      return TRIAL_TYPEFACE;
     default: {
       const never: never = key;
       return never;
@@ -75,7 +82,8 @@ export function trialValue(key: OwnTextStyle, now: number | string): number | st
 
 /** The trial's rules, laid the way a saved change is: with !important, and again in the layer that beats the film's own !important. */
 function trialRules(key: OwnTextStyle, value: number | string, art: boolean): string {
-  const declaration = key === 'ink' ? (art ? 'fill:' : 'color:') + String(value) + '!important' : typeRule(key, value);
+  const declaration =
+    key === 'ink' ? (art ? 'fill:' : 'color:') + String(value) + '!important' : key === 'face' ? `font-family:"${TRIAL_TYPEFACE}"!important` : typeRule(key, value);
   const rule = '[' + TRYING + '="' + key + '"]{' + declaration + '}';
   return rule + '@layer film-laid{' + rule + '}';
 }

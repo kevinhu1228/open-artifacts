@@ -332,7 +332,7 @@ export class FilmEngine {
     for (const name of missing) addConsoleLine({ level: 'warn', text: `The asset ${name} could not be loaded.` });
     const revision = useFilm.getState().revision + 1;
     // The film on show keeps playing while the new one loads; anything else gives way to the loading state.
-    useFilm.setState((state) => ({ revision, stage: state.stage === 'ready' ? 'ready' : 'loading' }));
+    useFilm.setState((state) => ({ revision, stage: state.stage === 'ready' ? 'ready' : 'loading', faces: fonts?.loaded ?? null }));
     this.thumbnails.setFilm(withBlankPictures(stageFilm, film.assets, missing), revision);
     this.#stageFilm = stageFilm;
     tell(this.#loadListeners, { stageFilm, missingFonts: fonts?.prepared?.absent ?? [] });

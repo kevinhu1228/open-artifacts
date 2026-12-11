@@ -151,6 +151,8 @@ export const TEXT_SETTINGS = {
   styles: true,
   /** A person can write titles on a scene (`modules/hand-titles.json`). */
   titles: true,
+  /** How many typefaces a person may pick for single lines of words; 0: lines offer no Font. */
+  faces: 8,
 } as const;
 
 /** Theme, Colors: a row for each color `base.css` names, `most` of them at most. */

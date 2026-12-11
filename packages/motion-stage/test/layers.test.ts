@@ -104,6 +104,7 @@ const asked = {
   leading: 1.2,
   tracking: 0,
   align: null,
+  face: 'sans',
   cls: 'headline',
   kin: '0/1',
   at: 1,
@@ -129,6 +130,10 @@ test('an asked look may tell the styles its words set themselves, and the line s
   assert.equal(isAskedLook({ ...asked, linePx: 0 }), false);
   assert.equal(isAskedLook({ ...asked, linePx: Number.NaN }), false);
   assert.equal(isAskedLook({ ...asked, linePx: null }), false);
+  // The typeface the line shows, where its code names a stack for it.
+  assert.equal(isAskedLook({ ...asked, face: 'serif', shows: 'Fraunces', own: ['face'] }), true);
+  assert.equal(isAskedLook({ ...asked, face: null, shows: null }), true);
+  assert.equal(isAskedLook({ ...asked, face: 3 }), false);
 });
 
 test('a style is the words\' own only where the line took the trial and no word that showed the line\'s value followed', () => {
@@ -145,7 +150,7 @@ test('a style is the words\' own only where the line took the trial and no word 
 });
 
 test('each style is tried with a value other than the line\'s', () => {
-  assert.deepEqual([...OWN_TEXT_STYLES], ['weight', 'italic', 'px', 'tracking', 'ink']);
-  for (const [key, now] of [['weight', 400], ['weight', 700], ['italic', 0], ['italic', 1], ['px', 48], ['tracking', 0], ['tracking', 0.1], ['ink', '#123456'], ['ink', '#222222']] as const)
+  assert.deepEqual([...OWN_TEXT_STYLES], ['weight', 'italic', 'px', 'tracking', 'ink', 'face']);
+  for (const [key, now] of [['weight', 400], ['weight', 700], ['italic', 0], ['italic', 1], ['px', 48], ['tracking', 0], ['tracking', 0.1], ['ink', '#123456'], ['ink', '#222222'], ['face', 'Inter'], ['face', 'sans']] as const)
     assert.notEqual(trialValue(key, now), now, `${key} ${now}`);
 });

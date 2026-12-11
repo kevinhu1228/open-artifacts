@@ -101,7 +101,8 @@ export function rulesText(list: readonly Entry[]): string {
       if (e.pairs.hidden) out += at('hidden') + ',' + at('hidden') + ' *{visibility:hidden!important}';
       for (const key of TYPE_KEYS) {
         const pair = e.pairs[key];
-        if (pair) out += twice(at(key) + '{' + typeRule(key, pair.v) + '}');
+        const rule = pair ? typeRule(key, pair.v, pair.was) : '';
+        if (rule !== '') out += twice(at(key) + '{' + rule + '}');
       }
       for (const key of PAINT_KEYS) if (e.pairs[key]) out += twice(at(key) + '{' + PAINT[key] + ':' + colour(key) + '!important}');
       return out;

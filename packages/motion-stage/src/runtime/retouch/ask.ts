@@ -14,6 +14,7 @@ import { ownStyles } from './own-styles.ts';
 import { TYPE_KEYS, familyHead, offerType, typeSeen } from './type-style.ts';
 import { copiable, originalOf } from './copies.ts';
 import { middleOf, type LaidPlace } from './place.ts';
+import { namedStack } from './named-stack.ts';
 
 const LOOKS = 10;
 const MOST_CLASS_CHARS = 200;
@@ -37,9 +38,10 @@ function mostRadius(el: Element): number {
  * `at` and at the moments `tell` looks at. A value the film changes among them is null; so are the fill and corners of
  * what never paints a box, and the ink and type of what is no line of words. null: nothing could be told of an entry
  * of the scene, no such thing stands there, another node takes its place, or the film's render gives promises. The
- * caller draws the frame again.
+ * caller draws the frame again. `faces`: the page offers typefaces, so a stack the line's code names stands for its
+ * typeface (a pick is saved with that), and what it came to is told beside it.
  */
-export function ask(scene: string, id: string, lo: number, hi: number, at: number, draw: DrawMoment): AskedLook | null {
+export function ask(scene: string, id: string, lo: number, hi: number, at: number, draw: DrawMoment, faces = false): AskedLook | null {
   const stage = stageOf();
   const m = ID.exec(id);
   if (!stage || !m || m[1] !== scene || blind(scene, lo) || !getComputedStyle(stage).display) return null;
@@ -69,6 +71,8 @@ export function ask(scene: string, id: string, lo: number, hi: number, at: numbe
   const most = mostRadius(el);
   const family = familyHead(cs);
   const type = typeSeen(cs);
+  const shows = type.face;
+  if (faces) type.face = namedStack(el) ?? type.face;
   offerType(cs, el, type);
   const changed = new Set<Key>();
   if (!read.worded) {
@@ -76,7 +80,9 @@ export function ask(scene: string, id: string, lo: number, hi: number, at: numbe
     for (const key of TYPE_KEYS) type[key] = null;
   }
   // What every word sets for itself is not offered, and the page says why. Read before the looks below draw other moments.
-  const own = read.worded ? inOwnColors(() => ownStyles(stage, el, { weight: type.weight, italic: type.italic, px: type.px, tracking: type.tracking, ink: now.ink })) : [];
+  const own = read.worded
+    ? inOwnColors(() => ownStyles(stage, el, { weight: type.weight, italic: type.italic, px: type.px, tracking: type.tracking, ink: now.ink, face: faces ? type.face : null }))
+    : [];
   // Letter spacing is shown in px of the line's size: where the words took the size but not the spacing, that size is still told.
   let linePx = own.includes('px') && !own.includes('tracking') ? type.px : null;
   for (const key of own) {
@@ -120,6 +126,7 @@ export function ask(scene: string, id: string, lo: number, hi: number, at: numbe
     ...(twin ? { twin: true as const } : {}),
     ...(own.length > 0 ? { own } : {}),
     ...(linePx !== null ? { linePx } : {}),
+    ...(faces ? { shows: type.face === null ? null : shows } : {}),
   };
 }
 

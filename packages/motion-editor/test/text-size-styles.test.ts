@@ -21,7 +21,7 @@ describe('the film’s sizes on a line of words', () => {
   });
 
   it('sets what differs from the film and puts back what the film gives', () => {
-    const film = { weight: 400, italic: 0 as const, px: 32, leading: 1.2, tracking: 0, align: 'left' as const };
+    const film = { weight: 400, italic: 0 as const, px: 32, leading: 1.2, tracking: 0, align: 'left' as const, face: 'sans' };
     assert.deepEqual(sizeStyleChanges(sizes[1]!, film), [
       ['px', 64],
       ['weight', 700],
@@ -39,7 +39,7 @@ describe('the film’s sizes on a line of words', () => {
   });
 
   it('keeps Bold and Italic set by hand where the sizes leave them be', () => {
-    const film = { weight: 400, italic: 0 as const, px: 32, leading: 1.2, tracking: 0, align: 'left' as const };
+    const film = { weight: 400, italic: 0 as const, px: 32, leading: 1.2, tracking: 0, align: 'left' as const, face: 'sans' };
     const shown = { weight: 700, italic: true, boldFrom: 600, weightOf: (weight: number) => weight, worn: sizes[0]! };
     const picked = new Map(sizeStyleChanges(size('small', 20), film, shown));
     assert.equal(picked.get('weight'), 700, 'a bold line stays bold');
@@ -47,6 +47,24 @@ describe('the film’s sizes on a line of words', () => {
     const large = new Map(sizeStyleChanges(sizes[1]!, film, { ...shown, weight: 400, italic: false }));
     assert.equal(large.get('weight'), 700, 'a bold size is bold');
     assert.equal(large.get('italic'), null);
+  });
+
+  it('sets the line in a size’s typeface where lines may take one, and its own back where the size keeps it', () => {
+    const film = { weight: 400, italic: 0 as const, px: 32, leading: 1.2, tracking: 0, align: 'left' as const, face: 'sans' };
+    // The headline stack shows the sans stack's typeface; serif shows one of its own.
+    const fills: Record<string, string> = { sans: 'Manrope', display: 'Manrope', serif: 'Fraunces' };
+    const faces = { shows: (typeface: string) => fills[typeface] ?? typeface, named: 'sans', was: 'sans', picked: undefined };
+    const serif = size('large', 64, { face: 'serif' });
+    const headline = size('huge', 96, { face: 'display' });
+    assert.deepEqual(sizeStyleChanges(serif, film, undefined, faces).at(-1), ['face', 'serif']);
+    assert.deepEqual(sizeStyleChanges(headline, film, undefined, faces).at(-1), ['face', null]);
+    assert.deepEqual(sizeStyleChanges(size('body', 32), film, undefined, faces).at(-1), ['face', null]);
+    // Without typefaces for lines, a size leaves the typeface be.
+    assert.equal(sizeStyleChanges(serif, film).some(([property]) => property === 'face'), false);
+    // The line wears a size whose typeface it shows: its own where none is picked, else the pick's.
+    const rows = [size('body', 32, { face: 'serif' }), size('large', 32, { face: 'display', leading: 1.2 })];
+    assert.equal(wornSizeStyle(rows, { px: 32, leading: 1.2 }, false, faces), 'large');
+    assert.equal(wornSizeStyle(rows, { px: 32, leading: 1.2 }, false, { ...faces, picked: 'serif' }), 'body');
   });
 
   it('draws a size’s name between 13 and 18 pixels', () => {

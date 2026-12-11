@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ClockPart, Film, FilmClock, FilmProblem, PlaySeconds, ScenesFile } from '@openartifactsai/motion-core';
 import type { Chapter, ConsoleLevel, ErrorPhase, SceneReport, StageMeta } from '@openartifactsai/motion-stage';
+import type { LoadedFilmFaces } from '../engine/film-faces.ts';
 import { NO_RECORDS, type FilmRecords } from '../engine/records.ts';
 
 /** Where the stage is: no film to load, loading one, playing one, or stopped by an error. */
@@ -42,6 +43,8 @@ export interface FilmState {
   loadMs: number | null;
   /** Where a laid video runs the film on past its scenes to; 0 when none does. */
   laidEnd: number;
+  /** The typefaces the film on show was loaded with; `null` when it is in the system's fonts. */
+  faces: LoadedFilmFaces | null;
 }
 
 export const useFilm = create<FilmState>()(() => ({
@@ -58,6 +61,7 @@ export const useFilm = create<FilmState>()(() => ({
   console: [],
   loadMs: null,
   laidEnd: 0,
+  faces: null,
 }));
 
 const NO_PARTS: readonly ClockPart[] = [];

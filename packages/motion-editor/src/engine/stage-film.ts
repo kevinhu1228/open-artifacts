@@ -1,5 +1,5 @@
 import { DEFAULT_NARRATION_LIMITS } from '@openartifactsai/motion-audio';
-import { EXPORT_SETTINGS, HAND_TITLES_MODULE, RETOUCHED_MODULE, type Film, type FilmAsset, type FilmModule } from '@openartifactsai/motion-core';
+import { EXPORT_SETTINGS, HAND_TITLES_MODULE, RETOUCHED_MODULE, filmLineTypefaces, type Film, type FilmAsset, type FilmModule } from '@openartifactsai/motion-core';
 import { namesAnimFile, namesMotifs } from '@openartifactsai/motion-stage';
 import type { RenderMode, StageAsset, StageFaces, StageFilm, StageModule } from '@openartifactsai/motion-stage';
 import type { StandInFont } from './stand-in-fonts.ts';
@@ -141,5 +141,7 @@ export async function buildStageFilm(
 export function stageKey(film: Film): string {
   const modules = stageModules(film).map((module) => `${module.name}\u0000${module.kind}\u0000${module.text}`);
   const assets = film.assets.map((asset) => `${asset.name}\u0000${asset.ref}\u0000${asset.mime}\u0000${asset.w ?? ''}x${asset.h ?? ''}`);
-  return [film.script, modules.join('\u0001'), assets.join('\u0001')].join('\u0002');
+  // A typeface picked for a line is loaded with the film's own, so a new pick loads the film again.
+  const typefaces = filmLineTypefaces(film.modules).map((request) => `${request.id}\u0000${request.weights.join(' ')}`);
+  return [film.script, modules.join('\u0001'), assets.join('\u0001'), typefaces.join('\u0001')].join('\u0002');
 }

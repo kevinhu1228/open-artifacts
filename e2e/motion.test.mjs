@@ -334,6 +334,33 @@ describe(TYPE, { skip: skip() }, () => {
       'retouched.json should store ink #2244aa',
     );
 
+    // A line takes a typeface of its own: Font lists the film's typefaces, then every font by name; a pick is saved on the line.
+    const fontButton = `document.querySelector('[data-video-panel] [data-line-font]')`;
+    assert.ok(await page.waitFor(`Boolean(${fontButton})`, 15_000), 'the Font row');
+    await page.evaluate(`${fontButton}.click()`);
+    const FONT_LIST = `document.querySelector('[role="listbox"][aria-label="Font"]')`;
+    assert.ok(await page.waitFor(`(${FONT_LIST}?.querySelectorAll('[role="group"]').length ?? 0) >= 2`, 10_000), 'the Font menu');
+    assert.deepEqual(await page.evaluate(`[...${FONT_LIST}.querySelectorAll('[role="group"]')].map((g) => g.getAttribute('aria-label'))`), ['In this animation', 'All fonts']);
+    await page.evaluate(`[...${FONT_LIST}.querySelectorAll('[role="group"][aria-label="All fonts"] [role="option"]')].find((o) => o.textContent.trim() === 'Fraunces').click()`);
+    assert.ok(
+      await until(() => {
+        if (!fs.existsSync(docPath(root, 'modules/retouched.json'))) return false;
+        const rec = JSON.parse(readDoc(root, 'modules/retouched.json').text);
+        return rec.layers.some((layer) => layer.face?.v === 'fraunces' && layer.ink?.v === '#2244aa');
+      }, 15_000),
+      'retouched.json should store the line’s typeface',
+    );
+    assert.ok(await page.waitFor(`${fontButton}?.getAttribute('aria-label') === 'Font: Fraunces'`, 15_000), 'the Font row shows the pick');
+    // Reset puts the line's own typeface back, and keeps its color.
+    await page.evaluate(`document.querySelector('[data-video-panel] button[aria-label="Reset font"]').click()`);
+    assert.ok(
+      await until(() => {
+        const rec = JSON.parse(readDoc(root, 'modules/retouched.json').text);
+        return rec.layers.every((layer) => layer.face === undefined) && rec.layers.some((layer) => layer.ink?.v === '#2244aa');
+      }, 15_000),
+      'Reset font should take the typeface off the line',
+    );
+
     // Hide the SVG group (.badge) and confirm `parts` is saved.
     const hideSelector = `[data-layers-tree] [data-layer$="/g"] button[aria-label^="Hide "]`;
     assert.ok(
