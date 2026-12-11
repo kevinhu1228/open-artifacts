@@ -42,6 +42,8 @@ Pure entry (`src/`):
 | `shell.ts` | `agentChrome`, `chromeReporter` (deduped reports), `createShellBridge` (a bridge with a React hook for what the Shell draws). |
 | `agent.ts` | `agentResultMessage(result, subject)`, `sendFailure`, `watchAgentStatus`. |
 | `downloads.ts` | `saveFile` (host downloads, else the browser), `browserDownload`, `browserDownloadUrl`. |
+| `export-delivery.ts` | An export the host did not save: `saveExport` (a host save that answers with the kind of refusal: `withheld`, `no_host_save`, `too_large`, `not_saved`), `handOverExport`, `useExportDelivery` (the files of the "Export ready" dialog) and its words (`DELIVERY_WORDS`, `deliveryNote`, `DOWNLOADS_WITHHELD_MESSAGE`). |
+| `export-notes.ts` | `useExportNotes`: the notes an export left, for the Export notes dialog. |
 | `follow.ts` | `createFollower(host)`: following the agent's work on a canvas (frames new work once the agent is quiet, counts what lands out of view and on which side, stops when the viewer takes over). The editor supplies boxes, camera and timers through a `FollowHost`. |
 | `design-systems.ts` | `createSystemsLoader(adapter)`: reads installed design systems under `project/ds/` and reloads them when they change. |
 | `stash.ts` | `storedJson`, `stashFresh`, `STASH_KEEP_MS`, `normalizeJson`: recovery stashes in `localStorage`. |
@@ -53,7 +55,9 @@ Pure entry (`src/`):
 React entry: `CommentViews` (pins, capture, cards), `CommentList`,
 `HistoryViews` (aside, preview bar), `PresenceViews` (avatars, cursors, peer
 boxes), `Announcer`, `chrome.tsx` (`ChromeButton`, `ChromeMenu*`, `Card`,
-`Tip`, `POPUP`…), `FindBar` and `ShortcutsSheet` (a keyboard shortcuts dialog from groups of rows).
+`Tip`, `POPUP`…), `FindBar`, `ShortcutsSheet` (a keyboard shortcuts dialog from groups of rows),
+`ExportDeliveryDialog` ("Export ready": download a file the host did not save again, or drag it out) and
+`ExportNotesDialog`.
 
 Token helpers for installed design systems (`styleDeclarations`, `styleTag`,
 `installedKey`, `lengthPx`) live in `@openartifactsai/design-system-core`

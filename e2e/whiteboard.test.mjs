@@ -6508,4 +6508,129 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
+
+  describe('whiteboard polish: export delivery', { skip: noBrowser }, () => {
+    let daemon, downloads, previous;
+    const inBoard = expression => `(() => { const found = ${expression}; return found === undefined || found === null ? undefined : found; })()`;
+    const read = async (p, expression) => (await p.evaluateAll(inBoard(expression))).find(value => value !== undefined);
+    const exportFromShell = async (p, label) => {
+      await p.evaluate("document.querySelector('button[aria-label=Share]').click()");
+      assert.ok(await p.waitFor("document.body.innerText.includes('Only this computer')"));
+      await p.evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Export').click()");
+      const row = `document.querySelector('[data-export-row="${label}"]')`;
+      assert.ok(await p.waitFor(row + '?.disabled === false'));
+      await p.evaluate(row + '.click()');
+    };
+
+    before(async () => {
+      const home = tmpDir('whiteboard-delivery-home');
+      downloads = path.join(home, 'Downloads');
+      const env = {
+        HOME: home,
+        OPEN_ARTIFACTS_HOME: path.join(home, 'daemon'),
+        OPEN_ARTIFACTS_USER_TYPES: path.join(home, 'types'),
+        OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'servers'),
+      };
+      previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+      Object.assign(process.env, env);
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
+    });
+    after(async () => {
+      try { await daemon?.close(); } finally {
+        for (const [key, value] of Object.entries(previous ?? {})) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
+    it('keeps an export the host could not save in Export ready, and saves it from there', { timeout: 60000 }, async () => {
+      const boardRoot = tmpDir('whiteboard-delivery-board');
+      for (const folder of ['db', '_blobs']) fs.cpSync(path.join(root, folder), path.join(boardRoot, folder), { recursive: true });
+      const board = daemon.store.create({ root: boardRoot, type: 'whiteboard', title: 'Launch plan' });
+      // A file where the downloads folder should be: the host's save fails.
+      fs.rmSync(downloads, { recursive: true, force: true });
+      fs.writeFileSync(downloads, '');
+      const p = await browser.load(daemon.viewUrl(board.id), { ready });
+      try {
+        await exportFromShell(p, 'Board file');
+        const dialog = `document.querySelector('[data-export-delivery]')`;
+        assert.ok(await p.waitFor(`!!${dialog}`, 20000), 'no Export ready dialog for a file the host did not save');
+        // Named after what the host calls the board, not the board's own title.
+        assert.equal(await read(p, `${dialog}?.closest('[role=dialog]')?.querySelector('h2')?.textContent`), 'Export ready');
+        assert.equal(await read(p, `document.querySelector('[data-export-delivery-file]')?.dataset.exportDeliveryFile`), 'Launch plan.json');
+        assert.equal(await read(p, `document.querySelector('[data-export-delivery-note]')?.textContent`),
+          'The save didn\u2019t go through. Try Download again Drag the file out of this window onto your desktop or a folder instead (Chrome or Edge; may not work in the desktop app).');
+        assert.match(await read(p, `document.querySelector('[data-export-delivery-file]')?.textContent`), /\d+ KB/);
+        assert.equal(await read(p, `document.querySelector('[data-export-delivery-file] [draggable=true]')?.title`),
+          'Drag this out of the window onto your desktop or a folder (Chrome or Edge; may not work in the desktop app).');
+        assert.equal(await read(p, `document.querySelector('[data-export-delivery-drag]')?.textContent`), 'Drag out\u2026');
+
+        // A second export while it is open joins the list.
+        await exportFromShell(p, 'PNG image');
+        assert.ok(await p.waitFor(`document.querySelectorAll('[data-export-delivery-file]').length === 2`, 20000), 'the PNG did not join the list');
+        assert.equal(await read(p, `${dialog}?.closest('[role=dialog]')?.querySelector('h2')?.textContent`), '2 exports ready');
+        assert.equal(await read(p, `document.body.innerText.includes('Could not export') || undefined`), undefined, 'the Shell reported a failure over the dialog');
+
+        // The folder is back: Download saves the picture, and the dialog stays for the board file.
+        fs.rmSync(downloads);
+        fs.mkdirSync(downloads);
+        const download = name => read(p, `(() => { const button = document.querySelector('[data-export-delivery-file="${name}"] [data-export-delivery-download]'); button?.click(); return button ? true : undefined; })()`);
+        assert.equal(await download('Launch plan.png'), true);
+        assert.ok(await until(() => fs.existsSync(path.join(downloads, 'Launch plan.png')), 15000), 'Download did not save the picture');
+        assert.ok(await p.waitFor(`document.body.innerText.includes('Exported Launch plan.png')`, 5000), 'nothing said where the picture went');
+        assert.ok(await p.waitFor(`document.querySelectorAll('[data-export-delivery-file]').length === 2 && document.querySelector('[data-export-delivery-note]')?.textContent === ''`, 5000),
+          'the dialog went on speaking of the saved picture');
+        assert.equal(await download('Launch plan.json'), true);
+        assert.ok(await until(() => fs.existsSync(path.join(downloads, 'Launch plan.json')), 15000), 'Download did not save the board file');
+        assert.ok(await p.waitFor(`document.body.innerText.includes('Exported Launch plan.json')`, 5000), 'nothing said where the board file went');
+        assert.equal(await read(p, `(() => { const close = document.querySelector('[data-export-delivery]')?.closest('[role=dialog]')?.querySelector('button[aria-label=Close]'); close?.click(); return close ? true : undefined; })()`), true);
+        assert.ok(await p.waitFor(`${ready} && !document.querySelector('[data-export-delivery]')`, 5000), 'Close left the dialog open');
+
+        // A single file saved from the dialog closes it.
+        fs.rmSync(downloads, { recursive: true });
+        fs.writeFileSync(downloads, '');
+        await exportFromShell(p, 'Board file');
+        assert.ok(await p.waitFor(`document.querySelectorAll('[data-export-delivery-file]').length === 1`, 20000), 'a closed dialog kept its files');
+        fs.rmSync(downloads);
+        fs.mkdirSync(downloads);
+        assert.equal(await download('Launch plan.json'), true);
+        assert.ok(await until(() => fs.existsSync(path.join(downloads, 'Launch plan.json')), 15000), 'Download did not save the board file again');
+        assert.ok(await p.waitFor(`${ready} && !document.querySelector('[data-export-delivery]')`, 10000), 'the dialog stayed once its only file was saved');
+        assert.deepEqual(p.problems.filter(problem => !problem.includes('/_api/downloads')), []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the notes of a saved picture in a notice whose Details lists them', { timeout: 60000 }, async () => {
+      const boardRoot = tmpDir('whiteboard-delivery-notes');
+      const elements = {
+        s1: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'First' },
+        s2: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'blue', text: 'Second', page: 'p2' },
+      };
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(boardRoot, sub), { recursive: true });
+      fs.writeFileSync(path.join(boardRoot, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Two pages', order: Object.keys(elements) }));
+      fs.writeFileSync(path.join(boardRoot, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'First', at: 1 }, p2: { name: 'Second', at: 2 } } }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(boardRoot, 'db/elements', id + '.json'), JSON.stringify(el));
+      const board = daemon.store.create({ root: boardRoot, type: 'whiteboard', title: 'Two pages' });
+      fs.rmSync(downloads, { recursive: true, force: true });
+      fs.mkdirSync(downloads);
+      const p = await browser.load(daemon.viewUrl(board.id), { ready });
+      try {
+        await exportFromShell(p, 'PNG image');
+        assert.ok(await until(() => fs.existsSync(path.join(downloads, 'Two pages.png')), 20000), 'the picture was not saved');
+        assert.ok(await p.waitFor(`document.body.innerText.includes('Export notes: The picture shows only this page.')`, 5000), 'no notice of the notes');
+        const details = `[...document.querySelectorAll('button')].find(button => button.textContent === 'Details')`;
+        await new Promise(resolve => setTimeout(resolve, 6000));
+        assert.ok(await p.waitFor(`!!${details} && !document.body.innerText.includes('Exported Two pages.png')`, 1000), 'the notice of the notes went away by itself, or the other stayed');
+        assert.equal(await read(p, `(() => { const button = ${details}; button?.click(); return button ? true : undefined; })()`), true);
+        assert.ok(await p.waitFor(`document.querySelector('[data-export-notes]')?.closest('[role=dialog]')?.querySelector('h2')?.textContent === 'Export notes'`, 5000), 'Details did not open Export notes');
+        assert.deepEqual(await read(p, `(() => { const list = document.querySelector('[data-export-notes]'); return list ? [...list.children].map(item => item.textContent) : undefined; })()`),
+          ['The picture shows only this page.']);
+        assert.equal(await read(p, `(() => { const done = [...(document.querySelector('[data-export-notes]')?.closest('[role=dialog]')?.querySelectorAll('button') ?? [])].find(button => button.textContent === 'Done'); done?.click(); return done ? true : undefined; })()`), true);
+        assert.ok(await p.waitFor(`${ready} && !document.querySelector('[data-export-notes]') && !${details}`, 5000), 'Done left the dialog or the notice open');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
 });

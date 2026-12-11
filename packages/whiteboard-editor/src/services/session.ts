@@ -12,6 +12,7 @@
 
 import type {
   AgentCapability,
+  ArtifactCapability,
   AssetsCapability,
   CommentsCapability,
   DbCapability,
@@ -39,6 +40,8 @@ export interface Session extends RoleAbilities {
   history: HistoryCapability | null;
   /** Asking the person's model (stickers the agent draws): the owner's, on a computer that serves a model. */
   sample: SampleCapability | null;
+  /** The host's record of the artifact: what it calls the board, for the names of exports. */
+  artifact: ArtifactCapability | null;
   viewer: Viewer;
   /** This page's own peer id (`viewer.id` when there is no room). */
   peerId: string;
@@ -59,12 +62,12 @@ export const maybeSession = slot.maybeSession;
  * already opened (`null` outside a Shell), so the page keeps one connection; omitted, the session opens its own.
  */
 export async function startSession(shell?: ShellConnection | null): Promise<Session> {
-  const connected = await connectHost(['db', 'comments', 'assets', 'agent', 'room', 'downloads', 'history', 'sample'], shell);
+  const connected = await connectHost(['db', 'comments', 'assets', 'agent', 'room', 'downloads', 'history', 'sample', 'artifact'], shell);
   const { caps, viewer, abilities } = connected;
-  const { db, comments, assets, agent, room, downloads, history, sample } = caps;
+  const { db, comments, assets, agent, room, downloads, history, sample, artifact } = caps;
   if (!db) throw new Error('This page could not reach its board. Open it again from your agent.');
   // Videos up to what the host stores go in as they are; larger ones are shrunk to fit first.
   setVideoLimit(assets?.maxBytes ?? MAX_VIDEO_UPLOAD_BYTES);
   const peerId = (await room?.self().catch(() => null)) ?? viewer.id;
-  return slot.set({ db, comments, assets, agent, room, downloads: abilities.canSaveToHost ? downloads : null, history, sample: viewer.role === 'owner' ? sample : null, viewer, peerId, ...abilities, shell: connected.shell });
+  return slot.set({ db, comments, assets, agent, room, downloads: abilities.canSaveToHost ? downloads : null, history, sample: viewer.role === 'owner' ? sample : null, artifact, viewer, peerId, ...abilities, shell: connected.shell });
 }

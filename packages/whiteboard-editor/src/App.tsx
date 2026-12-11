@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { ExportDeliveryDialog, ExportNotesDialog } from '@openartifactsai/editor-kit/react';
 import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/notice';
 import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -28,7 +29,10 @@ import { ElementsLayer } from './elements/ElementsLayer.tsx';
 import { FindBar } from './find/FindBar.tsx';
 import { NextItemOffer } from './selection/NextItemOffer.tsx';
 import { SelectionOverlay } from './selection/SelectionOverlay.tsx';
+import { focusBoardHome } from './elements/embed-control.ts';
+import { sayExportSaved } from './services/export.ts';
 import { useBoardRecovery, showBoardMedia } from './services/load-recovery.ts';
+import { maybeSession } from './services/session.ts';
 import { startBoard } from './services/boot.ts';
 import { waitForViewportReady } from './services/reveal.ts';
 import { setBoardRevealed, useBoard } from './state/board.ts';
@@ -165,6 +169,8 @@ export function App() {
             <VideoShrinkNotice />
             <VersionHistory />
             <ShortcutSheet />
+            <ExportDeliveryDialog downloads={maybeSession()?.downloads ?? null} onSaved={sayExportSaved} />
+            <ExportNotesDialog home={focusBoardHome} />
           </>
         )}
       </div>

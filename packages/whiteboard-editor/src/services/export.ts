@@ -6,10 +6,13 @@
  * reports availability and progress, and saves the requested file through
  * the host's downloads capability or a browser download. While it works it
  * shows an `Exporting …` notice; a file the host saved (no download shows in
- * the browser) is named with the folder it went to.
+ * the browser) is named with the folder it went to. A file the host did not
+ * save is left with the person in the "Export ready" dialog, unless the host
+ * does not let them download here, which is all that is said then. Exports
+ * are named after the host's own name for the board (`lib/export-title.ts`).
  */
 
-import { saveFile as saveKit } from '@openartifactsai/editor-kit';
+import { DOWNLOADS_WITHHELD_MESSAGE, deliveryNote, handOverExport, saveExport, useExportNotes, type SavedFile, type SaveRefusal } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { PAGE_CARD_TOP_LEVEL, boardPages, hasFlowingArrow, pageAncestors, pageContent, pagePicture, type BoardElement, type ColorScheme, type PageId } from '@openartifactsai/whiteboard-core';
 import { boardPngFilename, EXPORT_MAX_PX, exportFrameFor } from '../export/frame.ts';
@@ -21,6 +24,7 @@ import { canEncodeBoardVideo, exportBoardMp4 } from '../export/mp4.ts';
 import { exportBoardPng } from '../export/png.ts';
 import { embedDrawable, shootEmbed } from '../elements/embed-control.ts';
 import { boardPictureNotes, pictureNotesTitle, planEmbedShots } from '../lib/embed-shots.ts';
+import { exportTitleOf, hostNameAfter, type HostName } from '../lib/export-title.ts';
 import { useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { usePresence } from '../state/presence.ts';
@@ -53,6 +57,8 @@ export interface RenderBoardPngOptions {
   maxPx?: number;
   /** Largest file; bigger pictures are drawn again smaller (default 16 MB). */
   maxBytes?: number;
+  /** The title in the picture's title bar (default: the board's). */
+  title?: string;
 }
 
 /** An export is running (one at a time). */
@@ -132,7 +138,7 @@ export async function renderBoardPng(options: RenderBoardPngOptions = {}): Promi
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES;
   const input = {
     elements: board.content.elements,
-    title: board.title,
+    title: options.title ?? board.title,
     measures: currentMeasures(),
     scheme: options.scheme ?? useTheme.getState().scheme,
     showAuthors: options.showAuthors ?? true,
@@ -170,7 +176,7 @@ export async function renderBoardGif(options: RenderBoardPngOptions = {}): Promi
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES;
   const input = {
     elements: board.content.elements,
-    title: board.title,
+    title: options.title ?? board.title,
     measures: currentMeasures(),
     scheme: options.scheme ?? useTheme.getState().scheme,
     showAuthors: options.showAuthors ?? true,
@@ -207,7 +213,7 @@ export async function renderBoardMp4(options: RenderBoardPngOptions = {}): Promi
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES;
   const input = {
     elements: board.content.elements,
-    title: board.title,
+    title: options.title ?? board.title,
     measures: currentMeasures(),
     scheme: options.scheme ?? useTheme.getState().scheme,
     showAuthors: options.showAuthors ?? true,
@@ -226,24 +232,86 @@ export async function renderBoardMp4(options: RenderBoardPngOptions = {}): Promi
   }
 }
 
+/** What is known of the host's own name for the board (see `lib/export-title.ts`). */
+let hostName: HostName | null = null;
+
+/** Asks the host what it calls the board now; a host that cannot say leaves what was known. */
+async function askHostName(): Promise<void> {
+  const artifact = maybeSession()?.artifact;
+  if (!artifact) return;
+  try {
+    hostName = hostNameAfter(hostName, await artifact.title());
+  } catch {
+    // The board's own title names the export.
+  }
+}
+
+/** The title the next export is named after. */
+function exportTitle(): string {
+  const next = exportTitleOf(hostName, useBoard.getState().board.title);
+  hostName = next.known;
+  return next.title;
+}
+
 /** Builds a format's file: its name and bytes; `undefined` for an empty board. */
 async function produce(format: ExportFormat): Promise<{ name: string; data: Blob } | undefined> {
   const { board } = useBoard.getState();
   if (board.content.elements.length === 0) return undefined;
+  const title = exportTitle();
   if (format === 'png') {
-    const data = await renderBoardPng();
-    return data ? { name: boardPngFilename(board.title), data } : undefined;
+    const data = await renderBoardPng({ title });
+    return data ? { name: boardPngFilename(title), data } : undefined;
   }
   if (format === 'gif') {
-    const data = await renderBoardGif();
-    return data ? { name: boardPngFilename(board.title, 'gif'), data } : undefined;
+    const data = await renderBoardGif({ title });
+    return data ? { name: boardPngFilename(title, 'gif'), data } : undefined;
   }
   if (format === 'mp4') {
-    const data = await renderBoardMp4();
-    return data ? { name: boardPngFilename(board.title, 'mp4'), data } : undefined;
+    const data = await renderBoardMp4({ title });
+    return data ? { name: boardPngFilename(title, 'mp4'), data } : undefined;
   }
-  const { name, data } = await exportBoardFile({ board, page: useBoard.getState().page, measures: currentMeasures() });
+  const { name, data } = await exportBoardFile({ board: { ...board, title }, page: useBoard.getState().page, measures: currentMeasures() });
   return { name, data };
+}
+
+/** Says that a file is saved: the host's save shows no download in the browser (see `savedNotice`). */
+export function sayExportSaved(name: string, saved: SavedFile): void {
+  const notice = savedNotice(name, saved);
+  if (notice) toast.add(notice);
+}
+
+/** The notice listing what the last board picture left out, while it shows. */
+let notesToast: string | undefined;
+
+/** Takes down the notice of the last picture's notes. */
+function closeExportNotes(): void {
+  if (notesToast !== undefined) toast.close(notesToast);
+  notesToast = undefined;
+}
+
+/** One notice for what an export left out, in place of the last one; it stays, and its Details lists every note. */
+function showExportNotes(notes: readonly string[]): void {
+  closeExportNotes();
+  const title = pictureNotesTitle([...new Set(notes)]);
+  if (title === undefined) return;
+  notesToast = toast.add({ title, timeout: 0, actionProps: { children: 'Details', onClick: () => useExportNotes.getState().show(notes) } });
+}
+
+/**
+ * A file the host did not save. Not this person's to download: said, and the Shell hears it was declined. Anything
+ * else: the file goes to the "Export ready" dialog with what the picture left out under it, and the Shell hears it
+ * was declined too, so it does not report a failure over the dialog.
+ */
+function deliverRefused(request: string, file: { name: string; data: Blob }, refusal: SaveRefusal, notes: readonly string[]): void {
+  const shell = maybeSession()?.shell;
+  if (refusal === 'withheld') {
+    toast.add({ title: DOWNLOADS_WITHHELD_MESSAGE });
+    shell?.exportState(request, 'declined', DOWNLOADS_WITHHELD_MESSAGE);
+    return;
+  }
+  const delivered = { ...file, refusal, ...(notes.length > 0 ? { warning: [...new Set(notes)].join(' ') } : {}) };
+  handOverExport(delivered, OBJECT_URL_LIFETIME_MS);
+  shell?.exportState(request, 'declined', deliveryNote(delivered, false)?.lead);
 }
 
 /** Runs a Shell `export_format` request, reporting each step back to the Shell. */
@@ -268,24 +336,27 @@ async function runShellExport(request: string, format: string, variant: string |
   }
   busy = true;
   shell.exportState(request, 'started');
+  if (format === 'png') closeExportNotes();
   // The Shell closes its panel on the click and says nothing more unless the export fails. A board with large
   // pictures takes seconds to draw, so the board says it is at work; and a file the host saved shows no download in
   // the browser, so the board says where it went.
   const progress = toast.add({ title: exportingTitle(format), timeout: 0 });
   try {
+    await askHostName();
     const file = await produce(format as ExportFormat);
     if (!file) {
       shell.exportState(request, 'declined', FLOW_FORMATS.includes(format) ? 'The board has no flowing arrows.' : 'The board is empty.');
       return;
     }
-    const saved = await saveKit(maybeSession()?.downloads, file.name, file.data, OBJECT_URL_LIFETIME_MS);
-    shell.exportState(request, 'done');
-    const notice = savedNotice(file.name, saved);
-    if (notice) toast.add(notice);
-    if (format === 'png') {
-      const title = pictureNotesTitle(boardPictureNotes(blankEmbeds, boardPages(useBoard.getState().whole.content).length > 1));
-      if (title !== undefined) toast.add({ title });
+    const notes = format === 'png' ? boardPictureNotes(blankEmbeds, boardPages(useBoard.getState().whole.content).length > 1) : [];
+    const answer = await saveExport(maybeSession()?.downloads, file.name, file.data, OBJECT_URL_LIFETIME_MS);
+    if ('refusal' in answer) {
+      deliverRefused(request, file, answer.refusal, notes);
+      return;
     }
+    shell.exportState(request, 'done');
+    sayExportSaved(file.name, answer.saved);
+    if (format === 'png') showExportNotes(notes);
   } catch (error) {
     shell.exportState(request, 'failed', error instanceof Error ? error.message : String(error));
   } finally {
