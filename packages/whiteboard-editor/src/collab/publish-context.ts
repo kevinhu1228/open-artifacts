@@ -23,6 +23,7 @@ import { currentClaimKey, useAsks } from './asks.ts';
 import { activeCommentPin, useComments } from './comments.ts';
 import { useMoving } from './moving.ts';
 import { flushPresence, publishPresence } from './presence.ts';
+import { currentPickedWords, useWordPick } from './word-pick.ts';
 import { buildViewContext, VIEW_CONTEXT_DEBOUNCE_MS, type BoardViewContext } from './view-context.ts';
 
 let lastSent: string | null = null;
@@ -40,6 +41,7 @@ export function currentViewContext(): BoardViewContext | undefined {
   const layer = pickedDrawingLayer();
   const part = layer === undefined ? pickedScreenPart() : undefined;
   const picked = layer !== undefined ? { n: layer.layer.n, id: layer.layer.id } : part !== undefined ? screenPartPlace(part.scene.screen.every, part.part) : undefined;
+  const words = currentPickedWords();
   return buildViewContext({
     viewer: { id: session.viewer.id, name: session.viewer.name },
     elements: board.content.elements,
@@ -56,6 +58,7 @@ export function currentViewContext(): BoardViewContext | undefined {
     claim: currentClaimKey(),
     ...(boardPages(whole.content).length > 1 || page !== FIRST_PAGE_ID ? { page } : {}),
     ...(picked !== undefined ? { picked } : {}),
+    ...(words !== undefined ? { words } : {}),
     pinnedStyle: board.content.pinnedStyle ?? false,
     dirty: pending > 0 || status === 'offline' || status === 'cached',
   });
@@ -114,6 +117,7 @@ export function startViewContext(): () => void {
     useAsks.subscribe((state, previous) => {
       if (state.asks !== previous.asks) schedule();
     }),
+    useWordPick.subscribe(schedule),
     // Moving starts and ends matter at once: the agent must not touch held items.
     useMoving.subscribe(() => void publish()),
   ];

@@ -20,10 +20,14 @@ import {
   encodeCommentAnchor,
   nearestCommentBoxCorner,
   normalizeCommentLabelText,
+  pickedWordsDetail,
+  pickedWordsLabel,
   type BoardElement,
   type Box,
   type CommentAnchor,
+  type ElementId,
   type ElementMeasures,
+  type PickedWords,
 } from '@openartifactsai/whiteboard-core';
 import type { JsonRecord } from '@openartifactsai/runtime';
 import type { Point } from '../lib/camera.ts';
@@ -41,6 +45,8 @@ export interface BoardAnchor {
   detail?: string;
   location?: JsonRecord;
   at?: Point | Box;
+  /** A drawing's comment: the ink shows its area, so no frame is drawn round it while it is written. */
+  inked?: boolean;
 }
 
 /** A comment being written: where it goes, before its first message. */
@@ -103,43 +109,65 @@ export function elementCommentLabel(element: BoardElement): string {
   return text ? `${kind} "${text}"` : kind;
 }
 
-/** The draft for a comment at a board point: on the element under it, if any (unless `onItem` is false: on the board). */
-export function pointCommentDraft(point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, onItem = true): CommentDraft {
+/** The element a comment at a board point is on (none when `onItem` is false: on the board). */
+export function commentElementAt(point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, onItem = true): BoardElement | undefined {
   const hitId = onItem ? boardPointTarget(point.x, point.y, elements, measures).selected[0] : undefined;
-  const element = hitId === undefined ? undefined : elements.find((other) => other.id === hitId);
-  return elementCommentDraft(point, element, elements, measures, zoom);
+  return hitId === undefined ? undefined : elements.find((other) => other.id === hitId);
 }
 
-/** The draft for a comment on an element, pinned at a board point on it. */
-export function itemCommentDraft(element: BoardElement, point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
-  return elementCommentDraft(point, element, elements, measures, zoom);
+/**
+ * The draft for a comment at a board point: on the element under it, if any
+ * (unless `onItem` is false: on the board). `picked`: the words or cell of
+ * that element it is about.
+ */
+export function pointCommentDraft(point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, onItem = true, picked?: PickedWords): CommentDraft {
+  return elementCommentDraft(point, commentElementAt(point, elements, measures, onItem), elements, measures, zoom, picked);
 }
 
-function elementCommentDraft(point: Point, element: BoardElement | undefined, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
+/**
+ * The draft for a comment on an element, pinned at a board point on it
+ * (`picked`: its words or cell it is about). With `selection` (several
+ * items selected, this one among them) it is named for how many there are,
+ * and the agent reads them all.
+ */
+export function itemCommentDraft(element: BoardElement, point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, picked?: PickedWords, selection?: ReadonlySet<ElementId>): CommentDraft {
+  return elementCommentDraft(point, element, elements, measures, zoom, picked, selection && selection.size > 1 ? selection : undefined);
+}
+
+function elementCommentDraft(point: Point, element: BoardElement | undefined, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, picked?: PickedWords, selection?: ReadonlySet<ElementId>): CommentDraft {
   const box = element ? elementBounds(element, measures) : undefined;
   const anchor: CommentAnchor =
     element && box && box.w > 0 && box.h > 0
       ? { kind: 'item', id: element.id, fx: Math.min(1, Math.max(0, (point.x - box.x) / box.w)), fy: Math.min(1, Math.max(0, (point.y - box.y) / box.h)) }
       : { kind: 'board', x: Math.round(point.x), y: Math.round(point.y) };
   const encoded = encodeCommentAnchor(anchor);
+  const on = element && anchor.kind === 'item' && picked?.id === element.id ? picked : undefined;
+  const label = element ? elementCommentLabel(element) : 'Board';
   return {
     anchor: encoded,
-    label: element ? elementCommentLabel(element) : 'Board',
-    detail: describeAnchorForAgent(encoded, elements, measures, zoom),
-    location: { x: Math.round(point.x), y: Math.round(point.y), ...(element ? { ids: [element.id] } : {}) },
+    label: selection ? `${selection.size} items` : on && element ? pickedWordsLabel(on, element, label) : label,
+    detail: describeAnchorForAgent(encoded, elements, measures, zoom, selection, false, false, false, on ? pickedWordsDetail(on) : undefined),
+    location: { x: Math.round(point.x), y: Math.round(point.y), ...(selection ? { ids: [...selection] } : element ? { ids: [element.id] } : {}) },
     at: point,
   };
 }
 
-/** The draft for a comment on a dragged area. */
-export function areaCommentDraft(rect: Box, release: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
+/** What was drawn on the board to comment on it: how it reads, and the items its marks are on. */
+export interface CommentDrawing {
+  words: string;
+  ids: ReadonlySet<ElementId>;
+}
+
+/** The draft for a comment on a dragged area (`drawing`: drawn there in ink; the agent reads what its marks are on). */
+export function areaCommentDraft(rect: Box, release: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, drawing?: CommentDrawing): CommentDraft {
   const cover = commentAreaCover(rect, elements, measures, zoom);
   const corner = nearestCommentBoxCorner(rect, release);
   const encoded = encodeCommentAnchor(areaAnchorFor(rect, corner, cover));
+  const marked = drawing && drawing.ids.size > 0 ? new Set(elements.filter((element) => drawing.ids.has(element.id)).map((element) => element.id)) : undefined;
   return {
     anchor: encoded,
     label: areaCommentLabel(cover, 'Area'),
-    detail: describeAnchorForAgent(encoded, elements, measures, zoom),
+    detail: describeAnchorForAgent(encoded, elements, measures, zoom, marked && marked.size > 0 ? marked : undefined, false, false, false, drawing?.words),
     location: {
       x: Math.round(rect.x),
       y: Math.round(rect.y),
@@ -148,5 +176,6 @@ export function areaCommentDraft(rect: Box, release: Point, elements: readonly B
       ids: cover.items.slice(0, 50).map((element) => element.id),
     },
     at: rect,
+    ...(drawing ? { inked: true } : {}),
   };
 }

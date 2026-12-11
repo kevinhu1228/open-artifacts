@@ -91,6 +91,8 @@ export interface PileInput {
   foot: number;
   /** Room the top tab keeps clear at the right (the open "All comments" panel). */
   reserveRight: number;
+  /** Threads whose pins the editor's own bars would cover, and the edge whose tab they join instead. */
+  covered?: ReadonlyMap<string, 'above' | 'below'>;
 }
 
 export interface Piles {
@@ -102,12 +104,12 @@ export interface Piles {
   piled: ReadonlySet<string>;
 }
 
-export function edgePiles({ points, openId, box, top, floor, foot, reserveRight }: PileInput): Piles {
+export function edgePiles({ points, openId, box, top, floor, foot, reserveRight, covered }: PileInput): Piles {
   const past: Record<PileSide, { id: string; x: number; y: number }[]> = { above: [], below: [], left: [], right: [] };
   const sideById = new Map<string, PileSide>();
   for (const point of points) {
     if (point.id === openId) continue;
-    const side = sideOf(box, point, top);
+    const side = covered?.get(point.id) ?? sideOf(box, point, top);
     if (side === 'in') continue;
     past[side].push(point);
     sideById.set(point.id, side);

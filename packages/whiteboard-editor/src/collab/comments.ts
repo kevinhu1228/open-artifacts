@@ -23,7 +23,7 @@ import { toast } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { COMMENT_TEXT_BYTES, createComments, openMessageCount } from '@openartifactsai/editor-kit';
 import { boardPointTarget, elementBounds, type Box } from '@openartifactsai/whiteboard-core';
-import { surfaceRef } from '../canvas/BoardSurface.tsx';
+import { surfaceRef } from '../canvas/surface.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { revealBox } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
@@ -34,7 +34,9 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
 import { noteThreadChanged, sendThreadToAgent, type AskTarget } from './asks.ts';
-import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { beginInkStroke, dropPendingInk, endInkStroke, extendInkStroke, startCommentInk, useCommentInk } from './comment-ink.ts';
+import { anchorPlace, areaCommentDraft, commentElementAt, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { pickedWordsOn, startWordPick } from './word-pick.ts';
 
 export {
   anchorPlace,
@@ -59,6 +61,12 @@ const WHOLE_BOARD = 'Whole board';
 
 /** Screen pixels a press must move in comment mode to comment on an area. */
 const AREA_DRAG_PX = 6;
+
+/** …and a pen's, unless it goes on with a drawing (a pen wobbles as it lands). */
+const PEN_DRAG_PX = 16;
+
+/** Screen pixels a mouse or pen press runs, across or down, before it draws rather than clicks. */
+const INK_START_PX = 12;
 
 /** Where an anchor sits on the board now (see {@link anchorPlace}). */
 function placeNow(anchor: string) {
@@ -155,6 +163,27 @@ export function activeCommentPin(): { thread?: string; x: number; y: number; w?:
     : { thread: thread.id, x: round(place.point.x), y: round(place.point.y) };
 }
 
+/** The table cell under a client position, with the table it is in. */
+function tableCellUnder(clientX: number, clientY: number): { id: string; row: string; col: string } | undefined {
+  for (const node of document.elementsFromPoint(clientX, clientY)) {
+    const cell = node.closest<HTMLElement>('[data-wb-row][data-wb-col]');
+    const id = cell?.closest<HTMLElement>('[data-wb-id]')?.dataset.wbId;
+    const { wbRow: row, wbCol: col } = cell?.dataset ?? {};
+    if (id !== undefined && row !== undefined && col !== undefined) return { id, row, col };
+  }
+  return undefined;
+}
+
+/** The draft for a click in comment mode: on the item there (a table's cell under the pointer, or the words picked in it). */
+function clickCommentDraft(point: Point, client: Point): ReturnType<typeof pointCommentDraft> {
+  const elements = useBoard.getState().board.content.elements;
+  const measures = currentMeasures();
+  const element = commentElementAt(point, elements, measures);
+  const cell = element?.type === 'table' ? tableCellUnder(client.x, client.y) : undefined;
+  const picked = cell && cell.id === element?.id ? { id: cell.id, cell: { row: cell.row, col: cell.col } } : pickedWordsOn(element);
+  return pointCommentDraft(point, elements, measures, useCamera.getState().camera.zoom, true, picked);
+}
+
 /** The board point under a client position. */
 function boardPointAt(clientX: number, clientY: number, surface: HTMLElement): Point {
   const bounds = surface.getBoundingClientRect();
@@ -166,7 +195,8 @@ function boardPointAt(clientX: number, clientY: number, surface: HTMLElement): P
  * comment. Listens in the capture phase so the tools never see the press.
  */
 function watchCommentPresses(): () => void {
-  let press: { pointerId: number; start: Point; startClient: Point } | null = null;
+  // A mouse or pen draws ink (`inks`); Option, or a finger, drags out an area instead.
+  let press: { pointerId: number; start: Point; startClient: Point; pen: boolean; inks: boolean; inking: boolean } | null = null;
   let hoverFrame = 0;
   const setHover = (hover: Box | null): void => {
     if (!sameBox(useCommentDrag.getState().hover, hover)) useCommentDrag.setState({ hover });
@@ -194,6 +224,8 @@ function watchCommentPresses(): () => void {
   };
   /** Drops the press in progress without drafting anything. */
   const giveUp = (): void => {
+    // A stroke already drawn stays.
+    if (press?.inking) endInkStroke();
     press = null;
     if (useCommentDrag.getState().dragging !== null) useCommentDrag.setState({ dragging: null });
   };
@@ -211,7 +243,14 @@ function watchCommentPresses(): () => void {
     event.preventDefault();
     // Fingers still reach the camera, so two of them can pinch.
     if (event.pointerType !== 'touch') event.stopPropagation();
-    press = { pointerId: event.pointerId, start: boardPointAt(event.clientX, event.clientY, surface), startClient: { x: event.clientX, y: event.clientY } };
+    press = {
+      pointerId: event.pointerId,
+      start: boardPointAt(event.clientX, event.clientY, surface),
+      startClient: { x: event.clientX, y: event.clientY },
+      pen: event.pointerType === 'pen',
+      inks: event.pointerType !== 'touch' && !event.altKey,
+      inking: false,
+    };
   };
   const onMove = (event: PointerEvent): void => {
     const surface = surfaceRef.current;
@@ -221,8 +260,19 @@ function watchCommentPresses(): () => void {
     }
     if (event.pointerId !== press.pointerId || !surface) return;
     if (isPinching(surface)) return giveUp();
-    if (Math.hypot(event.clientX - press.startClient.x, event.clientY - press.startClient.y) < AREA_DRAG_PX) return;
+    const dx = event.clientX - press.startClient.x;
+    const dy = event.clientY - press.startClient.y;
     const point = boardPointAt(event.clientX, event.clientY, surface);
+    if (press.inking) return extendInkStroke(point);
+    const holding = useCommentInk.getState().strokes.length > 0;
+    if (Math.hypot(dx, dy) < (press.pen && !holding ? PEN_DRAG_PX : AREA_DRAG_PX)) return;
+    if (press.inks) {
+      // A short wobble is still a click; past it, or going on with a drawing, the press draws.
+      if (!holding && Math.max(Math.abs(dx), Math.abs(dy)) < INK_START_PX) return;
+      press.inking = true;
+      beginInkStroke(press.start);
+      return extendInkStroke(point);
+    }
     useCommentDrag.setState({
       dragging: { x: Math.min(press.start.x, point.x), y: Math.min(press.start.y, point.y), w: Math.abs(point.x - press.start.x), h: Math.abs(point.y - press.start.y) },
     });
@@ -231,15 +281,18 @@ function watchCommentPresses(): () => void {
     const surface = surfaceRef.current;
     if (!press || event.pointerId !== press.pointerId || !surface) return;
     if (isPinching(surface)) return giveUp();
-    const start = press.start;
+    const { start, startClient, inking } = press;
     press = null;
+    if (inking) return endInkStroke();
     const rect = useCommentDrag.getState().dragging;
     useCommentDrag.setState({ dragging: null });
     const elements = useBoard.getState().board.content.elements;
     const measures = currentMeasures();
     const zoom = useCamera.getState().camera.zoom;
     const release = boardPointAt(event.clientX, event.clientY, surface);
-    useComments.getState().setDraft(rect && rect.w > 0 && rect.h > 0 ? areaCommentDraft(rect, release, elements, measures, zoom) : pointCommentDraft(start, elements, measures, zoom));
+    if (rect && rect.w > 0 && rect.h > 0) return useComments.getState().setDraft(areaCommentDraft(rect, release, elements, measures, zoom));
+    dropPendingInk();
+    useComments.getState().setDraft(clickCommentDraft(start, startClient));
   };
   const onCancel = (event: PointerEvent): void => {
     if (!press || event.pointerId !== press.pointerId) return;
@@ -279,7 +332,7 @@ function reportToShell(): void {
  */
 export function startComments(): () => void {
   const comments = maybeSession()?.comments ?? null;
-  const stops: Array<() => void> = [];
+  const stops: Array<() => void> = [startWordPick(), startCommentInk()];
   useComments.setState({ on: useTool.getState().commentMode });
   if (comments) {
     void boardComments.start(comments);

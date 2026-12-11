@@ -78,6 +78,20 @@ export function spreadPins(points: readonly Point[], gap = 20): Point[] {
 }
 
 /**
+ * The pins (each a `size` px square at its top-left corner) that any of
+ * `bars` covers, with the edge each is nearer in a surface `height` tall:
+ * a covered pin goes to that edge's tab instead.
+ */
+export function pinsUnderBars(pins: readonly { id: string; left: number; top: number }[], bars: readonly Box[], size: number, height: number): Map<string, 'above' | 'below'> {
+  const covered = new Map<string, 'above' | 'below'>();
+  for (const pin of pins) {
+    const hit = bars.some((bar) => Math.max(pin.left, bar.x) < Math.min(pin.left + size, bar.x + bar.w) && Math.max(pin.top, bar.y) < Math.min(pin.top + size, bar.y + bar.h));
+    if (hit) covered.set(pin.id, pin.top + size / 2 < height / 2 ? 'above' : 'below');
+  }
+  return covered;
+}
+
+/**
  * Where a thread card opens next to its pin: to the right when it fits in
  * the viewport, else to the left; kept inside vertically.
  */

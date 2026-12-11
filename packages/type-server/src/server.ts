@@ -797,7 +797,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
             title: `Comment: ${thread.label}`.slice(0, 80),
             ...(how?.userText ? { userText: how.userText } : {}),
             ...(how?.selectionSnapshot !== undefined ? { selectionSnapshot: how.selectionSnapshot as SelectionSnapshot } : {}),
-            context: { comment: { id: thread.id, where: thread.label, location: thread.location, messages: thread.messages.map((m) => ({ from: m.author?.kind ?? 'user', name: m.author?.name ?? '', text: m.text })) } } },
+            context: { comment: { id: thread.id, where: thread.label, ...(thread.detail ? { detail: thread.detail } : {}), location: thread.location, messages: thread.messages.map((m) => ({ from: m.author?.kind ?? 'user', name: m.author?.name ?? '', text: m.text })) } } },
           'send',
         );
         const result = await sendToAgent({ root: artifact.root, artifactId: artifact.id, request, daemon, ...(how?.from ? { from: how.from } : {}) });

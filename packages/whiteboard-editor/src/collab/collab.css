@@ -213,6 +213,33 @@
   top: 0;
 }
 
+/* Comment ink */
+
+.wb-collab-overlay > .wb-comment-ink {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wb-comment-ink-strokes {
+  transition: opacity 250ms ease;
+}
+
+.wb-collab-overlay > .wb-comment-ink-undo {
+  display: flex;
+  padding: 1px;
+  border-radius: 8px;
+  background: var(--color-chrome);
+  box-shadow: var(--shadow-chrome);
+  translate: -50% -50%;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-comment-ink-strokes {
+    transition: none;
+  }
+}
+
 /* Cursors */
 
 .wb-cursor {

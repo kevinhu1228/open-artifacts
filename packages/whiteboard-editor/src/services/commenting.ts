@@ -18,6 +18,7 @@ import { isComposingKey } from '@openartifactsai/ui/keys';
 import { boardPointTarget, commentAreaCover, elementBounds, type BoardElement, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { areaCommentDraft, boardComments, itemCommentDraft, pointCommentDraft, useCommentDrag, useComments } from '../collab/comments.ts';
+import { currentPickedWords } from '../collab/word-pick.ts';
 import { describeElement } from '../elements/describe.ts';
 import { focusBoardHome } from '../elements/embed-control.ts';
 import {
@@ -285,36 +286,31 @@ function boardInView(): Box {
   return { x: corner.x, y: corner.y, w: Math.max(0, width - insets.left - insets.right) / camera.zoom, h: Math.max(0, height - insets.top - insets.bottom) / camera.zoom };
 }
 
-/** Starts a comment on an item, pinned near the top right of the part of it in view. */
-export function commentOnItem(element: BoardElement): void {
+/**
+ * Starts a comment on an item, pinned near the top right of the part of it
+ * in view (`selection`: the several items selected with it, which the
+ * comment is about).
+ */
+export function commentOnItem(element: BoardElement, selection?: ReadonlySet<ElementId>): void {
   if (!canCommentHere()) return;
   const { elements, measures, zoom } = elementsAndMeasures();
   const box = elementBounds(element, measures);
   if (!box) return;
-  useComments.getState().setDraft(itemCommentDraft(element, itemPinPoint(box, boardInView(), zoom), elements, measures, zoom));
+  useComments.getState().setDraft(itemCommentDraft(element, itemPinPoint(box, boardInView(), zoom), elements, measures, zoom, currentPickedWords(), selection));
 }
 
 /**
- * "Comment" in the menus: on the one item, on the area of several (pinned
- * at its bottom right), or on the board at `point` (on what is there when
- * `onItem`).
+ * "Comment" in the menus: on the one item; on several, pinned on the first
+ * selected and named for how many there are; or on the board at `point` (on
+ * what is there when `onItem`).
  */
 export function commentFromMenu(ids: readonly ElementId[], point: Point, onItem: boolean): void {
   if (!canCommentHere()) return;
   const { elements, measures, zoom } = elementsAndMeasures();
   const byId = useBoard.getState().byId;
   const items = ids.flatMap((id) => byId.get(id) ?? []);
-  if (items.length === 1) return commentOnItem(items[0]!);
-  if (items.length > 1) {
-    const boxes = items.flatMap((element) => elementBounds(element, measures) ?? []);
-    if (boxes.length === 0) return;
-    const x = Math.min(...boxes.map((box) => box.x));
-    const y = Math.min(...boxes.map((box) => box.y));
-    const area = { x, y, w: Math.max(...boxes.map((box) => box.x + box.w)) - x, h: Math.max(...boxes.map((box) => box.y + box.h)) - y };
-    useComments.getState().setDraft(areaCommentDraft(area, { x: area.x + area.w, y: area.y + area.h }, elements, measures, zoom));
-    return;
-  }
-  useComments.getState().setDraft(pointCommentDraft(point, elements, measures, zoom, onItem));
+  if (items.length > 0) return commentOnItem(items[0]!, items.length > 1 ? new Set(items.map((element) => element.id)) : undefined);
+  useComments.getState().setDraft(pointCommentDraft(point, elements, measures, zoom, onItem, currentPickedWords()));
 }
 
 /**

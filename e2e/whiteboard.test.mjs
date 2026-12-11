@@ -6084,4 +6084,239 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
+
+  describe('whiteboard polish: comments', { skip: noBrowser }, () => {
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const layer = "document.querySelector('[data-comment-layer]')?.shadowRoot";
+    const composer = `${layer}?.querySelector('textarea')`;
+    // The open thread's card (the comment box, before it is posted, sits in the same kind of popover).
+    const card = `${layer}?.querySelector('[data-comment-card] article')`;
+    const popover = `${layer}?.querySelector('[data-comment-card]')`;
+    const ink = "document.querySelectorAll('[data-testid=comment-ink] path').length";
+    const frame = "document.querySelectorAll('.wb-comment-area').length";
+    /** A board with a note, a table and a shape. */
+    const commentBoard = name => {
+      const board = tmpDir(name);
+      const elements = {
+        n1: { type: 'note', x: 0, y: 0, w: 200, h: 160, color: 'yellow', text: 'Ship it on Friday', tilt: 0 },
+        t1: { type: 'table', x: 300, y: 0, head: true, color: 'white', cols: { c1: { at: 1 }, c2: { at: 2 } }, rows: { r1: { at: 1, c1: 'First', c2: 'Second' }, r2: { at: 2, c1: 'A', c2: 'B' } } },
+        box: { type: 'shape', kind: 'rect', x: 0, y: 300, w: 160, h: 100, color: 'white', text: 'Box' },
+      };
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Comments', order: Object.keys(elements) }));
+      for (const [id, element] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(element));
+      return board;
+    };
+    const threads = board => (fs.existsSync(path.join(board, 'comments.json')) ? JSON.parse(fs.readFileSync(path.join(board, 'comments.json'), 'utf8')).threads : []);
+    const thread = (board, text) => threads(board).find(each => each.messages[0]?.text === text);
+    /** Types into the open comment box and posts it; returns the saved thread. */
+    const post = async (p, board, text, what) => {
+      assert.ok(await p.waitFor(`${layer}?.activeElement === ${composer}`, 5000), `${what}: the comment box does not open with the caret in it`);
+      await p.type(text);
+      await p.press('Enter');
+      assert.ok(await until(() => thread(board, text), 10000), `${what}: the comment is not saved (${JSON.stringify(threads(board).map(each => each.messages.map(message => message.text)))}, the box holds ${JSON.stringify(await p.evaluate(`${composer}?.value ?? null`))})`);
+      // The new thread's card takes the comment box's place.
+      assert.ok(await p.waitFor(`${card}?.textContent.includes(${JSON.stringify(text)})`, 5000), `${what}: the thread's card does not open`);
+      return thread(board, text);
+    };
+    /** Closes the open card, keeping comment mode on. */
+    const closeCard = async p => {
+      await p.evaluate(`${composer}?.focus()`);
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!${popover}`, 5000), 'the card stays open');
+      if (!await p.evaluate(`!!${at('.wb-surface.wb-commenting')}`)) await commentMode(p);
+    };
+    /** Draws with the mouse through `points` (client pixels). */
+    const draw = async (p, points) => {
+      const [[x, y]] = points;
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      for (const [px, py] of points.slice(1)) {
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py, button: 'left', buttons: 1 });
+        await pause(8);
+      }
+      const [ex, ey] = points.at(-1);
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: ex, y: ey, button: 'left', buttons: 0, clickCount: 1 });
+    };
+    /** A ring drawn a little past where it began, round a client point. */
+    const ring = ([cx, cy], rx, ry) => Array.from({ length: 50 }, (_, index) => {
+      const turn = (index / 49) * Math.PI * 2.1;
+      return [cx + rx * Math.cos(turn), cy + ry * Math.sin(turn)];
+    });
+    const commentMode = async p => {
+      await p.click(...await p.evaluate(center('button[aria-label=Comment]')));
+      assert.ok(await p.waitFor(`!!${at('.wb-surface.wb-commenting')}`, 3000), 'comment mode is on');
+    };
+    const cursorOf = selector => `getComputedStyle(${at(selector)}).cursor`;
+
+    it('comments on words picked in a note and on a table cell, with an own-color pointer that steps aside after a click', { timeout: 60000 }, async () => {
+      const board = commentBoard('whiteboard-comment-words');
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      const note = '.wb-elements [data-wb-id="n1"]';
+      try {
+        assert.ok(await p.waitFor(`!!${at(note)}`, 10000));
+        await p.evaluate('window.__openArtifactsWhiteboard.setCamera({ x: -100, y: -100, zoom: 1 })');
+        await p.clickTimes(...await p.evaluate(center(note)), 2);
+        assert.ok(await p.waitFor(`!!${at(note + ' .wb-edit')}`, 3000), 'the note opens for typing');
+        await p.evaluate(`(() => {
+          const walker = document.createTreeWalker(${at(note + ' .wb-edit')}, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node && !node.data.includes('on Friday')) node = walker.nextNode();
+          const range = document.createRange();
+          range.setStart(node, node.data.indexOf('on Friday'));
+          range.setEnd(node, node.data.indexOf('on Friday') + 9);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        })()`);
+        // The agent sees the picked words in the view context.
+        assert.ok(await until(async () => {
+          const { stdout } = await run.run(['context', board]);
+          return /"words": \{\s*"text": "on Friday"\s*\}/.test(stdout) && /"wordsAt": 8/.test(stdout);
+        }, 10000), 'the view context does not name the picked words');
+
+        // A click on the note in comment mode comments on those words.
+        await commentMode(p);
+        const bubble = await p.evaluate(cursorOf('.wb-surface'));
+        assert.match(bubble, /^url\("data:image\/svg\+xml,.+"\) 2 26, crosshair$/, 'the pointer is not the comment bubble');
+        assert.match(decodeURIComponent(bubble), /fill="#[0-9a-f]{6}" stroke="#fff"/i, 'the bubble is not filled with a color');
+        await p.click(...await p.evaluate(center(note)));
+        assert.ok(await p.waitFor(`${layer}?.textContent.includes('\u201con Friday\u201d')`, 5000), 'the comment box does not name the words');
+        // After the click the plain arrow shows, so the pointer does not cover the comment box; moving off brings the bubble back.
+        assert.ok(await p.waitFor(`${cursorOf(note)} === 'default'`, 3000), `the pointer stays ${await p.evaluate(cursorOf(note))}`);
+        const [x, y] = await p.evaluate(center(note));
+        await p.hover(x - 60, y + 60);
+        assert.ok(await p.waitFor(`${cursorOf(note)}.startsWith('url(')`, 3000), 'the bubble does not come back');
+        const words = await post(p, board, 'About these words', 'the words');
+        assert.equal(words.label, '\u201con Friday\u201d');
+        assert.equal(words.detail, 'selected: elements/n1 note "Ship it on Friday"; words: "on Friday" at 8');
+
+        // A click on a table cell comments on that cell.
+        await closeCard(p);
+        await p.click(...await p.evaluate(center('[data-wb-row="r2"][data-wb-col="c2"]')));
+        assert.ok(await p.waitFor(`${layer}?.textContent.includes('Table, row 2, column 2')`, 5000), 'the comment box does not name the cell');
+        const cell = await post(p, board, 'About this cell', 'the cell');
+        assert.equal(cell.detail, 'selected: elements/t1 table; cell: r2/c2');
+
+        // Comment in the menu of two selected items: named for how many, the agent reads both.
+        await closeCard(p);
+        await p.click(...await p.evaluate(center('button[aria-label=Comment]')));
+        assert.ok(await p.waitFor(`!${at('.wb-surface.wb-commenting')}`, 3000), 'comment mode stays on');
+        await p.click(...await p.evaluate(center(note)));
+        await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="box"]')), { shift: true });
+        assert.ok(await p.waitFor("window.__openArtifactsWhiteboard.state().selection?.length === 2", 3000), `the selection is ${JSON.stringify(await p.evaluate('window.__openArtifactsWhiteboard.state().selection'))}`);
+        await p.rightClick(...await p.evaluate(center(note)));
+        const menuRow = "[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === 'Comment')";
+        assert.ok(await p.waitFor(menuRow, 3000), 'the menu offers Comment');
+        await p.click(...await p.evaluate(`(() => { const r = ${menuRow}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        assert.ok(await p.waitFor(`${layer}?.textContent.includes('2 items')`, 5000), 'the comment box does not say how many items');
+        const both = await post(p, board, 'About these two', 'two items');
+        assert.equal(both.label, '2 items');
+        assert.equal(both.detail, 'selected: elements/n1 note "Ship it on Friday", elements/box shape "Box"');
+
+        const { stdout } = await run.run(['comments', board]);
+        assert.match(stdout, /on: selected: elements\/n1 note "Ship it on Friday"; words: "on Friday" at 8/);
+        assert.match(stdout, /on: selected: elements\/t1 table; cell: r2\/c2/);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('turns a ring drawn round an item into a comment that says so: saved, read back and sent to the agent', { timeout: 90000 }, async () => {
+      const board = commentBoard('whiteboard-comment-ink');
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const waiting = await run.start(['wait', board, '--timeout', '60'], { firstLine: false });
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      const box = '.wb-elements [data-wb-id="box"]';
+      try {
+        assert.ok(await p.waitFor(`!!${at(box)}`, 10000));
+        assert.ok(await until(() => fs.existsSync(path.join(board, '_agent', 'waiting')), 10000), 'wait wrote no heartbeat');
+        await p.evaluate('window.__openArtifactsWhiteboard.setCamera({ x: -100, y: -100, zoom: 1 })');
+        await commentMode(p);
+        const pointer = decodeURIComponent(await p.evaluate(cursorOf('.wb-surface')));
+        const [x, y] = await p.evaluate(center(box));
+
+        // With Option held a drag still marks out an area, framed, with no ink.
+        await p.dragMouse([x - 120, y - 80], [x + 120, y + 80], { alt: true });
+        assert.ok(await p.waitFor(`!!${composer} && ${frame} === 1 && ${ink} === 0`, 5000), 'an Option-drag is not an area comment');
+        await closeCard(p);
+
+        // A ring round the box: the comment box opens on it at once, with the ink instead of a frame.
+        await draw(p, ring([x, y], 120, 80));
+        assert.ok(await p.waitFor(`!!${composer} && ${ink} === 3 && ${frame} === 0`, 5000), `no comment on the ring: ink ${await p.evaluate(ink)}, frames ${await p.evaluate(frame)}`);
+        assert.ok(await p.evaluate(`${layer}.textContent.includes('Area \u00b7 1 item')`), 'the comment box does not name what the ring is round');
+        // The ink is in this person's color, the comment pointer's.
+        const color = await p.evaluate("document.querySelectorAll('[data-testid=comment-ink] path')[2].getAttribute('stroke')");
+        assert.ok(pointer.includes(`fill="${color}"`), `the ink (${color}) and the pointer differ in color`);
+        // Undo last mark takes the ring back: the comment stays, on the plain area.
+        await p.click(...await p.evaluate(center('[data-testid=comment-ink-undo]')));
+        assert.ok(await p.waitFor(`!!${composer} && ${frame} === 1 && !${at('[data-testid=comment-ink-undo]')}`, 3000), 'undo did not leave a plain area comment');
+        await draw(p, ring([x, y], 120, 80));
+        assert.ok(await p.waitFor(`!!${composer} && ${ink} === 3 && ${frame} === 0`, 5000), 'a ring drawn again is not the comment');
+
+        // Sent to the agent.
+        await p.click(...await p.evaluate(`(() => { const r = ${layer}.querySelector('[role=checkbox]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        assert.ok(await p.waitFor(`${layer}.querySelector('[role=checkbox]').getAttribute('aria-checked') === 'true'`, 3000), 'Send to the agent is not ticked');
+        const drawn = await post(p, board, 'Make this bigger', 'the ring');
+        assert.match(drawn.anchor, /^wa/, 'the comment is not on an area');
+        assert.equal(drawn.label, 'Area \u00b7 1 item');
+        assert.match(drawn.detail, /^selected: elements\/box shape "Box"; area: [-\d]+,[-\d]+, \d+\u00d7\d+; drawing: oval round elements\/box shape$/);
+        assert.ok(await p.waitFor(`${ink} === 0`, 3000), 'the ink stays after the comment is posted');
+        const { code } = await waiting.exited;
+        assert.equal(code, 0, waiting.stdout());
+        assert.match(waiting.stdout(), /drawing: oval round elements\/box shape/);
+
+        // Read back after a reload.
+        await p.cdp('Page.reload', {});
+        assert.ok(await p.waitFor(`!!${layer}?.querySelector('[data-comment-pin="${drawn.id}"]')`, 10000), 'the comment is not on the board after a reload');
+        const { stdout } = await run.run(['comments', board]);
+        assert.match(stdout, /drawing: oval round elements\/box shape/);
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.close();
+        waiting.child?.kill('SIGTERM');
+        await waiting.exited;
+        await run.run(['stop', board]);
+      }
+    });
+
+    it('keeps comment pins out from under the zoom bar, with no comment pointer over it or the notices', { timeout: 60000 }, async () => {
+      const board = commentBoard('whiteboard-comment-zoom-bar');
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      const bar = '[data-wb-region="zoom"]';
+      try {
+        assert.ok(await p.waitFor(`!!${at('.wb-elements [data-wb-id="box"]')} && !!${at(bar)}`, 10000));
+        await p.evaluate('window.__openArtifactsWhiteboard.setCamera({ x: -100, y: -100, zoom: 1 })');
+        await commentMode(p);
+        // A pin on an empty spot.
+        await p.click(700, 400);
+        const pinned = await post(p, board, 'Under the bar', 'a pin');
+        await closeCard(p);
+        const pin = `${layer}?.querySelector('[data-comment-pin="${pinned.id}"]')`;
+        assert.ok(await p.waitFor(`!!${pin}`, 3000), 'no pin');
+        // Moved under the zoom bar, the pin joins the tab at the nearer edge; just beside it, it is a pin again.
+        const { x, y } = pinned.location;
+        const [left, top, width, height] = await p.evaluate(`(() => { const r = ${at(bar)}.getBoundingClientRect(); const s = ${at('.wb-surface')}.getBoundingClientRect(); return [r.x - s.x, r.y - s.y, r.width, r.height]; })()`);
+        const tabbed = `[...${layer}.querySelectorAll('[data-comment-edge-pile]')].some(tab => tab.dataset.commentEdgePileThreads.split(' ').includes('${pinned.id}'))`;
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: ${x - left - width / 2}, y: ${y - top - height / 2 + 4}, zoom: 1 })`);
+        assert.ok(await p.waitFor(`!${pin} && ${tabbed}`, 3000), `the pin stays under the zoom bar: ${await p.evaluate(`JSON.stringify([${pin}?.getBoundingClientRect(), ${at(bar)}.getBoundingClientRect(), [...${layer}.querySelectorAll('[data-comment-edge-pile]')].map(tab => tab.dataset.commentEdgePile + ':' + tab.dataset.commentEdgePileThreads), !!${card}])`)}`);
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: ${x - left + 80}, y: ${y - top - height / 2 + 4}, zoom: 1 })`);
+        assert.ok(await p.waitFor(`!!${pin} && !${tabbed}`, 3000), 'the pin beside the zoom bar is not shown');
+
+        // Neither the zoom bar nor the notices show the comment pointer.
+        assert.ok(!(await p.evaluate(cursorOf(bar))).startsWith('url('), 'the zoom bar shows the comment pointer');
+        assert.ok(await p.evaluate(`(() => {
+          const note = document.createElement('div');
+          note.style.cssText = 'width: 40px; height: 20px; pointer-events: auto';
+          ${at('[data-toast-viewport]')}.append(note);
+          const plain = !getComputedStyle(note).cursor.startsWith('url(') && !note.closest('.wb-surface');
+          note.remove();
+          return plain;
+        })()`), 'a notice shows the comment pointer');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+  });
 });

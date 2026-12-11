@@ -9,13 +9,13 @@
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { installRightDragPan } from '@openartifactsai/editor-kit';
-import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
 import { cameraLayerTransform, panBy } from '../lib/camera.ts';
 import { boardPages } from '@openartifactsai/whiteboard-core';
 import { whiteboardRegionLabel } from '../elements/describe.ts';
 import { PAGE_MESSAGES } from '../services/pages.ts';
 import { aimPress } from '../services/aim.ts';
 import { areaChoicePress } from '../services/commenting.ts';
+import { useCommentCursor } from '../collab/comment-cursor.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
@@ -56,6 +56,7 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
   const layer = useRef<HTMLDivElement>(null);
   const tool = useTool((state) => effectiveTool(state));
   const commenting = useTool((state) => state.commentMode);
+  const commentCursor = useCommentCursor(commenting);
   // The board fades in once, when it is first shown.
   const arrives = useBoard((state) => state.revealed);
   // Flowing arrows stand still when the viewer turned "Animate lines" off (elements.css).
@@ -285,8 +286,8 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
     <div
       ref={surface}
       className={`wb-surface wb-tool-${tool}${commenting ? ' wb-commenting' : ''}`}
-      // Comment mode's pointer is the comments' speech bubble, as in every editor (styles.css).
-      style={commenting ? ({ '--wb-comment-cursor': COMMENT_CURSOR } as CSSProperties) : undefined}
+      // Comment mode's pointer is the comment bubble in this person's color (styles.css).
+      style={commenting ? ({ '--wb-comment-cursor': commentCursor } as CSSProperties) : undefined}
       {...(spacePan ? { 'data-wb-space-pan': '' } : {})}
       {...(stillLines ? { 'data-wb-still-lines': '' } : {})}
       {...(arrives ? { 'data-wb-arrives': '' } : {})}

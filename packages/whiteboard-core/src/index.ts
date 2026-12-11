@@ -92,6 +92,7 @@ export * from './history.ts';
 export * from './version-board.ts';
 export * from './claims.ts';
 export * from './comment-anchors.ts';
+export * from './comment-words.ts';
 export * from './view-context.ts';
 export * from './clipboard.ts';
 export * from './copied-lines.ts';

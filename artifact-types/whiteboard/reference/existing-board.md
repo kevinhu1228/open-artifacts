@@ -43,7 +43,8 @@ what was selected and the view context. Standalone, `open-artifacts wait <root>`
 The view context (`open-artifacts context`, or the block the host adds to the message) holds what the viewer's page
 reports: `viewer` (`{id, name}` of the person), `selected` (ids, newest last, no more than 20; when more are
 selected, `selectedCount` holds the full number) and `selection` (labels for up to five), `viewport`,
-`pin` (where an open comment is attached), `editing` (what they are typing in), `moving`, `claim` (the
+`pin` (where an open comment is attached), `editing` (what they are typing in), `cell`, `words` and `wordsAt` (the
+table cell, or the words, they picked in the selected item, and where those words start in its text), `moving`, `claim` (the
 key for your claim), `page` (the page they have open, on a board with more than one: `reference/pages.md`), `part` and `partId` (the layer they picked in the selected drawing, `reference/drawing.md`),
 `pinnedStyle` (the style they pinned for your next drawings), `issues` (up to five problems the page measured in what they see, worst first:
 words something covers, an item sticking out of its section, a section's contents tight against its
@@ -51,7 +52,8 @@ edge, an embed cut off over its limit; `issuesMore` counts the rest), and `dirty
 differ from what you read), and, standalone, `edits`: how many changes people made to elements since you last
 ran `read-db` (above 0, read again before you write). "This box" is `editing` if set, else the last of `selected`. With no
 context and no way to tell, ask which they mean. A comment sent to you was written on the board and is
-about what it is pinned to.
+about what it is pinned to; its context line may add the words or cell it is on (`words: "..." at 12`,
+`cell: <row>/<column>`), or what they drew to point it out (`drawing: oval round elements/a note; ...`).
 
 Reading the board gives you an uploaded picture's address, not what it shows: to see it, open its file. Its `src` is
 `/_blob/<id>`, and the file is `<root>/_blobs/<id>.<ext>`, the extension giving its type; open it with your file or

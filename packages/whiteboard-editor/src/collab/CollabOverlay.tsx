@@ -13,6 +13,7 @@ import { boardToScreen } from '../lib/camera.ts';
 import { useTurn } from '../services/agent-turn.ts';
 import { useCamera } from '../state/camera.ts';
 import { AreaGrips } from './AreaGrip.tsx';
+import { CommentInk } from './CommentInk.tsx';
 import { CommentPins } from './CommentPins.tsx';
 import { CursorChatBox } from './CursorChatBox.tsx';
 import { useClaimViews, useFading } from './hooks.ts';
@@ -57,6 +58,7 @@ export function CollabOverlay() {
       <TurnCursor />
       <PeerCursors />
       <AreaGrips />
+      <CommentInk />
       <CommentPins />
       <CursorChatBox />
     </div>

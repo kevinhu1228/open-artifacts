@@ -27,7 +27,7 @@ import { openMessageCount, queuedNote, WAIT_FOR_STATUS_CHANGE, type CommentsCont
 import { ALL_COMMENTS_RIGHT } from './CommentList.tsx';
 import { agentSessionLine, draftedText } from '../agent.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
-import { screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type Point } from './pins.ts';
+import { pinsUnderBars, screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type Point } from './pins.ts';
 
 /** Pixels the pointer must travel before a press becomes a drag. */
 const DRAG_THRESHOLD = 5;
@@ -576,6 +576,11 @@ export interface CommentPinsProps<A> {
   piles?: boolean;
   /** Bars over the surface's edges (px): a toolbar at its top or its bottom, which the tabs keep clear of. */
   insets?: { top?: number; bottom?: number };
+  /**
+   * Boxes on the surface (px) that pins must not sit under, such as a zoom bar: a pin there (but the open thread's)
+   * joins the tab at the nearer of the top and bottom edges.
+   */
+  avoid?(): readonly Box[];
 }
 
 interface Anchored<A> {
@@ -591,7 +596,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, avoid }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -642,6 +647,13 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
   const lit = screenTransform ? cachedHighlight : focus && highlight ? highlight(focus.anchor) : null;
   const pinned = placed.filter((p) => p.thread);
 
+  const bars = piles ? (avoid?.() ?? []) : [];
+  const covered = bars.length === 0 ? undefined : pinsUnderBars(
+    pinned.filter((p) => p.key !== active).map((p) => ({ id: p.key, ...pinBox(p.screen, viewport) })),
+    bars,
+    PIN,
+    viewport.height,
+  );
   const pileSet = piles
     ? edgePiles({
         points: pinned.map((p) => ({ id: p.key, x: p.screen.x, y: p.screen.y })),
@@ -651,6 +663,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, a
         floor: insets?.top ?? 0,
         foot: insets?.bottom ? insets.bottom + 8 : 0,
         reserveRight: listOpen ? ALL_COMMENTS_RIGHT : 0,
+        covered,
       })
     : null;
   const shown = pinned.filter((p) => !pileSet?.piled.has(p.key)).map((p) => ({ ...p, box: pinBox(p.screen, viewport) }));

@@ -15,6 +15,7 @@ import type { CommentThread } from '@openartifactsai/runtime';
 import { elementBounds } from '@openartifactsai/whiteboard-core';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import type { Box, Camera, PinPlace, Point } from '@openartifactsai/editor-kit';
+import { surfaceRef } from '../canvas/surface.ts';
 import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -44,6 +45,17 @@ export function useAgentBadge(): AgentBadge {
   return useMemo(() => ({ available, name, wakesIdle, ...(session ? { session } : {}) }), [available, name, wakesIdle, session]);
 }
 
+/** The zoom bar on the board (px from its top left): pins there move to the edge's tab. */
+function zoomBarBoxes(): Box[] {
+  const surface = surfaceRef.current;
+  if (!surface) return [];
+  const origin = surface.getBoundingClientRect();
+  return [...document.querySelectorAll('[data-wb-region="zoom"]')].flatMap((bar): Box[] => {
+    const at = bar.getBoundingClientRect();
+    return at.width > 0 && at.height > 0 ? [{ x: at.left - origin.left, y: at.top - origin.top, w: at.width, h: at.height }] : [];
+  });
+}
+
 /** Every comment pin in view, the open card and the composer. */
 export function CommentPins() {
   const elements = useBoard((state) => state.board.content.elements);
@@ -58,8 +70,8 @@ export function CommentPins() {
 
   const place = useCallback(
     (anchor: BoardAnchor): PinPlace | null => {
-      // A comment being written sits where it was clicked (an area's top-right corner).
-      if (isCommentDraft(anchor)) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
+      // A comment being written sits where it was clicked (an area's top-right corner; a drawing's at the corner it is pinned to).
+      if (isCommentDraft(anchor) && !anchor.inked) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
       const at = anchorPlace(anchor.anchor, elements, measures, board.zoom);
       return at ? { world: at.point, state: 'ok' } : null;
     },
@@ -81,7 +93,7 @@ export function CommentPins() {
 
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} avoid={zoomBarBoxes} />
     </div>
   );
 }

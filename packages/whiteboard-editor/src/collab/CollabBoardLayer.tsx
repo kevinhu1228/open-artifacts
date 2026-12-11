@@ -157,7 +157,7 @@ function CommentAreas() {
   const measures = useMeasures((state) => state.measures);
   const thread = active ? threads.find((other) => other.id === active) : undefined;
   const activeRect = thread ? anchorPlace(thread.anchor, elements, measures)?.rect : undefined;
-  const draftRect = draft && isCommentDraft(draft) && 'w' in draft.at ? draft.at : undefined;
+  const draftRect = draft && isCommentDraft(draft) && !draft.inked && 'w' in draft.at ? draft.at : undefined;
   const rect = dragging ?? draftRect ?? activeRect;
   // Nothing outlined under the pointer while a card or the composer is open (a click there only closes it).
   const outline = !dragging && draft === null && !active ? hover : null;
