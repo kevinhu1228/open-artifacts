@@ -56,7 +56,7 @@ deleteRows {sheet, rows}
 deleteColumns {sheet, columns}
 deleteSheet {sheet}
 setSheetSettings {sheet, settings: {lastFrozenRow?: number|null, lastFrozenColumn?: string|null, areGridlinesHidden?: true|false, isHidden?: true|false}}
-makeDropdown {sheet, range, options: [{label, color: …}]}
+makeDropdown {sheet, range, options: [{label, color: …}], allowsSeveral?: true|false}
 setDropdownOptions {sheet, dropdownId, options: [{optionId: string|null, label, color: …}]}
 setCellTable {sheet, cellTableId?, cellTable: {columns, headerRows, footerRows: string|null}|null}
 setProtection {sheet, protectionId?, protection: {range: string|null, openRanges?: [string], editors?: [string]}|null}
@@ -152,6 +152,7 @@ In the page, people with the access for it have find and replace, undo, version 
 Asked for one of these, say that you cannot do it and where the page may offer it; do not imitate it by rewriting the sheet unless the person agrees.
 People can filter each table of a sheet in the page, however many there are, so a table takes no call to be filterable, and no call sets a filter.
 A person's filter is for them alone, and it hides whole rows, with what lies beside the table in them.
+When `readSheets` gives a table a `defaultView`, everybody who opens the Sheet sees the table through that saved view at first: it can hide rows that your reads still return.
 
 ### Where the rest is
 

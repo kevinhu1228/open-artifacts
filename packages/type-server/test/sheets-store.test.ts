@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { after, describe, it } from 'node:test';
-import { type Engine, engineOf, isObject, type Json, type JsonObject, type SheetFrame } from '@openartifactsai/sheets-core';
+import { type EditsToTakeBack, type Engine, engineOf, isObject, type Json, type JsonObject, type SheetFrame, type SheetReadRefusal } from '@openartifactsai/sheets-core';
 import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
 import { EARLIER_STOCK_CHART_PROGRAMS, STOCK_CHART_PROGRAMS } from '@openartifactsai/sheets-core/stock-charts';
 import { runSheetsCommand } from '../src/sheets/cli.ts';
@@ -85,6 +85,9 @@ function setCell(root: string, row: number, column: number, value: Json): Json[]
   const input = typeof value === 'number' ? { kind: 'number', value } : { kind: 'text', value };
   return [{ kind: 'setCells', sheetId: ids.sheetId, cells: [{ r: ids.r(row), c: ids.c(column), input }] }];
 }
+
+/** The names of the sheets, in order. */
+const sheetsOf = (store: SheetStore): string[] => (store.agentRead({ kind: 'readSheets' }).sheets as JsonObject[]).map((sheet) => sheet.name as string);
 
 describe('SheetStore', () => {
   it('starts a new Sheet: its meta, an empty log, a snapshot and the clock', () => {
@@ -350,6 +353,50 @@ describe('SheetStore', () => {
     assert.equal(history.rows[2]!.actor.isAgent, true);
   });
 
+  it('undoes an edit and restores a deleted sheet, both worked out from the whole log', () => {
+    const { root, store } = budget();
+    assert.deepEqual(store.agentUpdate({ kind: 'applyEdits', base: 2, edits: [{ kind: 'addSheet', name: 'Notes' }, { kind: 'writeCells', sheet: 'Notes', topLeft: 'A1', rows: [['kept']] }] }), { revision: 3 });
+    const { v } = idsOf(root);
+    assert.deepEqual(store.send({ opId: 'change', v, base: 3, ops: setCell(root, 1, 1, 1500) }, owner), { kind: 'saved', revision: 4 });
+    assert.deepEqual(store.agentUpdate({ kind: 'applyEdits', base: 4, edits: [{ kind: 'deleteSheet', sheet: 'Notes' }] }), { revision: 5 });
+    const deleted = readEdits(path.join(root, SHEET_DIR)).edits[4]!;
+    assert.deepEqual(deleted.ops, [{ kind: 'deleteSheet', sheetId: (deleted.ops[0] as JsonObject).sheetId, removedAs: 'Notes' }]);
+    assert.equal(deleted.v, 59);
+
+    /** Saves the edits a take-back answered, as the page does; the revision after them. */
+    const saveAll = (answer: EditsToTakeBack | SheetReadRefusal, base: number): number => {
+      assert.ok(answer.kind === 'editsToTakeBack' && answer.edits.length > 0, JSON.stringify(answer));
+      for (const back of answer.edits) {
+        assert.equal(back.base, answer.revision);
+        assert.deepEqual(store.send({ opId: `back${base}`, v: back.v as number, base, ops: back.ops as Json[] }, owner), { kind: 'saved', revision: base + 1 });
+        base += 1;
+      }
+      return base;
+    };
+    const undone = saveAll(store.read({ kind: 'editsThatUndo', ranges: [{ first: 4, last: 4 }] }, owner), 5);
+    assert.equal(cells(store, 'B2')[0]?.[0], 1200);
+    assert.deepEqual(sheetsOf(store), ['Sheet1']);
+
+    saveAll(store.read({ kind: 'editsThatRestore', revision: 3 }, owner), undone);
+    assert.deepEqual(sheetsOf(store), ['Sheet1', 'Notes']);
+    const notes = store.agentRead({ kind: 'readCells', sheet: 'Notes', range: 'A1' });
+    assert.deepEqual(Object.values(notes.rows as Record<string, Json[]>), [['kept']]);
+    assert.deepEqual(cells(store, 'B2:B4'), [[1200], [300], [{ formula: '=SUM(B2:B3)', value: 1500 }]]);
+  });
+
+  it('reads a cell holding several options of a dropdown as their labels, in the dropdown\'s order', () => {
+    const { root, store } = budget();
+    const { sheetId, r, c } = idsOf(root);
+    const color = { kind: 'none' };
+    const option = (n: number, label: string) => ({ optionId: `opt_baaaaaaaaa.${n}`, label });
+    const ops: Json[] = [
+      { kind: 'setDropdowns', sheetId, dropdowns: [{ dropdownId: 'ddn_baaaaaaaaa.0', options: [{ ...option(0, 'Red'), color }, { ...option(1, 'Blue'), color }], allowsSeveral: true }] },
+      { kind: 'setCells', sheetId, cells: [{ r: r(4), c: c(0), input: { kind: 'dropdownOptions', options: [option(1, 'Blue'), option(0, 'Red')] } }] },
+    ];
+    assert.deepEqual(store.send({ opId: 'several', v: 58, base: 2, ops }, owner), { kind: 'saved', revision: 3 });
+    assert.deepEqual(cells(store, 'A5'), [['Red, Blue']]);
+  });
+
   it('makes a chart: a widget, then a batch whose addChart names a widget made under a $lid', () => {
     const { store } = budget();
     const code = "export default () => <sheet.Visualize data-component='bars' sources={{rows: {kind: 'ref', ref: 'input/rows', adapter: {kind: 'cells'}}}}>{({rows}) => <svg width='480' height='280' role='img' aria-label='Costs'>{rows.slice(1).map((row, j) => <rect key={j} x={16 + j * 40} y={40} width={20} height={20} />)}</svg>}</sheet.Visualize>;\n";
@@ -397,6 +444,10 @@ describe('SheetStore', () => {
       { verb: 'update', payload: { kind: 'applyEdits', base: 1, edits: [{ kind: 'addChart', chart: { ...chart, widget: '$lid:x' } }] } },
     ]), (error: { body?: { data?: { refusal?: string; committed?: boolean } } }) => error.body?.data?.refusal === 'baseIsNotTheRevision' && error.body.data.committed === false);
     assert.equal(store.widgets.list().length, before);
+
+    // The charts' edits replay as the log records them, so a version before them can be restored.
+    const restore = store.read({ kind: 'editsThatRestore', revision: 2 }, owner);
+    assert.ok(restore.kind === 'editsToTakeBack' && restore.edits.length > 0, JSON.stringify(restore));
   });
 
   it('answers a new Sheet\'s reads, widgets and imports before any edit', async () => {

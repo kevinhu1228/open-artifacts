@@ -210,13 +210,8 @@ where the others are, and can follow one another's view from the list of who is 
 
 A few things are not part of Sheets. When the person asks for one, say so:
 
-- Several options picked in one dropdown cell (`"allowsSeveral": true` is refused with `severalOptionsNotHere`):
-  offer a single-choice dropdown instead, or a text column that lists tags.
 - An image of a chart for you to inspect: if you have a built-in browser, view the chart on the Sheet's page
   there.
-- Charts that follow the Sheet's locale by themselves: write the person's locale into the chart's code.
-- A default view shared by everyone who opens a table (`readSheets` has no such field): saved views and
-  filters are each person's own.
 
 ## The references
 

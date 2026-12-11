@@ -82,10 +82,10 @@ test('the sampler asks the model through sample.json, the data behind its read t
   assert.deepEqual(faults, []);
 });
 
-test('a reply that is not quite JSON is mended by the feature’s own mender', async () => {
-  const { page } = fakeSample(() => done('Here you go: ["sort-ascending", "freeze-r'));
-  const sampler = createAgentSampler(() => page, () => {}, { mendsReplies: (reply) => (reply.includes('"sort-ascending"') ? ['sort-ascending'] : undefined) });
-  assert.deepEqual(await sampler.ask({ words: 'Sort and freeze', data: null }, () => {}), { kind: 'answered', answer: ['sort-ascending'], isMended: true });
+test('a reply that is not quite JSON, with a closing brace too many, is mended', async () => {
+  const { page } = fakeSample(() => done('Here you go: {"sort":"ascending"}}'));
+  const sampler = createAgentSampler(() => page, () => {}, { mendsReplies: true });
+  assert.deepEqual(await sampler.ask({ words: 'Sort it', data: null }, () => {}), { kind: 'answered', answer: { sort: 'ascending' }, isMended: true });
 });
 
 test('a background ask waits for the grant: none yet means not asked, and the model never hears of it', async () => {

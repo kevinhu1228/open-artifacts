@@ -11,9 +11,9 @@ import { AgentError } from './errors.ts';
 import { CONNECTED_TABLE_EDIT_KINDS, connectedTableEdit } from './connected-tables.ts';
 import { namesAndProtectionsEdit } from './names-and-protections.ts';
 import { pivotTableEdit } from './pivot-tables.ts';
-import { conditionalFormatsOf, patternsOf } from './reads.ts';
+import { conditionalFormatsOf, formatBlocks, patternsOf } from './reads.ts';
 import { sheetSettingsEdit } from './sheet-settings.ts';
-import { checkKeys, pickSheet, runsBetween, type SheetView, sheetsOf, type WorkbookContents } from './workbook.ts';
+import { checkKeys, pickSheet, runsBetween, type SheetContents, type SheetView, sheetsOf, type WorkbookContents } from './workbook.ts';
 
 /** The most edits in one applyEdits. */
 export const MAX_EDITS = 64;
@@ -241,7 +241,7 @@ function applyEdit(edit: unknown, context: EditContext): boolean {
       const after = edit.afterRow;
       if (after !== null && (!Number.isInteger(after) || (after as number) < 1 || (after as number) > view.rowIds.length)) throw new AgentError('rowsNotReadable', `afterRow is a row number from 1 to ${view.rowIds.length}, or null for the top.`);
       if (after !== null && (after as number) - 1 >= t && (after as number) - 1 <= b) throw new AgentError('movedAfterWhatIsMoved', 'afterRow is one of the rows that move.');
-      return queued(context, { kind: 'moveRows', sheetId: view.sheetId, oneRow: view.rowIds[t], otherRow: view.rowIds[b], afterRow: after === null ? null : view.rowIds[(after as number) - 1] });
+      return queued(context, { kind: 'moveRows', sheetId: view.sheetId, rows: runsBetween(view.contents.rows, t, b), afterRow: after === null ? null : view.rowIds[(after as number) - 1] });
     }
     case 'moveColumns': {
       checkKeys(edit, ['sheet', 'columns', 'afterColumn']);
@@ -286,9 +286,24 @@ function applyEdit(edit: unknown, context: EditContext): boolean {
       return queued(context, sheetSettingsEdit(edit, sheet));
     case 'makeDropdown': {
       checkKeys(edit, ['sheet', 'range', 'options'], ['allowsSeveral']);
-      oneOptionPerCell(edit.allowsSeveral);
+      const allowsSeveral = whetherSeveral(edit.allowsSeveral);
+      const options = dropdownOptions(edit.options, false);
       const view = sheet();
-      return queued(context, { kind: 'makeDropdown', cells: view.engineBlock(view.range(edit.range)), options: dropdownOptions(edit.options, false) });
+      const block = view.range(edit.range);
+      // Made again over exactly its own cells with the same options, a dropdown stays as it is and only takes the setting.
+      const kept = dropdownOfBlock(view, block);
+      const same = kept !== undefined && sameOptions(kept.options, options);
+      if (!same) {
+        const several = view.filled().find(({ row, column, cell, spilled }) => !spilled && overlap({ top: row, bottom: row, left: column, right: column }, block) !== null && isObject(cell.input) && cell.input.kind === 'dropdownOptions');
+        if (several !== undefined) {
+          const address = a1(several.row, several.column);
+          throw new AgentError('severalOptionsInCell', `${address} holds several options of a dropdown, and a new dropdown would leave it blank. Change those options with setDropdownOptions, or write the cells first.`, { address });
+        }
+      }
+      const made = !same && queued(context, { kind: 'makeDropdown', cells: view.engineBlock(block), options });
+      const now = same ? kept : dropdownOfBlock(pickSheet(sheetsOf(context.read()), edit.sheet), block);
+      if (now === undefined || (now.allowsSeveral ?? false) === allowsSeveral) return made;
+      return queued(context, { kind: 'setWhetherDropdownAllowsSeveral', sheetId: view.sheetId, dropdownId: now.dropdownId, allowsSeveral }) || made;
     }
     case 'setDropdownOptions': {
       checkKeys(edit, ['sheet', 'dropdownId', 'options']);
@@ -399,6 +414,34 @@ function checkFormat(format: EngineMessage): void {
   }
 }
 
+type SheetDropdown = NonNullable<SheetContents['dropdowns']>[number];
+
+/** The dropdown whose cells are exactly those of `block`, if there is one. A cell takes the cell control of the last format block over it that sets one. */
+function dropdownOfBlock(view: SheetView, block: Block): SheetDropdown | undefined {
+  const blocks = formatBlocks(view).filter(({ format }) => 'cellControl' in format);
+  const dropdownAt = (row: number, column: number): string | null => {
+    const at = { top: row, bottom: row, left: column, right: column };
+    const control = blocks.findLast(({ block: b }) => overlap(b, at) !== null)?.format.cellControl;
+    return isObject(control) && control.kind === 'dropdown' && typeof control.dropdownId === 'string' ? control.dropdownId : null;
+  };
+  const cellsIn = (b: Block) => (b.bottom - b.top + 1) * (b.right - b.left + 1);
+  const id = dropdownAt(block.top, block.left);
+  const mine = blocks.filter(({ format }) => isObject(format.cellControl) && format.cellControl.dropdownId === id);
+  if (id === null || cellsIn(block) + mine.reduce((n, { block: b }) => n + cellsIn(b), 0) > 100_000) return undefined;
+  for (let row = block.top; row <= block.bottom; row++) for (let column = block.left; column <= block.right; column++) if (dropdownAt(row, column) !== id) return undefined;
+  for (const { block: b } of mine)
+    for (let row = b.top; row <= b.bottom; row++)
+      for (let column = b.left; column <= b.right; column++) if (overlap({ top: row, bottom: row, left: column, right: column }, block) === null && dropdownAt(row, column) === id) return undefined;
+  return (view.contents.dropdowns ?? []).find((d) => d.dropdownId === id);
+}
+
+/** Whether a dropdown has these options, in this order: the same labels and the same colors. */
+function sameOptions(had: SheetDropdown['options'], given: EngineMessage[]): boolean {
+  const canonical = (value: unknown): string =>
+    isObject(value) ? `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}` : JSON.stringify(value);
+  return had.length === given.length && had.every((option, i) => option.label === given[i]!.label && canonical(option.color) === canonical(given[i]!.color));
+}
+
 function dropdownOptions(given: unknown, withIds: boolean): EngineMessage[] {
   if (!Array.isArray(given) || given.length === 0 || given.length > 100) throw new AgentError('dropdownOptionsNotReadable', 'options is a list of 1 to 100 options: [{"label": "Done", "color": {"kind": "standard", "hue": "green", "shade": 200}}].');
   return given.map((option) => {
@@ -498,17 +541,11 @@ function dateText(text: string, where: string, pattern: RegExp): string {
 }
 
 /** A bare number keeps the cell's format: in a cell that shows percents, 7 is 700%. */
-/** Dropdowns here hold one option a cell; allowsSeveral is accepted only as false. */
-function oneOptionPerCell(allowsSeveral: unknown): void {
-  switch (allowsSeveral) {
-    case undefined:
-    case false:
-      return;
-    case true:
-      throw new AgentError('severalOptionsNotHere', 'A dropdown here takes one option in each cell; allowsSeveral is not available. Make it without allowsSeveral and tell the person each cell holds one option.');
-    default:
-      throw new AgentError('unreadableEdit', 'allowsSeveral is true or false.');
-  }
+/** Whether a new dropdown lets a cell hold several of its options (`allowsSeveral`, false when left out). */
+function whetherSeveral(allowsSeveral: unknown): boolean {
+  if (allowsSeveral === undefined) return false;
+  if (typeof allowsSeveral !== 'boolean') throw new AgentError('unreadableEdit', 'allowsSeveral is true or false.');
+  return allowsSeveral;
 }
 
 /** The time zones the engine knows, by their current IANA names (Asia/Kolkata, not Asia/Calcutta or US/Eastern). */
@@ -627,7 +664,7 @@ function copyCells(from: SheetView, range: unknown, target: SheetView, toTopLeft
   }
   const grew = growToHold(target, at.top + (block.bottom - block.top), at.left + (block.right - block.left), context);
   const into = grew ? pickSheet(sheetsOf(context.read()), target.name) : target;
-  const pasted = queued(context, { kind: 'pasteCopiedCells', selected: into.engineBlock({ top: at.top, bottom: at.top, left: at.left, right: at.left }), copiedCellsAsText: asText, copiedColors: 'arePasted' });
+  const pasted = queued(context, { kind: 'pasteCopiedCells', selected: into.engineBlock({ top: at.top, bottom: at.top, left: at.left, right: at.left }), copiedCellsAsText: asText });
   return pasted || grew;
 }
 

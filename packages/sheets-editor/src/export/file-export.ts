@@ -63,6 +63,8 @@ export function createFileExport(format: ExportFormat, { shell, downloads, repor
 export interface CsvFile {
   filename: string;
   csv: string;
+  /** Called once the file is saved. */
+  onSaved?: () => void;
 }
 
 export interface CsvExport {
@@ -81,12 +83,32 @@ export function createCsvExport(deps: FileExportDeps): CsvExport {
           : async (title) => {
               const csvFile = await makeCsv(title);
               if (csvFile === null) return null;
-              return { filename: csvFile.filename, data: new TextEncoder().encode(UTF8_BOM + csvFile.csv) };
+              return {
+                filename: csvFile.filename,
+                data: new TextEncoder().encode(UTF8_BOM + csvFile.csv),
+                ...(csvFile.onSaved !== undefined && {
+                  onSaved: csvFile.onSaved,
+                }),
+              };
             },
       ),
   };
 }
 
 export const isErrorWithCode = (error: unknown): error is { code: string } => isNonNullObject(error) && typeof error.code === 'string';
+
+/** The downloads capability an agent object offers through `use('downloads')`, if it offers one. */
+export async function findAgentDownloads(agent: unknown): Promise<DownloadsCapability | null> {
+  if (!isNonNullObject(agent)) return null;
+  let { use } = agent;
+  if (typeof use !== 'function') return null;
+  let downloads: unknown = await use.call(agent, 'downloads');
+  return isDownloadsCapability(downloads) ? downloads : null;
+}
+const isDownloadsCapability = (capability: unknown): capability is DownloadsCapability =>
+  isNonNullObject(capability) && typeof capability.save === 'function';
+/** Whether files can be saved: always when no agent object is there to ask, else when it offers downloads. */
+export const canDownloadFromHost = async (agent: unknown): Promise<boolean> =>
+  !isNonNullObject(agent) || (await findAgentDownloads(agent)) !== null;
 
 export const UTF8_BOM = '﻿';

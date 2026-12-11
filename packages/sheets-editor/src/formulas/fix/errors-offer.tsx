@@ -1,13 +1,31 @@
 import type { ColumnId, SheetId } from '@openartifactsai/sheets-core';
 import { showsRealError, errorCodeOfCell } from '../error-tells.ts';
 import { isSameCell } from '../../selection/model.ts';
+import { conditionalFormatSuggestionsOf } from '../../format/conditional/agent-prompts.ts';
 import { cellExplained } from '../../state/explained-under-cell.ts';
+import { sumFigures } from '../../selection/figures.ts';
+import * as React from 'react';
 import { cellOfFixNotice } from './ask.ts';
+import { isTwelveHourPattern } from '../../chips/time-of-day.ts';
 import type { ErrorsAtOpening, ErrorsOffer, ErrorsOffered, PageState } from '../../state/initial-state.ts';
 import type { CellId, WorkbookReads } from '../../model/workbook.ts';
 import type { CellArea, CellPosition } from '../../selection/model.ts';
 import type { PageEvent } from '../../state/event-reducer.ts';
 import type { PackedRowCells } from '../../engine/packed-cells.ts';
+import type { KindedNumberFormat } from '../../model/cell-format.ts';
+import type { Figure } from '../../state/figures-of-selection.ts';
+import { useTimer } from '../../ui/use-timer.ts';
+export interface FixedValue {
+  value: number;
+  format: KindedNumberFormat;
+}
+export type FiguresOfFixedValues = Partial<Record<'sum' | 'average' | 'min' | 'max', Figure>>;
+export interface CopiedValueNoticeProps {
+  value: number | null;
+  onValueChange: (value: number | null) => void;
+  locale: string | undefined;
+  format: Intl.NumberFormatOptions | undefined;
+}
 /** The cells of a row, by column. */
 type CellsOfRow = PackedRowCells;
 /** The rows and columns the errors of a sheet lie within, and where the first error of the top row is. */
@@ -45,8 +63,8 @@ export function errorCellsAround(reads: WorkbookReads, sheetId: SheetId): ErrorC
       around: null,
     };
   let count = 0;
-  for (let rowCells of reads.cellsHeldByRow(sheetId).values()) count += errorColumnIdsOfRow(rowCells).length;
-  if (count > MAX_ERROR_CELLS) return null;
+  for (let rowCells of reads.cellsHeldByRow(sheetId).values())
+    if ((( count += errorColumnIdsOfRow(rowCells).length),count > MAX_ERROR_CELLS)) return null;
   let columnIndexes = new Map<ColumnId, number | null>();
   let aroundCount = 0;
   let [top, bottom, left, right, leftInTopRow] = [1 / 0, -1, 1 / 0, -1, 1 / 0];
@@ -171,7 +189,7 @@ export function errorsOffer(
           first,
           last,
         };
-  let tableEnd = reads.conditionalFormatSuggestions(firstWithAnError, firstWithAnError)?.table.cells.bottomRight;
+  let tableEnd = conditionalFormatSuggestionsOf(reads, firstWithAnError, firstWithAnError)?.table.cells.bottomRight;
   if (tableEnd !== undefined)
     return {
       first,
@@ -312,6 +330,57 @@ export function updateErrorsAtOpening(before: PageState, after: PageState, event
         sheetsWhoseToastIsSpent: sheetsWhoseToastIsSpent.filter((spentOn) => spentOn !== sheetId),
       };
 }
+
+export function formatOfFixedValues(reads: Pick<WorkbookReads, 'shownWithRoomForAll'>, fixed: readonly FixedValue[]): FiguresOfFixedValues {
+  let [first] = fixed,
+    areDurations = fixed.every(isDurationLike);
+  if (first === void 0 || !(areDurations || fixed.every((value) => value.format.kind === first.format.kind && !isDurationLike(value)))) return {};
+  let { kind, pattern } = first.format,
+    hasSeconds = fixed.some(({ format }) => /s/i.test(format.pattern)),
+    sharedPattern = !areDurations || (kind === 'duration' && (!hasSeconds || /s/i.test(pattern))) ? pattern : hasSeconds ? '[h]:mm:ss' : '[h]:mm',
+    sums = sumFigures(
+      fixed.map(({ value }) => value),
+      !1,
+    );
+  return Object.fromEntries(
+    (areDurations ? (['sum', 'average', 'min', 'max'] as const) : (['min', 'max'] as const)).flatMap((name) => {
+      let figure = name === 'average' && sums !== null ? sums.sum / sums.count : sums?.[name],
+        written =
+          figure === void 0
+            ? null
+            : reads.shownWithRoomForAll(
+                {
+                  kind: 'number',
+                  value: figure,
+                },
+                sharedPattern,
+              );
+      return figure === void 0 || written === null || written === ''
+        ? []
+        : [
+            [
+              name,
+              {
+                value: figure,
+                written,
+              },
+            ],
+          ];
+    }),
+  );
+}
+
+export function CopiedValueNotice({ value, onValueChange, locale, format }: CopiedValueNoticeProps) {
+  let timer = useTimer();
+  return (
+    React.useEffect(() => {
+      if (value !== null) timer.start(COPIED_NOTICE_MS, () => onValueChange(null));
+    }, [value, timer, onValueChange]),
+    (<span role="status" className="sr-only">{value === null
+          ? null
+          : <span>{new Intl.NumberFormat(locale, format).format(value)}</span>}</span>)
+  );
+}
 export const NO_ERROR_COLUMN_IDS: ColumnId[] = [];
 export const errorCellsCache = new WeakMap<CellsOfRow, ColumnId[]>();
 export const MAX_ERROR_CELLS = 2000;
@@ -363,3 +432,8 @@ export const doesEventSpendErrorsToast = (event: PageEvent): boolean =>
   isTakeBackMade(event) ||
   event.kind === 'errorsOfferPutAway' ||
   event.kind === 'fixesInPlaceAsked';
+
+export const isDurationLike = ({ value, format: { kind, pattern } }: FixedValue): boolean =>
+  kind === 'duration' || (kind === 'time' && value < 1 && !isTwelveHourPattern(pattern));
+
+export const COPIED_NOTICE_MS = 2000;

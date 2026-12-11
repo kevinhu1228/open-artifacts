@@ -1,8 +1,11 @@
 import * as React from 'react';
-import { prefersReducedMotion } from '../kit/platform.ts';
+import { prefersReducedMotion, useReducedMotion } from '../kit/platform.ts';
+import { clipBoxToShown } from '../grid/view-boxes.ts';
+import { frozenOverlayEdges } from '../view/frozen-cell-coverage.ts';
+import { frameSchedulerOf } from '../grid/frame-scheduler.ts';
 import { CHANGE_HOLD_BASE_MS, CHANGE_HOLD_MAX_GROWTH_MS, CHANGE_HOLD_PER_CELL_MS, CHANGE_HOLD_TAIL_MS } from './changes-by-agent.ts';
 import { ariaIndex } from '../grid/cell-drawing.tsx';
-import { NO_CELLS_AS_BEFORE } from '../grid/grid-drawing.tsx';
+import { NO_CELLS_AS_BEFORE, boxInBody } from '../grid/grid-drawing.tsx';
 import type { CellAsBefore, DrawnCell, DrawnRow } from '../grid/grid-drawing.tsx';
 import { LINES_SLIDE_ANIMATION_ID } from '../grid/lines-slide.ts';
 import { DEFAULT_CELL_FORMAT } from '../model/cell-format.ts';
@@ -11,6 +14,24 @@ import type { PaneRect } from '../grid/geometry.ts';
 import type { DrawnBox } from '../grid/view-boxes.ts';
 import type { CellArea } from '../selection/model.ts';
 import type { ShiftOfView } from '../state/controller.ts';
+import type { GridView } from '../grid/grid-view.ts';
+import type { WaitOnPerson } from './activity.ts';
+/** Of the drawn grid, what the light of the agent's work is drawn over. */
+export type GridOfChangesLit = Pick<
+  GridView,
+  | 'rows'
+  | 'marksOnChangesByAgent'
+  | 'marksOfFixes'
+  | 'latestRevisionByAgent'
+  | 'changesAskedFor'
+  | 'selectionBox'
+  | 'body'
+  | 'widthUnderSideCard'
+  | 'roomOfAgentAtWork'
+  | 'areGridlinesHidden'
+  | 'endOfFrozenColumns'
+  | 'endOfFrozenRows'
+>;
 /** A mark on the cells the agent changed, as the grid draws it. */
 export interface ChangeMarkDrawn {
   key: string;
@@ -349,6 +370,276 @@ export function useChangesComingIn(containerRef: React.RefObject<HTMLElement | n
     }
   });
 }
+
+/** How the cells light up while the agent works: not at all, on, held while it waits on the person, or stopped. */
+export type LightOfAgentWork = 'off' | 'on' | 'held' | 'stopped';
+/** Whether the cells light up for the agent's work, following its wait on the person. */
+export function useChangesComingInClock(isOn: boolean, waitOnPerson: Pick<WaitOnPerson, 'now' | 'wasStopped' | 'onChanged'>): LightOfAgentWork {
+  let isWaiting = React.useSyncExternalStore(waitOnPerson.onChanged, waitOnPerson.now, waitOnPerson.now),
+    wasStopped = React.useSyncExternalStore(waitOnPerson.onChanged, waitOnPerson.wasStopped, waitOnPerson.wasStopped),
+    areColorsForced = React.useSyncExternalStore(
+      isOn ? onForcedColorsChanged : onNothingChanged,
+      () => isOn && matchMedia(FORCED_COLORS_QUERY).matches,
+      () => !1,
+    ),
+    isMotionReduced = useReducedMotion();
+  if (!isOn || isMotionReduced || areColorsForced) return 'off';
+  return wasStopped ? 'stopped' : isWaiting ? 'held' : 'on';
+}
+
+/** How bright the wave that rises from the foot of the cells is at a point, `secondsWaited` into the agent's work. */
+export function changesComingWaveAt(x: number, y: number, { width, height }: Pick<PaneRect, 'width' | 'height'>, secondsWaited: number): number {
+  let distance = Math.hypot((x - width / 2) * 0.62, y - height - 40) / 1.55,
+    reach = smoothStep((secondsWaited * 260 - distance) / 165) * (1 - 0.42 * smoothStep(distance / 530));
+  return softPulse(FULL_TURN * (distance / 420 - secondsWaited * 0.24) + 1.6) * reach;
+}
+
+/** What the grid tells the light of the agent's work: the drawn cells, and whether the agent works. */
+export interface ChangesComingInProps {
+  grid: GridOfChangesLit;
+  isAgentWorking: boolean;
+}
+/** The cells due to light up: when each change lands, and the cells the person asked the agent about. */
+export interface ChangesComingDue {
+  /** By the cell's key, the second the change lands in it. */
+  landsAt: Map<string, number>;
+  asked: Set<string>;
+}
+/** Brings the cells due to light up to the grid as now drawn, from the grid as drawn before. */
+export function nextChangesComingState(
+  due: ChangesComingDue,
+  before: ChangesComingInProps,
+  { grid, isAgentWorking }: ChangesComingInProps,
+  nowSeconds: number | null,
+): void {
+  let newMarks = grid.marksOnChangesByAgent.filter(({ revision }) => revision > before.grid.latestRevisionByAgent),
+    isAskedAgain = grid.changesAskedFor !== before.grid.changesAskedFor;
+  if (isAskedAgain) due.landsAt.clear();
+  let hasAgentChangedMore = grid.latestRevisionByAgent > before.grid.latestRevisionByAgent;
+  if (isAskedAgain || hasAgentChangedMore || !isAgentWorking) due.asked.clear();
+  if (isAgentWorking && !before.isAgentWorking && grid.selectionBox !== null) {
+    for (let row of grid.rows) for (let cell of row.cells) if (cell.isSelected) due.asked.add(keyOfCellInGrid(row, cell));
+  }
+  if (newMarks.length === 0 || nowSeconds === null) return;
+  let cellsBefore = drawnCellsByKey(before.grid.rows),
+    keysByPlace = new Map(
+    grid.rows.flatMap((row) => row.cells.map((cell): [string, string] => [`${row.rowNumber} ${cell.columnNumber}`, keyOfCellInGrid(row, cell)])),
+  );
+  for (let mark of newMarks) {
+    let plan = comingInPlan(mark, grid.rows, cellsBefore);
+    for (let { rowKey, cell, goesAfterMs } of plan?.cellsAsBefore ?? [])
+      due.landsAt.set(`${rowKey} ${cell.key}`, nowSeconds + goesAfterMs / 1000);
+    for (let { rowNumber, columnNumber, comesAfterMs } of plan?.cells ?? [])
+      due.landsAt.set(keysByPlace.get(`${rowNumber} ${columnNumber}`) ?? '', nowSeconds + comesAfterMs / 1000);
+  }
+}
+
+/** What the canvas keeps between frames. */
+interface LitCanvasState {
+  was: ChangesComingInProps;
+  due: ChangesComingDue;
+  /** By the cell's key, how far its shimmer has come in (0 to 1). */
+  waves: Map<string, number>;
+  /** By the mark's key, the cells a stopped turn's changes are outlined on. */
+  stoppedOn: Map<string, Set<string>>;
+  stoppedAt: number;
+  /** Whether the person has acted since the turn stopped, which takes the outlines away. */
+  isUsed: boolean;
+  /** How far the wave from the foot has come in (0 to 1). */
+  rings: number;
+  waitedS: number;
+  lastS: number;
+  wake: () => void;
+}
+/** A cell's frozen part, given what the overlay at the frozen lines covers. */
+type FrozenBy = DrawnCell['frozenBy'];
+
+/** Lights the cells as the agent works: a wave from the foot, a shimmer on the cells asked about, a flash as a change lands. */
+export function ChangesComingInLayer({ light, ...props }: ChangesComingInProps & { light: LightOfAgentWork }) {
+  let { grid } = props,
+    [isHeld, isStopped] = [light === 'held', light === 'stopped'],
+    isStoppedWhileWorking = isStopped && props.isAgentWorking,
+    width = grid.body.width + grid.widthUnderSideCard,
+    { height } = grid.body,
+    areRingsShown = grid.roomOfAgentAtWork !== null && !isHeld && !isStoppedWhileWorking,
+    boxesLit = [
+      ...grid.marksOfFixes.flatMap(({ box, isAwaited }) => (isAwaited ? [box] : [])),
+      ...grid.marksOnChangesByAgent.flatMap((mark) =>
+        mark.fadeBeginsAtMs === null && !mark.isOfWholeLines && !mark.isOfPlaceShown ? [mark.box] : [],
+      ),
+    ].map(clipBoxToShown),
+    canvasRef = React.useRef<HTMLCanvasElement>(null),
+    stateRef = React.useRef<LitCanvasState>({
+      was: props,
+      due: {
+        landsAt: new Map(),
+        asked: new Set(),
+      },
+      waves: new Map(),
+      stoppedOn: new Map(),
+      stoppedAt: -1,
+      isUsed: !1,
+      rings: 0,
+      waitedS: 0,
+      lastS: 0,
+      wake: () => {},
+    }),
+    // Draws a frame; true while there is more to draw.
+    drawFrame = React.useEffectEvent((canvas: HTMLCanvasElement, nowS: number): boolean => {
+      let state = stateRef.current,
+        { due, waves } = state,
+        stepS = Math.min(0.05, Math.max(0, nowS - state.lastS));
+      if (
+        ((state.lastS = nowS),
+        (state.rings = stepToward(state.rings, areRingsShown ? 1 : 0, stepS / 0.5)),
+        (state.waitedS = state.rings === 0 ? 0.5 : state.waitedS + stepS),
+        width <= 0 || height <= 0)
+      )
+        return !1;
+      let scale = (canvas.getBoundingClientRect().width / width) * Math.min(2, devicePixelRatio),
+        [canvasWidth, canvasHeight] = [Math.round(width * scale), Math.round(height * scale)];
+      if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) [canvas.width, canvas.height] = [canvasWidth, canvasHeight];
+      let context = canvas.getContext('2d');
+      if (context === null) return !1;
+      (context.setTransform(scale, 0, 0, scale, 0, 0), context.clearRect(0, 0, width, height), (context.fillStyle = getComputedStyle(canvas).color));
+      let wavesDrawn = new Set<string>(),
+        isSelectionLit = !1,
+        frozenEdges = frozenOverlayEdges(grid);
+      // Frozen cells draw over the others, so they are drawn last.
+      for (let frozenBy of [null, 'column', 'row', 'both'] satisfies FrozenBy[])
+        for (let row of grid.rows)
+          for (let cell of row.cells) {
+            if (cell.frozenBy !== frozenBy) continue;
+            let [key, top] = [keyOfCellInGrid(row, cell), row.top + cell.top],
+              [middleX, middleY] = [cell.left + cell.width / 2, top + cell.height / 2],
+              sinceLandedS = nowS - (due.landsAt.get(key) ?? -1 / 0),
+              isComing = sinceLandedS < 0 || due.asked.has(key),
+              isInLitBox = boxesLit.some((box) =>
+                isPointInsideBox(
+                  box,
+                  Math.max(cell.left, frozenBy === null || frozenBy === 'row' ? frozenEdges.left : 0) + 1,
+                  Math.max(top, frozenBy === null || frozenBy === 'column' ? frozenEdges.top : 0) + 1,
+                ),
+              ),
+              waveWanted = isHeld || isStoppedWhileWorking ? 0 : isComing ? 0.8 : isInLitBox ? 0.35 : 0,
+              wave = stepToward(waves.get(key) ?? 0, waveWanted, stepS / 0.4);
+            if (wave > 0 || waveWanted > 0) (waves.set(key, wave), wavesDrawn.add(key));
+            isSelectionLit ||= !isHeld && cell.isSelected && (isComing || sinceLandedS < CHANGE_LANDED_FRACTION);
+            let glow = Math.min(
+              1,
+              (state.rings > 0 ? smoothStep(state.rings) * changesComingWaveAt(middleX, middleY, grid.body, state.waitedS) : 0) +
+                (wave > 0 ? wave * changesShimmerAt(middleX, middleY, nowS) : 0) +
+                0.85 * changeFlashAt(sinceLandedS),
+            );
+            if (frozenBy !== null) context.clearRect(cell.left, top, cell.width, cell.height);
+            if (glow < 0.008) continue;
+            if (
+              ((context.globalAlpha = glow * CHANGES_COMING_GLOW_ALPHA),
+              context.fillRect(cell.left, top, cell.width, cell.height),
+              grid.areGridlinesHidden)
+            )
+              continue;
+            if (
+              ((context.globalAlpha = smoothStep(glow / 0.3) * (0.1 + 0.2 * glow)),
+              context.fillRect(cell.left, top + cell.height - 1, cell.width, 1),
+              cell.hasLineAtRight)
+            )
+              context.fillRect(cell.left + cell.width - 1, top, 1, cell.height - 1);
+          }
+      ((context.globalAlpha = 1), (context.strokeStyle = getComputedStyle(canvas).outlineColor));
+      let isOutlineDrawn = !1;
+      for (let cellKeys of state.isUsed ? [] : state.stoppedOn.values()) {
+        let [left, top, right, bottom] = [1 / 0, 1 / 0, 0, 0];
+        for (let row of grid.rows)
+          for (let cell of row.cells) {
+            if (!cellKeys.has(keyOfCellInGrid(row, cell))) continue;
+            let isFrozenOnlyBy = (line: 'row' | 'column') => (cell.frozenBy ?? line) === line;
+            ((left = Math.min(left, Math.max(cell.left, isFrozenOnlyBy('row') ? frozenEdges.left : 0))),
+              (top = Math.min(top, Math.max(row.top + cell.top, isFrozenOnlyBy('column') ? frozenEdges.top : 0))),
+              (right = Math.max(right, cell.left + cell.width)),
+              (bottom = Math.max(bottom, row.top + cell.top + cell.height)));
+          }
+        if (right <= left || bottom <= top) continue;
+        (context.strokeRect(left + 0.5, top + 0.5, right - left - 1, bottom - top - 1), (isOutlineDrawn = !0));
+      }
+      canvas.toggleAttribute('data-is-in-selection', isSelectionLit);
+      for (let key of waves.keys()) if (!wavesDrawn.has(key)) waves.delete(key);
+      for (let [key, landsAt] of due.landsAt) if (nowS - landsAt > CHANGE_LANDED_FRACTION) due.landsAt.delete(key);
+      let isMoving = areRingsShown || state.rings > 0 || waves.size > 0 || due.landsAt.size > 0;
+      if (!isMoving && !isOutlineDrawn) canvas.width = 0;
+      return isMoving;
+    });
+  return (
+    React.useEffect(() => {
+      let [canvas, state] = [canvasRef.current, stateRef.current],
+        frames = frameSchedulerOf(canvas);
+      if (canvas === null || frames === null) return;
+      let frameAsked: number | null = null,
+        onFrame = (timeMs: number) => {
+          frameAsked = timeMs / 1000 === state.lastS || drawFrame(canvas, timeMs / 1000) ? frames.requestAnimationFrame(onFrame) : null;
+        };
+      return (
+        (state.wake = () => void (frameAsked ??= frames.requestAnimationFrame(onFrame))),
+        state.wake(),
+        () => {
+          if (((state.wake = () => {}), frameAsked !== null)) frames.cancelAnimationFrame(frameAsked);
+        }
+      );
+    }, []),
+    React.useEffect(() => {
+      if (!isStopped) return;
+      let [state, listening] = [stateRef.current, new AbortController()],
+        noteUsed = () => {
+          (listening.abort(), (state.isUsed = !0), state.wake());
+        };
+      for (let type of ['pointerdown', 'keydown', 'wheel'])
+        addEventListener(type, noteUsed, {
+          capture: !0,
+          passive: !0,
+          signal: listening.signal,
+        });
+      return () => {
+        (listening.abort(), (state.isUsed = !1), state.stoppedOn.clear(), (state.stoppedAt = -1), state.wake());
+      };
+    }, [isStopped]),
+    React.useLayoutEffect(() => {
+      let state = stateRef.current,
+        { due } = state;
+      if (
+        (nextChangesComingState(due, state.was, props, document.hidden ? null : performance.now() / 1000),
+        (state.was = props),
+        isStoppedWhileWorking)
+      ) {
+        ((state.stoppedOn = boxesOfChangesByAgent(grid)), (state.stoppedAt = grid.latestRevisionByAgent), (state.rings = 0));
+        for (let lit of [due.landsAt, due.asked, state.waves]) lit.clear();
+      } else if (isStopped && !state.isUsed && state.stoppedAt === grid.latestRevisionByAgent)
+        for (let [markKey, cellKeys] of boxesOfChangesByAgent(grid)) state.stoppedOn.set(markKey, cellKeys);
+      canvasRef.current?.toggleAttribute(
+        'data-is-stopped',
+        isStopped && grid.marksOnChangesByAgent.every(({ key }) => state.stoppedOn.has(key)),
+      );
+      let hasOutlines = !state.isUsed && [...state.stoppedOn.values()].some(({ size }) => size > 0),
+        litCount = boxesLit.length + due.asked.size + due.landsAt.size;
+      if (areRingsShown || isStoppedWhileWorking || hasOutlines || litCount > 0) state.wake();
+    }),
+    (
+      <canvas
+        ref={canvasRef}
+        aria-hidden={!0}
+        className="sheet-cells-lit-by-agent"
+        style={boxInBody(
+          {
+            left: 0,
+            top: 0,
+            width,
+            height,
+          },
+          grid.body,
+        )}
+      />
+    )
+  );
+}
 export const STEP_DURATION_SHARE = 0.8;
 export const CHANGE_STEP_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
 export const isInChangeSpan = (lineNumber: number, startIndex: number, count: number): boolean =>
@@ -369,6 +660,8 @@ export const cellLooksKey = (cell: DrawnCell): string =>
     cell.isPerson,
     cell.avatarUrl,
     cell.otherPeople,
+    cell.otherOptions,
+    cell.hasChipForEachOption,
     cell.linkUrl,
     cell.linkDrawnAs,
     cell.mergedRowCount,
@@ -392,6 +685,8 @@ export const blankDrawnCell = (cell: DrawnCell): DrawnCell => ({
   isPerson: false,
   avatarUrl: null,
   otherPeople: [],
+  otherOptions: [],
+  hasChipForEachOption: false,
   linkUrl: null,
   linkDrawnAs: null,
   linkCellKey: null,
@@ -421,3 +716,63 @@ export const NO_GLIDE: ShiftOfView = {
   x: 0,
   y: 0,
 };
+
+export const FORCED_COLORS_QUERY = '(forced-colors:active)';
+
+export const onForcedColorsChanged = (listener: () => void): (() => void) => {
+  let query = matchMedia(FORCED_COLORS_QUERY);
+  return (query.addEventListener('change', listener), () => query.removeEventListener('change', listener));
+};
+
+export const onNothingChanged = (): (() => void) => () => {};
+
+export const FULL_TURN = 2 * Math.PI;
+
+export const CHANGES_COMING_GLOW_ALPHA = 0.17;
+
+/** Eases 0 to 1 in and out, flat outside it. */
+export const smoothStep = (fraction: number): number =>
+  fraction <= 0 ? 0 : fraction >= 1 ? 1 : fraction * fraction * (3 - 2 * fraction);
+
+/** A pulse from 0 to 1 that lingers low between its peaks. */
+export const softPulse = (angle: number): number => (0.5 + 0.5 * Math.sin(angle)) ** 2.1;
+
+export const isPointInsideBox = (box: PaneRect, x: number, y: number): boolean =>
+  x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height;
+
+export const keyOfCellInGrid = (row: Pick<DrawnRow, 'key'>, cell: Pick<DrawnCell, 'key'>): string => `${row.key} ${cell.key}`;
+
+/** How bright the shimmer on a cell asked about is at a point and a time. */
+export const changesShimmerAt = (x: number, y: number, nowS: number): number =>
+  softPulse(FULL_TURN * ((y + x * 0.3) / 400 - nowS * 0.55));
+
+/** How long after a change lands, in seconds, its cell stops being lit as one coming in. */
+export const CHANGE_LANDED_FRACTION = 0.95;
+
+/** How bright a cell flashes, the seconds after its change landed. */
+export const changeFlashAt = (sinceLandedS: number): number =>
+  smoothStep(sinceLandedS / 0.16) * (1 - smoothStep((sinceLandedS - 0.2) / 0.75));
+
+/** By the mark's key, the cells shown in the mark of each change of the agent's (none for whole lines or a place shown). */
+export const boxesOfChangesByAgent = (
+  grid: Pick<GridOfChangesLit, 'marksOnChangesByAgent' | 'rows' | 'endOfFrozenColumns' | 'endOfFrozenRows'>,
+): Map<string, Set<string>> =>
+  new Map(
+    grid.marksOnChangesByAgent.map(({ key, isOfWholeLines, isOfPlaceShown, box }) => {
+      let [shownBox, frozenEdges] = [clipBoxToShown(box), frozenOverlayEdges(grid)],
+        cellKeys = grid.rows.flatMap((row) =>
+          row.cells.flatMap((cell) => {
+            let isFrozenOnlyBy = (line: 'row' | 'column') => (cell.frozenBy ?? line) === line,
+              top = row.top + cell.top,
+              x = Math.max(cell.left, isFrozenOnlyBy('row') ? frozenEdges.left : 0) + 1,
+              y = Math.max(top, isFrozenOnlyBy('column') ? frozenEdges.top : 0) + 1;
+            return x < cell.left + cell.width && y < top + cell.height && isPointInsideBox(shownBox, x, y) ? keyOfCellInGrid(row, cell) : [];
+          }),
+        );
+      return [key, new Set(isOfWholeLines || isOfPlaceShown ? [] : cellKeys)];
+    }),
+  );
+
+/** Moves `value` toward `target` by no more than `step`. */
+export const stepToward = (value: number, target: number, step: number): number =>
+  value < target ? Math.min(target, value + step) : Math.max(target, value - step);

@@ -147,9 +147,51 @@ describe('the agent\'s calls on a Sheet', () => {
     assert.equal(read(store, { kind: 'readSheets' }).timeZone, 'Europe/London');
   });
 
-  it('refuses a dropdown that takes several options', () => {
+  it('moves rows after a row, by the runs of their ids', () => {
     const store = newStore();
-    edit(store, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['x']] }]);
-    assert.equal(refusalOf(() => edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'B1', options: ['a', 'b'], allowsSeveral: true }])), 'severalOptionsNotHere');
+    edit(store, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['a'], ['b'], ['c'], ['d'], ['e']] }]);
+    edit(store, [{ kind: 'moveRows', sheet: 'Sheet1', rows: '3:4', afterRow: 1 }]);
+    const rows = read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'A1:A5' }).rows as Record<string, Json[]>;
+    assert.deepEqual(Object.values(rows), [['a'], ['c'], ['d'], ['b'], ['e']]);
+    assert.equal(refusalOf(() => edit(store, [{ kind: 'moveRows', sheet: 'Sheet1', rows: '2:3', afterRow: 2 }])), 'movedAfterWhatIsMoved');
+  });
+
+  it('makes a dropdown that takes several options in a cell, written whole and read as the labels joined', () => {
+    const store = newStore();
+    const none = { kind: 'none' };
+    edit(store, [
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Tags']] },
+      { kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2:A3', options: [{ label: 'Bug', color: none }, { label: 'Mobile', color: none }], allowsSeveral: true },
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A2', rows: [['Bug, Mobile'], ['Mobile']] },
+    ]);
+    const cells = read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'A2:A3' });
+    assert.deepEqual(Object.values(cells.rows as Record<string, Json[]>), [['Bug, Mobile'], ['Mobile']]);
+    assert.equal(refusalOf(() => edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'B1', options: [{ label: 'a', color: none }], allowsSeveral: 'yes' }])), 'unreadableEdit');
+    // Made again over its cells with the same options, it turns several options off and on.
+    const options = [{ label: 'Bug', color: none }, { label: 'Mobile', color: none }];
+    const allowing = () => (read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'A2:A3' }).dropdowns as JsonObject[]).map((d) => [d.ranges, d.allowsSeveral ?? false]);
+    assert.deepEqual(allowing(), [[['A2:A3'], true]]);
+    edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2:A3', options }]);
+    assert.deepEqual(allowing(), [[['A2:A3'], false]]);
+    // Each cell keeps the first of its options, in the dropdown's order.
+    assert.deepEqual(Object.values(read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'A2:A3' }).rows as Record<string, Json[]>), [['Bug'], ['Mobile']]);
+    edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2:A3', options, allowsSeveral: true }]);
+    assert.deepEqual(allowing(), [[['A2:A3'], true]]);
+    // Other options, or other cells, would make a new dropdown, which would leave a cell of several options blank: refused.
+    edit(store, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A2', rows: [['Bug, Mobile']] }]);
+    assert.equal(refusalOf(() => edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2:A3', options: [...options, { label: 'Web', color: none }], allowsSeveral: true }])), 'severalOptionsInCell');
+    assert.equal(refusalOf(() => edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2', options, allowsSeveral: true }])), 'severalOptionsInCell');
+    assert.deepEqual(Object.values(read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'A2:A3' }).rows as Record<string, Json[]>), [['Bug, Mobile'], ['Mobile']]);
+    // The same options match whatever order their colors' keys come in, as readCells gives them back too.
+    edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'D2:D3', options: [{ label: 'Done', color: { kind: 'standard', hue: 'green', shade: 200 } }], allowsSeveral: true }]);
+    const given = (read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'D2:D3' }).dropdowns as JsonObject[])[0]!;
+    edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'D2:D3', options: [{ color: { shade: 200, hue: 'green', kind: 'standard' }, label: 'Done' }] }]);
+    const again = (read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'D2:D3' }).dropdowns as JsonObject[])[0]!;
+    assert.deepEqual([again.dropdownId, again.allowsSeveral], [given.dropdownId, undefined]);
+    // A format laid over its cells afterwards, bold here, leaves the dropdown where it was.
+    edit(store, [{ kind: 'formatCells', sheet: 'Sheet1', ranges: ['D2:D3'], format: { font: { bold: true } } }]);
+    edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'D2:D3', options: [{ label: 'Done', color: { kind: 'standard', hue: 'green', shade: 200 } }], allowsSeveral: true }]);
+    const bold = (read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'D2:D3' }).dropdowns as JsonObject[])[0]!;
+    assert.deepEqual([bold.dropdownId, bold.allowsSeveral], [given.dropdownId, true]);
   });
 });

@@ -1,5 +1,15 @@
-import type { RuleByAddress, RulesRead } from '@openartifactsai/sheets-core';
+import type {
+  ConditionalFormatAsIf,
+  ConditionalFormatSuggestionsAnswer,
+  FormatsGivenAnswer,
+  RuleByAddress,
+  RuleInIds,
+  RulesRead,
+  SheetId,
+} from '@openartifactsai/sheets-core';
+import type { CellId, WorkbookReads } from '../../model/workbook.ts';
 import { isOverByteLimit } from '../../agent/prompt-text.ts';
+import { answerUnlessRefused, areaRefBetween } from '../../model/workbook.ts';
 /** What the agent is given: instructions in `words`, and the data they refer to in `data`. */
 export interface AgentPrompt {
   words: string;
@@ -41,6 +51,17 @@ export function pickedCellsData(picked: PickedCells): string {
         rows: null,
       })
     : data;
+}
+
+export function formatsGivenIfWorkedOut(reads: WorkbookReads, sheetId: SheetId, asIf: Iterable<ConditionalFormatAsIf>): FormatsGivenAnswer | null {
+  let given = answerUnlessRefused(
+    reads.ask({
+      kind: 'readFormatsGiven',
+      sheetId,
+      asIf: [...asIf],
+    }),
+  );
+  return given?.notWorkedOut === null ? given : null;
 }
 export const CONDITIONAL_FORMAT_PROMPT_INTRO =
   'You set up conditional formatting in a spreadsheet app, for a person who is at work in a sheet. First comes how rules are written, then how what is known of the sheet is written, which is itself in the data, and last what is asked of you.';
@@ -148,3 +169,34 @@ export const suggestionsFromAnswer = (answer: unknown): unknown[] =>
   Array.isArray(answer) ? answer.slice(0, MAX_CONDITIONAL_FORMAT_SUGGESTIONS) : [];
 export const rulesFromAnswer = (answer: unknown): unknown[] | null => (Array.isArray(answer) && answer.length > 0 ? answer : null);
 export const isNoRulesAnswer = (answer: unknown): boolean => Array.isArray(answer) && answer.length === 0;
+
+export const conditionalFormatSuggestionsOf = (reads: WorkbookReads, oneCorner: CellId, otherCorner: CellId): ConditionalFormatSuggestionsAnswer | null =>
+  answerUnlessRefused(
+    reads.ask({
+      kind: 'readConditionalFormatSuggestions',
+      cells: areaRefBetween(oneCorner, otherCorner),
+    }),
+  );
+export const conditionalFormatsAsAgentIsToldOf = (reads: WorkbookReads, oneCorner: CellId, otherCorner: CellId): string | null =>
+  answerUnlessRefused(
+    reads.ask({
+      kind: 'readConditionalFormatsAsAgentIsTold',
+      cells: areaRefBetween(oneCorner, otherCorner),
+    }),
+  )?.told ?? null;
+export const conditionalFormatsInIdsOf = (reads: WorkbookReads, sheetId: SheetId, written: unknown): RulesRead | null =>
+  answerUnlessRefused(
+    reads.ask({
+      kind: 'readConditionalFormatsInIds',
+      sheetId,
+      written,
+    }),
+  )?.read ?? null;
+export const conditionalFormatsByAddressOf = (reads: WorkbookReads, sheetId: SheetId, rules: Iterable<RuleInIds>): (RuleByAddress | null)[] | null =>
+  answerUnlessRefused(
+    reads.ask({
+      kind: 'readConditionalFormatsByAddress',
+      sheetId,
+      rules: [...rules],
+    }),
+  )?.rules ?? null;

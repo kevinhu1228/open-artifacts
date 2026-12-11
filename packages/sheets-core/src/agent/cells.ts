@@ -368,6 +368,9 @@ export function encodeCell(cell: EngineMessage, pattern: string | null, reading:
       const people = users.map((u) => ({ user: u.userId ?? u.user ?? u.id ?? null, name: u.label ?? u.name ?? '' }));
       return people.length === 1 ? people[0] : people;
     }
+    case 'dropdownOptions':
+      // Several options of a dropdown read as their labels joined, as the cell shows them.
+      return isObject(cell.value) && typeof cell.value.value === 'string' ? cell.value.value : (shown ?? null);
     default:
       return encodeValue(input, pattern, shown, reading);
   }

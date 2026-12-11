@@ -1,7 +1,10 @@
 import * as React from 'react';
 import { getBottomSafeAreaInset, subscribeBottomInsets } from '../../shell/bottom-insets.ts';
+import { Tooltip } from '../../kit/tooltip.tsx';
+import { translateMessage } from '../../i18n/messages.ts';
 import type { SheetController } from '../../state/controller.ts';
 import type { PageView } from '../../view/page-view.ts';
+import type { SavingState } from '../../state/initial-state.ts';
 /** What becomes of the caret once a way in that had it is gone. */
 export type WaysInFocusFate = 'asItIs' | 'toCells' | 'leftAlone';
 export interface WaysInFocusSituation {
@@ -44,7 +47,28 @@ export interface AgentAskFromWaysIn {
   isDraftWaiting: boolean;
 }
 export interface AgentAskedFromWaysInOptions extends AgentAskFromWaysIn {
-  doCellsTakeNoText: boolean;
+  /** The box to ask the agent in is awaited, so the cells take no text meanwhile. */
+  isBoxAwaited: boolean;
+}
+/** What the word beside the file's name says of saving. */
+export type SaveWordKind = 'waiting' | 'saving' | 'saved';
+/** What the word of saving is worked out from. */
+export interface SavingSeen {
+  saving: SavingState;
+  isRetryDue: boolean;
+  isLongSaveTold: boolean;
+  isOffline: boolean;
+  isAllSavedSaid: boolean;
+}
+export interface SaveWordProps {
+  word: SaveWordKind;
+  /** Why the changes wait, told when the word is focused or pointed at. */
+  why: string | null;
+}
+/** The lock the host puts on a page's frame, and whether the page may play media. */
+export interface FrameLock {
+  v: 2;
+  media?: boolean;
 }
 export function useWaysInWaitedFor(store: Pick<SheetController, 'dispatch'>, waysIn: PageView['waysIn'], isWaitPutOff: boolean): void {
   React.useEffect(() => {
@@ -161,7 +185,7 @@ export function useWaysInOutOfSightReport(store: Pick<SheetController, 'dispatch
 export function useAgentAskedFromWaysIn({
   areWaysInDue,
   isDraftWaiting,
-  doCellsTakeNoText,
+  isBoxAwaited,
 }: AgentAskedFromWaysInOptions): { isAgentAsked: boolean; noteAgentAsked: () => void } {
   let [askStep, setAskStep] = React.useState<AgentAskStep>('no');
   let nextStep = agentAskStep(askStep, {
@@ -171,11 +195,6 @@ export function useAgentAskedFromWaysIn({
   if (nextStep !== askStep) setAskStep(nextStep);
   let forgetAsk = React.useCallback(() => setAskStep('no'), []);
   let isAgentAsked = nextStep === 'asked' || nextStep === 'drafted';
-  React.useEffect(() => {
-    if (nextStep !== 'pressed') return;
-    let timer = setTimeout(() => setAskStep('asked'), AGENT_ASK_PRESSED_MS);
-    return () => clearTimeout(timer);
-  }, [nextStep]);
   React.useEffect(() => {
     if (!isAgentAsked) return;
     let latestScroll = getBottomSafeAreaInset();
@@ -192,11 +211,11 @@ export function useAgentAskedFromWaysIn({
       document.removeEventListener('keydown', forgetAsk, true);
     };
   }, [isAgentAsked, forgetAsk]);
-  let didCellsTakeNoTextRef = React.useRef(false);
+  let wasBoxAwaitedRef = React.useRef(false);
   React.useEffect(() => {
-    if (didCellsTakeNoTextRef.current && !doCellsTakeNoText && document.hasFocus()) forgetAsk();
-    didCellsTakeNoTextRef.current = doCellsTakeNoText;
-  }, [doCellsTakeNoText, forgetAsk]);
+    if (wasBoxAwaitedRef.current && !isBoxAwaited && document.hasFocus()) forgetAsk();
+    wasBoxAwaitedRef.current = isBoxAwaited;
+  }, [isBoxAwaited, forgetAsk]);
   React.useEffect(() => {
     if (nextStep !== 'drafted' || isDraftWaiting) return;
     let timer = setTimeout(forgetAsk, DRAFTED_ASK_LINGER_MS);
@@ -204,16 +223,83 @@ export function useAgentAskedFromWaysIn({
   }, [nextStep, isDraftWaiting, forgetAsk]);
   return {
     isAgentAsked,
-    noteAgentAsked: React.useCallback(() => setAskStep('pressed'), []),
+    noteAgentAsked: React.useCallback(() => setAskStep('asked'), []),
   };
 }
+
+export function saveWordOf(seen: SavingSeen): SaveWordKind | null {
+  if (seen.saving === 'retrying') return seen.isRetryDue || seen.isLongSaveTold ? 'waiting' : null;
+  if (seen.isLongSaveTold) return seen.isOffline ? 'waiting' : 'saving';
+  return seen.saving === 'allSaved' && seen.isAllSavedSaid ? 'saved' : null;
+}
+
+export function listenToWindowState(onChange: () => void): () => void {
+  let types = ['resize', 'online', 'offline'];
+  for (let type of types) window.addEventListener(type, onChange);
+  return () => types.forEach((type) => window.removeEventListener(type, onChange));
+}
+
+export function SaveWord({ word, why }: SaveWordProps) {
+  return <Tooltip content={word === 'waiting' ? why : null} side="bottom"><span className="sheet-save-word" {...(word === 'waiting' && why !== null
+        ? {
+            tabIndex: 0,
+            role: 'note',
+            'aria-description': why,
+          }
+        : {
+            'aria-hidden': !0,
+          })}>{saveWordLabel(word)}</span></Tooltip>;
+}
+
+export const frameLockOf = (): FrameLock | undefined => {
+  let lock: FrameLock | undefined = Object.getOwnPropertyDescriptor(globalThis, '__frameLock')?.value;
+  return lock?.v === 2 ? lock : void 0;
+};
+
+export const frameDocumentLock = (): FrameLock | undefined => void 0;
+
+export const isMediaBlockedInFrame = (): boolean => !1;
+
+export const SAVE_WORD_MIN_WIDTH = 560;
+
+export const useIsOffline = (): boolean =>
+  React.useSyncExternalStore(
+    listenToWindowState,
+    () => !window.navigator.onLine,
+    () => !1,
+  );
+
+export const useShowsSaveWord = (): boolean =>
+  React.useSyncExternalStore(
+    listenToWindowState,
+    () =>
+      window.innerWidth >= SAVE_WORD_MIN_WIDTH &&
+      window.matchMedia('(hover:hover)').matches &&
+      /^(en|$)/.test(document.body.lang),
+    () => !1,
+  );
+
+export const saveWordLabel = (word: SaveWordKind): string =>
+  word === 'waiting'
+    ? translateMessage({
+        defaultMessage: 'Changes waiting',
+        id: 'kNhNlnEyQz',
+      })
+    : word === 'saving'
+      ? translateMessage({
+          defaultMessage: 'Saving…',
+          id: 'DcQIUIht/W',
+        })
+      : translateMessage({
+          defaultMessage: 'Saved',
+          id: '4zsP6cWPjG',
+        });
 export const isFrameCapture = (doc: Document): boolean => doc.documentElement.hasAttribute('data-frame-capture');
 export const WAYS_IN_WAIT_MS = 800;
 export const areAnnouncementsUnderWay = (): boolean => getBottomSafeAreaInset() > 0;
 export const useAnnouncementsUnderWay = (): boolean =>
   React.useSyncExternalStore(subscribeBottomInsets, areAnnouncementsUnderWay, () => false);
 export const DRAFTED_ASK_LINGER_MS = 1500;
-export const AGENT_ASK_PRESSED_MS = 500;
 export const ANNOUNCEMENT_SCROLL_SLACK = 40;
 export const agentAskStep = (askStep: AgentAskStep, { areWaysInDue, isDraftWaiting }: AgentAskFromWaysIn): AgentAskStep => {
   if (!areWaysInDue) return 'no';

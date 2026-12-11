@@ -29,13 +29,15 @@ export interface SheetContents {
   columnWidths?: { columns: Runs; widthInPixels: number }[];
   rowHeights?: { rows: Runs; heightInPixels: number }[];
   mergedRanges?: { range: { topLeft: { r: string; c: string }; bottomRight: { r: string; c: string } } }[];
-  dropdowns?: { dropdownId: string; options: { optionId: string; label: string; color: unknown }[] }[];
+  dropdowns?: { dropdownId: string; options: { optionId: string; label: string; color: unknown }[]; allowsSeveral?: boolean }[];
   lastFrozenRow?: string | null;
   lastFrozenColumn?: string | null;
   areGridlinesHidden?: boolean;
   rowGroups?: { groupId: string; ends: { first: string; last: string }; isCollapsed: boolean }[];
   columnGroups?: { groupId: string; ends: { first: string; last: string }; isCollapsed: boolean }[];
   cellTables?: { cellTableId: string; cellTable: CellTable; liveCellTable?: CellTable | null }[];
+  /** Saved filters and sorts of the sheet's tables; `opensItsTable` marks the one each table opens in for everyone. */
+  namedViews?: { namedViewId: string; namedView: { name: string; cellTableId: string }; opensItsTable?: boolean }[];
   conditionalFormats?: { conditionalFormatId: string; ranges: unknown[]; liveRanges?: unknown[]; priority?: number; effect: unknown }[];
   /** The charts that lie over the sheet (charts.ts): where each lies, and the view (the chart) it shows. */
   placements?: { placementId: string; placement: Placement; liveTopLeft?: CellIds | null }[];

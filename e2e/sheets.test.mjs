@@ -530,6 +530,7 @@ describe(TYPE, { skip: skip() }, () => {
   const tabNamed = name => `[...document.querySelectorAll('[role=tab]')].find(tab => tab.textContent.includes(${JSON.stringify(name)}))`;
   const menuItem = label => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
   const VIEWS_BUTTON = "[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent.trim()).startsWith('Views'))";
+  const SAVE_VIEW_BUTTON = "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save view')";
   const commandKey = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
   const SALES = [['City', 'Amount'], ['Leeds', 10], ['Leeds', 25], ['York', 30], ['Bath', 20]];
   const linesOf = root => fs.readFileSync(path.join(root, 'sheet', 'edits.jsonl'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
@@ -544,7 +545,7 @@ describe(TYPE, { skip: skip() }, () => {
     (await (ctx.browserPromise ??= launch())).load(url, { ready, settle: 500, ignore: [/\/favicon\.ico$/] });
 
   /** Click `element` (an expression on the sheet page) with the real mouse, once it holds still and nothing covers it. */
-  async function clickOnSheet(page, element, { right = false, shift = false } = {}) {
+  async function clickOnSheet(page, element, { right = false, shift = false, hover = false } = {}) {
     let at = null;
     const steady = async () => {
       const was = at;
@@ -559,14 +560,30 @@ describe(TYPE, { skip: skip() }, () => {
       return at && was && at[0] === was[0] && at[1] === was[1];
     };
     assert.ok(await until(steady, 10000), `nothing to click: ${element}`);
-    if (right) await page.rightClick(...at);
+    if (hover) await page.hover(...at);
+    else if (right) await page.rightClick(...at);
     else await page.click(...at, { shift });
   }
 
-  /** Pick a saved view from the Filter card of the table, as its list of saved views offers it. */
+  /** Pick `label` from the Filter submenu of the menu that is open. */
+  async function pickFromFilterMenu(page, label) {
+    await clickOnSheet(page, menuItem('Filter'), { hover: true });
+    await clickOnSheet(page, menuItem(label));
+  }
+
+  /**
+   * Pick a saved view: from the Views menu of the filter bar when the bar is up, else from the table's Filter card
+   * (Filter, then Custom filter, in the menu of a cell of the table).
+   */
   async function pickView(page, name) {
+    const onBar = await page.evaluate(inShellFrame(`return document !== null && (${VIEWS_BUTTON}) !== undefined;`));
+    if (onBar) {
+      await clickOnSheet(page, VIEWS_BUTTON);
+      await clickOnSheet(page, `[...document.querySelectorAll('[role=menuitemradio]')].find(item => item.textContent.trim() === ${JSON.stringify(name)})`);
+      return;
+    }
     await clickOnSheet(page, cellWith('Leeds'), { right: true });
-    await clickOnSheet(page, menuItem('Filter'));
+    await pickFromFilterMenu(page, 'Custom filter');
     await clickOnSheet(page, `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(name)})`);
   }
 
@@ -616,7 +633,9 @@ describe(TYPE, { skip: skip() }, () => {
     const countIs = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Inputs', range: 'A1' })])).rows['1']?.[0];
     const step = "document.querySelector('#step')";
     const shows = n => `${step}?.textContent === 'Count ${n}'`;
-    const footButton = label => `Array.from(document.querySelectorAll('[data-stands=footBar] button')).find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+    // The changes of the sitting show in a bar above the panel: a chip for each changed cell, and the bar's buttons.
+    const changesBar = "document.querySelector('fieldset.sheet-changes-bar')";
+    const barButton = label => `[...(${changesBar}?.querySelectorAll('button') ?? [])].find(button => (button.getAttribute('aria-label') ?? button.textContent.trim()) === ${JSON.stringify(label)})`;
     const panelTab = "document.querySelector('.sheet-interactive')";
     const panelFrame = "document.querySelector('.sheet-interactive-frame')";
     const pressStep = async () => {
@@ -642,15 +661,16 @@ describe(TYPE, { skip: skip() }, () => {
 
       await pressStep();
       await expectCount(8);
-      await clickOnSheet(page, footButton('Save as default'));
-      // Saving the defaults ends the sitting: nothing left to reset, save or undo, so the bar goes.
-      assert.ok(await page.waitFor(`${panelFrame} !== null && document.querySelector('[data-stands=footBar]') === null`, 8000), 'the bar stayed after saving the defaults');
+      assert.ok(await page.waitFor(barButton('Save as default'), 8000), 'the change shows no bar to save it with');
+      await clickOnSheet(page, barButton('Save as default'));
+      // Saving the defaults ends the sitting: nothing left to save or undo, so the bar goes.
+      assert.ok(await page.waitFor(`${panelFrame} !== null && ${changesBar} === null`, 8000), 'the bar stayed after saving the defaults');
       await pressStep();
       await expectCount(9);
-      await clickOnSheet(page, footButton('Reset'));
+      await clickOnSheet(page, barButton('Undo your changes'));
       await expectCount(8);
-      // A reset is not offered for undo, so with the defaults back the bar has nothing left and goes too.
-      assert.ok(await page.waitFor(`${panelFrame} !== null && document.querySelector('[data-stands=footBar]') === null`, 8000), 'the bar stayed with the defaults back');
+      // With the defaults back the bar has nothing left and goes too.
+      assert.ok(await page.waitFor(`${panelFrame} !== null && ${changesBar} === null`, 8000), 'the bar stayed with the defaults back');
 
       // Enter on the panel's tab hands the keys to the panel, and Escape takes them back.
       await page.evaluate(inShellFrame(`${panelTab}.focus();`));
@@ -685,9 +705,9 @@ describe(TYPE, { skip: skip() }, () => {
     // A lit range is outlined, and the veil over the rest of the sheet has a hole for it.
     const marked = "document.querySelectorAll('.sheet-cells-lit-by-link path')";
     const holes = "document.querySelectorAll('.sheet-veil-round-cells-lit mask rect:not([fill=white])')";
-    // The walkthrough is a strip of controls; what the stop says is the description of its buttons.
+    // The walkthrough is a strip of controls, and a card beside the lit cells with what the stop says.
     const controls = "document.querySelector('.sheet-guide-controls')";
-    const words = `document.getElementById(${controls}?.querySelector('[aria-describedby]')?.getAttribute('aria-describedby') ?? '')?.textContent`;
+    const words = "document.querySelector('[role=dialog][aria-label^=\"Walkthrough\"] p')?.textContent";
     const next = `[...(${controls}?.querySelectorAll('button') ?? [])].find(b => /^Next/.test(b.textContent.trim()))`;
     try {
       assert.ok(await page.waitFor(`${tabOnShow}?.includes('Summary') && ${marked}.length > 0 && ${holes}.length === 2`, 15000), 'the link did not light its two ranges on Summary');
@@ -709,11 +729,13 @@ describe(TYPE, { skip: skip() }, () => {
 
       assert.deepEqual(await showGuide(), { shown: true });
       assert.ok(await page.waitFor(`${words} === 'The profit, worked out below.'`, 10000), 'the walkthrough did not show its first stop');
-      await clickOnSheet(page, `${controls}?.querySelector('[aria-label="1 of 2. Go to cells"]')`);
+      // With the person in the sheet, the stop waits for them: the card offers a way to its cells.
+      await clickOnSheet(page, `[...document.querySelectorAll('[role=dialog][aria-label^="Walkthrough"] button')].find(b => b.textContent.trim() === 'Go to cells')`);
       assert.ok(await page.waitFor(`${marked}.length > 0`, 5000), 'Go to cells did not light the first stop');
       await clickOnSheet(page, next);
       assert.ok(await page.waitFor(`${words} === 'The assumptions go here.' && ${tabOnShow}?.includes('Sheet1')`, 10000), 'Next did not go to the stop on Sheet1');
-      await clickOnSheet(page, `${controls}?.querySelector('[aria-label="Close walkthrough"]')`);
+      // On the last stop the close button says the walkthrough is done.
+      await clickOnSheet(page, `${controls}?.querySelector('[aria-label="Done"]')`);
       assert.ok(await page.waitFor(onGrid(`!${controls} && ${marked}.length === 0`), 5000), 'closing the walkthrough did not clear the lit cells');
       assert.equal((await ctx.cli.json(['info', root, '--json'])).revision, book.revision, 'the link or the walkthrough edited the workbook');
       assert.deepEqual(page.problems, []);
@@ -861,17 +883,16 @@ describe(TYPE, { skip: skip() }, () => {
     let page = await openSheet(opened.url, cellWith('Leeds'));
     try {
       await clickOnSheet(page, cellWith('Leeds'), { right: true });
-      await clickOnSheet(page, menuItem('Show only Leeds'));
+      await pickFromFilterMenu(page, 'Show only Leeds');
       assert.ok(await page.waitFor(onGrid(`!${cellWith('York')}`), 5000), 'the filter did not leave York out');
-      await clickOnSheet(page, VIEWS_BUTTON);
-      await clickOnSheet(page, menuItem('Save as new view'));
-      assert.ok(await page.waitFor("document.activeElement?.closest('[role=dialog]')", 5000), 'the name of the new view has no field');
+      await clickOnSheet(page, SAVE_VIEW_BUTTON);
+      assert.ok(await page.waitFor("document.activeElement?.tagName === 'INPUT' && !document.activeElement.classList.contains('sheet-cell-editor')", 5000), 'the name of the new view has no field');
       await page.type('Leeds alone');
       await page.press('Enter');
       assert.ok(await page.waitFor(`${VIEWS_BUTTON}?.getAttribute('aria-label') === 'Views: Leeds alone'`, 10000), 'the new view is not the one on show');
       assert.ok(await until(() => viewsSaved().length === 1, 10000), 'the view was not saved to the workbook');
-      await clickOnSheet(page, "document.querySelector('[aria-label=\"Clear all filters\"]')");
-      assert.ok(await page.waitFor(cellWith('York'), 5000), 'clearing the filter did not bring York back');
+      await pickView(page, 'All rowsDefault');
+      assert.ok(await page.waitFor(cellWith('York'), 5000), 'All rows did not bring York back');
       // The page keeps its own filters for the next opening after it paints: open it again once the cleared one is kept.
       assert.ok(
         await page.waitFor("!(localStorage.getItem('sheets-own-filters') ?? '').includes('Leeds')", 5000),
@@ -914,7 +935,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await page.waitFor(textIn('but not its sort'), 5000), 'the page did not say it left the sort out');
       assert.ok(await page.waitFor(amountsShownAre(['10', '25', '30']), 5000), `the rows are not filtered and unsorted: ${JSON.stringify((await page.evaluateAll(amountsShown)).find(Array.isArray))}`);
       await clickOnSheet(page, cellWith('Leeds'), { right: true });
-      await clickOnSheet(page, menuItem('Show only Leeds'));
+      await pickFromFilterMenu(page, 'Show only Leeds');
       assert.ok(await page.waitFor(amountsShownAre(['10', '25']), 5000), 'the filter did not leave York out');
       assert.ok(await page.waitFor(`/Largest first/.test(${VIEWS_BUTTON}?.getAttribute('aria-label') ?? '')`, 5000), 'the view went off when its filter changed');
 
@@ -925,14 +946,13 @@ describe(TYPE, { skip: skip() }, () => {
       ])]);
       assert.ok(await page.waitFor(cellWith('Split'), 10000), 'the page did not get the unmerge');
       assert.ok(await page.waitFor(amountsShownAre(['10', '25']), 5000), 'the unmerge changed the rows on show');
-      await clickOnSheet(page, VIEWS_BUTTON);
-      await clickOnSheet(page, menuItem('Update “Largest first”'));
+      await clickOnSheet(page, `document.querySelector('button[aria-label="Save to “Largest first”"]')`);
       assert.ok(await until(() => views().length === 2, 10000), 'the update of the view was not saved');
       const updated = views().at(-1).namedViews[0].namedView;
       assert.notDeepEqual(updated.filter, filter, 'the update did not take the filter on show');
       assert.deepEqual(updated.sortBy, sortBy, 'the update dropped the sort the page had left out');
 
-      await clickOnSheet(page, "document.querySelector('[aria-label=\"Clear all filters\"]')");
+      await pickView(page, 'All rowsDefault');
       await page.close();
       page = await openSheet(opened.url, cellWith('Leeds'));
       await pickView(page, 'Largest first');

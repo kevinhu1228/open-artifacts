@@ -140,13 +140,13 @@ export function recordEdits(log: RecordingLog, make: (context: EditContext) => v
         }
         return queued;
       },
-      // Operations no edit of the engine makes: checked by a load of everything with them (a load, not an apply: an
-      // apply after a load cannot bring a deleted sheet back), then a new sync session that holds them.
+      // Operations no edit of the engine makes: checked by applying everything with them in a session of their own,
+      // then a new sync session that holds them.
       apply: (raw, v) => {
         const check = engine.session();
         try {
-          const loaded = check.answer({ kind: 'load', ops: [...before, ...ops, ...raw] });
-          if (loaded.kind !== 'loaded') throw new AgentError(String(loaded.refusal ?? 'unreadableEdit'), `The Sheet refused it: ${String(loaded.refusal ?? loaded.kind)}.`);
+          const applied = check.answer({ kind: 'apply', ops: [...before, ...ops, ...raw] });
+          if (applied.kind !== 'applied') throw new AgentError(String(applied.refusal ?? 'unreadableEdit'), `The Sheet refused it: ${String(applied.refusal ?? applied.kind)}.`);
         } finally {
           check.free();
         }

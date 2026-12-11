@@ -156,7 +156,12 @@ function cellTablesOf(view: SheetView): EngineMessage[] {
     const columns = t && view.lineSpan({ first: t.firstColumn, last: t.lastColumn }, 'columns');
     if (!t || !header || !columns) continue;
     const footer = t.footerRows ? view.lineSpan({ first: t.footerRows.firstRow, last: t.footerRows.lastRow }, 'rows') : null;
-    out.push({ cellTableId: entry.cellTableId, cellTable: { columns: columnsText(...columns), headerRows: rowsText(...header), footerRows: footer ? rowsText(...footer) : null } });
+    const opensIn = (view.contents.namedViews ?? []).find(({ namedView, opensItsTable }) => opensItsTable === true && namedView.cellTableId === entry.cellTableId);
+    out.push({
+      cellTableId: entry.cellTableId,
+      cellTable: { columns: columnsText(...columns), headerRows: rowsText(...header), footerRows: footer ? rowsText(...footer) : null },
+      ...(opensIn ? { defaultView: opensIn.namedView.name } : {}),
+    });
   }
   return out;
 }
@@ -391,7 +396,7 @@ function overlays(view: SheetView, block: Block, patterns: Map<string, string>, 
     if (control.kind === 'dropdown' && typeof control.dropdownId === 'string') dropdownRanges.set(control.dropdownId, [...(dropdownRanges.get(control.dropdownId) ?? []), blockA1(o)]);
     else if (control.kind === 'checkbox') checkboxes.push(blockA1(o));
   }
-  const dropdowns = (view.contents.dropdowns ?? []).filter((d) => dropdownRanges.has(d.dropdownId)).map((d) => ({ dropdownId: d.dropdownId, ranges: dropdownRanges.get(d.dropdownId), options: d.options }));
+  const dropdowns = (view.contents.dropdowns ?? []).filter((d) => dropdownRanges.has(d.dropdownId)).map((d) => ({ dropdownId: d.dropdownId, ranges: dropdownRanges.get(d.dropdownId), options: d.options, ...(d.allowsSeveral === true ? { allowsSeveral: true } : {}) }));
   if (dropdowns.length) out.dropdowns = dropdowns;
   if (checkboxes.length) out.checkboxes = checkboxes;
   // A number or a date wider than its column, by the engine's own measure of a digit (the page's ### test, roughly).

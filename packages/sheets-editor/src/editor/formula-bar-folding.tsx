@@ -1,5 +1,28 @@
 import * as React from 'react';
+import { flattenEnteredText } from '../format/shown-text.ts';
+import { canRemoveLink, linkAddressProblem } from '../links/link-form.ts';
+import type { LinkAddressProblem } from '../links/link-form.ts';
+import type { LinkForm } from '../state/initial-state.ts';
+import type { IconName } from '../kit/icon.tsx';
+import { InFormatMenuContext } from '../ui/toolbar-tooltip.tsx';
+import { isAddressComposing } from '../ui/address-field.tsx';
+import { linkEditMessages } from '../links/link-hover-card.tsx';
+import { TooltipGroup } from '../kit/tooltip.tsx';
+import { Button } from '../kit/button.tsx';
+import { FieldRoot, FieldLabel, FieldError } from '../kit/field.tsx';
+import { TextInput } from '../kit/text-input.tsx';
+import { Icon } from '../kit/icon.tsx';
+import { IS_ANDROID_SHEET_BROWSER } from '../agent/changes-by-agent-marks.tsx';
 import { isFormulaText } from '../chips/dropdown-pane-edits.ts';
+export interface FoldedFormulaBarFormProps {
+  form: LinkForm;
+  addressField: React.RefObject<HTMLInputElement | null>;
+  onSaved: (text: string, address: string) => void;
+  onShut: () => void;
+}
+export interface FoldedFormulaBarLineProps extends React.ComponentPropsWithRef<'input'> {
+  icon: IconName;
+}
 /** How the lines of the text in the formula bar fold, as measured. */
 export interface FoldedLines {
   lineCountFolded: number;
@@ -148,6 +171,58 @@ export function useFormulaBarLines({
   }, [field, text, boxAtStart, isBoxAtStart, toolsAtEnd, areToolsAtEnd, isCardAsWideAsStrip]);
   return formulaBarLinesOf(text, lines, isOnlyRead);
 }
+
+export function FoldedFormulaBarForm({ form, addressField, onSaved, onShut }: FoldedFormulaBarFormProps) {
+  let shownText = flattenEnteredText(form.text),
+    [typedText, setTypedText] = React.useState(shownText),
+    text = typedText === shownText ? form.text : typedText,
+    [address, setAddress] = React.useState(form.address),
+    [addressProblem, setAddressProblem] = React.useState<LinkAddressProblem | null>(null),
+    canSave = address.trim() !== '' || canRemoveLink(form, text),
+    isInFormatMenu = React.useContext(InFormatMenuContext),
+    save = () => {
+      if (!canSave) return;
+      let problem = linkAddressProblem(address, form.inEntry !== void 0);
+      if ((setAddressProblem(problem), problem === null)) onSaved(text, address);
+      else if (isInFormatMenu) addressField.current?.focus();
+    },
+    onFieldKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if ((event.stopPropagation(), event.key !== 'Enter' || isAddressComposing(event.nativeEvent))) return;
+      (event.preventDefault(), save());
+    },
+    problemId = React.useId(),
+    textId = React.useId(),
+    isTextFolded = !form.hasLink && shownText.trim() !== '',
+    textFieldProps = {
+      value: typedText,
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => setTypedText(event.target.value),
+      onKeyDown: onFieldKeyDown,
+      autoComplete: 'off',
+    },
+    addressFieldProps = {
+      ref: addressField,
+      value: address,
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+        (setAddress(event.target.value), setAddressProblem(null));
+      },
+      onKeyDown: onFieldKeyDown,
+      placeholder: linkEditMessages.pasteALink(),
+      autoComplete: 'off',
+      autoCapitalize: 'off',
+      autoCorrect: 'off',
+      spellCheck: !1,
+    },
+    notALinkMessage = isInFormatMenu ? linkEditMessages.enterWebAddress : linkEditMessages.notALink,
+    problemShown =
+      addressProblem !== null &&
+      (<span role="alert">{addressProblem === 'tooLong' ? linkEditMessages.linkTooLong() : notALinkMessage()}</span>);
+  if (isInFormatMenu)
+    return <div className={'p-1 [[data-presentation=sheet]_&]:px-2'}><div className={isTextFolded ? 'hidden [[data-presentation=sheet]_&]:block' : void 0}><div className="flex"><FoldedFormulaBarLine icon="TextT" aria-label={linkEditMessages.text()} placeholder={linkEditMessages.text()} {...textFieldProps} /></div><div className="mx-1.5 mt-[3px] mb-1 border-t border-divider" /></div><span id={textId} hidden={!0}>{typedText}</span><div className="flex gap-2"><FoldedFormulaBarLine icon="Link" aria-label={linkEditMessages.link()} aria-invalid={problemShown !== !1} aria-describedby={problemShown !== !1 ? problemId : isTextFolded ? textId : void 0} {...addressFieldProps} /><TooltipGroup><div className="flex gap-0.5">{canRemoveLink(form, form.text) &&
+                    <Button variant="ghost" size="sm" iconOnly={!0} icon="Disconnect" className={COARSE_CONTROL_SIZE} aria-label={linkEditMessages.removeLink()} onClick={() => onSaved(form.text, '')} />}<Button variant="ghost" size="sm" iconOnly={!0} icon="Check" className={COARSE_CONTROL_SIZE} aria-label={linkEditMessages.save()} disabled={!canSave || problemShown !== !1} onClick={save} /></div></TooltipGroup></div>{problemShown !== !1 &&
+          <p id={problemId} className="ps-8 pe-2 pt-px pb-[5px] text-caption text-danger pointer-coarse:ps-11">{problemShown}</p>}</div>;
+  return <div className="flex flex-col gap-md"><FieldRoot><FieldLabel>{linkEditMessages.text()}</FieldLabel><TextInput {...textFieldProps} /></FieldRoot><FieldRoot invalid={problemShown !== !1}><FieldLabel>{linkEditMessages.link()}</FieldLabel><TextInput {...addressFieldProps} />{problemShown !== !1 &&
+            <FieldError match={!0}>{problemShown}</FieldError>}</FieldRoot><div className="flex justify-end gap-sm"><Button onClick={onShut}>{linkEditMessages.cancel()}</Button><Button variant="primary" disabled={!canSave} onClick={save}>{linkEditMessages.save()}</Button></div></div>;
+}
 export const NO_FOLDED_LINES: FoldedLines = {
   lineCountFolded: 0,
   lineCountFoldedInCard: 0,
@@ -161,3 +236,8 @@ export const firstLineWidthStyle = (width: number | null): { '--sheet-formula-fi
     : {
         '--sheet-formula-first-line-width': `${width}px`,
       };
+
+export const FoldedFormulaBarLine = ({ icon, ...inputProps }: FoldedFormulaBarLineProps) =>
+  <label className="group/line flex min-w-0 flex-1 cursor-text items-center gap-1"><span className="grid aspect-square h-control flex-none place-items-center text-muted group-focus-within/line:text-primary group-has-[[aria-invalid=true]]/line:text-danger pointer-coarse:h-10"><Icon name={icon} size="md" /></span><input {...inputProps} title={IS_ANDROID_SHEET_BROWSER && inputProps.value !== '' ? inputProps['aria-label'] : void 0} className="ui-reset h-control min-w-0 flex-1 truncate bg-transparent text-body text-primary outline-none placeholder:text-muted focus-visible:outline-hidden pointer-coarse:h-10" /></label>;
+
+export const COARSE_CONTROL_SIZE = 'pointer-coarse:size-10';

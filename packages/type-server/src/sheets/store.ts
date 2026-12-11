@@ -12,7 +12,7 @@
  *   sheet/imports/        the .xlsx files people chose to import, for the agent (files.ts)
  *   sheet/tables/, sheet/refreshes.jsonl   connected tables' records, and refreshes that brought none (tables.ts)
  *
- * The workbook as it stands is kept in an engine session that loaded every edit's operations. A page's edit is applied
+ * The workbook as it stands is kept in an engine session that applied every edit's operations. A page's edit is applied
  * there first: what the engine refuses (an operation on a row someone deleted meanwhile, an id taken twice) is refused
  * to the page (`changedSince`) and never reaches the log. Edits are id-based, so one built on an earlier revision
  * applies on top of the edits made since without rebasing.
@@ -330,11 +330,10 @@ export class SheetStore {
   /** The session the agent's reads are answered from: the workbook at `revision`, its formulas worked out. */
   private reading: { revision: number; session: EngineSession } | null = null;
   /**
-   * For the history reads: a session that applied the edits one by one (so it keeps deleted sheets' cells, as a load
-   * does not), and each edit's reverse as it answered. Made on the first such read and brought up to date on each; a
-   * reload starts it over.
+   * For a cell's or a row's history: a session that applied the edits one by one, and how many it applied. Made on the
+   * first such read and brought up to date on each; a reload starts it over.
    */
-  private history: { session: EngineSession; reverses: Json[][] } | null = null;
+  private history: { session: EngineSession; applied: number } | null = null;
   /** The answers to widget creates, by their opId. */
   private readonly answered = new Map<string, WidgetResponse>();
   /** The names of the people who opened the Sheet, by their server id. */
@@ -404,7 +403,7 @@ export class SheetStore {
     this.damaged = damaged;
     const session = this.engine.session();
     const all = edits.flatMap((e) => e.ops);
-    if (all.length === 0 || session.answer({ kind: 'load', ops: all }).kind === 'loaded') {
+    if (all.length === 0 || session.answer({ kind: 'apply', ops: all }).kind === 'applied') {
       this.replace(session, edits, bytes);
     } else {
       // Some edit does not apply: keep those before it, edit by edit.
@@ -459,16 +458,15 @@ export class SheetStore {
   }
 
   /**
-   * Applies operations to the workbook session. Bringing a deleted sheet back (undeleteSheet) is refused by a session
-   * that loaded the log (a load leaves deleted sheets' cells out: deletedCellsNotLoaded), so the session is then loaded
-   * again with them.
+   * Applies operations to the workbook session. The session applied the whole log, so it keeps what deleted sheets,
+   * rows and columns held; should the engine still answer deletedCellsNotLoaded, the session is made again with them.
    */
   private applyToWorkbook(ops: readonly unknown[]): EngineMessage {
     const answer = this.workbook.answer({ kind: 'apply', ops });
     if (answer.kind === 'applied' || answer.refusal !== 'deletedCellsNotLoaded') return answer;
     const session = this.engine.session();
-    const loaded = session.answer({ kind: 'load', ops: [...this.edits.flatMap((e) => e.ops), ...ops] });
-    if (loaded.kind !== 'loaded') {
+    const again = session.answer({ kind: 'apply', ops: [...this.edits.flatMap((e) => e.ops), ...ops] });
+    if (again.kind !== 'applied') {
       session.free();
       return answer;
     }
@@ -1038,41 +1036,46 @@ export class SheetStore {
   // ---------- version history ----------
 
   /** The history session, brought up to the revision; null when an edit does not apply there (historyDoesNotMatch). */
-  private historySession(): { session: EngineSession; reverses: Json[][] } | null {
-    this.history ??= { session: this.engine.session(), reverses: [] };
+  private historySession(): { session: EngineSession; applied: number } | null {
+    this.history ??= { session: this.engine.session(), applied: 0 };
     const history = this.history;
-    for (let i = history.reverses.length; i < this.edits.length; i++) {
-      const answer = history.session.answer({ kind: 'apply', ops: this.edits[i]!.ops });
-      if (answer.kind !== 'applied' || !Array.isArray(answer.reverse)) {
-        this.log(`history: edit ${i + 1} does not apply on its own (${String(answer.refusal ?? answer.kind)})`);
+    for (; history.applied < this.edits.length; history.applied++) {
+      const answer = history.session.answer({ kind: 'apply', ops: this.edits[history.applied]!.ops });
+      if (answer.kind !== 'applied') {
+        this.log(`history: edit ${history.applied + 1} does not apply on its own (${String(answer.refusal ?? answer.kind)})`);
         history.session.free();
         this.history = null;
         return null;
       }
-      history.reverses.push(answer.reverse as Json[]);
     }
     return history;
   }
 
   /** Restoring a version, undoing an agent's turn, and a cell's or a row's history. */
   private readHistory(request: Extract<SheetReadRequest, { kind: 'editsThatRestore' | 'editsThatUndo' | 'cellHistory' | 'rowHistory' }>): SheetReadAnswer {
-    const history = this.historySession();
-    if (!history) return refused('historyDoesNotMatch');
-    const withReverse = (edit: StoredEdit): EngineMessage => ({ ops: edit.ops, reverse: history.reverses[edit.revision - 1]! });
     const none: EditsToTakeBack = { kind: 'editsToTakeBack', revision: this.revision, edits: [] };
-    /** The engine's take-back edits, as a page saves them: built on the revision now. */
+    /**
+     * The engine's take-back edits, as a page saves them: built on the revision now. The engine works them out from
+     * the whole log, each edit as recorded, in a session of its own.
+     */
     const takeBack = (asked: EngineMessage): SheetReadAnswer => {
-      const answer = history.session.answer(asked);
-      if (answer.kind !== 'editsThatTakeBack' || !Array.isArray(answer.edits)) return refused(String(answer.refusal ?? 'reverseNotAccepted'));
-      const edits = answer.edits.filter(isObject).map((edit) => ({ ...(edit as JsonObject), base: this.revision }));
-      return { kind: 'editsToTakeBack', revision: this.revision, edits };
+      const session = this.engine.session();
+      try {
+        const log = this.edits.map(({ v, base, ops }) => ({ v, base, ops }));
+        const answer = session.answer({ ...asked, edits: log });
+        if (answer.kind !== 'editsThatTakeBack' || !Array.isArray(answer.edits)) return refused(String(answer.refusal ?? 'reverseNotAccepted'));
+        const edits = answer.edits.filter(isObject).map((edit) => ({ ...(edit as JsonObject), base: this.revision }));
+        return { kind: 'editsToTakeBack', revision: this.revision, edits };
+      } finally {
+        session.free();
+      }
     };
     switch (request.kind) {
       case 'editsThatRestore': {
         const { revision } = request;
         if (!isCount(revision) || revision > this.revision) return refused('unknownRevision');
         if (revision === this.revision) return none;
-        return takeBack({ kind: 'editsThatTakeBackAllSince', edits: this.edits.slice(revision).map(withReverse) });
+        return takeBack({ kind: 'editsThatRestore', revision });
       }
       case 'editsThatUndo': {
         const picked = new Set<number>();
@@ -1082,7 +1085,7 @@ export class SheetStore {
           for (let r = range.first; r <= range.last; r++) picked.add(r);
         }
         if (picked.size === 0) return none;
-        return takeBack({ kind: 'editsThatUndo', edits: [...picked].sort((a, b) => a - b).map((r) => withReverse(this.edits[r - 1]!)) });
+        return takeBack({ kind: 'editsThatUndo', revisions: [...picked].sort((a, b) => a - b) });
       }
       case 'cellHistory':
       case 'rowHistory': {
@@ -1090,7 +1093,9 @@ export class SheetStore {
         const { sheetId, r } = request;
         const c = ofACell ? request.c : undefined;
         if (typeof sheetId !== 'string' || typeof r !== 'string' || (ofACell && typeof c !== 'string')) return refused('unreadableRequest');
-        const edits = this.edits.map((edit) => ({ revision: edit.revision, v: edit.v, base: edit.base, ops: edit.ops, reverse: history.reverses[edit.revision - 1]! }));
+        const history = this.historySession();
+        if (!history) return refused('historyDoesNotMatch');
+        const edits = this.edits.map(({ v, base, ops }) => ({ v, base, ops }));
         const answer = history.session.answer(ofACell ? { kind: 'historyOfACell', sheetId, cell: { r, c }, edits } : { kind: 'historyOfARow', sheetId, r, edits });
         if (answer.kind !== (ofACell ? 'historyOfACell' : 'historyOfARow') || !Array.isArray(answer.changes)) return refused(String(answer.refusal ?? 'historyDoesNotMatch'));
         const rows = answer.changes.filter(isObject).flatMap((change) => {
@@ -1118,7 +1123,7 @@ export class SheetStore {
     else {
       session = this.engine.session();
       const ops = this.edits.slice(0, at).flatMap((e) => e.ops);
-      if (ops.length > 0 && session.answer({ kind: 'load', ops }).kind !== 'loaded') {
+      if (ops.length > 0 && session.answer({ kind: 'apply', ops }).kind !== 'applied') {
         session.free();
         throw new Error(`The engine did not load the workbook at revision ${at}.`);
       }
