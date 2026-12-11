@@ -65,6 +65,7 @@ import {
   type BoardElement,
   type PastedCut,
   type ElementId,
+  type ImageElement,
   type ShapeElement,
   type TextElement,
   type LinkElement,
@@ -94,6 +95,7 @@ import { offerEditMenuCommands, type EditMenuCommand } from '../lib/edit-menu.ts
 import { drawnHeight } from '../lib/drawn-height.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
+import type { RoomPlacer } from './room.ts';
 import { convertElementKind } from '../selection/kind-change.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
 
@@ -329,11 +331,31 @@ export function copySelectionAsText(): boolean {
 
 /**
  * Hands pasted files to the file importer, loaded on first use (it pulls in
- * the toast kit, which the clipboard's pure helpers do not need).
+ * the toast kit, which the clipboard's pure helpers do not need); `'room'`
+ * places them where there is room beside the selection or in view.
  */
-async function insertMediaFiles(files: readonly File[], at?: Point): Promise<void> {
+async function insertMediaFiles(files: readonly File[], at?: Point, place?: RoomPlacer | 'room'): Promise<void> {
   const { insertFiles } = await import('./files.ts');
-  await insertFiles(files, at);
+  const placer = place === 'room' ? (await import('./room.ts')).roomForNewItem : place;
+  await insertFiles(files, at, placer);
+}
+
+/**
+ * Where pasted pictures go: when the clipboard holds just them (no words
+ * but their names or a link), at the pointer, each further one a step
+ * down and to the right; otherwise, or with no pointer on the board, where
+ * there is room beside the selection or in view.
+ */
+function pastedMediaPlacer(files: readonly File[], text: string, html: string): RoomPlacer | 'room' {
+  const at = clipboardTextIsFileNames(files, text, html) ? pointerOnBoard() : undefined;
+  if (at === undefined) return 'room';
+  const step = pasteStep(useCamera.getState().camera.zoom);
+  const elements = useBoard.getState().board.content.elements;
+  return (size, placed) => {
+    const probe: ImageElement = { type: 'image', id: createElementId(), src: '', x: 0, y: 0, ...size };
+    const { dx, dy } = pastePlacementOffset([probe], elements, { x: at.x + placed.length * step, y: at.y + placed.length * step }, step, currentMeasures());
+    return { x: dx + size.w / 2, y: dy + size.h / 2 };
+  };
 }
 
 /** How long a menu's point waits for the paste that closed the menu, in milliseconds. */
@@ -361,11 +383,16 @@ export function holdMenuPastePoint(at: Point): void {
   menuPastePoint = { at, time: performance.now() };
 }
 
-/** The board point under the pointer (or where a right-click menu closed for this paste was), else the middle of the view. */
-function pointerOrCenter(): Point {
+/** The board point under the pointer, or where a right-click menu closed for this paste was. */
+function pointerOnBoard(): Point | undefined {
   if (menuPastePoint !== undefined && performance.now() - menuPastePoint.time < MENU_PASTE_POINT_LIFE) return menuPastePoint.at;
   const { camera, pointer } = useCamera.getState();
-  return pointer ? screenToBoard(camera, pointer) : viewCenter();
+  return pointer ? screenToBoard(camera, pointer) : undefined;
+}
+
+/** The board point under the pointer (or where a right-click menu closed for this paste was), else the middle of the view. */
+function pointerOrCenter(): Point {
+  return pointerOnBoard() ?? viewCenter();
 }
 
 /** True when an uploaded source can be fetched from this board's store. */
@@ -599,7 +626,7 @@ function tidyPasteEvent(event: ClipboardEvent): void {
 /** Pastes picture and video files while text is being typed: they go on the board, the text stays as it is. */
 export function pasteFilesFromText(files: readonly File[]): void {
   const media = files.filter(isBoardMediaFile);
-  if (media.length > 0 && canEditBoard()) void insertMediaFiles(media);
+  if (media.length > 0 && canEditBoard()) void insertMediaFiles(media, undefined, 'room');
 }
 
 /** Installs the board's copy, cut and paste handling; returns a function that removes it. */
@@ -640,7 +667,7 @@ export function installClipboard(): () => void {
       const media = files.filter(isBoardMediaFile);
       if (media.length > 0 && pastedGrid(text, html, true) === undefined) {
         event.preventDefault();
-        void insertMediaFiles(media);
+        void insertMediaFiles(media, undefined, pastedMediaPlacer(files, text, html));
         return;
       }
       if (text.trim() === '') return;
@@ -663,7 +690,7 @@ export function installClipboard(): () => void {
     const kind = classifyPaste({ html, text, files });
     if (kind === 'files') {
       event.preventDefault();
-      void insertMediaFiles(files.filter(isBoardMediaFile));
+      void insertMediaFiles(files.filter(isBoardMediaFile), undefined, pastedMediaPlacer(files, text, html));
       return;
     }
     if (kind === 'text') {

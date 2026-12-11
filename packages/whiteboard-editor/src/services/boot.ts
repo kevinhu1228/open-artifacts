@@ -49,6 +49,7 @@ import { startTurnedAnchors } from './turned-anchor.ts';
 import { startVersionHistory } from './version-history.ts';
 import { keepCameraRemembered, restoreCamera } from './viewport.ts';
 import { installPageNotices } from './pages.ts';
+import { trackHeldPointers } from '../lib/held-pointers.ts';
 
 let shell: ShellConnection | null | undefined;
 
@@ -146,6 +147,7 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(installPageNotices());
   stops.push(startCropMemory());
   stops.push(installClipboard());
+  stops.push(trackHeldPointers(window));
   stops.push(installTextEditHost());
   stops.push(startTextPush());
   stops.push(startTurnedAnchors());

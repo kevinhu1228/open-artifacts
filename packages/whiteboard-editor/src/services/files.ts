@@ -53,6 +53,7 @@ import { currentMeasures } from '../state/measures.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { revealElements, viewCenter } from './navigation.ts';
+import type { RoomPlacer } from './room.ts';
 import { maybeSession } from './session.ts';
 import { announce, BOARD_FULL_MESSAGE } from './announce.ts';
 
@@ -153,17 +154,28 @@ function placeMedia(sizes: readonly PixelSize[], center: Point): Array<Pick<Imag
   });
 }
 
+/** Places pictures of `sizes` one after another, each where `place` finds for it beside those placed before. */
+function placeMediaInTurn(sizes: readonly PixelSize[], place: RoomPlacer): Array<Pick<ImageElement, 'id' | 'x' | 'y' | 'w' | 'h'>> {
+  const boxes: Array<Pick<ImageElement, 'id' | 'x' | 'y' | 'w' | 'h'>> = [];
+  for (const size of sizes.map(displaySize)) {
+    const middle = place(size, boxes);
+    boxes.push({ id: createElementId(), x: Math.round(middle.x - size.w / 2), y: Math.round(middle.y - size.h / 2), w: size.w, h: size.h });
+  }
+  return boxes;
+}
+
 /** Message for files the board does not take (when they cannot be attached to a request either). */
 export function unsupportedFilesMessage(): string {
   return unsupportedDropMessage(false);
 }
 
 /**
- * Adds pictures and videos to the board. Other files are offered to the Ask
- * panel as attachments (or, when this viewer cannot ask, refused with a
- * notice).
+ * Adds pictures and videos to the board: side by side around `at` (else
+ * the middle of the view), or each where `place` finds for it. Other files
+ * are offered to the Ask panel as attachments (or, when this viewer cannot
+ * ask, refused with a notice).
  */
-export async function insertFiles(files: readonly File[], at?: Point): Promise<void> {
+export async function insertFiles(files: readonly File[], at?: Point, place?: RoomPlacer): Promise<void> {
   if (!maybeSession()?.canEdit) return;
   const media = files.filter(isBoardMediaFile);
   if (media.length < files.length) offerFilesToAsk(files.filter((file) => !isBoardMediaFile(file)));
@@ -181,10 +193,8 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
     if (typeof result === 'string') refused.push([result, media[index]!]);
     else sizedFiles.push({ file: media[index]!, ...result });
   });
-  const boxes = placeMedia(
-    sizedFiles.map((item) => item.size),
-    center,
-  );
+  const sizes = sizedFiles.map((item) => item.size);
+  const boxes = place !== undefined ? placeMediaInTurn(sizes, place) : placeMedia(sizes, center);
   const placed: PlacedMedia[] = sizedFiles.map((item, index) => {
     const element = boxes[index]!;
     const preview = URL.createObjectURL(item.probe?.poster ?? item.file);
@@ -219,7 +229,8 @@ export async function insertFiles(files: readonly File[], at?: Point): Promise<v
   }
   if (added) {
     useSelection.getState().select(elements.map((element) => element.id));
-    revealElements(elements);
+    // A placer moved the view itself as it went.
+    if (place === undefined) revealElements(elements);
   }
   await Promise.all(shrinking);
 }

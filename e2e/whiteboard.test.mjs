@@ -3823,6 +3823,43 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it('pastes a screenshot at the pointer, the next a step further, and beside the picked picture once the pointer leaves the board', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      const camera = await p.evaluate(`window.__openArtifactsWhiteboard.state().camera`);
+      try {
+        // An empty stretch of the board, away from what the other tests paste.
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: 20000, y: 20000, zoom: 1 }); 1`);
+        const known = new Set(Object.keys(saved()));
+        const pictures = () => Object.entries(saved()).filter(([id, e]) => !known.has(id) && e.type === 'image');
+        const spot = await p.evaluate(`(() => { const r = ${surface}.getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+        const view = await p.evaluate(`(() => { const c = window.__openArtifactsWhiteboard.state().camera; const r = ${surface}.getBoundingClientRect(); return { x: (${spot[0]} - r.left) / c.zoom + c.x, y: (${spot[1]} - r.top) / c.zoom + c.y, step: Math.max(24, Math.round(24 / c.zoom)) }; })()`);
+        await p.hover(...spot);
+        await p.evaluate(`${surface}.focus(); 1`);
+        const pasteAnother = async () => {
+          const before = new Set(pictures().map(([id]) => id));
+          await pasteFlavors(p, { picture: true });
+          assert.ok(await until(() => pictures().length === before.size + 1, 6000), 'the picture was not added');
+          return pictures().find(([id]) => !before.has(id))[1];
+        };
+        const first = await pasteAnother();
+        assert.ok(Math.abs(first.x + first.w / 2 - view.x) <= 1 && Math.abs(first.y + first.h / 2 - view.y) <= 1, `first at ${first.x},${first.y}, the pointer at ${view.x},${view.y}`);
+        const second = await pasteAnother();
+        assert.deepEqual([second.x - first.x, second.y - first.y], [view.step, view.step], 'the second paste steps off the first');
+        await p.evaluate(`${surface}.dispatchEvent(new PointerEvent('pointerleave')); 1`);
+        const third = await pasteAnother();
+        assert.deepEqual([third.x - second.x, third.y], [second.w + 40, second.y], 'with no pointer, it goes right of the picked picture, tops lined up, 40 apart');
+        // Taken back, so the board the other tests open is as it was.
+        const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+        for (let undo = 0; undo < 3; undo += 1) await p.press('z', mod);
+        assert.ok(await until(() => pictures().length === 0, 4000), 'the pastes were not undone');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera(${JSON.stringify(camera)}); 1`);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await p.close();
+      }
+    });
+
     it('keeps the description of a picture copied from a page', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {
