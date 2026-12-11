@@ -117,6 +117,31 @@ describe('embedArtifact in a frame', () => {
     assert.equal(win.listeners.size, 0);
   });
 
+  it('tells the host\'s sidebar in its hello, again when it opens or closes, and hears the page\'s ask', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const asked: boolean[] = [];
+    const view = embedArtifact(frame, { window: win, sidebar: true, onSidebar: (show) => asked.push(show) });
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.sidebar, true);
+    view.setSidebar(true);
+    assert.equal(frame.sent.length, 1, 'no change: nothing sent');
+    view.setSidebar(false);
+    assert.equal(frame.sent.length, 2);
+    assert.equal(frame.sent[1]!.message.sidebar, false);
+    win.dispatch({ openArtifacts: 'sidebar', show: true }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'sidebar', show: 'yes' }, SHELL, frame.contentWindow);
+    assert.deepEqual(asked, [true]);
+
+    const plain = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const quiet: boolean[] = [];
+    embedArtifact(plain, { window: win, onSidebar: (show) => quiet.push(show) });
+    win.dispatch(shellHello, SHELL, plain.contentWindow);
+    assert.equal('sidebar' in plain.sent[0]!.message, false, 'a host without a sidebar says nothing of one');
+    win.dispatch({ openArtifacts: 'sidebar', show: false }, SHELL, plain.contentWindow);
+    assert.deepEqual(quiet, []);
+  });
+
   it('turns links, saved files, comments and close into callbacks; opens links itself without onOpenExternal', () => {
     const win = new FakeWindow();
     const frame = fakeFrame(`https://oa.example.com/a/art_aaaaaaaaaa`);

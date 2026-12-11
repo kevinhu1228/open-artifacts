@@ -293,8 +293,8 @@ export async function saveDetails(change: DetailsChange): Promise<boolean> {
       const state = await renameInPage(change.title);
       if (state !== 'done') return failed(state === 'refused' ? 'detailsRefused' : 'detailsFailed');
     } else {
-      // A board keeps its title in its own files too: the page saves it there first.
-      if (boot.type === 'whiteboard') {
+      // A board or a film keeps its title in its own files too: the page saves it there first.
+      if (boot.type === 'whiteboard' || boot.type === 'motion') {
         const state = await renameInPage(change.title);
         if (state !== 'done') return failed(state === 'refused' ? 'detailsRefused' : 'detailsFailed');
       }

@@ -1,4 +1,4 @@
-import { clipCharacters, formatKib, isFiniteNumber, isPlainObject, storeBytes } from './json.ts';
+import { clipCharacters, formatKib, isFiniteNumber, isPlainObject, storeBytes, withLeadingZeros } from './json.ts';
 import {
   FILM_SCHEMA_VERSION,
   MAX_ASSET_NOTE_CHARS,
@@ -17,6 +17,7 @@ import {
   BLOB_URL_PATTERN,
   LOCAL_VIDEO_REF_PATTERN,
   MODULE_KINDS,
+  SCENES_MODULE,
   isAssetMime,
   isFilmName,
   isJsonModuleName,
@@ -113,7 +114,8 @@ export function moduleKindOf(name: string, kind: unknown): ModuleKind {
 
 export function parseFilmModule(name: string, value: unknown): FilmModule | null {
   if (!isModuleName(name) || !isPlainObject(value)) return null;
-  return { name, kind: moduleKindOf(name, value.kind), text: clipCharacters(value.text, MAX_MODULE_CHARS) };
+  const text = clipCharacters(value.text, MAX_MODULE_CHARS);
+  return { name, kind: moduleKindOf(name, value.kind), text: name === SCENES_MODULE ? withLeadingZeros(text, MAX_MODULE_CHARS) : text };
 }
 
 /** An asset's ref as the player keeps it (`_blob/<id>` or a `data:` URI), or `''` when it reads none. */

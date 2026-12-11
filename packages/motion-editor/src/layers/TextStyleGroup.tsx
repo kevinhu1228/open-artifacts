@@ -7,7 +7,8 @@
 
 import { useId, type ReactElement, type ReactNode } from 'react';
 import { Italic, RotateCcw, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart } from 'lucide-react';
-import { IconButton, Row, Section, Segmented, SelectInput, Tooltip, cn } from '@openartifactsai/ui';
+import { IconButton, Row, Segmented, SelectInput, Tooltip, cn } from '@openartifactsai/ui';
+import { FoldSection } from '../panels/FoldSection.tsx';
 import { TEXT_ALIGNS, type TextAlign } from '@openartifactsai/motion-core';
 import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { ColorRow, NumberRow, ResetButton, onGroupKeyDown } from './AppearanceGroup.tsx';
@@ -71,18 +72,18 @@ export function TextStyleGroup({ row }: { row: LayerRow }): ReactElement | null 
   if (styles === null) return null;
   if (styles.look === null)
     return (
-      <Section title={words.TEXT_STYLES_TITLE}>
+      <FoldSection fold="text-styles" title={words.TEXT_STYLES_TITLE}>
         <p className="px-1 text-xs text-fg-subtle" role="status">
           {styles.state === 'failed' ? words.COULD_NOT_READ_STYLES : words.READING_STYLES}
         </p>
-      </Section>
+      </FoldSection>
     );
   if (model === null) return null;
   const { owns, reset, anySet, weight: shownWeight, weights, setWeight, bold, italic, setItalic, px, leading, tracking, ink, swatches, align } = model;
 
   return (
     <div onKeyDown={onGroupKeyDown}>
-      <Section
+      <FoldSection fold="text-styles"
         title={words.TEXT_STYLES_TITLE}
         actions={
           <Tooltip label={anySet ? words.RESET_TEXT_STYLES : words.NOTHING_TO_RESET}>
@@ -206,7 +207,7 @@ export function TextStyleGroup({ row }: { row: LayerRow }): ReactElement | null 
             <ResetButton what={words.ALIGNMENT} onReset={reset('align')} />
           </Row>
         ) : null}
-      </Section>
+      </FoldSection>
     </div>
   );
 }

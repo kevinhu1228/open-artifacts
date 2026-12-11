@@ -7,56 +7,84 @@ import { sameFilmView, shapeIdOfSize, type FilmView } from '@openartifactsai/mot
 import { filmSource, storedFilmDocuments } from '../host/live-film.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
+import { ParkingLot, parkingPlace } from './film-pool.ts';
 import { Follower } from './follower.ts';
-import { clampZoom, fitGridHigh, GRID_FULL_HIGH, GRID_GAP, GRID_MIN_ZOOM, GRID_NAME_HEIGHT, GRID_RAIL_HEIGHT, gridBoardWidth, gridBoards, liveBoards, reducedRatio, wheelPan, type GridBoard } from './grid.ts';
+import { clampZoom, fitGridHigh, GRID_FULL_HIGH, GRID_GAP, GRID_MIN_ZOOM, GRID_NAME_HEIGHT, GRID_RAIL_HEIGHT, GRID_MAX_LIVE, gridBoardWidth, gridBoards, liveBoards, reducedRatio, wheelPan, type GridBoard } from './grid.ts';
 import { exportOf } from './grid-export.ts';
 import { useHeld } from './held.ts';
-import { showView, viewDocuments } from './lens.ts';
+import { pickView, viewDocuments } from './lens.ts';
 import { rovingIndex } from './model.ts';
 import { useVersions } from './store.ts';
-import { useViewStill } from './stills.ts';
+import { useViewStill, useViewWash } from './stills.ts';
 import { useCanChange, useStrip } from './use-strip.ts';
-import { VersionGroupItems } from './ViewStrip.tsx';
+import { VersionGroupItems, ViewWash } from './ViewStrip.tsx';
 import * as words from './words.ts';
 
 const MOST_ZOOM = 4;
 
-function LiveBoard({ view, style, onDuration }: { view: FilmView; style: CSSProperties; onDuration: (duration: number) => void }): ReactElement {
+/** Boards of the grid that went away, kept playing nothing out of sight in case they come back. */
+const parkedBoards = new ParkingLot<HTMLElement, Follower>(parkingPlace);
+
+interface LiveBoardProps {
+  boardKey: string;
+  view: FilmView;
+  style: CSSProperties;
+  onDuration: (duration: number) => void;
+  /** Its turn to load among the grid's boards (lower first). */
+  rank: () => number;
+  /** Whether a board going away now may come back soon (the grid closes, or the board moves). */
+  parks: () => boolean;
+}
+
+function LiveBoard({ boardKey, view, style, onDuration, rank, parks }: LiveBoardProps): ReactElement {
   const host = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const latest = useRef({ rank, parks, onDuration });
+  latest.current = { rank, parks, onDuration };
+  // A layout effect: a board going away hands its player on while the player is still in the page.
+  useLayoutEffect(() => {
     const element = host.current;
     if (element === null) return;
-    const follower = new Follower(element);
-    const show = (): void => void follower.show(viewDocuments(storedFilmDocuments(), view));
+    const follower = parkedBoards.reuse(boardKey, element) ?? new Follower(element);
+    const show = (): void => void follower.show(viewDocuments(storedFilmDocuments(), view), () => latest.current.rank());
     show();
     const stopFilm = filmSource.subscribe(show);
-    const stopMeta = follower.onMeta((meta) => {
-      if (meta !== null) onDuration(meta.duration);
-      const { time, playing } = usePlayback.getState();
-      follower.render(time, playing);
-    });
-    const stopTime = usePlayback.subscribe((state) => follower.render(state.time, state.playing));
+    const caughtUp = (): void => {
+      const meta = follower.meta;
+      if (meta !== null) latest.current.onDuration(meta.duration);
+      const { time, playing, rate } = usePlayback.getState();
+      follower.render(time, playing, rate);
+    };
+    const stopMeta = follower.onMeta(caughtUp);
+    if (follower.meta !== null) caughtUp();
+    const stopTime = usePlayback.subscribe((state) => follower.render(state.time, state.playing, state.rate));
     return () => {
       stopFilm();
       stopMeta();
       stopTime();
+      if (follower.meta !== null && latest.current.parks()) {
+        follower.render(usePlayback.getState().time, false);
+        if (parkedBoards.park(boardKey, follower)) return;
+      }
       follower.dispose();
     };
-  }, [view.version, view.ratio]);
+  }, [boardKey, view.version, view.ratio]);
   return <div ref={host} aria-hidden="true" className="absolute top-0 overflow-hidden rounded-md bg-black [&>*]:size-full" style={style} />;
 }
 
-function StillBoard({ view, style }: { view: FilmView; style: CSSProperties }): ReactElement {
+function StillBoard({ view, style, at }: { view: FilmView; style: CSSProperties; at: number }): ReactElement {
   const still = useViewStill(view);
+  const colors = useViewWash(view);
   return (
     <div
       aria-hidden="true"
-      className="absolute top-0 rounded-md bg-chrome-hover bg-cover bg-center"
+      className="absolute top-0 overflow-hidden rounded-md bg-chrome-hover bg-cover bg-center"
       style={{
         ...style,
         ...(still === null ? {} : { backgroundImage: `url("${still}")` }),
       }}
-    />
+    >
+      <ViewWash colors={colors} at={at} state={still === null ? 'moving' : 'gone'} />
+    </div>
   );
 }
 
@@ -123,6 +151,13 @@ function Grid(): ReactElement {
   const pct = Math.round((high / GRID_FULL_HIGH) * 100);
   const most = Math.max(1, (GRID_FULL_HIGH * MOST_ZOOM) / Math.max(1, fit));
   const live = liveBoards(boards, view);
+  const liveNow = useRef(live);
+  liveNow.current = live;
+  const closing = useRef(false);
+  useLayoutEffect(() => {
+    closing.current = false;
+    return () => void (closing.current = true);
+  }, []);
   const open = boards.findIndex((board) => board.view !== null && sameFilmView(board.view, view));
   const tabAt = focusAt >= 0 && focusAt < boards.length ? focusAt : Math.max(0, open);
 
@@ -231,15 +266,20 @@ function Grid(): ReactElement {
                         <Caption board={board} />
                       </div>
                       {board.view === null ? (
-                        <div aria-hidden="true" data-status="loading" className="absolute animate-pulse rounded-md bg-chrome-hover" style={picture} />
+                        <div aria-hidden="true" data-status="loading" className="absolute overflow-hidden rounded-md bg-chrome-hover" style={picture}>
+                          <ViewWash colors={null} at={index} state="moving" />
+                        </div>
                       ) : live.has(board.key) ? (
                         <LiveBoard
+                          boardKey={board.key}
+                          rank={() => liveNow.current.get(board.key) ?? GRID_MAX_LIVE}
+                          parks={() => closing.current || liveNow.current.has(board.key)}
                           view={board.view}
                           style={picture}
                           onDuration={(seconds) => setDurations((known) => (known.get(board.key) === seconds ? known : new Map(known).set(board.key, seconds)))}
                         />
                       ) : (
-                        <StillBoard view={board.view} style={picture} />
+                        <StillBoard view={board.view} style={picture} at={index} />
                       )}
                       <button
                         type="button"
@@ -251,7 +291,7 @@ function Grid(): ReactElement {
                         tabIndex={index === tabAt ? 0 : -1}
                         onFocus={() => setFocusAt(index)}
                         onKeyDown={(event) => move(event, index)}
-                        onClick={() => board.view !== null && !isOpen && boardHeld === null && showView(board.view)}
+                        onClick={() => board.view !== null && !isOpen && boardHeld === null && pickView(board.view)}
                         className="absolute rounded-md outline-none ring-chrome-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chrome-focus data-[open]:ring-2"
                         data-open={isOpen || undefined}
                         style={picture}
@@ -270,7 +310,9 @@ function Grid(): ReactElement {
                             {versionRows ? (
                               <>
                                 {board.view !== null ? <MenuSeparator /> : null}
-                                <VersionGroupItems version={board.version} name={board.name} />
+                                {model.groups?.[board.row] !== undefined ? (
+                                  <VersionGroupItems group={model.groups[board.row]!} order={model.groups.map((group) => group.version)} />
+                                ) : null}
                               </>
                             ) : null}
                           </Menu>

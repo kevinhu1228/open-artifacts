@@ -5,7 +5,8 @@
 
 import type { ReactElement } from 'react';
 import { ArrowLeft, PictureInPicture2 } from 'lucide-react';
-import { CommitInput, IconButton, Section } from '@openartifactsai/ui';
+import { CommitInput, IconButton } from '@openartifactsai/ui';
+import { FoldSection } from '../panels/FoldSection.tsx';
 import { MAX_LAID_NAME_CHARS, cleanLaidName, type LaidItem } from '@openartifactsai/motion-core';
 import { LaidFields } from './LaidCard.tsx';
 import { laidRowPlace } from './model.ts';
@@ -24,7 +25,7 @@ export function LaidSection(): ReactElement | null {
   const place = laidRowPlace(record, item);
   return (
     <div data-laid-section={item.id} className="shrink-0">
-      <Section
+      <FoldSection fold="laid"
         title={name}
         actions={
           <>
@@ -59,7 +60,7 @@ export function LaidSection(): ReactElement | null {
           />
         </label>
         <LaidFields item={item} />
-      </Section>
+      </FoldSection>
     </div>
   );
 }

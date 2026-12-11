@@ -9,6 +9,7 @@ import { framesOnDisk, releaseWhenUnread } from './disk.ts';
 import type { DiskFrames } from './disk.ts';
 import { MOV_SETTINGS } from './plan.ts';
 import type { MovPlan, MovSettings } from './plan.ts';
+import { stopIfLost } from '../canvas-loss.ts';
 import { createAlphaSurface } from './surface.ts';
 
 const WAVE_HEADER_BYTES = 44;
@@ -23,6 +24,8 @@ export interface MovEncodeOptions {
   supersample: boolean;
   settings?: MovSettings;
   surface?: SurfaceMaker;
+  /** A lost canvas ends the export with a CanvasLostError. */
+  endsIfLost?: boolean;
   writer?: typeof createMovWriter;
   /** Where the frames wait for the file: on disk where the browser can take them, else (null) in this page. */
   frames?: () => Promise<DiskFrames | null>;
@@ -89,6 +92,7 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
   const sound = options.audio === null ? null : options.audio.then((audio) => holding(() => movSound(audio)));
   const soundAfterFrames = sound === null ? null : afterFrames(sound, plan.frames, options.onProgress, signal, options.audioHeadway);
   const target = (options.surface ?? createAlphaSurface)(plan);
+  const lost = options.endsIfLost === true ? target.watchLoss?.() : undefined;
   const onDisk = await (options.frames ?? (() => framesOnDisk()))();
   const writer = (() => {
     try {
@@ -118,12 +122,14 @@ export async function encodeMov(options: MovEncodeOptions): Promise<EncodedMov> 
         if (bitmap !== null || index === 0) target.paint(bitmap);
       },
       commit: async () => {
+        stopIfLost(lost, signal);
         holding(() => writer.add(target.pixels()));
         // Drawn no faster than kept: frames waiting to be written to disk would be in memory.
         await holdingLater(() => writer.kept());
       },
       ...(sound !== null ? { alongside: sound } : {}),
     });
+    stopIfLost(lost, signal);
     const pcm = soundAfterFrames === null ? null : await soundAfterFrames();
     options.onProgress?.({ done: plan.frames, total: plan.frames, phase: 'mux' });
     const blob = await movFile(await holdingLater(() => writer.finish(pcm)));

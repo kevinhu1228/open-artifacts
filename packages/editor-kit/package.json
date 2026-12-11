@@ -9,6 +9,7 @@
     "./react": "./src/react.ts",
     "./video-shrink": "./src/video-shrink/index.ts",
     "./video-shrink/notice": "./src/VideoShrinkNotice.tsx",
+    "./video-codecs": "./src/video-codecs/index.ts",
     "./styles.css": "./src/styles.css"
   },
   "dependencies": {

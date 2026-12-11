@@ -13,12 +13,28 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
 import { buttonNamed, clickOn, textIn } from './lib/editor.mjs';
+
+/** Waits until the page itself shows no menu (`waitFor` would take any frame's answer); plain keys stay in a closing menu. */
+async function menuClosed(page, ms = 5_000) {
+  return goneFromPage(page, '[role="menu"]', ms);
+}
+
+/** Whether nothing on the page itself matches `selector` within `ms` (a closing popover still counts until it has gone). */
+async function goneFromPage(page, selector, ms = 5_000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (!(await page.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`))) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
 import { until } from './lib/http.mjs';
 import { browserOff, install, removeTmp, repoRoot, tmpDir, typePath } from './lib/target.mjs';
 
@@ -166,15 +182,15 @@ describe(TYPE, { skip: skip() }, () => {
       assert.deepEqual(top.map((bar) => bar.panel), [true, false]);
       assert.equal(await page.evaluate(`document.querySelectorAll('button[aria-label="Theme"]').length`), 0);
 
-      // 2026-11-28: the bars hold what the original's do. Export, full screen, More and the panel toggle on top, no
-      // shape menu and no Comments (the Shell's header has it). The play row: previous cut, play, next cut, then the
+      // Export, full screen, More, the panel toggle and Watch on top, no shape menu and no Comments (the
+      // Shell's header has it). The play row: previous cut, play, next cut, then the
       // time; loop and zoom on the right.
       const controls = JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('[data-video-transport]')].map((bar) =>
         [...bar.querySelectorAll('button[aria-label], div[aria-hidden="true"].w-px')].map((el) => el.tagName === 'BUTTON' ? el.getAttribute('aria-label') : '|')))`));
       const [actions, playback] = controls;
       assert.deepEqual(playback.slice(0, 3).map((label) => (label === 'Pause' ? 'Play' : label)), ['Previous cut', 'Play', 'Next cut'], JSON.stringify(playback));
       assert.deepEqual(playback.slice(3).filter((label) => label !== 'Mute' && label !== 'Unmute'), ['Loop', 'Zoom out', 'Zoom in'], JSON.stringify(playback));
-      assert.deepEqual(actions.slice(-4).map((label) => label.startsWith('Full screen') ? 'Full screen' : label), ['Export', 'Full screen', 'More', 'Properties'], JSON.stringify(actions));
+      assert.deepEqual(actions.slice(-5).map((label) => label.startsWith('Full screen') ? 'Full screen' : label), ['Export', 'Full screen', 'More', 'Properties', 'Watch'], JSON.stringify(actions));
       assert.ok(!actions.includes('Comments') && !actions.includes('Make it in another shape'), JSON.stringify(actions));
       assert.ok(await page.evaluate(`Boolean(document.querySelector('[data-edit-tools][role="toolbar"][aria-label="Editing tools"]'))`), 'the editing tools float under the stage');
 
@@ -218,6 +234,22 @@ describe(TYPE, { skip: skip() }, () => {
         10_000,
       ),
     );
+  });
+
+  it('tries a palette on the paused picture while the pointer rests on its card, and takes it away when it leaves', { ...T, skip: browserSkip }, async () => {
+    await page.evaluate(`document.querySelector('button[aria-label="Properties"]').click()`);
+    assert.ok(await page.waitFor(`[...document.querySelectorAll('[data-video-panel] [role="tab"]')].some((t) => t.textContent?.trim() === 'Theme')`, 20_000));
+    await page.evaluate(`[...document.querySelectorAll('[data-video-panel] [role="tab"]')].find((t) => t.textContent?.trim() === 'Theme').click()`);
+    const card = `document.querySelector('[data-video-panel] [role="radiogroup"] button[role="radio"][aria-checked="false"]')`;
+    assert.ok(await page.waitFor(card, 20_000));
+    const [x, y] = await page.evaluate(`(() => { const r = ${card}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await page.hover(x, y);
+    assert.ok(await page.waitFor(`document.querySelector('[data-palette-peek]')?.hidden === false`, 20_000), 'the frame in the palette shows over the picture');
+    assert.equal(await page.evaluate(`document.querySelector('[data-palette-peek]').width > 0`), true);
+    await page.hover(5, 5);
+    assert.ok(await page.waitFor(`document.querySelector('[data-palette-peek]')?.hidden !== false`, 10_000), 'it goes when the pointer leaves');
+    await page.evaluate(`document.querySelector('button[aria-label="Close panel"]').click()`);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-video-panel]')`, 10_000));
   });
 
   it('edits a text layer color and keeps a hidden SVG group hidden via parts across an in-place edit', { ...T, skip: browserSkip }, async () => {
@@ -397,9 +429,17 @@ describe(TYPE, { skip: skip() }, () => {
       // The style chip opens its fields, and Alignment its menu, over the full-screen page.
       await page.click(...(await settled(`[...${BAR}.querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label').startsWith('Text style: '))`)));
       assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-video-text-bar-fields] [aria-label="Font size"]'))`, 5000), 'the style chip opens its fields');
-      assert.deepEqual(await page.evaluate(`['Weight', 'Font size', 'Line height', 'Letter spacing'].filter((label) => document.querySelector('[data-video-text-bar-fields] [aria-label="' + label + '"]'))`), ['Weight', 'Font size', 'Line height', 'Letter spacing']);
+      assert.deepEqual(await page.evaluate(`['Weight', 'Font size', 'Line height', 'Letter spacing', 'Common sizes'].filter((label) => document.querySelector('[data-video-text-bar-fields] [aria-label="' + label + '"]'))`), ['Weight', 'Font size', 'Line height', 'Letter spacing', 'Common sizes']);
       await page.press('Escape');
       assert.ok(await page.waitFor(`!document.querySelector('[data-video-text-bar-fields]')`, 5000), 'Escape closes the fields');
+      // Cmd+Shift+. (Ctrl elsewhere) takes the line up to the next common size.
+      const CHIP = `[...${BAR}.querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label').startsWith('Text style: '))`;
+      const chipSize = async () => Number((await page.evaluate(`${CHIP}.getAttribute('aria-label')`)).split(' · ').pop());
+      const before = await chipSize();
+      // Once the fields have gone from the page: the bar leaves keys alone while a dialog is open, a closing one too.
+      assert.ok(await goneFromPage(page, '[role="dialog"]'), 'the fields have gone');
+      await page.press('.', process.platform === 'darwin' ? { meta: true, shift: true } : { ctrl: true, shift: true });
+      assert.ok(await page.waitFor(`Number(${CHIP}.getAttribute('aria-label').split(' · ').pop()) > ${before}`, 15_000), `Cmd+Shift+. takes the size up from ${before}`);
       await page.click(...(await settled(`[...${BAR}.querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label').startsWith('Alignment: '))`)));
       assert.ok(await page.waitFor(`[...document.querySelectorAll('[role="menuitemradio"], [role="menuitemcheckbox"], [role="menuitem"]')].map((m) => m.textContent.trim()).join() === 'Left,Center,Right,Justify'`, 5000), `Alignment opens its menu: ${await page.evaluate(`[...document.querySelectorAll('[role^="menuitem"]')].map((m) => m.textContent.trim()).join()`)}`);
       await page.press('Escape');
@@ -407,8 +447,10 @@ describe(TYPE, { skip: skip() }, () => {
       // Narrow: what does not fit folds into More tools; Reset and Close stay on the bar. (Not while the focus is on
       // a control that would move: it goes back to the word's field first.)
       await page.evaluate(`document.querySelector('[aria-label="Text 1"]').focus()`);
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 560, height: 600, deviceScaleFactor: 1, mobile: false });
-      assert.ok(await page.waitFor('innerWidth === 560'));
+      // On a window this narrow the panel is a sheet over the page, so the picture has the whole width: narrower than
+      // the bar, it folds.
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 300, height: 600, deviceScaleFactor: 1, mobile: false });
+      assert.ok(await page.waitFor('innerWidth === 300'));
       assert.ok(await page.waitFor(`${BAR}?.hasAttribute('data-folded')`, 10_000), 'the bar folds when narrow');
       const card = `${BAR}.querySelector('[data-fold-card]')`;
       await page.click(...(await settled(`${BAR}.querySelector('[data-fold-toggle]')`)));
@@ -446,15 +488,19 @@ describe(TYPE, { skip: skip() }, () => {
     // Out of full screen the bar does not come back, the layers are listed again and nothing is picked.
     assert.ok(await page.waitFor(`!document.fullscreenElement && Boolean(document.querySelector('[data-layers-tree] [role="treeitem"]'))`, 15_000));
     assert.equal(await page.evaluate(`Boolean(${BAR}) || Boolean(document.querySelector('[data-layers-tree] [role="treeitem"][aria-selected="true"]'))`), false);
-    // Out of comment mode the comment layer lets presses through: with the panel closed (open, a press picks a
-    // layer), a press on the picture away from the words plays.
+    // Out of comment mode the comment layer lets presses through: under Watch (while editing, a press on the picture
+    // picks what it lands on), a press on the picture away from the words plays.
     await page.evaluate(`document.querySelector('button[aria-label="Properties"]').click()`);
     assert.ok(await page.waitFor(`!document.querySelector('[data-video-panel]')`, 5000));
+    await page.evaluate(`document.querySelector('button[data-watch="off"]')?.click()`);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-edit-tools]')`, 5000), 'Watch hides the editing tools');
     const corner = await page.evaluate(`(() => { const r = document.querySelector('[data-video-stage]').getBoundingClientRect(); return [r.left + 12, r.bottom - 12]; })()`);
     await page.click(...corner);
     assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-video-transport] button[aria-label="Pause"]'))`, 5000), 'a press on the picture plays');
     await page.evaluate(`document.querySelector('[data-video-transport] button[aria-label="Pause"]')?.click()`);
     assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-video-transport] button[aria-label="Play"]'))`, 5000));
+    await page.evaluate(`document.querySelector('button[data-watch="on"]')?.click()`);
+    assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-edit-tools]'))`, 5000), 'Edit brings the tools back');
     await page.evaluate(`document.querySelector('button[aria-label="Properties"]').click()`);
     assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-video-panel]'))`, 5000));
   });
@@ -528,12 +574,212 @@ describe(TYPE, { skip: skip() }, () => {
     const file = path.join(downloads, 'smoke-film.txt');
     assert.ok(await until(() => fs.existsSync(file), 10_000), 'smoke-film.txt should be saved');
     const text = fs.readFileSync(file, 'utf8');
-    assert.match(text, /^Smoke film\n\nIntro \(from 0:0+\)\nOpening card with headline and badge\.\nOn screen:\n- Hello motion\n/, text);
-    assert.match(text, /Outro \(from 0:0?3\)\nClosing headline\.\nOn screen:\n- See you soon\n- Back next week\n/, text);
+    assert.match(text, /^Smoke film\nLength 0:0\d\n\n0:00  Intro\nShows: Opening card with headline and badge\.\nOn screen:\n  Hello motion\n/, text);
+    assert.match(text, /0:0\d  Outro\nShows: Closing headline\.\nOn screen:\n  See you soon\n  Back next week\n/, text);
 
     await clickOn(page, `document.querySelector('[data-video-panel] button[aria-label="Close panel"]')`, 'Close panel');
     assert.ok(await page.waitFor(`!document.querySelector('[data-video-panel]') && document.activeElement?.hasAttribute('data-video-more')`, 10_000));
     assert.ok(await page.waitFor(`document.querySelector('[data-video-scene-words]')`, 10_000));
+  });
+
+  it('plays at the speed picked under More, Playback speed, and says it after the time', { ...T, skip: browserSkip }, async () => {
+    const more = `document.querySelector('[data-video-more]')`;
+    const speedRow = `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((item) => item.textContent.includes('Playback speed'))`;
+    const choice = (name) => `[...document.querySelectorAll('[role="menu"] [role="menuitemradio"]')].find((item) => item.textContent.trim() === ${JSON.stringify(name)})`;
+    const pick = async (name) => {
+      await clickOn(page, more, 'More');
+      assert.ok(await page.waitFor(speedRow, 10_000));
+      await page.evaluate(`${speedRow}.click()`);
+      assert.ok(await page.waitFor(choice(name), 10_000), name);
+      await page.evaluate(`${choice(name)}.click()`);
+      for (let i = 0; i < 3 && !(await menuClosed(page, 1_000)); i++) await page.press('Escape');
+      assert.ok(await menuClosed(page));
+    };
+    await pick('2×');
+    assert.ok(await page.waitFor(`document.querySelector('[data-time-display] [data-animation-speed]')?.textContent.includes('2×')`, 10_000));
+    assert.equal(await page.evaluate(`sessionStorage.getItem('motion-speed')`), '2');
+    await clickOn(page, more, 'More');
+    assert.ok(await page.waitFor(`${speedRow}?.textContent.includes('2×')`, 10_000));
+    await page.press('Escape');
+    await pick('Normal');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-animation-speed]')`, 10_000));
+  });
+
+  it('plays with L and faster with each L, pauses with K, steps back a second with J, and shows timecode and safe zones from Review tools', { ...T, skip: browserSkip }, async () => {
+    const more = `document.querySelector('[data-video-more]')`;
+    const playhead = `Number(document.querySelector('[role="slider"][aria-label="Playhead"]')?.getAttribute('aria-valuenow'))`;
+    const playing = `Boolean(document.querySelector('[data-video-transport] button[aria-label="Pause"]'))`;
+    const speed = `document.querySelector('[data-time-display] [data-animation-speed]')?.textContent ?? ''`;
+    // Keys go to the page, not to a control or a side panel an earlier test left focused.
+    const key = async (name) => {
+      await page.evaluate(`document.activeElement?.blur()`);
+      await page.press(name);
+    };
+    await page.evaluate(`document.querySelector('[data-video-transport] button[aria-label="Pause"]')?.click()`);
+    for (let i = 0; i < 3 && !(await menuClosed(page, 1_000)); i++) await page.press('Escape');
+    assert.ok(await menuClosed(page));
+    // While the editing tools are up their letters are the tools' (L adds a line), so J, K and L are tried under Watch.
+    await page.evaluate(`document.querySelector('button[data-watch="off"]')?.click()`);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-edit-tools]')`, 5_000), 'Watch hides the editing tools');
+    await key('Home');
+    assert.ok(await page.waitFor(`${playhead} === 0`, 5_000));
+    await key('l');
+    assert.ok(await page.waitFor(playing, 5_000), 'L plays');
+    await key('l');
+    assert.ok(await page.waitFor(`(${speed}).includes('1.5×')`, 5_000), 'a second L plays faster');
+    await key('l');
+    assert.ok(await page.waitFor(`(${speed}).includes('2×')`, 5_000));
+    await key('k');
+    assert.ok(await page.waitFor(`!${playing}`, 5_000), 'K pauses');
+    assert.ok(await page.waitFor(`(${speed}) === ''`, 5_000), 'the speed goes back once it stops');
+    const was = Number(await page.evaluate(playhead));
+    await key('j');
+    assert.ok(await page.waitFor(`Math.abs(${playhead} - ${Math.max(0, was - 1)}) < 0.05`, 5_000), await page.evaluate(playhead));
+    await key('Home');
+    await page.evaluate(`document.querySelector('button[data-watch="on"]')?.click()`);
+    assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-edit-tools]'))`, 5_000), 'Edit brings the tools back');
+
+    const review = `document.querySelector('[role="menu"] [data-more-review]')?.closest('[role="menuitem"]')`;
+    const check = (name) => `[...document.querySelectorAll('[role="menu"] [role="menuitemcheckbox"]')].find((item) => item.textContent.trim() === ${JSON.stringify(name)})`;
+    const toggle = async (name) => {
+      await clickOn(page, more, 'More');
+      assert.ok(await page.waitFor(review, 10_000), 'Review tools');
+      await page.evaluate(`${review}.click()`);
+      assert.ok(await page.waitFor(check(name), 10_000), name);
+      await page.evaluate(`${check(name)}.click()`);
+      for (let i = 0; i < 3 && !(await menuClosed(page, 1_000)); i++) await page.press('Escape');
+      assert.ok(await menuClosed(page));
+    };
+    await toggle('Show timecode');
+    assert.ok(await page.waitFor(`/^00:00:00$/.test(document.querySelector('[data-time-display] > span')?.textContent ?? '')`, 5_000), await page.evaluate(`document.querySelector('[data-time-display]')?.textContent`));
+    await toggle('Show timecode');
+    assert.ok(await page.waitFor(`document.querySelector('[data-time-display] > span')?.textContent === '0:00'`, 5_000));
+    await toggle('Show safe zones');
+    assert.equal(await page.waitFor(`document.querySelector('[data-safe-zones]')?.getAttribute('data-safe-zones') === 'tv'`, 5_000), true);
+    assert.equal(await page.evaluate(`sessionStorage.getItem('motion-safe-zones')`), 'on');
+    await toggle('Show safe zones');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-safe-zones]')`, 5_000));
+  });
+
+  it('hides the editing tools under Watch until Edit, and loops the stretch marked with R until the playhead leaves it', { ...T, skip: browserSkip }, async () => {
+    const playhead = `Number(document.querySelector('[role="slider"][aria-label="Playhead"]')?.getAttribute('aria-valuenow'))`;
+    const loop = `document.querySelector('[data-video-transport] button[aria-label="Loop"]')`;
+    const key = async (name) => {
+      await page.evaluate(`document.activeElement?.blur()`);
+      await page.press(name);
+    };
+    await page.evaluate(`document.querySelector('[data-video-transport] button[aria-label="Pause"]')?.click()`);
+    for (let i = 0; i < 3 && !(await menuClosed(page, 1_000)); i++) await page.press('Escape');
+    assert.ok(await menuClosed(page));
+
+    await page.evaluate(`document.querySelector('button[data-watch="off"]')?.click()`);
+    assert.ok(await page.waitFor(`document.querySelector('button[data-watch="on"]')?.getAttribute('aria-label') === 'Edit'`, 5_000), 'Watch turns to Edit');
+    assert.ok(await page.waitFor(`!document.querySelector('button[aria-label="Properties"]')`, 5_000), 'the editing tools hide');
+    assert.equal(await page.evaluate(`sessionStorage.getItem('motion-place')`), 'watch');
+    await page.evaluate(`document.querySelector('button[data-watch="on"]').click()`);
+    assert.ok(await page.waitFor(`Boolean(document.querySelector('button[aria-label="Properties"]'))`, 5_000), 'Edit shows them again');
+    assert.equal(await page.evaluate(`sessionStorage.getItem('motion-place')`), 'edit');
+
+    const loopWas = await page.evaluate(`${loop}?.getAttribute('aria-pressed')`);
+    await page.evaluate(`document.querySelector('button[data-watch="off"]')?.click()`);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-edit-tools]')`, 5_000), 'Watch again, so L plays');
+    await key('c');
+    await key('Home');
+    assert.ok(await page.waitFor(`${playhead} === 0`, 5_000));
+    await key('l');
+    assert.ok(await page.waitFor(`${playhead} >= 1`, 10_000));
+    await key('k');
+    await key('r');
+    await key('l');
+    assert.ok(await page.waitFor(`${playhead} >= 3`, 10_000));
+    await key('k');
+    await page.evaluate(`${loop}.click()`);
+    assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-loop-span]')) && ${loop}?.getAttribute('aria-pressed') === 'true'`, 5_000), 'Loop loops the marked stretch');
+    await key('Home');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-loop-span]') && ${loop}?.getAttribute('aria-pressed') === ${JSON.stringify(loopWas)}`, 5_000), 'leaving the stretch ends the loop');
+    await key('Escape');
+    await page.evaluate(`document.querySelector('button[data-watch="on"]')?.click()`);
+    assert.ok(await page.waitFor(`Boolean(document.querySelector('[data-edit-tools]'))`, 5_000), 'back to editing');
+  });
+
+  it('lays every scene out on the storyboard; arrows choose one, Enter goes back to the film there, Escape closes it', { ...T, skip: browserSkip }, async () => {
+    const playhead = `Number(document.querySelector('[role="slider"][aria-label="Playhead"]')?.getAttribute('aria-valuenow'))`;
+    const board = `document.querySelector('[data-storyboard]')`;
+    const button = `document.querySelector('[data-storyboard-button]')`;
+    const scene = (index) => `document.querySelector('[data-board-scene="${index}"]')`;
+    await page.evaluate(`document.querySelector('[data-video-transport] button[aria-label="Pause"]')?.click()`);
+    for (let i = 0; i < 3 && !(await menuClosed(page, 1_000)); i++) await page.press('Escape');
+    await page.evaluate(`document.activeElement?.blur()`);
+    await page.press('Home');
+    assert.ok(await page.waitFor(`${playhead} === 0`, 5_000));
+
+    // First on the actions bar.
+    const first = await page.evaluate(`document.querySelector('[data-video-transport][aria-label="Actions"] button[aria-label]')?.getAttribute('aria-label')`);
+    assert.equal(first, 'Storyboard');
+    await page.evaluate(`${button}.click()`);
+    assert.ok(await page.waitFor(`Boolean(${board}) && ${button}.getAttribute('aria-pressed') === 'true'`, 5_000), 'the storyboard opens');
+    assert.equal(await page.evaluate(`${board}.querySelector('[role="listbox"]').getAttribute('aria-label')`), 'Storyboard');
+    assert.ok(await page.evaluate(`!document.querySelector('[data-edit-tools]')`), 'the floating tools step aside');
+    const labels = JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('[data-board-scene]')].map((cell) => cell.getAttribute('aria-label')))`));
+    assert.equal(labels.length, 2, JSON.stringify(labels));
+    assert.ok(labels.every((label, index) => new RegExp(`^${index + 1} .+ \\d+(\\.\\d)?s$`).test(label)), JSON.stringify(labels));
+    assert.equal(await page.evaluate(`${scene(0)}.getAttribute('aria-selected')`), 'true');
+    assert.ok(await page.waitFor(`document.querySelectorAll('[data-board-scene] [data-still="shown"] img').length === 2`, 15_000), 'each scene has its still');
+
+    await page.evaluate(`${scene(0)}.focus()`);
+    await page.press('ArrowRight');
+    assert.ok(await page.waitFor(`${scene(1)}.getAttribute('aria-selected') === 'true' && document.activeElement === ${scene(1)}`, 5_000), 'the arrow chooses the next scene');
+    // The scene's still is taken 60% of the way in; choosing it goes there.
+    assert.ok(await page.waitFor(`${playhead} > 3 && ${playhead} < 6`, 5_000), await page.evaluate(playhead));
+    await page.press('Enter');
+    assert.ok(await page.waitFor(`!${board} && document.activeElement === ${button}`, 5_000), 'Enter goes back to the film, focus on the button');
+
+    await page.evaluate(`${button}.click()`);
+    assert.ok(await page.waitFor(`Boolean(${board})`, 5_000));
+    await page.evaluate(`${scene(1)}.focus()`);
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!${board} && ${button}.getAttribute('aria-pressed') === 'false'`, 5_000), 'Escape closes the storyboard');
+  });
+
+  it('keeps the frame at the playhead as the thumbnail, shows it when the picture is taken, and goes back to the original', { ...T, skip: browserSkip }, async () => {
+    const more = `document.querySelector('[data-video-more]')`;
+    const row = `document.querySelector('[role="menu"] [data-more-thumbnail]')?.closest('[role="menuitem"]')`;
+    const item = (name) => `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((item) => item.textContent.trim() === ${JSON.stringify(name)})`;
+    const playhead = `Number(document.querySelector('[role="slider"][aria-label="Playhead"]')?.getAttribute('aria-valuenow'))`;
+    const STAGE = `document.querySelector('[data-video-stage]')`;
+    await page.evaluate(`document.querySelector('[data-video-transport] button[aria-label="Pause"]')?.click()`);
+    await page.evaluate(`document.activeElement?.blur()`);
+    await page.press('Home');
+    assert.ok(await page.waitFor(`${playhead} === 0`, 5_000));
+    // The start of the outro, 3 s in.
+    await page.evaluate(`document.querySelector('[data-play-row] button[aria-label="Next cut"]').click()`);
+    assert.ok(await page.waitFor(`${playhead} >= 2.9 && ${playhead} < 3.5`, 5_000), await page.evaluate(playhead));
+    const at = Number(await page.evaluate(playhead));
+
+    await clickOn(page, more, 'More');
+    assert.ok(await page.waitFor(`${row}?.textContent.includes('Set as thumbnail')`, 10_000));
+    await page.evaluate(`${row}.click()`);
+    assert.ok(await until(() => fs.existsSync(docPath(root, 'film/cover')), 10_000), 'film/cover is written');
+    const cover = readDoc(root, 'film/cover');
+    assert.equal(cover.v, 1);
+    assert.equal(cover.scene, 'outro');
+    assert.ok(Math.abs(cover.at - (at - 3)) < 0.01, JSON.stringify(cover));
+
+    // Taking the thumbnail: the stage holds a frame of its own, and shows it when asked.
+    await page.press('Home');
+    assert.ok(await page.waitFor(`${playhead} === 0`, 5_000));
+    assert.ok(await page.waitFor(`${STAGE}.getAttribute('data-thumbnail-frame') === 'ready'`, 10_000));
+    await page.evaluate(`${STAGE}.dispatchEvent(new CustomEvent('showthumbnailframe'))`);
+    assert.ok(await page.waitFor(`${STAGE}.getAttribute('data-thumbnail-frame') === 'shown'`, 10_000));
+    assert.ok(Math.abs(Number(await page.evaluate(playhead)) - at) < 0.05);
+
+    await clickOn(page, more, 'More');
+    assert.ok(await page.waitFor(`${row}?.textContent.includes('Thumbnail') && ${row}.textContent.includes('0:03')`, 10_000));
+    await page.evaluate(`${row}.click()`);
+    assert.ok(await page.waitFor(item('Use original'), 10_000));
+    assert.ok(await page.evaluate(`!!${item('Use this frame')}`));
+    await page.evaluate(`${item('Use original')}.click()`);
+    assert.ok(await until(() => !fs.existsSync(docPath(root, 'film/cover')), 10_000), 'film/cover is gone');
   });
 
   it('runs a framed #view-inline page as live and read-only while the top-level page stays editable', { ...T, skip: browserSkip }, async () => {
@@ -971,9 +1217,13 @@ kit.scene("${ID}", {
     const { url: blankUrl } = await run.json(['open', blank, '--type', TYPE, '--title', 'Blank film', '--json']);
     const other = await browser.load(new URL('index.html', blankUrl).href, { ready: READY });
     try {
-      const ADD = `document.querySelector('[data-video-transport] button[aria-label="Add video"]')`;
-      assert.ok(await other.waitFor(ADD, 20_000), 'an empty film offers Add video on the toolbar');
+      // With photos and recordings on offer too, the toolbar's add is a menu.
+      const ADD = `document.querySelector('[data-video-transport] button[aria-label="Add video or photo"]')`;
+      assert.ok(await other.waitFor(ADD, 20_000), 'an empty film offers Add video or photo on the toolbar');
       await other.evaluate(`${ADD}.click()`);
+      const UPLOAD = `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((item) => item.textContent.trim() === 'Video')`;
+      assert.ok(await other.waitFor(UPLOAD, 10_000), 'its menu offers a video to upload');
+      await other.evaluate(`${UPLOAD}.click()`);
       assert.ok(await other.waitFor(`document.querySelector('[role="dialog"] input[type="file"]')`, 10_000));
       const { root: doc } = await other.cdp('DOM.getDocument', { depth: 0 });
       const { nodeId } = await other.cdp('DOM.querySelector', { nodeId: doc.nodeId, selector: '[role="dialog"] input[type="file"]' });
@@ -981,6 +1231,21 @@ kit.scene("${ID}", {
       const ADD_BUTTON = `[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Add')`;
       assert.ok(await other.waitFor(`${ADD_BUTTON} && !${ADD_BUTTON}.disabled`, 20_000), 'the file is read and its part can be chosen');
       assert.equal(await other.evaluate(`document.querySelectorAll('[role="dialog"] [role="slider"]').length`), 2);
+      // A typed end past the video is held at its end, and the note under the fields says so; text that is no number
+      // changes nothing and is refused in red.
+      const FIELD = (name) => `document.querySelector('[role="dialog"] input[aria-label="${name}"]')`;
+      const NOTE = `document.querySelector('[role="dialog"] [data-part-told]')`;
+      const typeIn = async (name, text) => {
+        await other.evaluate(`${FIELD(name)}.focus(); ${FIELD(name)}.select()`);
+        await other.type(text);
+        await other.press('Tab');
+      };
+      await typeIn('End of the part', '99');
+      assert.ok(await other.waitFor(`${NOTE}?.textContent === 'Changed to 6 s. End can’t go higher.'`, 5_000), await other.evaluate(`${NOTE}?.textContent ?? 'no note'`));
+      assert.equal(await other.evaluate(`${FIELD('End of the part')}.getAttribute('aria-describedby') === ${NOTE}.id`), true, 'the end field is described by the note');
+      await typeIn('Start of the part', 'abc');
+      assert.ok(await other.waitFor(`${NOTE}?.textContent === 'Nothing changed. Start takes a number in s.' && ${NOTE}.classList.contains('text-danger')`, 5_000), await other.evaluate(`${NOTE}?.textContent ?? 'no note'`));
+      assert.equal(await other.evaluate(`${FIELD('Start of the part')}.value`), '0');
       await other.evaluate(`${ADD_BUTTON}.click()`);
       const OUTCOME = `(() => { const text = document.querySelector('[role="dialog"]')?.textContent ?? ''; return text.includes('Your video is in') ? 'added' : text.includes('can’t prepare videos') ? 'no-encoder' : text.includes('Try again') ? text : ''; })()`;
       await other.waitFor(OUTCOME, 120_000);
@@ -1646,7 +1911,7 @@ describe(`${TYPE} timeline`, { skip: skip() || (browserSkip && 'no Chrome') }, (
       strips: document.querySelectorAll('[data-filmstrip]').length,
       bars: [...document.querySelectorAll('[data-video-transport]')].map((bar) => bar.getAttribute('aria-label')),
     })`));
-    assert.deepEqual(layout.tools, ['Add video or photo', 'Add title', 'Add shape', 'Split at playhead', 'Delete scene', 'Comment']);
+    assert.deepEqual(layout.tools, ['Media', 'Add title', 'Rectangle', 'More shapes', 'Split at playhead', 'Delete scene', 'Comment']);
     assert.deepEqual(layout.row.slice(0, 3), ['Previous cut', 'Play', 'Next cut']);
     assert.ok(layout.row.includes('Zoom in') && layout.row.includes('Zoom out'), JSON.stringify(layout.row));
     assert.ok(layout.ruler, 'the ruler is drawn');
@@ -2100,6 +2365,7 @@ kit.scene("${id}", {
   const centerOf = (expression) => page.evaluate(`(() => { const r = ${expression}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
 
   // 2026-12-02: Move to its own row lays the scene's video at the start of the scene after it; undo puts it back.
+  // The laid video keeps the scene it was and the one after it.
   it('moves a video scene to its own row from its menu, and undo puts it back in the row of scenes', { ...T, skip: browserSkip }, async () => {
     const was = readDoc(root, 'modules/scenes.json').text;
     assert.ok(await settled());
@@ -2114,6 +2380,7 @@ kit.scene("${id}", {
     assert.ok(!fs.existsSync(docPath(root, `modules/scene-${A}.js`)), 'its module is gone');
     const [item] = laidItems();
     assert.deepEqual({ kind: item.kind, asset: item.asset, scene: item.scene, at: item.at, dur: item.dur, fit: item.fit, name: item.name }, { kind: 'video', asset: `${A}.mp4`, scene: B, at: 0, dur: 2, fit: 'contain', name: 'Alpha' });
+    assert.deepEqual([item.was, item.next], [A, B], 'it keeps the scene it was and the one after it');
     assert.ok(await page.waitFor(`document.querySelector('[data-laid-id="${item.id}"]')`, 20_000), 'its bar shows in a row of its own');
     assert.ok(await page.waitFor(`document.activeElement?.getAttribute('data-laid-id') === '${item.id}'`, 10_000), 'focus goes to its bar');
     await shot(page, 'own-row.png');
@@ -2296,6 +2563,36 @@ describe(`${TYPE} comment pins`, { skip: skip() || (browserSkip && 'no Chrome') 
     assert.ok(await page.waitFor(IN_LAYERS(`some((e) => e.textContent === 'Move me')`), 5_000), 'Enter opens the thread');
     assert.deepEqual(page.problems.filter((p) => !p.includes('/favicon.ico')), []);
   });
+
+  // A ring drawn over the picture in comment mode opens the composer on it; the drawing is kept in the
+  // comment's place, shown again after a reload, and the agent reads what was drawn.
+  it('opens a comment on a ring drawn in comment mode and keeps the drawing', T, async () => {
+    await page.close();
+    page = await browser.load(url, { ready: READY });
+    await page.evaluate(`document.querySelector('button[aria-label="Comment"]').click()`);
+    assert.ok(await page.waitFor(`document.documentElement.hasAttribute('data-video-commenting')`, 5_000), 'comment mode is on');
+    const box = await page.evaluate(`(() => { const r = document.querySelector('[data-film-stage], [data-video-stage]').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+    const [cx, cy, rx, ry] = [box[0] + box[2] * 0.6, box[1] + box[3] * 0.55, box[2] * 0.12, box[3] * 0.14];
+    const at = (turn) => ({ x: cx + rx * Math.cos(turn * 2 * Math.PI - 0.3), y: cy + ry * Math.sin(turn * 2 * Math.PI - 0.3) });
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at(0) });
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...at(0), button: 'left', buttons: 1, clickCount: 1 });
+    for (let n = 1; n <= 48; n++) await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at(n / 48), button: 'left', buttons: 1 });
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at(1), button: 'left', buttons: 0, clickCount: 1 });
+    assert.ok(await page.waitFor(`document.querySelector('[data-comment-drawings] path')`, 3_000), 'the drawing shows');
+    assert.ok(await page.waitFor(IN_LAYERS(`some((e) => e.matches('textarea'))`), 5_000), 'the composer opens on the ring');
+    await page.type('Ring this');
+    await page.press('Enter');
+    const ringed = async () => (await (await fetch(new URL('_api/comments', publicUrl))).json()).threads.find((t) => t.messages.some((m) => m.text === 'Ring this'));
+    assert.ok(await until(ringed, 10_000), 'the comment was sent');
+    const sent = await ringed();
+    assert.match(sent.anchor, /> x\d{4}-y\d{4}:nth-of-type\(1\) > w\d{4}-h\d{4}:nth-of-type\(1\) > id[0-9a-z]{22}:nth-of-type\(1\)/, 'a box and the drawing');
+    assert.match(sent.detail, /^drawing: oval at \d+% across, \d+% down; at 0 s, a box /, sent.detail);
+
+    await page.close();
+    page = await browser.load(url, { ready: READY });
+    assert.ok(await page.waitFor(`document.querySelector('[data-comment-drawings] path')`, 10_000), 'the drawing shows after a reload');
+    assert.deepEqual(page.problems.filter((p) => !p.includes('/favicon.ico')), []);
+  });
 });
 
 // Titles a person writes on a scene (modules/hand-titles.json): added from the tools under the stage, moved on the
@@ -2358,7 +2655,8 @@ describe(`${TYPE} titles`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     assert.ok(await until(() => titles().length === 3, 10_000), 'hand-titles.json has the new title');
     const added = titles().find((each) => each.scene === 'close');
     assert.equal(added?.text, 'Title');
-    assert.ok(await page.waitFor(`document.activeElement?.matches('[data-title-row] input')`, 10_000), 'its words are in focus');
+    // With the side panel shut and the agent idle, the words are typed right on the picture.
+    assert.ok(await page.waitFor(`document.activeElement?.matches('[data-type-on-picture] textarea')`, 10_000), 'its words are in focus');
     await page.press('a', UNDO);
     await page.type('Goodbye');
     await page.press('Enter');
@@ -2381,7 +2679,7 @@ describe(`${TYPE} titles`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     await page.evaluate(`${HANDLE}.focus()`);
     await page.press('ArrowRight');
     await page.press('ArrowDown', { shift: true });
-    assert.ok(await until(() => title('hello')?.x === 0.51 && title('hello')?.y === 0.27, 10_000), JSON.stringify(title('hello')));
+    assert.ok(await until(() => title('hello')?.x === 0.51 && title('hello')?.y === 0.32, 10_000), JSON.stringify(title('hello')));
     assert.ok(await page.waitFor(`document.querySelector('[data-title-row="hello"] input')?.value === 'Hello there'`, 5_000), 'Properties shows the picked title');
     await shots(page, 'motion-titles-moved.png');
     await blur();
@@ -2527,8 +2825,23 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
     const before = await page.evaluate(`document.querySelector('[data-film-grid] [role="group"][aria-label="Zoom"]')?.textContent`);
     await clickOn(page, buttonNamed('Zoom in'));
     assert.ok(await page.waitFor(`document.querySelector('[data-film-grid] [role="group"][aria-label="Zoom"]')?.textContent !== ${JSON.stringify(before)}`, 5_000), 'zoomed');
+    // Closed and opened again soon, the boards take back their players as they were: no frame loads again.
+    await page.evaluate(`(() => {
+      window.__gridFrames = [...document.querySelectorAll('[data-film-grid] iframe')];
+      for (const frame of window.__gridFrames) frame.addEventListener('load', () => { frame.dataset.loadedAgain = ''; });
+    })()`);
     await page.press('Escape');
     assert.ok(await page.waitFor(`!document.querySelector('[data-film-grid]')`, 5_000), 'back to one at a time');
+    await clickOn(page, buttonNamed('Side by side'));
+    assert.ok(
+      await page.waitFor(`(() => {
+        const frames = [...document.querySelectorAll('[data-film-grid] iframe')];
+        return frames.length >= 6 && frames.every((frame) => window.__gridFrames.includes(frame) && !('loadedAgain' in frame.dataset));
+      })()`, 10_000),
+      'the boards came back without loading again',
+    );
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-film-grid]')`, 5_000));
   });
 
   it('draws stills of another version in another aspect ratio', { ...T, timeout: 180_000 }, async () => {
@@ -2611,12 +2924,12 @@ describe(`${TYPE} the agent's undo, held views and the grid's export`, { skip: s
     await write([{ op: 'set', path: 'notes/turn', data: { v: 1, n: 1 } }]);
     await sleep(2_000);
     await write([{ op: 'set', path: 'modules/scene-oven.js', data: { ...was, text: `${was.text}\n// the agent was here` } }]);
-    assert.ok(await page.waitFor(`${toastButton('The agent changed the animation', 'Undo')}`, 40_000), 'the toast offers Undo once the turn ends');
+    assert.ok(await page.waitFor(`${toastButton('The agent changed the edit', 'Undo')}`, 40_000), 'the toast offers Undo once the turn ends');
     await shots(page, 'agent-undo-toast.png');
-    await clickOn(page, toastButton('The agent changed the animation', 'Undo'));
+    await clickOn(page, toastButton('The agent changed the edit', 'Undo'));
     assert.ok(await until(() => JSON.stringify(readDoc(root, 'modules/scene-oven.js')) === JSON.stringify(was), 15_000), 'the scene is back as it was');
     assert.deepEqual(readDoc(root, 'modules/scene-oven.js'), was);
-    assert.ok(await page.waitFor(`!${toastButton('The agent changed the animation', 'Undo')}`, 10_000), 'the toast is gone');
+    assert.ok(await page.waitFor(`!${toastButton('The agent changed the edit', 'Undo')}`, 10_000), 'the toast is gone');
     assert.ok(await page.waitFor(`document.activeElement?.matches('button[data-video-play]')`, 5_000), 'the focus is on Play');
   });
 
@@ -2691,7 +3004,8 @@ describe(`${TYPE} the agent's undo, held views and the grid's export`, { skip: s
     await clickOn(page, more);
     assert.ok(await page.waitFor(`document.querySelectorAll('[role="menuitem"]').length > 0`, 5_000), 'the board’s menu opens');
     const rows = await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent.trim())`);
-    assert.deepEqual(rows, ['Export', 'Rename', 'Duplicate', 'Delete']);
+    // A whole version that isn't a variation offers variations; the last one in the strip can only move left.
+    assert.deepEqual(rows, ['Export', 'Ask the agent for variations', 'Rename', 'Duplicate', 'Move left', 'Delete']);
     await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === 'Export')`);
     // The board is shown first; the export opens once the stage has it.
     assert.ok(await page.waitFor(`${board(label)}?.getAttribute('aria-current') === 'true' && document.querySelector('[role="dialog"]') && !document.querySelector('[role="dialog"]').textContent.includes('Checking this browser')`, 20_000), 'the export opens on the night version, tall');
@@ -2872,6 +3186,21 @@ kit.scene('talk', {
     assert.ok(await page.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Play'`, 10_000), 'focus is back on Play');
   });
 
+  it('opens the row’s card from the keyboard: Redo with the agent, and Edit captions with the caret in them', { ...T, skip: browserSkip }, async () => {
+    await page.evaluate(`document.querySelector('[data-caption-track]').focus()`);
+    await page.press('Enter');
+    assert.ok(await page.waitFor(`document.querySelector('[data-caption-card]')`, 10_000), 'Enter opens the card');
+    const buttons = JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('[data-caption-card] button')].map((button) => button.textContent.trim() || button.getAttribute('aria-label')))`));
+    assert.deepEqual(buttons, ['Close', 'Redo with the agent', 'Edit captions']);
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-caption-card]') && document.activeElement?.hasAttribute('data-caption-track')`, 10_000), 'Escape closes it, back on the row');
+    await page.press('Enter');
+    assert.ok(await page.waitFor(`document.querySelector('[data-caption-type]')`, 10_000));
+    await page.evaluate(`document.querySelector('[data-caption-type]').click()`);
+    const inCaptions = await page.waitFor(`document.activeElement?.closest('[data-captions-of="talk"]') && document.activeElement.tagName === 'TEXTAREA'`, 10_000);
+    assert.ok(inCaptions, await page.evaluate(`(document.activeElement?.outerHTML ?? '').slice(0, 160) + ' | ' + [...document.querySelectorAll('[data-captions-of]')].map((one) => one.getAttribute('data-captions-of')).join(',')`));
+  });
+
   it('lists the captions in Read as text and saves them as a subtitles file', { ...T, skip: browserSkip }, async () => {
     const MENU = (name) => `[...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].find((item) => item.textContent.trim() === ${JSON.stringify(name)})`;
     await page.evaluate(`document.querySelector('[data-video-more]').click()`);
@@ -2891,15 +3220,28 @@ kit.scene('talk', {
     }
   });
 
-  it('adds a video on its own row over the scenes, shown whole', { ...T, timeout: 180_000, skip: browserSkip }, async (t) => {
-    const TOOL = `document.querySelector('button[aria-label="Add video or photo"]')`;
+  it('adds a video on its own row at the playhead while the rows show, shown whole', { ...T, timeout: 180_000, skip: browserSkip }, async (t) => {
+    // A shape laid first puts the rows on the timeline.
+    const SHAPES = `document.querySelector('[data-laid-add]')`;
+    assert.ok(await page.waitFor(SHAPES, 20_000), 'shapes can be laid');
+    const shapes = await center(page, SHAPES);
+    await page.click(shapes.x, shapes.y);
+    const RECTANGLE = `document.querySelector('[role="menuitem"][data-add-shape="rect"]')`;
+    assert.ok(await page.waitFor(RECTANGLE, 10_000), 'the shapes menu offers Rectangle');
+    await page.evaluate(`${RECTANGLE}.click()`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-laid-rows] [data-laid-id]')`, 20_000), 'the rows show');
+    await page.press('Escape');
+    const TOOL = `document.querySelector('button[aria-label="Media"], button[aria-label="Add video or photo"]')`;
     assert.ok(await page.waitFor(TOOL, 20_000));
     await page.evaluate(`${TOOL}.click()`);
+    assert.ok(await page.waitFor(ITEM('Video'), 10_000), 'the add menu offers Video');
+    await page.evaluate(`${ITEM('Video')}.click()`);
     assert.ok(await page.waitFor(`document.querySelector('[role="dialog"] input[type="file"]')`, 10_000));
     await setFiles(page, '[role="dialog"] input[type="file"]', [path.join(media, 'short.mp4')]);
-    const ROW = `document.querySelector('[role="dialog"] [data-add-row]')`;
-    assert.ok(await page.waitFor(`${ROW} && !${ROW}.disabled`, 30_000), 'a film with scenes offers its own row');
-    await page.evaluate(`${ROW}.click()`);
+    const ADD = `[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Add')`;
+    assert.ok(await page.waitFor(`${ADD} && !${ADD}.disabled`, 30_000), 'the part can be added');
+    assert.equal(await page.evaluate(`document.querySelector('[role="dialog"] [data-add-row]') === null`), true, 'added from the toolbar, it goes on a row anyway');
+    await page.evaluate(`${ADD}.click()`);
     // The new item's card opens beside the stage too, so every open dialog is read.
     const DIALOGS = `[...document.querySelectorAll('[role="dialog"]')].map((one) => one.textContent).join(' | ')`;
     const OUTCOME = `(() => { const text = ${DIALOGS}; return text.includes('Added on its own row at the playhead.') ? 'added' : text.includes('can’t prepare videos') ? 'no-encoder' : ''; })()`;
@@ -2929,9 +3271,11 @@ kit.scene('talk', {
     const { url: blankUrl } = await run.json(['open', blank, '--type', TYPE, '--title', 'Photo film', '--json']);
     const other = await browser.load(new URL('index.html', blankUrl).href, { ready: READY });
     try {
-      const PHOTO = `document.querySelector('[data-video-transport] button[aria-label="Add photo"]')`;
-      assert.ok(await other.waitFor(PHOTO, 20_000), 'an empty film offers Add photo');
-      await other.evaluate(`${PHOTO}.click()`);
+      const ADD = `document.querySelector('button[aria-label="Add video or photo"]')`;
+      assert.ok(await other.waitFor(ADD, 20_000), 'an empty film offers Add video or photo');
+      await other.evaluate(`${ADD}.click()`);
+      assert.ok(await other.waitFor(ITEM('Image'), 10_000), 'its menu offers Image');
+      await other.evaluate(`${ITEM('Image')}.click()`);
       assert.ok(await other.waitFor(`document.querySelector('[role="dialog"] input[type="file"]')`, 10_000));
       await setFiles(other, '[role="dialog"] input[type="file"]', [path.join(media, 'shop.png')]);
       assert.ok(await other.waitFor(`document.querySelector('[role="dialog"] [data-add-photo] img')`, 20_000), 'the photo shows');
@@ -2949,9 +3293,11 @@ kit.scene('talk', {
       assert.equal(readDoc(blank, `assets/${first[0].id}.webp`).mime, 'image/webp');
       await other.evaluate(`${BUTTON('Done')}.click()`);
 
-      const TOOL = `document.querySelector('button[aria-label="Add video or photo"]')`;
+      const TOOL = `document.querySelector('button[aria-label="Media"], button[aria-label="Add video or photo"]')`;
       assert.ok(await other.waitFor(`${TOOL} && !document.querySelector('[role="dialog"]')`, 20_000));
       await other.evaluate(`${TOOL}.click()`);
+      assert.ok(await other.waitFor(ITEM('Video'), 10_000));
+      await other.evaluate(`${ITEM('Video')}.click()`);
       assert.ok(await other.waitFor(`document.querySelector('[role="dialog"] input[type="file"][multiple]')`, 10_000), 'the dialog takes several files');
       await setFiles(other, '[role="dialog"] input[type="file"]', [path.join(media, 'short.mp4'), path.join(media, 'shop.png')]);
       assert.ok(await other.waitFor(`document.querySelectorAll('[role="dialog"] [aria-label="Files to add"] li').length === 2 && ${BUTTON('Add 2')} && !${BUTTON('Add 2')}.disabled`, 30_000), 'both files are listed');
@@ -3036,7 +3382,8 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
   const item = (id) => laid().items.find((entry) => entry.id === id);
   const blur = () => page.evaluate(`document.activeElement?.blur?.()`);
   const pressItem = async (label) => {
-    const ITEM = `[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.trim() === '${label}')`;
+    // A shape in the shapes grid is named by its label alone.
+    const ITEM = `[...document.querySelectorAll('[role="menuitem"]')].find((item) => (item.textContent.trim() || item.getAttribute('aria-label')) === '${label}')`;
     assert.ok(await page.waitFor(ITEM, 10_000), `the menu offers ${label}`);
     const at = await page.evaluate(`(() => { const r = ${ITEM}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     // On a narrow page the notes of earlier steps can lie over the menu: then the item is chosen where it is.
@@ -3076,11 +3423,33 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
     const rows = JSON.parse(await page.evaluate(`JSON.stringify(Object.fromEntries([...document.querySelectorAll('[data-laid-row]')].map((row) => [row.dataset.laidRow, [...row.querySelectorAll('[data-laid-id], [data-clip-sound]')].map((bar) => bar.getAttribute('aria-label'))])))`));
     assert.deepEqual(rows, {
       front: ['Pointer, 0.5 s to 3.5 s'],
-      back: ['Fractal, 1 s to 3.5 s', 'Shape, 4 s to 6 s', 'Pattern, 4.5 s to 6.5 s'],
+      // The pattern is a video laid with its sound off.
+      back: ['Fractal, 1 s to 3.5 s', 'Shape, 4 s to 6 s', 'Pattern, 4.5 s to 6.5 s, muted'],
       'clip-sound': ['Sound of Intro, 0 s to 4 s'],
     });
     assert.ok(await page.waitFor(`document.querySelector('[data-clip-sound] [data-laid-wave]')`, 20_000), 'the clip’s sound shows its wave');
     await shots(page, 'laid-rows.png');
+  });
+
+  it('adds the shape picked last from the shapes button, and picks one by its letter in the open grid', { ...T, skip: browserSkip }, async () => {
+    const before = laid().items.length;
+    const count = (shape) => laid().items.filter((entry) => entry.shape === shape).length;
+    const [rects, ovals] = [count('rect'), count('oval')];
+    const MAIN = '[data-edit-tools] [data-laid-add-last]';
+    assert.ok(await page.waitFor(`document.querySelector('${MAIN}')?.dataset.laidAddLast === 'rect'`, 10_000), 'it adds a rectangle at first');
+    await page.evaluate(`document.querySelector('${MAIN}').click()`);
+    assert.ok(await until(() => laid().items.length === before + 1 && count('rect') === rects + 1, 10_000), 'its main part lays a rectangle');
+    await page.press('Escape');
+    await openMenu('[data-edit-tools] [data-laid-add]');
+    assert.ok(await page.waitFor(`document.querySelectorAll('[role="menu"] [data-add-shape]').length === 4`, 10_000), 'the caret opens the four shapes');
+    assert.equal(await page.evaluate(`document.querySelector('[role="menu"] [data-add-shape="rect"]').getAttribute('aria-current')`), 'true', 'the one picked last is marked');
+    await page.press('o');
+    assert.ok(await until(() => laid().items.length === before + 2 && count('oval') === ovals + 1, 10_000), 'O lays an ellipse');
+    assert.ok(await page.waitFor(`!document.querySelector('[role="menu"]') && document.querySelector('${MAIN}').dataset.laidAddLast === 'oval'`, 10_000), 'the menu closes and the button now adds ellipses');
+    await page.press('Escape');
+    await page.press('z', UNDO);
+    await page.press('z', UNDO);
+    assert.ok(await until(() => laid().items.length === before, 10_000), 'both undo');
   });
 
   it('adds a rectangle from the tools, moves and retimes it with the keys, and undoes the move', { ...T, skip: browserSkip }, async () => {
@@ -3267,6 +3636,9 @@ describe(`${TYPE} layers`, { skip: skip() || (browserSkip && 'no Chrome') }, () 
   it('offers Add shape on the toolbar when there are no tools under the stage', { ...T, skip: browserSkip }, async () => {
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 560, height: 860, deviceScaleFactor: 1, mobile: false });
     assert.ok(await page.waitFor(`!document.querySelector('[data-edit-tools]') && document.querySelector('[data-video-transport] [data-laid-add]')`, 10_000), 'the toolbar has it');
+    // On a page this narrow an open panel is a sheet over the bottom of the page, the toolbar under it: it is closed first.
+    await page.evaluate(`document.querySelector('[data-video-panel-sheet] [data-video-panel-head] button[aria-label="Close panel"], [data-video-panel-sheet] button[aria-label="Close panel"]')?.click()`);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-video-panel-sheet]')`, 5_000), 'the sheet closes');
     // The notes of the steps before cover much of a narrow page.
     await page.evaluate(`document.querySelectorAll('[aria-label="Notifications"] button[aria-label="Dismiss"]').forEach((b) => b.click())`);
     assert.ok(await page.waitFor(`!document.querySelector('[data-toast]')`, 10_000), 'the notes are gone');
@@ -3331,16 +3703,16 @@ describe(`${TYPE} filmstrip and play row`, { skip: skip() || (browserSkip && 'no
     assert.ok(await page.waitFor(SAID(/3 seconds of 5 seconds, Outro/), 10_000), 'the jump is said aloud');
   });
 
-  it('resets the strip height on a double click of its handle', { ...T, skip: browserSkip }, async () => {
+  it('steps the strip height on a click of its handle', { ...T, skip: browserSkip }, async () => {
     assert.ok(await page.waitFor(`document.querySelector('[data-timeline-height]')`, 10_000));
-    await page.evaluate(`document.querySelector('[data-timeline-height]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-    assert.ok(await page.waitFor(SAID(/Scenes \d+ pixels high/), 10_000), 'the reset height is said aloud');
+    await clickOn(page, `document.querySelector('[data-timeline-height]')`, 'the timeline height handle');
+    assert.ok(await page.waitFor(SAID(/Scenes \d+ pixels high/), 10_000), 'the new height is said aloud');
   });
 
-  it('offers a taller timeline in More, and the single keys with what they do', { ...T, skip: browserSkip }, async () => {
+  it('keeps timeline height out of More, and lists the single keys with what they do', { ...T, skip: browserSkip }, async () => {
     await clickOn(page, `document.querySelector('[data-video-more]')`, 'More');
-    assert.ok(await page.waitFor(menuItem('Taller timeline'), 10_000), 'More has Taller timeline');
-    assert.ok(await page.evaluate(`Boolean(${menuItem('Shorter timeline')})`));
+    assert.ok(await page.waitFor(`document.querySelector('[role="menu"]')`, 10_000), 'More opens');
+    assert.ok(!(await page.evaluate(`Boolean(${menuItem('Taller timeline')})`)), 'no Taller timeline row');
     assert.match(await page.evaluate(`document.querySelector('[role="menu"] [data-letter-keys-description]')?.textContent ?? ''`), /^F for full screen/);
     await shots(page, 'strip-more.png');
     await page.press('Escape');
@@ -3361,6 +3733,86 @@ describe(`${TYPE} filmstrip and play row`, { skip: skip() || (browserSkip && 'no
 
 // The stage keeps a film to its picture (no keys, frames, windows or rewrites), the Properties panel takes a laid
 // item only with room for it, and the frames' holder says while the film plays.
+// The score's two parts as rows under the timeline: a second take of the music picked in the Music card, the
+// effects removed with Delete and brought back with Undo, and the row's menu. test-artifacts/motion/playback with a
+// score of notes and effects and a score-2.js written into the copy.
+describe(`${TYPE} music and effects rows`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
+  let run, root, browser, page;
+  const shots = screenshots();
+  const fixture = path.join(repoRoot, 'test-artifacts', 'motion', 'playback');
+  const READY = `document.querySelector('[data-video-transport] button[aria-label="Play"], [data-video-transport] button[aria-label="Pause"]')`;
+  const UNDO = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+  const laid = () => (fs.existsSync(docPath(root, 'modules/laid.json')) ? JSON.parse(readDoc(root, 'modules/laid.json').text) : {});
+  const rows = async () => JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('[data-score-part]')].map((row) => row.getAttribute('aria-label')))`));
+  const centre = (selector) => page.evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const writeModule = (name, text) => fs.writeFileSync(docPath(root, `modules/${name}`), JSON.stringify({ kind: 'js', text }));
+
+  before(async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    run = cli(dir, { HOME: tmpDir('motion-bands-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-bands-state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    root = path.join(tmpDir('motion-bands-film'), 'film');
+    fs.cpSync(fixture, root, { recursive: true });
+    writeModule(
+      'score.js',
+      `kit.score((S, T) => {\n  S.tempo(120);\n  for (const scene of [T.intro, T.outro]) S.scene(scene, (n) => {\n    n('keys', 0, 1, 72, 0.5, 'marimba');\n    n('fx', 0.5, 0.5, null, 0.4, 'whoosh');\n  });\n});`,
+    );
+    writeModule('score-2.js', `kit.score((S, T) => {\n  S.tempo(120);\n  for (const scene of [T.intro, T.outro]) S.scene(scene, (n) => {\n    n('pad', 0, 2, 60, 0.5, 'strings');\n  });\n});`);
+    const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
+    browser = await launch();
+    page = await browser.load(new URL('index.html', publicUrl).href, { ready: READY });
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await page.waitFor(`document.querySelectorAll('[data-score-part]').length === 2`, 20_000), 'a row for the music and one for the effects');
+  });
+
+  after(async () => {
+    await browser?.close();
+    await run?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('names each part and its span, the music by the take on show', { ...T, skip: browserSkip }, async () => {
+    assert.deepEqual(await rows(), ['Music 1, 0:00 to 0:05', 'Sound effects, 0:00 to 0:05']);
+  });
+
+  it('plays the second take once it is picked in the Music card', { ...T, skip: browserSkip }, async () => {
+    const at = await centre(`document.querySelector('[data-score-part="music"]')`);
+    await page.click(at.x, at.y);
+    assert.ok(await page.waitFor(`document.querySelector('[data-score-card="music"]')`, 10_000), 'the card opens');
+    await shots(page, 'music-card.png');
+    const select = await centre(`document.querySelector('[data-score-card] [aria-label="Variation"]')`);
+    await page.click(select.x, select.y);
+    const OPTION = `[...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.trim() === '2')`;
+    assert.ok(await page.waitFor(OPTION, 10_000), 'the variations are listed');
+    const option = await centre(OPTION);
+    await page.click(option.x, option.y);
+    assert.ok(await until(() => laid().music?.take === 2, 10_000), 'laid.json plays take 2');
+    assert.ok(await page.waitFor(`document.querySelector('[data-score-part="music"]')?.textContent === 'Music 2'`, 20_000), 'the row says take 2');
+    assert.ok(await page.waitFor(`document.querySelector('[data-score-card] button[aria-label="Delete variation 2"]')`, 10_000), 'a taken variation can be deleted');
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-score-card]')`, 10_000), 'Escape closes the card');
+  });
+
+  it('removes the effects with Delete, with a note to undo it', { ...T, skip: browserSkip }, async () => {
+    await page.evaluate(`document.querySelector('[data-score-part="effects"]').focus()`);
+    await page.press('Delete');
+    assert.ok(await until(() => laid().effects?.off === true, 10_000), 'laid.json has the effects off');
+    assert.ok(await page.waitFor(`document.querySelector('[data-score-part="effects"]')?.textContent === 'Sound effects removed'`, 20_000), 'the row says so');
+    assert.ok(await page.waitFor(`document.body.textContent.includes('Sound effects removed')`, 10_000));
+    await page.press('z', UNDO);
+    assert.ok(await until(() => laid().effects === undefined, 10_000), 'Undo brings them back');
+  });
+
+  it('offers Mute, Properties and Remove on a right click', { ...T, skip: browserSkip }, async () => {
+    assert.ok(await page.waitFor(`document.querySelector('[data-score-part="music"]')`, 20_000));
+    const at = await centre(`document.querySelector('[data-score-part="music"]')`);
+    await page.rightClick(at.x, at.y);
+    assert.ok(await page.waitFor(`document.querySelector('[data-score-menu="music"]')`, 10_000), 'the menu opens');
+    const items = JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].map((item) => item.textContent.trim()))`));
+    assert.deepEqual(items, ['Mute', 'Properties', 'Remove⌫Delete']);
+    await page.press('Escape');
+  });
+});
+
 describe(`${TYPE} the stage's guard and the laid panel's room`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
   let run, url, browser, page;
   const shots = screenshots();
@@ -3370,14 +3822,15 @@ describe(`${TYPE} the stage's guard and the laid panel's room`, { skip: skip() |
   const PROBE = [
     'window.__heard = 0;',
     "for (const kind of ['keydown', 'keyup', 'input', 'paste', 'copy']) window.addEventListener(kind, () => { window.__heard += 1; }, true);",
-    "const nested = document.createElement('iframe'); nested.srcdoc = '<p>inside</p>'; kit.stage.append(nested);",
-    'window.__nestedDoc = nested.contentDocument;',
+    // Making the frame at all is refused with an error the film can catch.
+    "window.__nestedDoc = null; window.__frameRefused = false;",
+    "try { const nested = document.createElement('iframe'); nested.srcdoc = '<p>inside</p>'; kit.stage.append(nested); window.__nestedDoc = nested.contentDocument; } catch (error) { window.__frameRefused = /can’t make an <iframe>/.test(String(error)); }",
     "window.__opened = window.open('about:blank');",
     "document.write('<p>gone</p>');",
     "window.__exec = document.execCommand('selectAll');",
     "document.designMode = 'on';",
   ].join('\n');
-  const STAGE = `typeof window.__heard === 'number' ? JSON.stringify({ heard: window.__heard, frames: document.querySelectorAll('iframe, embed, object').length, nestedDoc: window.__nestedDoc, opened: window.__opened, exec: window.__exec, design: document.designMode, title: document.querySelector('h1')?.textContent ?? null }) : null`;
+  const STAGE = `typeof window.__heard === 'number' ? JSON.stringify({ heard: window.__heard, frames: document.querySelectorAll('iframe, embed, object').length, nestedDoc: window.__nestedDoc, opened: window.__opened, exec: window.__exec, design: document.designMode, title: document.querySelector('h1')?.textContent ?? null, frameRefused: window.__frameRefused }) : null`;
   const REFUSED = /is not available to a film/;
 
   before(async () => {
@@ -3412,7 +3865,7 @@ describe(`${TYPE} the stage's guard and the laid panel's room`, { skip: skip() |
     await page.click(...at);
     await page.type('xq');
     const state = await stageState();
-    assert.deepEqual(state, { heard: 0, frames: 0, nestedDoc: null, opened: null, exec: false, design: 'off', title: 'Laid layers' });
+    assert.deepEqual(state, { heard: 0, frames: 0, nestedDoc: null, opened: null, exec: false, design: 'off', title: 'Laid layers', frameRefused: true });
     assert.ok(await page.evaluate(`document.hasFocus()`), 'the page keeps the keyboard');
     await shots(page, 'stage-guard.png');
   });
@@ -3483,6 +3936,114 @@ describe(`${TYPE} the version strip's menu`, { skip: skip() || (browserSkip && '
     await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: inside[0], y: inside[1], deltaX: 0, deltaY: 120 });
     assert.ok(await page.waitFor(`!${POPUP}`, 5_000), 'the wheel closes the menu');
     assert.deepEqual(page.problems.filter((p) => !p.includes('/favicon.ico')), []);
+  });
+});
+
+// Framed by a host with a sidebar (an app's own, beside the Shell), Mod+\ hides the side panel and asks the host to hide
+// its sidebar; the next press brings both back.
+describe(`${TYPE} a picked drawing's colours`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
+  let run, browser, page;
+  const fixture = path.join(repoRoot, 'test-artifacts', 'motion', 'bakery', 'db');
+  const READY = `document.querySelector('[data-video-transport] button[aria-label="Play"], [data-video-transport] button[aria-label="Pause"]')`;
+
+  before(async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    run = cli(dir, { HOME: tmpDir('motion-swatch-home'), OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-swatch-state'), OPEN_ARTIFACTS_USER: 'E2E' });
+    const root = path.join(tmpDir('motion-swatch-film'), 'film');
+    fs.cpSync(fixture, path.join(root, 'db'), { recursive: true });
+    const { url: publicUrl } = await run.json(['open', root, '--type', TYPE, '--json']);
+    browser = await launch();
+    page = await browser.load(new URL('index.html', publicUrl).href, { ready: READY });
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+  });
+
+  after(async () => {
+    await browser?.close();
+    await run?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('shows a picked drawing’s colours over it, and names what it is after Appearance', { ...T, skip: browserSkip }, async () => {
+    await page.evaluate(`document.querySelector('button[aria-label="Properties"]').click()`);
+    const ROW = `[...document.querySelectorAll('[data-layers-tree] [role="treeitem"]')].find((row) => row.getAttribute('aria-label') === 'Loaf')`;
+    assert.ok(await page.waitFor(ROW, 20_000), 'the loaf is listed');
+    await page.evaluate(`${ROW}.click()`);
+    assert.ok(await page.waitFor(`document.querySelectorAll('[data-picture-swatches] button').length > 0`, 15_000), 'its colours show over it');
+    assert.equal(await page.evaluate(`document.querySelector('[data-appearance-kind]')?.textContent`), 'Loaf');
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-picture-swatches]')`, 10_000), 'they go with the pick');
+  });
+});
+
+describe(`${TYPE} the host's sidebar`, { skip: skip() || (browserSkip && 'no Chrome') }, () => {
+  it('hides the panel and the host’s sidebar together, then brings both back', { ...T, timeout: 120_000 }, async () => {
+    const overrides = {
+      OPEN_ARTIFACTS_HOME: tmpDir('motion-sidebar-daemon'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-sidebar-state'),
+      OPEN_ARTIFACTS_USER_TYPES: tmpDir('motion-sidebar-types'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
+    };
+    const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, overrides);
+    let daemon, browser, hostServer;
+    try {
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      const { api, readDaemon } = await import('../packages/daemon/src/client.ts');
+      daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, builtinTypesDir: path.dirname(typePath(TYPE)) });
+      const state = await readDaemon();
+      const made = await api(state, 'tools.call', {
+        name: 'Artifact',
+        arguments: { action: 'publish', type_url: `open-artifacts://type/${TYPE}`, title: 'Sidebar film' },
+        caller: { harness: 'e2e', session: 'motion-sidebar', workspace: tmpDir('motion-sidebar-workspace') },
+      });
+      assert.equal(made.error, undefined, JSON.stringify(made.error));
+      const id = made.url.split('/').at(-1);
+      fs.cpSync(path.join(repoRoot, 'test-artifacts', 'motion', 'bakery', 'db'), path.join(daemon.store.require(id).root, 'db'), { recursive: true });
+      // The host answers hello with its sidebar shown, does what the page asks and tells its sidebar again.
+      const script = `window.asked = []; window.sidebar = true;
+        addEventListener('message', (event) => {
+          const message = event.data;
+          const tell = () => event.source.postMessage({ openArtifacts: 'host_hello', caps: {}, sidebar: window.sidebar }, event.origin);
+          if (message?.openArtifacts === 'shell_hello') tell();
+          if (message?.openArtifacts === 'sidebar') { asked.push(message.show); window.sidebar = message.show; tell(); }
+        });`;
+      hostServer = createServer((_req, res) => {
+        res.setHeader('content-type', 'text/html');
+        res.end(`<!doctype html><script>${script}</script><iframe id="framed" src="${state.url}/a/${id}" style="width:1200px;height:800px;border:0"></iframe>`);
+      });
+      await new Promise((resolve) => hostServer.listen(0, '127.0.0.1', resolve));
+      browser = await launch();
+      const READY = `document.querySelector('[data-video-transport] button[aria-label="Play"], [data-video-transport] button[aria-label="Pause"]')`;
+      const page = await browser.load(`http://127.0.0.1:${hostServer.address().port}/`, { ready: READY, timeout: 60_000 });
+      const PANEL = `document.querySelector('button[aria-label="Properties"]')?.getAttribute('aria-pressed')`;
+      const panel = async () => (await page.evaluateAll(PANEL)).find((value) => value === 'true' || value === 'false');
+      const press = () =>
+        page.evaluateAll(`(() => {
+          if (!document.querySelector('[data-video-transport]')) return false;
+          const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: '\\\\', code: 'Backslash', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+          return true;
+        })()`);
+      if ((await panel()) !== 'true') {
+        await page.evaluateAll(`document.querySelector('button[aria-label="Properties"]')?.click()`);
+        assert.ok(await until(async () => (await panel()) === 'true', 5_000), 'the side panel opens');
+      }
+      await press();
+      assert.ok(await until(async () => (await page.evaluate('asked.join()')) === 'false', 5_000), 'the host is asked to hide its sidebar');
+      assert.ok(await until(async () => (await panel()) === 'false', 5_000), 'the side panel hides');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await press();
+      assert.ok(await until(async () => (await page.evaluate('asked.join()')) === 'false,true', 5_000), 'the next press asks to show it again');
+      assert.ok(await until(async () => (await panel()) === 'true', 5_000), 'and the side panel comes back');
+    } finally {
+      await browser?.close();
+      await new Promise((resolve) => (hostServer ? (hostServer.closeAllConnections(), hostServer.close(resolve)) : resolve()));
+      await daemon?.close();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });
 

@@ -80,8 +80,8 @@ product chrome.
   (`assets/…`, referenced through `kit.assets.url(name)`) or inline SVG.
 - **Fonts**: ship the product's faces as font assets (a Google family, in a film of scenes: a slot of `fonts`, rough-cut.md's `fonts`) and map its
   families onto them with a few override rules at the end of your module
-  (`--font-ui: "BrandSans-500"`); a look-alike face is the first thing
-  that reads "mock". **Icons**: product chrome is half icons, and a wrong
+  (`--font-ui: "BrandSans-500"`, or `var(--sans)` when one of the `fonts` slots holds the files); nothing gives a mock away
+  faster than a substitute typeface. **Icons**: product chrome is half icons, and a wrong
   stroke weight is the second; inline the real SVG paths (or the icon
   font as an asset) — never emoji or a look-alike.
 - **Prune** the CSS to rules that match something on screen (a coverage
@@ -114,8 +114,9 @@ product chrome.
   cursor clicks, the camera frames or a mark annotates, so your cut can
   find them (`kit.srect`/`kit.center`/`kit.camrect`) by a stable selector.
 - **Size**: build the window at real CSS pixels (a ≈1440×900 laptop
-  window on a 1920-wide stage, or a 390-wide phone) on a plain desk; the
-  camera does the zooming, never font-size.
+  window on a 1920-wide stage, or a 390-wide phone) on a plain desk. A window is
+  enlarged by the camera, never by font-size; a phone stays whole (see "Small
+  things" below).
 
 ## 4. Check fidelity before anyone sees it
 
@@ -166,7 +167,14 @@ design shows.
 
 - Cursor: about 30 px on screen at any zoom (counter-scale by 1/z), a click ring and press dip, a 5–8% hover tint on targets.
 - Marks that annotate UI ride with the camera; 8–10 px at 1080p, drawn on over 0.3–0.45 s, held 0.8 s or more.
-- Zoom: body UI text is about 26 px on screen or more, so 14 px UI text wants 1.9× or more. Build a mock window smaller and denser (about 1440×900 on a 1920-wide stage) so that a 2–3× camera has somewhere to go, and never sit on a whole window longer than about 1.2 s.
+- Zooming into a desktop window: on screen, ordinary UI text should come out at roughly 26 px or larger, so 14 px UI text wants 1.9× or more. Build a mock window smaller and denser (about 1440×900 on a 1920-wide stage) so that a 2–3× camera has somewhere to go, and never sit on a whole window longer than about 1.2 s. Point every zoom so the line being read is on screen in full;
+  when it can't be, show an enlarged copy of that line instead.
+- A phone screen as the shot shows the entire phone, never cropped, unless they asked to zoom in. Size it to 85–90% of
+  the frame's height (roughly 1.1× for a 390×844 phone on a 1080-high stage; smaller in a tall or square frame, with the
+  words above or below) and leave its zoom alone. Anything that must be read is placed next to it, as a magnified copy
+  of one complete card or button whose text measures 26 px or more. An invented phone screen (when they have none to
+  copy) keeps to a few rows of large type. The film's own titles and labels go beside the phone, not over it, and never
+  over a window's content.
 - Causality: the field is clicked, text types with visible keystrokes (20–26 characters a second, with jitter), the button lights, the result builds.
 
 ## The kit for product films

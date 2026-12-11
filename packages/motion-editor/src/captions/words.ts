@@ -39,3 +39,16 @@ export const CAPTIONS_REDONE = 'Captions redone';
 export const WORDS_OFF = 'You can change the words once the agent has finished.';
 /** What undoing and redoing a caption change says. */
 export const CAPTION_STEP_SAYS = { undo: CAPTIONS_UNDONE, redo: CAPTIONS_REDONE } as const;
+export const CAPTION_WITH_AGENT = 'Caption with the agent';
+export const REDO_WITH_AGENT = 'Redo with the agent';
+export const CLOSE = 'Close';
+export const AGENT_CAPTIONING = 'The agent is working on captions';
+export const CAPTIONS_ADDED = 'Captions added';
+export const TYPE_CAPTIONS = 'Type captions';
+export const RECORDED_VOICE_CAPTIONS = 'Recorded voice captions';
+export const REMOVE_ALL = 'Remove all';
+export const REMOVE_ALL_RECORDED = 'Remove all recorded voice captions';
+export const RECORDED_REMOVED = 'Recorded voice captions removed';
+export const useAgentScript = (agent: string): string => `Use ${agent}’s script`;
+export const agentScriptAdded = (agent: string): string => `${agent}’s script added as captions`;
+export const REMOVE_ALL_CAPTIONS = 'Remove all captions';

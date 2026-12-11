@@ -3,7 +3,7 @@
  * slide, a Docs tab or block, a sheet. Pure, so it runs under `node --test`.
  */
 
-import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
 import { sheetPageFragment } from './model.ts';
 
 /** The fragment a page message reports as its place, or null when it reports none. */
@@ -32,6 +32,7 @@ export function gotoCommand(type: ShellBoot['type'], hash: unknown): ChromeComma
   }
   if (type === 'docs') return DOC_FRAGMENT.test(hash) ? { cmd: 'goto_doc', hash } : null;
   if (type === 'page') return PAGE_FRAGMENT.test(hash) ? { cmd: 'goto_anchor', hash } : null;
+  if (type === 'motion') return FILM_PLACE_FRAGMENT.test(hash) ? { cmd: 'goto_moment', hash } : null;
   if (type === 'sheets') {
     const page = new URLSearchParams(sheetPageFragment(hash).slice(1)).get('page');
     return page ? { cmd: 'goto_sheet', page } : null;

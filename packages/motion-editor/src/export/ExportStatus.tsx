@@ -26,7 +26,7 @@ function ProgressView({ progress }: { progress: Progress }): ReactNode {
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share}>
         <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${share}%` }} />
       </div>
-      <Line>{words.KEEP_OPEN}</Line>
+      <Line>{progress.restarted === true ? `${words.RESTARTED_ANOTHER_WAY} ${words.KEEP_OPEN}` : words.KEEP_OPEN}</Line>
     </div>
   );
 }

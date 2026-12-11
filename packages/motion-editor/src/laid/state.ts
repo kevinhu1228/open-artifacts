@@ -8,12 +8,19 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
 import {
+  owedTakeSpans,
+  withOwed,
+  withOwedSpans,
   EMPTY_LAID_RECORD,
   LAID_MODULE,
   filmInks,
   filmModule,
   filmSources,
+  laidAssetKind,
+  laidFilmEnd,
   laidItemsOffTimeline,
+  laidPartsEnd,
+  laidSaidLines,
   laidSceneKey,
   mergeLaid,
   parseLaidRecord,
@@ -22,6 +29,7 @@ import {
   type LaidItem,
   type LaidPart,
   type LaidRecord,
+  type PlayedLaidLine,
   type TitleInk,
 } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
@@ -35,6 +43,7 @@ import { readRecord, refusesLaterRecord, writeRecord } from '../tweaks/record-do
 import { sayOnceShown } from './late-say.ts';
 import { latestEachFrame } from './model.ts';
 import * as words from './words.ts';
+import { onlyStatesChanged, showLockedToast } from '../objects/locked.ts';
 
 export interface LaidUi {
   /** The item picked on the picture, the timeline or the panel. */
@@ -43,9 +52,11 @@ export interface LaidUi {
   draft: LaidRecord | null;
   /** The picked item's fields show in the Properties panel instead of the card over the picture. */
   inPanel: boolean;
+  /** Seconds of room a short thing keeps around it on its timeline row, at the timeline's zoom. */
+  least: number;
 }
 
-export const useLaidUi = create<LaidUi>()(() => ({ selected: null, draft: null, inPanel: false }));
+export const useLaidUi = create<LaidUi>()(() => ({ selected: null, draft: null, inPanel: false, least: 0 }));
 
 /** The record the page holds now. */
 export const laidNow = (): LaidRecord => readRecord(LAID_MODULE, parseLaidRecord);
@@ -56,6 +67,41 @@ export function laidPartsOf(parts: readonly ClockPart[]): LaidPart[] {
 }
 
 export const laidParts = (): LaidPart[] => laidPartsOf(useFilm.getState().clock?.parts ?? []);
+
+/** Whether a file of the film is a video. */
+export const isVideoAsset = (name: string): boolean => laidAssetKind(useFilm.getState().film?.assets.find((asset) => asset.name === name)?.mime) === 'video';
+
+/** Where the film ends with the laid videos of `record` (the record on show by default). */
+export const laidEndNow = (record: LaidRecord = shownLaid(), parts: readonly LaidPart[] = laidParts()): number => laidFilmEnd(parts, record.items, isVideoAsset);
+
+/** Where the film ends with the laid videos on show, kept current. */
+export function useLaidEnd(): number {
+  const record = useLaidRecord();
+  const parts = useLaidParts();
+  const assets = useFilm((s) => s.film?.assets ?? null);
+  return useMemo(() => laidEndNow(record, parts), [record, parts, assets]);
+}
+
+/** Keeps the film's played length running on to the end of a laid video past its scenes. */
+export function watchLaidEnd(): () => void {
+  const look = (): void => {
+    const parts = laidParts();
+    const end = parts.length === 0 ? 0 : laidEndNow(shownLaid(), parts);
+    const laidEnd = end > laidPartsEnd(parts) + 1e-6 ? end : 0;
+    if (useFilm.getState().laidEnd !== laidEnd) useFilm.setState({ laidEnd });
+  };
+  const stopFilm = useFilm.subscribe((state, before) => {
+    if (state.film !== before.film || state.clock !== before.clock) look();
+  });
+  const stopDraft = useLaidUi.subscribe((state, before) => {
+    if (state.draft !== before.draft) look();
+  });
+  look();
+  return () => {
+    stopFilm();
+    stopDraft();
+  };
+}
 
 /** Why the page may not change what is laid now, or `null`. */
 export function laidBlock(): string | null {
@@ -109,7 +155,9 @@ export function changeLaid(label: string, make: (record: LaidRecord) => LaidReco
     return null;
   }
   const before = laidNow();
-  const after = make(before);
+  // Stretches of a take's file no longer heard are owed: they are made silent in the file once the change is in.
+  const made = make(before);
+  const after = withOwed(made, owedTakeSpans(withOwedSpans(new Map(), before), before, made));
   const same = serializeLaidRecord(after) === serializeLaidRecord(before);
   if (same || !write(after)) {
     previewLaid(null);
@@ -123,7 +171,21 @@ export function changeLaid(label: string, make: (record: LaidRecord) => LaidReco
     redo: () => step(before, after, words.redoWhileWorking(agentName())),
   });
   if (said !== undefined) sayOnceShown(said);
+  if (after.owed !== undefined) afterLaidChange?.();
   return after;
+}
+
+let afterLaidChange: (() => void) | null = null;
+
+/** Says that a change written another way left stretches of a take owed. */
+export const tellOwedTakes = (): void => afterLaidChange?.();
+
+/** Runs `then` after each change that leaves stretches of a take owed; returns the way to stop. */
+export function onOwedTakes(then: () => void): () => void {
+  afterLaidChange = then;
+  return () => {
+    if (afterLaidChange === then) afterLaidChange = null;
+  };
 }
 
 // Our change from `from` to `to`, made on the record as it is now: other changes made since stay.
@@ -143,6 +205,13 @@ export function laidItem(record: LaidRecord, id: string | null): LaidItem | unde
 
 /** Changes one item as one step. */
 export function changeItem(id: string, label: string, make: (item: LaidItem) => LaidItem, said?: string): LaidRecord | null {
+  const item = laidItem(laidNow(), id);
+  // A locked item keeps where it is and how it looks; only its states (hidden, locked, muted) change.
+  if (item?.locked === true && !onlyStatesChanged(item, make(item))) {
+    showLockedToast();
+    previewLaid(null);
+    return null;
+  }
   return changeLaid(label, (record) => ({ ...record, items: record.items.map((item) => (item.id === id ? make(item) : item)) }), said);
 }
 
@@ -178,6 +247,17 @@ export function useLaidRecord(): LaidRecord {
 export function useLaidParts(): LaidPart[] {
   const parts = useFilm((s) => s.clock?.parts ?? null);
   return useMemo(() => laidPartsOf(parts ?? []), [parts]);
+}
+
+/** What the laid videos that show and the heard takes say, on played time, kept current. */
+export function useLaidSaid(): PlayedLaidLine[] {
+  const record = useLaidRecord();
+  const parts = useLaidParts();
+  const assets = useFilm((s) => s.film?.assets ?? null);
+  return useMemo(() => {
+    const mimes = new Map((assets ?? []).map((asset) => [asset.name, asset.mime]));
+    return laidSaidLines(record, parts, (name) => laidAssetKind(mimes.get(name)));
+  }, [record, parts, assets]);
 }
 
 /** Drops the draft once the decoded film's record changes (it then holds what was written). */

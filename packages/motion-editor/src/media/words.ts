@@ -1,0 +1,11 @@
+export const MEDIA = 'Media';
+export const MEDIA_EMPTY = 'Videos and images you add show up here.';
+export const sceneUse = (n: number): string => `Scene ${n}`;
+export const atTime = (time: string): string => `At ${time}`;
+export const usedTimes = (count: number): string => (count === 1 ? 'Used 1 time' : `Used ${count} times`);
+export const NOT_USED = 'Not used';
+export const NOT_IN_VERSION = 'Not in this version';
+export const KIND_NAMES = { video: 'Video', image: 'Image', recording: 'Recording', voice: 'Voiceover' } as const;
+export const playheadAt = (time: string): string => `Playhead at ${time}`;
+export const ADD_AT_PLAYHEAD = 'Add at playhead';
+export const addNameAtPlayhead = (name: string): string => `Add ${name} at playhead`;

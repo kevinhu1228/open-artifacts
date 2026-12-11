@@ -87,8 +87,29 @@ export function resetFonts(): void {
   probes.length = 0;
 }
 
-/** The film's faces, and a person's, go to the heads of their stacks before the cut reads them. */
-export function fillStacks(faces: StageFaces | null): void {
+/** A family whose files the film lists in a slot of `fonts`, ready to declare: each file's URL, weight range and style. */
+export interface SlotFamilyFaces {
+  family: string;
+  faces: Array<{ url: string; weight: string; style: 'normal' | 'italic' }>;
+}
+
+function addSlotFamily(own: SlotFamilyFaces): string {
+  const family = own.family.replace(/["\\\n]/g, '');
+  for (const face of own.faces) {
+    const rule = `\n@font-face{font-family:"${family}";src:url(${face.url});font-weight:${face.weight};font-style:${face.style};font-display:block}`;
+    if (fontCss.indexOf(rule) >= 0) continue;
+    fontCss += rule;
+    probes.push(`${face.style} ${face.weight.split(' ')[0]} 16px "${family}"`);
+  }
+  if (fontStyle) fontStyle.textContent = fontCss;
+  return family;
+}
+
+/**
+ * The film's faces, and a person's, go to the heads of their stacks before the cut reads them; a family the film
+ * supplies the files for goes in front of its slot's stand-in.
+ */
+export function fillStacks(faces: StageFaces | null, own: Partial<Record<StackName, SlotFamilyFaces>> = {}): void {
   filled = [];
   fontFamilies.sans = SYSTEM_STACKS.sans;
   fontFamilies.serif = SYSTEM_STACKS.serif;
@@ -102,6 +123,14 @@ export function fillStacks(faces: StageFaces | null): void {
       const family = (slots[stack] ?? '').replace(/["\\]/g, '');
       fontFamilies[stack] = `"${family}", ` + (stack === 'display' ? fontFamilies.sans : SYSTEM_STACKS[stack]);
     }
+  }
+  for (const stack of ['sans', 'serif', 'mono', 'display'] as const) {
+    const family = own[stack];
+    if (family === undefined || family.faces.length === 0) continue;
+    const name = addSlotFamily(family);
+    const under = filled.includes(stack) ? fontFamilies[stack] : stack === 'display' ? fontFamilies.sans : SYSTEM_STACKS[stack];
+    fontFamilies[stack] = `"${name}", ${under}`;
+    if (!filled.includes(stack)) filled.push(stack);
   }
   // Headlines with no face of their own: the sans stack with its first family twice. It draws alike, and words that
   // wear it written out can still be told from words in the sans stack.

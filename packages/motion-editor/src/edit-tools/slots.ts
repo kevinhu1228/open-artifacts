@@ -14,9 +14,16 @@ export interface EditTool {
   /** Shown in the bar; a tool may be registered and still kept out of sight. */
   shown: () => boolean;
   render: (state: { off: string | null }) => ReactNode;
+  /**
+   * Its single-letter keys: `press` does what the tool does, or returns why it cannot now (`off`: why no tool can).
+   */
+  keys?: readonly { key: string; shift?: boolean; press: (off: string | null) => string | null }[];
 }
 
 export const useEditTools = create<{ tools: readonly EditTool[] }>()(() => ({ tools: [] }));
+
+/** Whether the editing tools are on screen now; J, K and L stay off while they are, so L can add a line. */
+export const useEditToolsUp = create<{ up: boolean }>()(() => ({ up: false }));
 
 export function registerEditTool(tool: EditTool): () => void {
   useEditTools.setState((state) => ({ tools: [...state.tools.filter((known) => known.id !== tool.id), tool].sort((a, b) => a.order - b.order) }));

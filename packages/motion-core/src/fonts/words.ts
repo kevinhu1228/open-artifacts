@@ -43,6 +43,7 @@ export const FONT_PANEL_WORDS = {
   original: 'Original',
   builtinGroup: 'Built-in',
   googleGroup: 'Google Fonts',
+  allGroup: 'All fonts',
   rows: {
     head: 'Headline',
     text: 'Text',

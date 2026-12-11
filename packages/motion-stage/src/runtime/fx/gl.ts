@@ -1,4 +1,4 @@
-import { FILM_SIZE_UNIFORM, VERTEX_SOURCE, fragmentSource, shapeOf, uniformNumbers } from './glsl.ts';
+import { FILM_SIZE_UNIFORM, MOST_SHADER_PICTURES, VERTEX_SOURCE, fragmentSource, isPictureValue, shapeOf, uniformNumbers } from './glsl.ts';
 import type { UniformShape, UniformValue } from './glsl.ts';
 
 /** What the computer's WebGL can do for shaders. */
@@ -79,6 +79,12 @@ interface Program {
   uniforms: Map<string, Uniform>;
 }
 
+/** A picture's size in pixels, as a key. */
+function pixelSize(picture: TexImageSource): string {
+  const p = picture as { width?: unknown; height?: unknown; naturalWidth?: unknown; naturalHeight?: unknown; videoWidth?: unknown; videoHeight?: unknown };
+  return String(p.naturalWidth ?? p.videoWidth ?? p.width) + 'x' + String(p.naturalHeight ?? p.videoHeight ?? p.height);
+}
+
 /** The fault in a shader, its lines as the film wrote them. */
 const faultOf = (gl: WebGL2RenderingContext, shader: WebGLShader): string => (gl.getShaderInfoLog(shader) ?? '').trim().split('\n').slice(0, 8).join('\n');
 
@@ -87,10 +93,15 @@ export class GlPainter {
   private surface: Surface | null = null;
   private gl: WebGL2RenderingContext | null = null;
   private programs = new Map<string, Program>();
+  private textures: WebGLTexture[] = [];
+  /** Pictures marked `still`, uploaded once per size. */
+  private stills = new WeakMap<object, { texture: WebGLTexture; size: string }>();
 
   private context(): WebGL2RenderingContext {
     if (this.gl && !this.gl.isContextLost()) return this.gl;
     this.programs.clear();
+    this.textures = [];
+    this.stills = new WeakMap();
     this.surface = newSurface();
     this.gl = contextOf(this.surface);
     if (!this.gl) throw new Error('WebGL2 is not available');
@@ -159,8 +170,15 @@ export class GlPainter {
     if (surface.height !== ph) surface.height = ph;
     gl.viewport(0, 0, pw, ph);
     gl.useProgram(made.program);
+    let unit = 0;
     for (const [name, uniform] of made.uniforms) {
       const value = name === 'R' ? [pw, ph] : name === FILM_SIZE_UNIFORM ? [W, H] : values.get(name);
+      if (uniform.shape.send === 'picture') {
+        if (value !== undefined && !isPictureValue(value)) throw new Error('uniform "' + name + '" is a sampler2D: give it a canvas or an image');
+        if (unit >= MOST_SHADER_PICTURES) throw new Error('a shader reads ' + MOST_SHADER_PICTURES + ' pictures at most');
+        this.bindPicture(gl, uniform.at, unit++, value?.picture);
+        continue;
+      }
       if (uniform.shape.send === 'none') continue;
       const numbers = value === undefined ? new Array<number>(uniform.shape.count * uniform.size).fill(0) : uniformNumbers(name, value, uniform.shape, uniform.size);
       this.send(gl, uniform, numbers);
@@ -170,6 +188,36 @@ export class GlPainter {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return surface;
+  }
+
+  /**
+   * A picture on texture unit `unit`, laid the way `uv` runs (its top at uv.y 1), its colors not times their alpha. A
+   * picture marked `still` is uploaded once for each size. No picture: one see-through pixel.
+   */
+  private bindPicture(gl: WebGL2RenderingContext, at: WebGLUniformLocation, unit: number, picture: TexImageSource | undefined): void {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.uniform1i(at, unit);
+    const still = picture !== undefined && (picture as { still?: unknown }).still === true;
+    const size = picture === undefined ? '' : pixelSize(picture);
+    if (still && picture !== undefined) {
+      const kept = this.stills.get(picture);
+      if (kept && kept.size === size) {
+        gl.bindTexture(gl.TEXTURE_2D, kept.texture);
+        return;
+      }
+    }
+    const texture = still ? (this.stills.get(picture as object)?.texture ?? gl.createTexture()) : (this.textures[unit] ??= gl.createTexture());
+    if (!texture) throw new Error('the shader could not be given its picture');
+    if (still) this.stills.set(picture as object, { texture, size });
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    if (picture === undefined) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
   private send(gl: WebGL2RenderingContext, u: Uniform, n: number[]): void {
@@ -206,5 +254,7 @@ export class GlPainter {
     this.gl = null;
     this.surface = null;
     this.programs.clear();
+    this.textures = [];
+    this.stills = new WeakMap();
   }
 }

@@ -4,6 +4,7 @@
  * audio to start only then).
  */
 
+import type { LoopSpan } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { writePreferences } from '../stores/preferences.ts';
@@ -60,6 +61,11 @@ export function stepFrames(frames: number): void {
   const fps = useFilm.getState().meta?.fps ?? 30;
   const at = Math.round(usePlayback.getState().time * fps) + frames;
   seekTo(at / fps);
+}
+
+/** Loops `span` (seconds as played) until it is set to null; the Loop setting stays as it is. */
+export function setLoopSpan(span: LoopSpan | null): void {
+  filmEngine()?.playback.setSpan(span);
 }
 
 export function setLoop(loop: boolean): void {

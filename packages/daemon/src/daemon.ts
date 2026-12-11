@@ -519,9 +519,11 @@ const FALLBACK_SHELL = `<!doctype html>
     at.searchParams.set(${JSON.stringify(LEGACY_SHELL_PARAMS.id)}, boot.id);
     const frame = document.createElement('iframe');
     frame.name = ${JSON.stringify(SHELL_FRAME_NAME)};
-    frame.allow = 'clipboard-read; clipboard-write; fullscreen';
-    // A restricted static type's page (installed, or a project not trusted yet): no popups, no top navigation.
-    if (boot.pageKind === 'static' && boot.sandbox) frame.setAttribute('sandbox', boot.sandbox);
+    const restricted = boot.pageKind === 'static' && Boolean(boot.sandbox);
+    // A restricted static type's page (installed, or a project not trusted yet): no popups, no top navigation, and no
+    // microphone, camera or screen to record.
+    frame.allow = restricted ? 'clipboard-read; clipboard-write; fullscreen' : 'clipboard-read; clipboard-write; fullscreen; microphone; camera; display-capture';
+    if (restricted) frame.setAttribute('sandbox', boot.sandbox);
     frame.src = at.href;
     document.body.append(frame);
     return;

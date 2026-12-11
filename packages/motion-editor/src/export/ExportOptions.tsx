@@ -20,7 +20,7 @@ import {
   type ExportFormatId,
 } from './options.ts';
 import { pick } from './run.ts';
-import { chosenShape, ratioOf, shapeIdOf, typedStart, type FilmSize, type ShapeChoice } from './shapes.ts';
+import { chosenShape, ownShapeDetail, shapeIdOf, typedStart, type FilmSize, type ShapeChoice } from './shapes.ts';
 import { shownVideoOptions, useExport, type EstimateState } from './store.ts';
 import * as words from './words.ts';
 
@@ -55,7 +55,7 @@ function ShapeRow({ own }: { own: FilmSize }): ReactNode {
   const agent = useWorking((state) => state.name);
   const ownId = shapeIdOf(own);
   const options: Option<ShapeValue>[] = [
-    ...(ownId === null ? [{ value: 'own' as const, label: ratioOf(own), title: words.OWN_SHAPE }] : []),
+    ...(ownId === null ? [{ value: 'own' as const, label: ownShapeDetail(own), title: words.OWN_SHAPE }] : []),
     ...FILM_SHAPE_IDS.map((id) => ({ value: id, label: words.SHAPE_NAMES[id], title: words.shapeLabel(words.SHAPE_NAMES[id], FILM_SHAPES[id].ratio) })),
     { value: 'custom', label: words.SHAPE_NAMES.custom },
   ];

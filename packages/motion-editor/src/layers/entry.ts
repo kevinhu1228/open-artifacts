@@ -25,6 +25,8 @@ export interface EntryLook {
   /** The entry was found by its turn alone, on a thing with words: it may be another thing. */
   loose?: boolean;
   lapsed: readonly RetouchProperty[];
+  /** A duplicate made by hand: its entry is its own, never another thing's. */
+  twin?: true;
 }
 
 /** A layer as far as entries go. */
@@ -84,10 +86,13 @@ export function entryTarget(
   property?: RetouchProperty,
 ): RetouchTarget {
   const layers = record?.layers ?? [];
+  // A duplicate's change goes in its own entry; any other thing's never goes in a duplicate's.
+  const known = look.twin === true ? look.entry : knownEntryId(thing, look, seen);
   const id =
-    knownEntryId(thing, look, seen) ??
+    (known !== null && layers.find((layer) => layer.id === known)?.copy !== undefined && look.twin !== true ? null : known) ??
     layers.find(
       (layer) =>
+        layer.copy === undefined &&
         !lost.includes(layer.id) &&
         sceneOf(layer.id) === sceneOf(thing.id) &&
         tagOf(layer.id) === tagOf(thing.id) &&

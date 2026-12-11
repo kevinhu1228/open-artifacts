@@ -72,6 +72,12 @@ export const ELEMENT_FRAGMENT = /^#element=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}
 /** A page of a whiteboard: `#page-<page id>`. The board opens that page when opened at this fragment. */
 export const BOARD_PAGE_FRAGMENT = /^#page-[a-z][a-z0-9]{0,23}$/;
 
+/** A moment of a motion film: `#t<seconds>`, or `#watch-t<seconds>` to watch from there. The film opens at it. */
+export const MOMENT_FRAGMENT = /^#(?:watch-)?t\d{1,6}(?:\.\d{1,3})?$/;
+
+/** Where a motion film opens: a {@link MOMENT_FRAGMENT}, or `#watch` (the film with its editing tools hidden). */
+export const FILM_PLACE_FRAGMENT = /^#(?:watch|(?:watch-)?t\d{1,6}(?:\.\d{1,3})?)$/;
+
 /**
  * A view of a page artifact, `#<name>` in letters, digits and `._~-`. The names the Shell uses itself (`comment-…`,
  * `sidebar`, `settings`, `customize`, `upgrade`, `downloads`) are not a page's.
@@ -286,6 +292,8 @@ export type ChromeCommand =
   | { cmd: 'goto_element'; id: string }
   /** A whiteboard opens the page with this id. */
   | { cmd: 'goto_board_page'; page: string }
+  /** A motion film goes to the moment its fragment names ({@link MOMENT_FRAGMENT}). */
+  | { cmd: 'goto_moment'; hash: string }
   /** A page artifact shows the view its fragment names ({@link PAGE_FRAGMENT}). */
   | { cmd: 'goto_anchor'; hash: string }
   | { cmd: 'comments_mode'; on?: boolean; anchor?: string }
@@ -380,8 +388,10 @@ export type ShellToPage =
    * `draws`: what this Shell draws for the page (absent from older Shells).
    * `clipboard`: the Shell takes `clipboard_write` (absent from older Shells).
    * `theme`: the embedding host's colour scheme, when it gave one: the page follows it (`data-theme` on its root).
+   * `sidebar`: the embedding host has a sidebar beside the artifact, shown (`true`) or hidden (`false`); absent when it
+   * has none or did not say. Sent again when that changes; the page may ask with `host_sidebar`.
    */
-  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme }
+  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme; sidebar?: boolean }
   | ({ openArtifacts: 'chrome_cmd' } & ChromeCommand)
   /** Files of the artifact changed on disk (agent writes). */
   | { openArtifacts: 'files_changed'; paths: string[] }
@@ -437,6 +447,12 @@ export type PageToShell =
   /** Copy the link to a whiteboard element (the Shell's address at `#element=<id>`). */
   | { openArtifacts: 'copy_element_link'; id: string }
   | { openArtifacts: 'copy_board_page_link'; page: string }
+  /** Copy the link to a moment of a motion film (the Shell's address at a {@link MOMENT_FRAGMENT}). */
+  | { openArtifacts: 'copy_moment_link'; hash: string }
+  /** Where a motion film is: `#watch` while watching, `''` otherwise (the address then drops a film place). */
+  | { openArtifacts: 'film_place'; hash: string }
+  /** Show or hide the embedding host's sidebar (only when `chrome_hello` said it has one). */
+  | { openArtifacts: 'host_sidebar'; show: boolean }
   | { openArtifacts: 'request_comment_mode'; on: boolean; anchor?: string }
   | { openArtifacts: 'chrome_report'; protocol: number; report: ChromeReport }
   | { openArtifacts: 'chrome_exports'; id: string; items: ChromeExportItem[] }
@@ -611,6 +627,11 @@ export type HostToShell =
       destinations?: HostDestination[];
       /** The home page only: list just these artifacts. */
       library?: HostLibraryFilter;
+      /**
+       * The host has a sidebar beside the artifact: shown (`true`) or hidden (`false`). Send `host_hello` again when it
+       * opens or closes. A host that says it gets `sidebar` messages.
+       */
+      sidebar?: boolean;
     }
   /** Show this place of the artifact (a fragment from `place`, or a link's own); the Shell answers with `place`. */
   | { openArtifacts: 'goto'; hash: string };
@@ -647,6 +668,8 @@ export type ShellToHost =
    * own new-window request.
    */
   | { openArtifacts: 'open_external'; url: string }
+  /** The page asked to show (`true`) or hide the host's sidebar; sent only to a host that told `sidebar` in `host_hello`. */
+  | { openArtifacts: 'sidebar'; show: boolean }
   /**
    * "Open in browser" in the title menu (offered when the host's caps have `browser`): the host opens `url`, the Shell's
    * own address with the place it shows (no view ticket), in the computer's browser. Sent to any host that asked for it,
@@ -732,6 +755,8 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       const url = hostText(value.url, 4000);
       return /^https?:\/\//i.test(url) ? { openArtifacts: 'open_browser', url } : null;
     }
+    case 'sidebar':
+      return typeof value.show === 'boolean' ? { openArtifacts: 'sidebar', show: value.show } : null;
     case 'saved_file': {
       const path = hostText(value.path, 4096);
       return path ? { openArtifacts: 'saved_file', path } : null;
@@ -800,6 +825,7 @@ export function hostToShellOf(received: unknown): HostToShell | null {
     if (typeof value.library.workspace === 'string' && value.library.workspace) library.workspace = value.library.workspace.slice(0, 4096);
     if (library.harness || library.workspace) hello.library = library;
   }
+  if (typeof value.sidebar === 'boolean') hello.sidebar = value.sidebar;
   return hello;
 }
 

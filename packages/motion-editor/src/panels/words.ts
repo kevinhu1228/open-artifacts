@@ -4,3 +4,4 @@ export const PROPERTIES_AND_THEME_TITLE = 'Properties and Theme';
 export const panelOpened = (title: string): string => `${title} opened`;
 export const panelClosed = (title: string): string => `${title} closed`;
 export const UNDO_OR_REDO = 'Undo or redo';
+export const RESIZE_SHEET = 'Resize panel';

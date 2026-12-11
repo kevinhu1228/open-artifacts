@@ -1,7 +1,9 @@
 import { EXPORT_SETTINGS } from '@openartifactsai/motion-core';
 import type { ExportFormat, ExportProblem } from '@openartifactsai/motion-core';
-import { renderFilmAudio } from '@openartifactsai/motion-audio';
+import { playSeconds } from '@openartifactsai/motion-core';
+import { renderFilmAudio, stretchChannels } from '@openartifactsai/motion-audio';
 import type { FilmSound } from '@openartifactsai/motion-audio';
+import { againAfterCanvasLoss, onPhone } from './canvas-loss.ts';
 import { ExportCheckError, VideoUnsupportedError, exportAbortError, isAborted } from './errors.ts';
 import { VIDEO_PROBE_FRACTIONS, gifSeconds, probeGif, probeRuns, videoProbeRun, videoSeconds } from './estimate.ts';
 import { exportFilename } from './filename.ts';
@@ -82,14 +84,35 @@ interface SoundRender {
  * The film's sound, rendered while the frames are drawn: the encoder waits for it after the last frame, saying how far
  * it has come. Cancelling the export stops it. A failure after the export stopped for another reason is let go.
  */
-const soundOf = (sound: FilmSound, signal: AbortSignal | undefined): SoundRender => {
+const soundOf = (sound: FilmSound, signal: AbortSignal | undefined, speed: number): SoundRender => {
   const audioHeadway = createHeadway();
-  const audio = renderFilmAudio(sound, { ...withSignal(signal), onProgress: audioHeadway.tell }).then((render) => render.buffer);
+  const audio = renderFilmAudio(sound, { ...withSignal(signal), onProgress: audioHeadway.tell }).then((render) => atSpeed(render.buffer, speed));
   audio.catch(() => undefined);
   return { audio, audioHeadway };
 };
 
 /** Makes videos, GIFs and MOVs of the film a FrameSource draws. */
+/** The film as a file of it plays: at its own speed, so its length divided by it. */
+function asPlayed(film: FilmFacts): FilmFacts {
+  const speed = film.speed ?? 1;
+  return speed === 1 ? film : { ...film, duration: playSeconds(film.duration / speed) };
+}
+
+/** Frames of the file at its own times: second `t` of the file is second `t × speed` of the film. */
+function atFilmSpeed(frame: ExportFrame, speed: number, duration: number): ExportFrame {
+  return speed === 1 ? frame : (t, width, height) => frame(playSeconds(Math.min(duration, t * speed)), width, height);
+}
+
+/** The film's sound played `speed` times as fast, its pitch kept. */
+function atSpeed(buffer: AudioBuffer, speed: number): AudioBuffer {
+  if (speed === 1) return buffer;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+  const played = stretchChannels(channels, speed, buffer.sampleRate);
+  const out = new AudioBuffer({ length: Math.max(1, played[0]?.length ?? 0), numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+  played.forEach((samples, index) => out.getChannelData(index).set(samples));
+  return out;
+}
+
 export function createExportEngine(options: ExportEngineOptions): ExportEngine {
   const { source } = options;
   const page = options.document ?? document;
@@ -100,8 +123,9 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
   const facts = (): FilmFacts => {
     const known = source.facts();
     if (known === null) throw new ExportCheckError(words.noFilm, 'no_film');
-    return known;
+    return asPlayed(known);
   };
+  const speed = (): number => source.facts()?.speed ?? 1;
 
   const planFor = (film: FilmFacts, settings: Partial<VideoSettings>): Promise<VideoPlan | null> => {
     const resolved = resolveVideoSettings(settings, film);
@@ -115,6 +139,14 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
     return plan;
   };
 
+  /** Starts the frames over once after the canvas was lost; on a phone, only while the page is in view. */
+  const again = <T>(frames: number, run: ExportRunOptions, make: () => Promise<T>): Promise<T> =>
+    againAfterCanvasLoss(make, () => run.onProgress?.({ done: 0, total: frames, phase: 'frames', again: true }), {
+      ...withSignal(run.signal),
+      evenHidden: !onPhone(),
+      page,
+    });
+
   /** Runs `work` with the stage lent to the export and a raster frame of its own; both are given back after. */
   async function withStage<T>(work: (frame: ExportFrame) => Promise<T>): Promise<T> {
     const release = source.borrow();
@@ -126,7 +158,7 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
     });
     rasters.add(raster);
     try {
-      return await work(stageExportFrame(source, raster));
+      return await work(atFilmSpeed(stageExportFrame(source, raster), speed(), source.facts()?.duration ?? 0));
     } finally {
       rasters.delete(raster);
       raster.dispose();
@@ -137,7 +169,7 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
   return {
     async videoFormat(settings) {
       const film = source.facts();
-      return film === null ? null : ((await planFor(film, settings))?.format ?? null);
+      return film === null ? null : ((await planFor(asPlayed(film), settings))?.format ?? null);
     },
 
     async estimateVideo(settings, signal) {
@@ -215,8 +247,8 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       if (plan === null) throw new VideoUnsupportedError();
       const sound = source.sound();
       if (isAborted(run.signal)) throw exportAbortError();
-      const rendering = plan.format.audioCodec !== null && audible(sound) ? soundOf(sound, run.signal) : null;
-      const made = await withStage((frame) =>
+      const rendering = plan.format.audioCodec !== null && audible(sound) ? soundOf(sound, run.signal, speed()) : null;
+      const made = await again(plan.frames, run, () => withStage((frame) =>
         encodeVideo({
           plan,
           frame,
@@ -226,6 +258,11 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
           nextOnBreak: EXPORT_SETTINGS.onBreak === 'next',
           rangeFromStream: EXPORT_SETTINGS.rangeLabel === 'stream',
           lastInSoftware: EXPORT_SETTINGS.lastTry === 'software',
+          stoppedMs: EXPORT_SETTINGS.stoppedS * 1000,
+          redoShort: EXPORT_SETTINGS.redoShort && EXPORT_SETTINGS.againOnReturn > 0,
+          keepSoftware: EXPORT_SETTINGS.keepSoftware,
+          holdHidden: EXPORT_SETTINGS.holdHidden,
+          slowFrames: EXPORT_SETTINGS.slowFrameS > 0,
           stalls: EXPORT_SETTINGS.stallsInView,
           page,
           memory,
@@ -233,7 +270,7 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
           ...(run.onProgress !== undefined ? { onProgress: run.onProgress } : {}),
           ...withSignal(run.signal),
         }),
-      );
+      ));
       return {
         blob: new Blob([made.bytes], { type: 'video/mp4' }),
         filename: exportFilename(film.title, 'mp4'),
@@ -249,18 +286,19 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const film = facts();
       const preset = resolveGifPreset(presetName);
       const plan = planGifFrames(film, preset);
-      const made = await withStage((frame) =>
+      const made = await again(plan.frames, run, () => withStage((frame) =>
         encodeGif({
           plan,
           duration: film.duration,
           frame,
           maxBytes: preset.maxBytes,
+          endsIfLost: true,
           page,
           ...(options.surface !== undefined ? { surface: options.surface } : {}),
           ...(run.onProgress !== undefined ? { onProgress: run.onProgress } : {}),
           ...withSignal(run.signal),
         }),
-      );
+      ));
       return {
         blob: new Blob([made.bytes.slice()], { type: 'image/gif' }),
         filename: exportFilename(film.title, 'gif'),
@@ -277,19 +315,20 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
       const plan = planMovFrames(film, choices);
       const sound = source.sound();
       if (isAborted(run.signal)) throw exportAbortError();
-      const rendering = audible(sound) ? soundOf(sound, run.signal) : null;
-      const made = await withStage((frame) =>
+      const rendering = audible(sound) ? soundOf(sound, run.signal, speed()) : null;
+      const made = await again(plan.frames, run, () => withStage((frame) =>
         encodeMov({
           plan,
           frame,
           ...(rendering ?? { audio: null }),
           supersample: choices.supersample === true,
+          endsIfLost: true,
           page,
           ...(options.alphaSurface !== undefined ? { surface: options.alphaSurface } : {}),
           ...(run.onProgress !== undefined ? { onProgress: run.onProgress } : {}),
           ...withSignal(run.signal),
         }),
-      );
+      ));
       return {
         blob: made.blob,
         filename: exportFilename(film.title, 'mov'),

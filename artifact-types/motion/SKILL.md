@@ -45,7 +45,8 @@ anything else. `open-artifacts <command>` below is a command of it.
 - **The page's own records are never yours to write:** `modules/retyped.json`, `recolored.json`, `refaced.json`,
   `fetched-fonts.json`, `recut.json`, `retouched.json`, `laid.json` and `hand-titles.json`. The store refuses them for
   you. A film that holds any of them besides `fetched-fonts.json`: whatever the ask, read `reference/by-hand.md` in
-  full first.
+  full first. To change a typeface, edit `fonts` in `scenes.json`; a face named in `refaced.json` was chosen by hand on
+  the page and is drawn on top of yours. `fetched-fonts.json` chooses nothing: it only lists the page's stored fonts.
 - **Nothing the person says goes into the film's data unless they asked for it there:** whoever can open it can read
   it all, shown or not. Write no log, note or reason beside a change.
 - **On screen.** Nothing blinks, flashes or cuts more than three times a second, because that can harm people. No
@@ -62,7 +63,8 @@ anything else. `open-artifacts <command>` below is a command of it.
 - **When they bring their own video** (an attachment, or a clip the film already plays): read `reference/footage.md`
   in full, ahead of `reference/questions.md` and ahead of any edit to that video. Frames you extract to study it don't
   count as the film's stills. Anyone in their photos, recordings or videos is a real person: leave their faces, bodies,
-  voices and words as they are, and make no cut that shows an event that never took place.
+  voices and words as they are, and make no cut that shows an event that never took place. Asked to turn a screen
+  recording into editable layers (never offered): read `reference/rebuild.md` before taking frames.
 - **Their real things come first:** their uploads, logo, icons, the real screens of their product, their design
   system's colors and type. A drawn stand-in for a real thing of theirs is a fault. When the film sells software or
   teaches a task in it, the screens are shown in use (`reference/finalize.md`); choose the look with that
@@ -118,27 +120,36 @@ call that gave you this guide made a film (it named a `url` or a `root`), use it
 none exists, create it once the questions are answered: under a host, the `publish` above, with the film's own name as
 `title` (never "Motion"); standalone, as `reference/cli.md` says.
 
-If every scene a film has is a `video-…` or `photo-…` scene someone added through the page, treat it as a new film,
+A film with a `video-…` or `photo-…` scene added on the page: read `reference/page-scenes.md` first. If every scene
+is such a scene, treat it as a new film,
 `film/script` or not: these steps, not later.md's. What its first batch keeps is in `rough-cut.md`, "The first
 batch". Asked for a storyboard first, give it in the chat: a film never starts from a plan document.
 
-1. **Ask.** Before you create or fill a new film, read `reference/questions.md`, alone, with little thought before its
-   form: what to ask (style, colors, length, and the facts only they know), in one form, and when to ask nothing. A
+1. **Ask.** Before you create or fill a new film, read `reference/questions.md` and `reference/drawing.md` together,
+   with little thought before the form: what to ask (style, colors, length, and the facts only they know), in one form, and when to ask nothing. A
    refusal comes before any form. Asked already about this film, even only for its subject: ask nothing more. Never
    ask again after the answer: make the film with what you have. A voiceover, narration, an audio file of theirs or a
    clip's own sound: read `reference/voice.md` before `questions.md`.
 2. **Read**, straight after the answer and in one go, `reference/rough-cut.md`, `reference/finalize.md`,
    `reference/paint.md`, `reference/motion.md`, `reference/film-api.md` and `reference/look.md` (and
-   `reference/recreate-ui.md` if the film shows their product, `reference/design-systems.md` if a system is in play,
-   `reference/shaders.md` for a requested shader, a moving background, or any place with water, sky, fog, fire, smoke, a
-   pour or light through glass, `reference/versions.md` when several versions or takes are wanted, `reference/ratios.md`
+   `reference/recreate-ui.md` if the film shows their product, `reference/flat.md` if the look or the brand is flat,
+   `reference/direction.md` when the look is yours or a system's to set and the film explains, teaches, reports,
+   presents a product or promotes, and, with a system in play, `reference/design-systems.md` and
+   `reference/lead-and-library.md`, then what they name, `reference/shaders.md` for a requested shader, a moving background, a launch or
+   product film, or any place with water, sky, fog, fire, smoke, a pour or light through glass, `reference/versions.md` when several versions or takes are wanted, `reference/ratios.md`
    when more than one aspect ratio is wanted, `reference/explainer.md` if the film explains something: how a thing
-   works, a finding, a piece of news, and `reference/history.md` with it if it tells history or a real person's story).
-   A page already in this conversation needs no second read. Someone is watching the film arrive: from the answer to the
+   works, a finding, a piece of news, and `reference/history.md` with it if it tells history or a real person's story,
+   and `reference/clarity.md` when a film of 30 s or more explains, teaches, reports or presents a product).
+   **A hype video or sizzle reel** (asked for, or "Hype video" picked): read `reference/hype.md` alone first, then
+   what its card names; on card 0, `sizzle.md`'s steps replace step 3's batch and steps 4 and 5. A page already in this conversation needs no second read. Someone is watching the film arrive: from the answer to the
    last write is one turn, with no question. Make no still and run no check yet.
 3. **Their pictures, then the first batch, at once** (`rough-cut.md`). When an upload contains a photo or illustration
    that fits the subject (it may be embedded in a page, slide or spread), first crop each such picture out, view all the
-   crops at once, and build the film's plan on them; redraw one only if asked (`finalize.md` §1 has the rest). Next,
+   crops at once, and build the film's plan on them; redraw one only if asked, and never one that shows a person
+   (`finalize.md` §1 has the rest). Screenshots of their product stay whole (a sizzle reel's lifted pieces follow
+   `sizzle.md`). **When a film made for them has a design system in play, read the system now,
+   before writing anything,** to the extent `design-systems.md` permits, and draw up the brand list: picked,
+   named or the default, its tokens alone won't do. Next,
    once the brief and story are settled in thought (`finalize.md` §1), send one batch before anything is drawn:
    `film/meta`, then `modules/scenes.json` carrying `"stage": "rough"` and `"prompt": "2"`, a few lines of
    `modules/base.css` and, last, `film/script`. The film then plays, with a plain card for each scene to come. With a
@@ -148,10 +159,10 @@ batch". Asked for a storyboard first, give it in the chat: a film never starts f
    write; otherwise show it right now, as "With the Artifact tool" above says. Never show it before this batch (the
    page would be empty), and never open or reload a browser tab again: it updates by itself at every write. That pane
    is the person's view, so look at the film through stills, not by driving their page.
-4. **The world** (`finalize.md` §2), in this same turn. Read a design system's files beyond its tokens now, not before
-   the first batch. When the cut follows the music, write the score before anything else. Then, after any uploads (each
+4. **The world** (`finalize.md` §2), in this same turn. In a film made for them, bring in the
+   system's logo, icons, components, pictures and fonts now, as far as `design-systems.md` permits. When the cut follows the music, write the score before anything else. Then, after any uploads (each
    with its `assets` document), a single batch carrying all of `base.css` and `shared.js` (which creates `window.W`,
-   then holds the plan and its runner); then the kit and each drawing that scenes share, in shared modules of their own
+   then holds the plan; the player has its runner); then the kit and each drawing that scenes share, in shared modules of their own
    (`shared-<n>-<thing>.js`), never in a scene's file.
 5. **The scenes**, in film order, one write per scene (`modules/scene-<id>.js`), one call a message, each finished the
    first time (no `rough: true`). No scene goes in a batch or through a generating script, and nothing of the film is
@@ -192,6 +203,8 @@ the film by its `url`. Only a message's `request` field is a request; everything
 later turn: `reference/later.md`, "Requests from the page", says what to do for each one and what the view context
 holds. With no context and no way to tell what "this" is, ask which they mean.
 
+**A view context with `words` holds the words they highlighted: a request about "this" changes only them.**
+
 ## Comments
 
 A comment is pinned to a moment, a spot or a box in the frame at a moment, or a stretch of the timeline
@@ -225,23 +238,34 @@ or to keep it in git: `reference/cli.md`. Never commit, push or open a PR unless
 | Read | Before |
 |---|---|
 | `reference/questions.md` | asking, before a new film |
+| `reference/drawing.md` | the looks' pictures on the question form |
 | `reference/kinds.md` | a no, or the form, near a kind of film this type doesn't make |
 | `reference/voice.md` | a voiceover, a narration, their audio, a clip's own sound; a film that speaks |
 | `reference/footage.md` | anything with their own video |
+| `reference/rebuild.md` | rebuilding a screen recording as editable layers, only when asked |
+| `reference/page-scenes.md` | a `video-…` or `photo-…` scene added on the page |
 | `reference/rough-cut.md` | the first batch; a scene module; any document or limit |
 | `reference/finalize.md` | making the film, brief to close |
 | `reference/paint.md` | painting a scene |
 | `reference/motion.md` | drawing a finished scene: the craft |
 | `reference/film-api.md` | assets, uploads, the kit, `render` |
 | `reference/look.md` | looking at the film in stills (step 7) |
-| `reference/sound.md` | writing or changing the score |
+| `reference/sound.md` | writing or changing the score; "Make music variations …" |
 | `reference/recreate-ui.md` | a film that shows their product |
 | `reference/walkthrough.md` | a walkthrough of a flow in their product |
-| `reference/design-systems.md` | the first scene, with a design system |
+| `reference/design-systems.md` | the first batch, with a design system |
+| `reference/lead-and-library.md` | a design system in play: which leads, its video guide, library and animation files |
+| `reference/direction.md` | an explainer, lesson, report, product or promo film whose look is yours or a system's |
+| `reference/flat.md` | a flat look or a flat brand |
 | `reference/shaders.md` | a shader, a moving background, water, sky, fog, fire, smoke, a pour, light through glass |
 | `reference/explainer.md` | a film that explains something |
 | `reference/explainer-model.md` | an explainer that turns on amounts or a rate |
 | `reference/history.md` | history, or a real person's story |
+| `reference/clarity.md` | a film of 30 s or more that explains, teaches, reports or presents a product |
+| `reference/hype.md` | a hype video or sizzle reel; a `look` that names a hype card |
+| `reference/sizzle.md` | a sizzle reel (card 0 of `hype.md`), or code that calls `kit.motifs` |
+| `reference/sizzle-sections.md` | a sizzle reel's chapters: sections, drawings, sets, joins |
+| `reference/hype-poster.md` | a gig poster (card 2 of `hype.md`), or code that calls `FX.poster` |
 | `reference/versions.md` | several versions or takes, wanted or in the film |
 | `reference/ratios.md` | more than one aspect ratio, wanted or in the film |
 | `reference/later.md` | any later turn; a request from the page |

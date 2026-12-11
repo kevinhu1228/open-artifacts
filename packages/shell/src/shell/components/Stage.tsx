@@ -84,6 +84,7 @@ export function PageFrame() {
     markPhase('oa:frame-load');
   };
   if (!src) return null;
+  const restricted = boot.pageKind === 'static' && Boolean(boot.sandbox);
   return (
     <>
       <iframe
@@ -91,9 +92,10 @@ export function PageFrame() {
         name={SHELL_FRAME_NAME}
         src={src}
         title={boot.title}
-        allow="clipboard-read; clipboard-write; fullscreen; translator; language-detector"
-        // A restricted static type's page (installed, or a project not trusted yet): no popups, no top navigation.
-        sandbox={boot.pageKind === 'static' && boot.sandbox ? boot.sandbox : undefined}
+        allow={restricted ? 'clipboard-read; clipboard-write; fullscreen; translator; language-detector' : 'clipboard-read; clipboard-write; fullscreen; translator; language-detector; microphone; camera; display-capture'}
+        // A restricted static type's page (installed, or a project not trusted yet): no popups, no top navigation, and
+        // no microphone, camera or screen to record.
+        sandbox={restricted ? boot.sandbox : undefined}
         onLoad={onLoad}
         inert={!ready || behind}
         className="absolute inset-0 size-full border-0 bg-surface"

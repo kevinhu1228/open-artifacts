@@ -25,7 +25,7 @@ artifact as `open-artifact://artifact/<id>`.
 
 | Message | Fields | |
 | --- | --- | --- |
-| `host_hello` | `caps` (`sessions?`, `toolbar?`, `artifacts?`, `switcher?`, `home?`, `browser?`), `agentName?`, `harness?`, `protocol?`, `theme?` (`scheme`, `accent?`), `destinations?` (`id`, `label`; at most 8), `library?` (`harness?`, `workspace?`) | the answer to `shell_hello` or `home_hello`; send it again when the theme changes (a theme without `accent` takes back the accent an earlier one set) |
+| `host_hello` | `caps` (`sessions?`, `toolbar?`, `artifacts?`, `switcher?`, `home?`, `browser?`), `agentName?`, `harness?`, `protocol?`, `theme?` (`scheme`, `accent?`), `destinations?` (`id`, `label`; at most 8), `library?` (`harness?`, `workspace?`), `sidebar?` (`true` shown, `false` hidden) | the answer to `shell_hello` or `home_hello`; send it again when the theme changes (a theme without `accent` takes back the accent an earlier one set) or your sidebar opens or closes |
 | `goto` | `hash` | show this place; the Shell answers with `place` |
 
 `caps.sessions`: you can start and open sessions. `caps.toolbar`: you draw your own toolbar, so the Shell hides its
@@ -53,6 +53,7 @@ or holds (so an artifact kept in the person's Open Artifacts folder is still lis
 | `comment_summon` | `text` | `text` is empty to an undeclared host |
 | `open_external` | `url` (`http(s)` only) | yes |
 | `open_browser` | `url` (`http(s)` only) | no: it goes to any host that set `caps.browser` |
+| `sidebar` | `show` (`true` or `false`) | no; only to a host whose `host_hello` had `sidebar` |
 | `saved_file` | `path` (absolute) | yes |
 | `saved` | `state` (`saved`, `saving`, `unsaved`, `reconnecting`, `readonly`, or `null`), `leaveLosesWork` | |
 | `model_use` | `artifact`, `source`, `running`, `calls`, `tokens` (or `null`), `approx` | yes |
@@ -141,7 +142,7 @@ A ticket ends with its adapter connection.
 | Option | |
 | --- | --- |
 | `url` | `viewUrl` (frame) or `embed_url` (view); set as the iframe's `src` when it differs |
-| `agentName`, `harness`, `toolbar`, `switcher`, `home`, `theme`, `destinations` | what `host_hello` says |
+| `agentName`, `harness`, `toolbar`, `switcher`, `home`, `theme`, `destinations`, `sidebar` | what `host_hello` says |
 | `onReady(info)` | `info`: `artifact`, `id`, `title`, `type`, `version`, `protocol` |
 | `onOpenSession({ session, harness, artifact })` | sets `caps.sessions` |
 | `onNewSession({ prompt, artifact })` | sets `caps.sessions` |
@@ -150,6 +151,7 @@ A ticket ends with its adapter connection.
 | `onClose()` | the `close` message (with `home`, the home button sends it) |
 | `onOpenExternal(url)` | default: `window.open` |
 | `onOpenBrowser(url)` | sets `caps.browser`; the `open_browser` message |
+| `onSidebar(show)` | the `sidebar` message; only with `sidebar` set |
 | `onSavedFile(path)` | |
 | `onSaved({ state, leaveLosesWork })` | the `saved` message |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | the `model_use` message (bar hidden, declared host) |
@@ -158,7 +160,8 @@ A ticket ends with its adapter connection.
 | `onError(error)` | a callback or a thumbnail failed |
 | `window` | the window to listen on |
 
-Returns `{ artifact, place, ready, saved, goto(hash), setTheme(theme), url(), destroy() }`. `url()` is the Shell's address with
+Returns `{ artifact, place, ready, saved, goto(hash), setTheme(theme), setSidebar(shown), url(), destroy() }`. `setSidebar` sends `host_hello`
+again when the sidebar's state changed. `url()` is the Shell's address with
 the last place and without a ticket.
 
 ## `embedLibrary(iframe, options)`

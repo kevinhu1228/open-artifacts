@@ -31,6 +31,8 @@ export interface FilmFacts {
   fps: number;
   /** How long the film plays, after the scenes retimed by hand. */
   duration: PlaySeconds;
+  /** The speed the film plays at, when not 1: the file is its length divided by this. */
+  speed?: number;
 }
 
 /**

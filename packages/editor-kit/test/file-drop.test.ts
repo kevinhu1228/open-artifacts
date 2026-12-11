@@ -37,12 +37,24 @@ describe('guardFileDrops', () => {
     assert.equal(count(), 0);
   });
 
-  it('leaves text drags and drops a handler already took alone', () => {
+  it('refuses text dragged in from outside except over an editable field, and leaves drops a handler took alone', () => {
     const { win, fire } = fakeWindow();
     guardFileDrops(win);
-    assert.equal(fire('drop', ['text/plain']).defaultPrevented, false);
+    assert.equal(fire('drop', ['text/plain']).defaultPrevented, true);
+    assert.equal(fire('drop', ['text/plain'], { path: [{ isContentEditable: true }] }).defaultPrevented, false);
+    assert.equal(fire('drop', ['text/uri-list'], { path: [{ matches: (selector: string) => selector.includes('textarea:read-write') }] }).defaultPrevented, false);
+    assert.equal(fire('drop', ['Files'], { path: [{ isContentEditable: true }] }).defaultPrevented, true, 'a file still is not dropped into text');
     const taken = fire('dragover', ['Files'], { defaultPrevented: true });
     assert.equal(taken.dataTransfer.dropEffect, 'copy');
+  });
+
+  it('leaves a drag that started inside the page to the page', () => {
+    const { win, fire } = fakeWindow();
+    guardFileDrops(win);
+    fire('dragstart', ['text/plain']);
+    assert.equal(fire('dragover', ['text/plain']).defaultPrevented, false);
+    fire('dragend', []);
+    assert.equal(fire('dragover', ['text/plain']).defaultPrevented, true);
   });
 
   it('leaves enabled file inputs alone, but blocks drops on disabled ones', () => {

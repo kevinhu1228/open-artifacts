@@ -13,6 +13,8 @@
  *     open-artifacts-type-server context <dir>
  *     open-artifacts-type-server stills <dir> --at <t1,t2,…> [--version id] [--ratio w:h] [--scale n] [--out dir] [--rough] [--json]
  *     open-artifacts-type-server upgrade <dir> [--dry-run] [--json]
+ *     open-artifacts-type-server measure <video> <folder> [--from s] [--to s] [--density n]
+ *     open-artifacts-type-server measure-compare <folder> <still.png> <second> [--box x,y,w,h]
  *     open-artifacts-type-server history <dir> [show|restore <n> [path…]] [--json]
  *     open-artifacts-type-server read|update|refresh|batch|widget|export|info <dir> …   (a Sheet's calls)
  *     open-artifacts-type-server share <dir> [--off] [--enable R] [--disable R] [--reset R] [--role G=R] [--remove G] [--json]
@@ -53,6 +55,7 @@ import { cmdArchive, cmdDeleteAsset, cmdDsSync } from './more-cli.ts';
 import { ensureGitignore } from './artifact-files.ts';
 import { runCheck } from './project-check.ts';
 import { cmdStills } from './stills-cli.ts';
+import { cmdMeasure, cmdMeasureCompare } from './measure-cli.ts';
 import { ShowArgsError, showArgsOf, showPlaceOf } from './show.ts';
 import { cmdUpgrade } from './upgrade-cli.ts';
 import { motionUploadNext, motionUploadProblem } from './motion.ts';
@@ -90,7 +93,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 /** Flags that take a value. */
-const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio']);
+const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio', 'to', 'density', 'box']);
 
 const flag = (args: Args, name: string): string | undefined => {
   const value = args.flags.get(name);
@@ -751,6 +754,16 @@ const USAGE = `open-artifacts-type-server <command>
                                 scenes.json, as one write kept in its history), check it and list what is still
                                 written the older way, apart from what it holds that stays as it is. A folder of
                                 films upgrades each; --dry-run writes nothing.
+  measure <video> <folder> [--from s] [--to s] [--density n]
+                                Measure a screen recording (by ffmpeg, at most 120 s a run) for rebuilding it as a
+                                motion film: writes report.txt (pointer path, what changed when, each screen's
+                                boxes and lines of words), recording.json, contact sheets, each screen, the parts
+                                that changed, scrolls stitched whole and type.jpg; --density is recording pixels to
+                                one pixel of the page (guessed when left out). Words are read when tesseract is there.
+  measure-compare <folder> <still.png> <second> [--box x,y,w,h]
+                                Lines and boxes of a still of the rebuilt film that sit more than 2 px off the
+                                recording at that second; --box is where the page sits in the still (else it is
+                                taken as scaled to fit and centred).
   share <dir> [--off] [--enable R] [--disable R] [--reset R] [--role G=R] [--remove G] [--json]
       Share on the local network (alone: turn it on) and print a link per
       role: editor, commenter, viewer (R: one, a comma list, or all). --off
@@ -827,6 +840,10 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdStills(args.positional.slice(1), args.flags);
       case 'upgrade':
         return await cmdUpgrade(args.positional.slice(1), args.flags);
+      case 'measure':
+        return await cmdMeasure(args.positional.slice(1), args.flags);
+      case 'measure-compare':
+        return await cmdMeasureCompare(args.positional.slice(1), args.flags);
       case 'delete-asset':
         return await cmdDeleteAsset(args.positional.slice(1));
       case 'status':

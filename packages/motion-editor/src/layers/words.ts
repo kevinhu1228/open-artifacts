@@ -17,7 +17,12 @@ export const ofSiblings = (name: string, n: number, of: number): string => `${na
 export const itemCount = (count: number): string => (count === 1 ? '1 item' : `${count} items`);
 export const OFF_PICTURE = 'not on the picture now';
 export const HIDDEN_ROW = 'hidden';
-export const hiddenWith = (name: string): string => `hidden with ${name}`;
+export const IN_HIDDEN_LAYER = 'in a hidden layer';
+export const inHiddenLayer = (name: string): string => `in the hidden layer ${name}`;
+export const CONTAINS_PICKED = 'contains the selected layer';
+export const ESCAPE_DESELECTS = 'Press Escape to deselect';
+export const layerSelected = (name: string): string => `${name} selected`;
+export const NOTHING_SELECTED = 'Nothing selected';
 
 /** What the list calls a layer that has no name of its own. */
 export const KIND_LABELS = {
@@ -44,6 +49,40 @@ export const STROKE = 'Stroke';
 export const COLOR = 'Color';
 export const colorN = (n: number): string => `Color ${n}`;
 export const SCALE = 'Scale';
+export const POSITION = 'Position';
+export const ROTATION = 'Rotation';
+export const PROPORTIONS = 'Proportions';
+export const POINTS = 'Points';
+export const EDIT_POINTS = 'Edit points';
+export const SHAPE_POINTS = 'Points of the selected shape';
+export const pointN = (n: number, count: number): string => `Point ${n} of ${count}`;
+export const curveHandleN = (n: number, count: number): string => `Curve handle ${n} of ${count}`;
+export const SHAPE = 'Shape';
+export const POINT = 'Point';
+export const POINT_X = 'X';
+export const POINT_Y = 'Y';
+export const LEFT = 'Left';
+export const TOP = 'Top';
+export const WIDTH = 'Width';
+export const HEIGHT = 'Height';
+
+// The frame round the picked layer on the picture
+export const FRAME_LABEL = 'Selected layer on the picture';
+export const FRAME_MOVE = 'Move';
+export const FRAME_ROTATE = 'Rotate';
+export const degrees = (figure: number): string => `${figure.toLocaleString()}°`;
+export const CORNER_LABELS = {
+  nw: 'Scale from the top left corner',
+  ne: 'Scale from the top right corner',
+  sw: 'Scale from the bottom left corner',
+  se: 'Scale from the bottom right corner',
+} as const;
+export const STRETCH_LABELS = {
+  n: 'Stretch from the top',
+  e: 'Stretch from the right',
+  s: 'Stretch from the bottom',
+  w: 'Stretch from the left',
+} as const;
 export const RADIUS = 'Radius';
 export const RESET = 'Reset';
 export const resetWhat = (what: string): string => `Reset ${what.toLowerCase()}`;
@@ -72,6 +111,13 @@ export const COULD_NOT_READ_STYLES = 'Couldn’t read these words’ styles.';
 export const OWN_STYLE_REASON = 'The words here set this style themselves, so a change to the whole line wouldn’t show. Ask the agent to change it.';
 // The bar over the words in full screen.
 export const TEXT_STYLE = 'Text style';
+export const CUSTOM_TEXT_STYLE = 'Custom text style';
+/** The chip menu's two panes: the film's own sizes, and the fields. */
+export const STYLE_SOURCE = 'Source';
+export const STYLES_PANE = 'Styles';
+export const CUSTOM_PANE = 'Custom';
+export const COMMON_SIZES = 'Common sizes';
+export const SIZE_STYLE_NAMES = { small: 'Small', body: 'Body', large: 'Large', extra: 'Extra large', huge: 'Huge' } as const;
 export const CLOSE = 'Close';
 export const WEIGHT_FIXED = 'The weight of these words can’t be changed here';
 export const ONE_WEIGHT = 'Only one weight of this font is available in this animation';
@@ -102,6 +148,25 @@ export const hiddenMayShow = (count: number): string =>
   count === 1
     ? 'A layer that was hidden may be showing again, since the animation has changed. Hide it again if you want it hidden.'
     : `${count} layers that were hidden may be showing again, since the animation has changed. Hide them again if you want them hidden.`;
+
+export const appearanceChangesLapsed = (count: number): string =>
+  count === 1
+    ? 'A change you made in Appearance may no longer be shown, since the animation has changed. Make it again if you still want it.'
+    : `${count} changes you made in Appearance may no longer be shown, since the animation has changed. Make them again if you still want them.`;
+
+export const textChangesLapsed = (count: number): string =>
+  count === 1
+    ? 'A change you made to how some text looks may no longer be shown, since the animation has changed. Make it again if you still want it.'
+    : `${count} changes you made to how text looks may no longer be shown, since the animation has changed. Make them again if you still want them.`;
+
+const LAPSED_WHAT: Readonly<Record<string, string>> = { fill: 'fill', svgfill: 'fill', ink: 'color', size: 'scale', radius: 'radius' };
+
+/**
+ * One change by hand on `name` that the film no longer shows; without a name, on a layer or on some text. A change
+ * with no word of its own is called a stroke.
+ */
+export const changeLapsed = (key: string, name: string, layer: boolean): string =>
+  `The ${LAPSED_WHAT[key] ?? 'stroke'} you set on ${name !== '' ? `“${name}”` : layer ? 'a layer' : 'some text'} isn’t shown any more, since the animation has changed there. Set it again if you still want it.`;
 
 // Undo labels
 export const undoLabel = (what: string): string => `Change ${what.toLowerCase()}`;
@@ -138,3 +203,16 @@ export const AGENT_WORKING = 'The agent is working. Ask when it’s done.';
 export const PICK_A_CHANGE = 'Pick how it should move, then ask the agent.';
 export const makeThis = (kind: string, changes: string): string => `Make this ${kind} ${changes}.`;
 export const makeEach = (count: number, changes: string): string => `Make each of these ${count} ${changes}.`;
+
+export const LAYER_DUPLICATED = 'Layer duplicated';
+export const COPY_DELETED = 'Copy deleted';
+export const UNDO_DUPLICATE = 'Duplicate';
+export const UNDO_DELETE = 'Delete';
+export const CANT_DUPLICATE = 'This layer can’t be duplicated here. Ask the agent to duplicate it.';
+export const CANT_HIDE = 'This layer can’t be hidden here. Ask the agent to hide it.';
+export const LOCKED_ROW = 'locked';
+export const unlockLayer = (name: string): string => `Unlock ${name}`;
+export const layerHidden = (name: string): string => `${name} hidden`;
+export const PLAY_VIDEO = 'Play video';
+/** The turn shown beside a layer while it turns. */
+export const turnDegrees = (degrees: number): string => `${degrees.toLocaleString()}°`;

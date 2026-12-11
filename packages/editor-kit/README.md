@@ -48,11 +48,12 @@ Pure entry (`src/`):
 | `page-link.ts` | `#page=` links and browser history for pages. |
 | `announce.ts` | `announce(message)` for the screen reader live region. |
 | `keys.ts` | `isApplePlatform`, `MOD`, `ALT`, `SHIFT`, `modKey`, `isTextField`. |
+| `align.ts` | `ALIGN_ACTIONS`, `alignInfo`, `alignShortcut`, `alignActionOfKey`, `alignOffsets`, `isAligned`: lining picked things up with each other (the six actions and their ⌥ letters). |
 
 React entry: `CommentViews` (pins, capture, cards), `CommentList`,
 `HistoryViews` (aside, preview bar), `PresenceViews` (avatars, cursors, peer
 boxes), `Announcer`, `chrome.tsx` (`ChromeButton`, `ChromeMenu*`, `Card`,
-`Tip`, `POPUP`…) and `FindBar`.
+`Tip`, `POPUP`…), `FindBar` and `ShortcutsSheet` (a keyboard shortcuts dialog from groups of rows).
 
 Token helpers for installed design systems (`styleDeclarations`, `styleTag`,
 `installedKey`, `lengthPx`) live in `@openartifactsai/design-system-core`

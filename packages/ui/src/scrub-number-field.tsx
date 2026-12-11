@@ -24,6 +24,8 @@ export interface ScrubNumberFieldProps {
   onCommit: (value: number, unit?: string) => void;
   /** Accessible name (required: the label may be an icon). */
   'aria-label': string;
+  /** The id of text that describes the field (a note shown under it). */
+  'aria-describedby'?: string;
   /** The drag handle at the start: a letter (`W`, `X`) or an icon. Without it the field has no scrub handle. */
   label?: ReactNode;
   /** Unit shown after the number (`px`, `%`, `°`). Typing it is allowed. */
@@ -61,6 +63,12 @@ export interface ScrubNumberFieldProps {
    * silently.
    */
   strict?: boolean;
+  /**
+   * Told instead of the field saying it when typed text changes nothing: text
+   * that is no number (with `strict`), or text emptied away (`emptied`).
+   * Without it emptied text is put back silently.
+   */
+  onRefuse?: (emptied: boolean) => void;
 }
 
 /**
@@ -103,6 +111,7 @@ export function ScrubNumberField({
   title,
   onLimit,
   strict = false,
+  onRefuse,
   ...aria
 }: ScrubNumberFieldProps) {
   const big = largeStep ?? step * 10;
@@ -137,6 +146,7 @@ export function ScrubNumberField({
     const text = draft.trim();
     if (!text) {
       setDraft(shown(value));
+      if (typedByUser) onRefuse?.(true);
       return;
     }
     const typed = evaluateNumberInput(text);
@@ -144,7 +154,8 @@ export function ScrubNumberField({
     const allowed = typedUnit === undefined || typedUnit === unit?.toLowerCase() || units?.some((u) => u.toLowerCase() === typedUnit);
     if (!typed || !allowed) {
       setDraft(shown(value));
-      if (strict && typedByUser && inputRef.current) announceFromField<HTMLSpanElement>(inputRef.current, notANumberMessage(aria['aria-label'], unit ?? units?.[0]));
+      if (strict && typedByUser && onRefuse) onRefuse(false);
+      else if (strict && typedByUser && inputRef.current) announceFromField<HTMLSpanElement>(inputRef.current, notANumberMessage(aria['aria-label'], unit ?? units?.[0]));
       return;
     }
     const settled = settleNumber(typed.value, typedByUser && startsWithMinus(text), bounds);
@@ -345,6 +356,7 @@ export function ScrubNumberField({
         autoComplete="off"
         spellCheck={false}
         aria-label={aria['aria-label']}
+        aria-describedby={aria['aria-describedby']}
         aria-valuenow={numeric}
         aria-valuemin={min}
         aria-valuemax={max}

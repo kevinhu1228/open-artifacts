@@ -14,3 +14,6 @@ export const ONE_SCENE_LEFT = 'An animation needs at least one scene.';
 export const askAgent = (agent: string): string => `To change this animation’s scenes, ask ${agent}.`;
 export const SCENE_DELETED = 'Scene deleted';
 export const UNDO = 'Undo';
+export const UPDATING_ANIMATION = 'Updating the animation…';
+export const WAITING_FOR_EXPORT = 'Waiting for Export to close…';
+export const STILL_UPDATING = 'Still updating the edit. Try again in a moment.';

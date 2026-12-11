@@ -5,7 +5,7 @@ import { clipTrimRange } from '@openartifactsai/motion-core';
 import { trimScene } from '../clips/edits.ts';
 import { sceneClip, useClipLengths, useFilmDocuments } from '../clips/scene-clip.ts';
 import { useFilm } from '../stores/film.ts';
-import { agentName, useWorking } from '../stores/working.ts';
+import { agentName, editingShown, useWorking } from '../stores/working.ts';
 import type { LaneContext } from '../timeline/lanes.ts';
 import { focusSceneCard } from '../timeline/move-scene.ts';
 import { foldLength, spreadFoldTabs, stackFolds, trimFolds, type Fold, type FoldClip } from './folds.ts';
@@ -70,7 +70,7 @@ export const useFoldRoom = (): number => (trimFolds(useFoldClips()).length > 0 ?
 export function Folds({ context }: { context: LaneContext }): ReactElement | null {
   const folds = trimFolds(useFoldClips());
   const working = useWorking((s) => s.activity === 'working');
-  const writable = useWorking((s) => s.readOnlyReason === null);
+  const writable = useWorking(editingShown);
   const ready = useFilm((s) => s.stage === 'ready');
   const [open, setOpen] = useState<string | null>(null);
   const focused = useRef<{ id: string; index: number } | null>(null);

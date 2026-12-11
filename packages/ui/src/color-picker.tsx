@@ -38,6 +38,7 @@ import {
   type ColorFormat,
   type ColorNotation,
   type Hsva,
+  mixedPair,
 } from './color.ts';
 import { CommitInput, Segmented } from './fields.tsx';
 import { preventRepeatedActivation } from './keys.ts';
@@ -711,6 +712,8 @@ export interface ColorPickerProps extends ColorPickerPanelProps {
   placeholder?: string;
   /** Several selected things differ. */
   mixed?: boolean;
+  /** Their colours, when mixed: the swatch is split between the first two that differ. */
+  mixedColors?: readonly (string | null)[];
   disabled?: boolean;
   side?: 'top' | 'bottom' | 'left' | 'right';
   align?: 'start' | 'center' | 'end';
@@ -722,8 +725,16 @@ export interface ColorPickerProps extends ColorPickerPanelProps {
 
 const MIXED_SWATCH = 'linear-gradient(135deg, #ffffff 50%, #1c1c1a 50%)';
 
+/** A mixed swatch split between two colours, softened toward the page, with a hairline between them. */
+function splitSwatch([a, b]: readonly [string, string]): string {
+  const soft = (color: string): string => (color === 'transparent' ? color : `color-mix(in oklab, ${color} 72%, Canvas)`);
+  return `linear-gradient(90deg, transparent calc(50% - 0.5px), rgb(128 128 128 / 0.45) 0 calc(50% + 0.5px), transparent 0), linear-gradient(90deg, ${soft(a)} 50%, ${soft(b)} 50%), ${CHECKERBOARD}`;
+}
+
 /** What the trigger's swatch paints. */
-function swatchPaint(value: string | null, fallback: string | null | undefined, mixed: boolean): string {
+function swatchPaint(value: string | null, fallback: string | null | undefined, mixed: boolean, mixedColors?: readonly (string | null)[]): string {
+  const pair = mixed && mixedColors !== undefined ? mixedPair(mixedColors) : null;
+  if (pair !== null) return splitSwatch(pair);
   if (mixed) return MIXED_SWATCH;
   const color = value ?? fallback;
   return color ? `linear-gradient(${color}, ${color}), ${CHECKERBOARD}` : CHECKERBOARD;
@@ -737,6 +748,7 @@ export function ColorPicker({
   trigger = 'field',
   placeholder = 'None',
   mixed = false,
+  mixedColors,
   disabled,
   side = 'bottom',
   align = 'start',
@@ -768,7 +780,7 @@ export function ColorPicker({
           'size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.15)] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:opacity-45',
           triggerClassName,
         )}
-        style={{ background: swatchPaint(value, fallback, mixed) }}
+        style={{ background: swatchPaint(value, fallback, mixed, mixedColors) }}
       />
     ) : (
       <button
@@ -781,7 +793,7 @@ export function ColorPicker({
           triggerClassName,
         )}
       >
-        <span className="size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: swatchPaint(value, fallback, mixed) }} />
+        <span className="size-5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.12)]" style={{ background: swatchPaint(value, fallback, mixed, mixedColors) }} />
         <span className={cn('min-w-0 flex-1 truncate', (value === null || mixed) && 'text-fg-subtle', !token && 'font-mono text-[12px]')}>{text}</span>
         {alphaText ? <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">{alphaText}</span> : null}
       </button>

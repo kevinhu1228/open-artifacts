@@ -23,6 +23,10 @@ export interface Progress {
   total: number;
   /** Frames a second over the last moments, while the frames are drawn; null until it can be told. */
   fps?: number | null;
+  /** The frames began again, made another way; it stays said for the rest of the export. */
+  restarted?: true;
+  /** This update is the one that began them again. */
+  again?: true;
 }
 
 /** A problem the agent can be asked to fix: the export's own words for it and the file it was in. */

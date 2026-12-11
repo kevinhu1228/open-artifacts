@@ -19,7 +19,6 @@ import {
   parseScenesFile,
   partSceneId,
   type ClockPart,
-  type ScoreData,
   type SceneMove,
 } from '@openartifactsai/motion-core';
 import { moduleDocuments, writeStep } from '../clips/edits.ts';
@@ -31,23 +30,11 @@ import { useFilm, type FilmState } from '../stores/film.ts';
 import { agentName, useWorking } from '../stores/working.ts';
 import { hasNarrationCode, narrationAts, narrationAtsWrite } from '../voiceover/narration-code.ts';
 import { voiceAlongMove, type MovedScene } from './move-voice.ts';
+import { musicHoldsMove, scoreCode } from './move-music.ts';
+import { laidNow } from '../laid/state.ts';
 import { listPlaceAfterMove } from './timeline-math.ts';
 import { focusedSceneCard } from './scene-focus.ts';
 import * as words from './words.ts';
-
-let latestScore: ScoreData | null = null;
-
-/** Keeps the score of each film the engine loads, for the music check. */
-export function watchScoreForMoves(): () => void {
-  const stop =
-    filmEngine()?.onSoundLoad((input) => {
-      latestScore = input.score;
-    }) ?? (() => undefined);
-  return () => {
-    stop();
-    latestScore = null;
-  };
-}
 
 const scenesText = (): string | null => {
   const document = filmSource.documents().get(moduleDocumentPath(SCENES_MODULE));
@@ -99,11 +86,11 @@ export function sceneMove(index: number, to: number): SceneMove | string {
 
 /** The documents a move writes: `scenes.json`, and the narration code when lines go along; else why it is refused. */
 function moveDocuments(move: SceneMove): Map<string, DocumentValue | null> | string {
-  const { start, end } = move.span;
-  const events = latestScore?.events ?? [];
-  if (events.some((event) => event.t >= start && event.t < end)) return words.MOVE_MUSIC;
   const film = decodeFilm(filmSource.documents());
-  const along = voiceAlongMove(playedScenes(clockParts()), sceneOrder(move.scenes), narrationAts(film), hasNarrationCode(film));
+  const before = playedScenes(clockParts());
+  const order = sceneOrder(move.scenes);
+  if (musicHoldsMove(scoreCode(film.modules), before, order, laidNow().items)) return words.MOVE_MUSIC;
+  const along = voiceAlongMove(before, order, narrationAts(film), hasNarrationCode(film));
   if ('why' in along) return along.why === 'voice' ? words.MOVE_VOICE_ACROSS : words.MOVE_VOICE_UNREAD;
   const documents = moduleDocuments(new Map([[SCENES_MODULE, move.scenes]]));
   if (along.changes.length === 0) return documents;

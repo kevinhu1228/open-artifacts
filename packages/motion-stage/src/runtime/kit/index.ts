@@ -9,10 +9,16 @@ import { builtStage } from '../stage.ts';
 import { stageSize } from '../stage-size.ts';
 import { videoSeeks, watchVideo } from '../video-sync.ts';
 import { clipAttributes, noteClip, noteSeek, prepareClip } from '../clips.ts';
+import { makeAnimation, seekAnimation } from '../anim/index.ts';
+import type { AnimationCanvas, AnimFileOptions } from '../anim/index.ts';
 import { Camera } from './camera.ts';
 import { chip, show, spotlight } from './chip.ts';
 import type { ChipOptions, ShowOptions, SpotlightOptions } from './chip.ts';
 import { count } from './count.ts';
+import { film } from '../film.ts';
+import { filmTime } from '../determinism.ts';
+import { makeHitReader } from './hits.ts';
+import type { Landing } from './hits.ts';
 import type { CountOptions } from './count.ts';
 import { CURSORS, Cursor, cursorElement } from './cursor.ts';
 import { el, h } from './dom.ts';
@@ -106,7 +112,10 @@ export interface Kit {
   polyLerp: typeof polyLerp;
   polyStr: typeof polyStr;
   video(source: string, options?: VideoOptions): HTMLVideoElement;
-  seek(video: HTMLVideoElement, second: number): void;
+  /** An animation file of theirs on a see-through canvas that keeps time as a clip does. */
+  animFile(name: string, options?: AnimFileOptions): AnimationCanvas;
+  /** Shows second `s` of a clip or an animation in this frame. */
+  seek(media: HTMLVideoElement | HTMLCanvasElement, second: number): void;
   count(el: Element, t: number, t0: number, t1: number, options?: CountOptions): string;
   cursor(glyph?: string): Cursor;
   svgLayer(): SVGSVGElement;
@@ -115,7 +124,29 @@ export interface Kit {
   spotlight(rect: StageRect | null, amount: number, options?: SpotlightOptions): void;
   raster(html: string | Node, options?: PlateOptions): Promise<HTMLCanvasElement>;
   plateStats(): { count: number; bytes: number };
+  /** The score's drum hits in this kit's seconds: `'kick'`, `'snare'`, `'crash'`, `'all'`, or `{ on, min, from, to }`. */
+  hits(options?: unknown): number[];
+  /** 1 on a hit, falling to 0 over `decay` (0.2 s). */
+  bounce(t: number, options?: unknown): number;
+  /** A landing on the hit at `at`: scale `s` and opacity `o`. */
+  slam(t: number, at: unknown, options?: unknown): Landing;
 }
+
+/**
+ * Film seconds per played second in the scene on show: a person's length for it, or in a scene a person split, the
+ * fastest of its pieces, so a bounce keeps the same hits on both sides of a piece's edge.
+ */
+function sceneRate(): number {
+  const parts = film.clock?.parts ?? [];
+  const now = filmTime();
+  let current: (typeof parts)[number] | undefined;
+  for (const part of parts) if (part.a0 <= now) current = part;
+  const split = current?.split;
+  if (!split) return film.rate;
+  return parts.reduce((most, part) => (part.split?.of === split.of && part.dur > 0 ? Math.max(most, part.nat / part.dur) : most), film.rate);
+}
+
+const hitReader = makeHitReader({ score: () => film.score, scored: () => film.scored, rate: sceneRate });
 
 export const typingClock = (): number[] => typingTimes;
 
@@ -215,8 +246,10 @@ export function makeKit(): Kit {
       video.src = src;
       return video;
     },
+    animFile: makeAnimation,
     seek(video, second) {
-      if (!(video instanceof HTMLVideoElement) || !isFinite(second)) return;
+      if (!isFinite(second) || seekAnimation(video, Number(second))) return;
+      if (!(video instanceof HTMLVideoElement)) return;
       videoSeeks.set(video, Number(second));
       noteSeek(video);
     },
@@ -244,6 +277,15 @@ export function makeKit(): Kit {
     spotlight: (rect, amount, options) => spotlight(builtStage().fx, rect, amount, options),
     raster,
     plateStats,
+    hits(options) {
+      return hitReader.hits(this, options);
+    },
+    bounce(t, options) {
+      return hitReader.bounce(this, t, options);
+    },
+    slam(t, at, options) {
+      return hitReader.slam(this, t, at, options);
+    },
   };
   return kit;
 }

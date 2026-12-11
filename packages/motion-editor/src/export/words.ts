@@ -55,7 +55,7 @@ export const shapeSecondAnimation = (agent: string): string =>
   `${agent} will make a second animation in this shape, which takes a few minutes. This one won’t change.`;
 export const RATIO_ACROSS = 'Width part of the ratio';
 export const RATIO_DOWN = 'Height part of the ratio';
-export const RATIO_HELP = 'Type a ratio from 1:3 to 3:1, each side a whole number up to 999.';
+export const RATIO_HELP = 'Enter a ratio in whole numbers, from 1:3 to 3:1.';
 export const SAME_SHAPE ='That is this animation’s own shape.';
 
 export const ESTIMATING = 'Estimating…';
@@ -101,6 +101,7 @@ export const framesProgress = (done: number, total: number, percent: number, fps
   `${done} / ${total} frames · ${percent}%${fps === null ? '' : ` · ${fps} fps`}`;
 export const percent = (value: number): string => `${value}%`;
 export const KEEP_OPEN = 'Keep this page open and in front until the export is done.';
+export const RESTARTED_ANOTHER_WAY = 'Export restarted to try another way of making the video.';
 
 export const exported = (name: string): string => `Exported ${name}`;
 export const exportedTo = (path: string): string => `Exported to ${path}`;
@@ -132,7 +133,7 @@ export const REDUCE_HELP = 'Try a lower quality, frame rate or resolution.';
 export const DOWNLOAD_INSTEAD = 'Download instead';
 export const fontsLeftOut = (families: readonly string[]): string =>
   `Left out for their licences: ${families.join(', ')}. The README says why.`;
-export const NOT_READY = 'The animation isn’t ready yet. Try again in a moment.';
+export const NOT_READY = 'The animation didn’t finish loading in time. Try again.';
 export const filesLeftOut = (files: readonly string[]): string => `Left out, too large to carry: ${files.join(', ')}.`;
 export const EXPORT_FAILED = 'The export failed.';
 

@@ -27,16 +27,17 @@ export function makingSceneIndex(states: readonly (SceneState | null)[], working
   return working ? states.indexOf('todo') : -1;
 }
 
-/** The length after a card's name: ` · 4 s`, with a no-break space so it stays with the name. */
+/** The length after a card's name: ` · 4s`, after a no-break space so it stays with the name. */
 export const lengthSuffix = (seconds: number): string => ` · ${formatSceneSeconds(seconds)}`;
 
 /** What a screen reader says of a card. */
-export function sceneCardLabel({ label, index, count, seconds, byHand }: { label: string; index: number; count: number; seconds: number; byHand: boolean }): string {
+export function sceneCardLabel({ label, index, count, seconds, byHand, changed = false }: { label: string; index: number; count: number; seconds: number; byHand: boolean; changed?: boolean }): string {
   const said = spokenSeconds(seconds);
   const length = `${said} ${said === 1 ? 'second' : 'seconds'}${byHand ? ', length set by hand' : ''}`;
   const place = `scene ${index + 1} of ${count}`;
   const name = label.trim();
-  return name === '' ? `Scene ${index + 1} of ${count}, ${length}. Scene options` : `${name}, ${place}, ${length}. Scene options`;
+  const mark = changed ? ', changed' : '';
+  return name === '' ? `Scene ${index + 1} of ${count}${mark}, ${length}. Scene options` : `${name}${mark}, ${place}, ${length}. Scene options`;
 }
 
 /** What a card says of a scene that has no picture yet. */

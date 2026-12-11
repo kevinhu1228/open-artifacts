@@ -14,6 +14,7 @@ export * from './chrome.tsx';
 export { FoldDivider, FoldGroup, FoldToolbar, useFolded, type FoldBand, type FoldGroupProps, type FoldToolbarProps } from './FoldToolbar.tsx';
 export { menuFit } from './menu-fit.ts';
 export * from './FindBar.tsx';
+export * from './ShortcutsSheet.tsx';
 export * from './PanelEdge.tsx';
 export { useWheelZooms, WheelZoomMenuItem } from './WheelZoomItem.tsx';
 /** Key labels for the chrome's shortcut chips (also in the pure entry). */

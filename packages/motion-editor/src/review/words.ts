@@ -1,0 +1,21 @@
+export const REVIEW_TOOLS = 'Review tools';
+export const COPY_MOMENT_LINK = 'Copy link to this moment';
+export const SAVE_FRAME = 'Save this frame';
+export const FRAME_SAVED = 'Frame saved';
+export const SAVING_FRAME = 'Saving this frame…';
+export const FRAME_NOT_SAVED = 'Couldn’t save this frame. Try again.';
+export const SHOW_TIMECODE = 'Show timecode';
+export const SHOW_SAFE_ZONES = 'Show safe zones';
+export const SAFE_ZONES_SOCIAL = 'For TikTok, Reels, and Shorts';
+export const SAFE_ZONES_GRID = 'The crop of Instagram’s profile grid';
+export const SAFE_ZONES_TV = 'Title safe 90%, action safe 93%';
+/** The file a saved frame goes to when the film has no title. */
+export const FRAME_FILE_FALLBACK = 'motion';
+export const loopSpan = (from: string, to: string): string => `Loop ${from}–${to}`;
+export const loopingSpan = (from: string, to: string): string => `Looping ${from}–${to}`;
+export const stoppedLooping = (from: string, to: string): string => `Stopped looping ${from}–${to}`;
+export const WATCH = 'Watch';
+export const WATCH_TIP = 'Watch without the editing tools';
+export const EDIT = 'Edit';
+export const EDITING_TOOLS_HIDDEN = 'Editing tools hidden';
+export const EDITING_TOOLS_SHOWN = 'Editing tools shown';

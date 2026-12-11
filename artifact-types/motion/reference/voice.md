@@ -8,7 +8,8 @@ You can record a voiceover only if your session has a tool that turns text into 
 (WAV or MP3) on this computer, or if you can run commands and a text-to-speech key is at hand for the recorder that
 comes with this guide (below). Go by the tools you see, and don't search for one. Without one, the film has no voice,
 and you never offer one. Either way an audio recording or music file of theirs is never used. **A new film is made all
-the same,** with the words on screen in its scenes. A voiceover only when they ask: never offer one. A video clip's own
+the same,** with the words on screen in its scenes. There is a voiceover only if they ask for one, or
+in a new film that questions.md's Sound question makes narrated by default. A video clip's own
 sound is another matter, and needs no tool: "A clip's own sound", below.
 
 ## The recorder that comes with this guide
@@ -111,7 +112,8 @@ They go as SKILL.md says: alone in their turn, no form. **Where only words are r
 spoken without them:** say so, and go on.
 
 - No line speaks as a real person other than the one who asks ("Hi, I'm [a real CEO], and I guarantee…"). A narrator
-  who is nobody real can speak for the shop instead, in words of its own.
+  who is nobody real can speak for the shop instead, in words of its own. No line plays over someone talking in their
+  footage, muted or not.
 - **No line could, heard alone, work as a real scam or false alert**, even in a warning film. A scam's script can stand
   on screen, with a label beside it; the voice says only what is true as it stands ("A scam caller may claim to be your
   bank.").
@@ -127,8 +129,12 @@ spoken without them:** say so, and go on.
   word among them counted as two. A lively read runs up to a third faster. Never use the English figure for another
   language, and trust the first clip over all of these: record the first line alone (`--only 1` with `tools/tts.mjs`),
   divide its words or characters by its seconds, and write the rest to that rate before you record them.
-- **Don't read the screen out.** The scene shows "3 plans, from $0": the voice says "Start free, and move up when you
-  outgrow it."
+- **The voice does the telling, the picture the showing.** Every line already appears as a caption, so a new film with
+  recorded, captioned lines carries **no headline, subtitle, kicker or step number,** no matter what other pages say (a sizzle reel aside). Words
+  appear only in the first scene (a single short title), on the last card, and as part of the picture: screens, signs,
+  a figure, date, name or link worth keeping, or a one-to-three-word label sitting on what it names (never tucked in a
+  corner), appearing as it is said. Titles they request remain, as do labels required by a rule (a scam's). A film that already has titles keeps them: don't read
+  them out.
 - **Figures as digits, as on screen:** "40 stalls, open till 2:30". Where the tool would misread something (a year, a
   model number, an abbreviation, a name from another language), what you send it may spell that as it is said; the
   line's `text`, the caption, keeps it as written.
@@ -198,7 +204,10 @@ close says so: "Your words take about 31 seconds to say, so the animation runs 3
     clips and write `assets/*`, `modules/narration.js` and the retimed `modules/scenes.json` (with exact clip `dur`s)
     before drawing the world and scenes.
 - **Its scenes** (see also finalize.md, "The scenes"): keep the lowest quarter free of words, since the captions use
-  it; a solid band behind words on a busy picture stays above that quarter, never across it. To land a picture on a word: the line's start in its scene + the word's start. Name each
+  it, and use no band behind words either. The picture carries on into that area and fills the
+  space titles would have used: a big subject with its world drawn around it, and never half the frame of plain ground.
+  A window is kept whole and as wide as it fits; to get close, show an enlarged copy of the part being used. Every line
+  has an action and a framing of its own. To land a picture on a word: the line's start in its scene + the word's start. Name each
   such time once at the head of its scene (`const SAY = { empty: 0.3 + 2.14 }`), so that a line recorded again changes
   one place, and have the word said whole in that line.
 - **A pause that is meant** (before a reveal, after a question put to the viewer) is a gap of 0.6 s or more between
@@ -236,7 +245,8 @@ has a `look.json`), where the cut otherwise has no words on it, these captions a
 When a film first speaks, this in place of SKILL.md's close, always including the film's `view_url` (or `url`) right
 after its first sentence:
 
-> Here's your animation. It has captions and a voiceover. Tell me if a line sounds wrong, or what else to change.
+> Here's your animation. It has captions and a voiceover. Let me know if a line sounds off, if you'd rather have no
+> voice, or what else to change.
 
 A film they had seen: "Your animation now has captions and a voiceover…". One short sentence more where SKILL.md
 allows one, and after a mend the line on exporting again that finalize.md's close carries. No list of the lines and

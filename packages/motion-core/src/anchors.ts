@@ -1,5 +1,13 @@
 import type { FilmClock } from './clock.ts';
+import { ratioShape, readRatioName, type RatioShape } from './shape-ratio.ts';
+import { isVersionId } from './versions.ts';
 import { filmSeconds, playSeconds, type FilmSeconds, type PlaySeconds } from './units.ts';
+
+/** The version (`null`: the first) and aspect ratio (`null`: its own) a comment was made in. */
+export interface AnchorView {
+  version: string | null;
+  ratio: string | null;
+}
 
 /** Where a comment points on the film; its times are the film's own seconds. */
 export type CommentAnchor =
@@ -11,8 +19,11 @@ export type CommentAnchor =
       y: number;
       /** A box's size, as fractions of the frame. */
       box?: { w: number; h: number };
+      /** Marks drawn in the box, as the anchor keeps them (see `encodeInk`). */
+      ink?: readonly string[];
+      view?: AnchorView;
     }
-  | { kind: 'range'; from: FilmSeconds; to: FilmSeconds };
+  | { kind: 'range'; from: FilmSeconds; to: FilmSeconds; view?: AnchorView };
 
 /** What an anchor needs of the clock; `null` when the film plays at its own lengths. */
 export type AnchorClock = Pick<FilmClock, 'toFilm' | 'toPlay'> | null;
@@ -31,6 +42,53 @@ const AT_PATTERN = /^at-(\d{1,9})ms:nth-of-type\(1\)$/;
 const TO_PATTERN = /^to-(\d{1,9})ms:nth-of-type\(1\)$/;
 const XY_PATTERN = /^x(\d{4})-y(\d{4}):nth-of-type\(1\)$/;
 const WH_PATTERN = /^w(\d{4})-h(\d{4}):nth-of-type\(1\)$/;
+const FIRST = ':nth-of-type(1)';
+
+/** The segment without its `:nth-of-type(1)` ending, or `null` when it has another. */
+const bare = (segment: string): string | null => (segment.endsWith(FIRST) ? segment.slice(0, -FIRST.length) : null);
+const isBase36 = (text: string): boolean => /^[0-9a-z]+$/.test(text);
+/** One side of a written ratio: one or two digits, maybe a dash and one or two more (`2-39` for 2.39). */
+const isRatioSide = (side: string): boolean => side.split('-').length <= 2 && side.split('-').every((part) => /^\d{1,2}$/.test(part));
+
+const shapeOfName = (ratio: string | null): RatioShape | null => {
+  const pair = ratio === null ? null : readRatioName(ratio);
+  return pair === null ? null : ratioShape(pair);
+};
+
+/** A ratio as a segment writes it (only its first dot as a dash), or `null` when it cannot be written. */
+function writtenRatio(ratio: string | null): string | null {
+  if (shapeOfName(ratio) === null) return null;
+  const written = ratio!.replace(':', 'x').replace('.', '-');
+  const sides = written.split('x');
+  return sides.length === 2 && sides.every(isRatioSide) ? written : null;
+}
+
+/** The segments that say which version and ratio a comment was made in (none for the first at its own ratio). */
+function viewSegments(view: AnchorView | undefined): string[] {
+  const version = view?.version ?? null;
+  const ratio = writtenRatio(view?.ratio ?? null);
+  return [...(version !== null && isVersionId(version) ? [`version-${version}`] : []), ...(ratio !== null ? [`ratio-${ratio}`] : [])].map((body) => body + FIRST);
+}
+
+function readView(segments: readonly string[]): AnchorView | undefined {
+  const bodies = segments.map(bare).filter((body): body is string => body !== null);
+  const version = bodies.map((body) => (body.startsWith('version-') ? body.slice(8) : '')).find(isVersionId) ?? null;
+  const ratio =
+    bodies
+      .filter((body) => body.startsWith('ratio-'))
+      .map((body) => body.slice(6).split('x'))
+      .filter((sides) => sides.length === 2 && sides.every(isRatioSide))
+      .map((sides) => sides.join(':').replace('-', '.'))
+      .find((name) => shapeOfName(name) !== null) ?? null;
+  return version === null && ratio === null ? undefined : { version, ratio };
+}
+
+/** The ink segments of a box (after its size), as stored. */
+const inkOf = (segments: readonly string[]): string[] =>
+  segments.flatMap((segment) => {
+    const body = bare(segment);
+    return body !== null && body.startsWith('i') && body.length <= 24 && isBase36(body) ? [body] : [];
+  });
 
 const anchorMs = (seconds: number): number => Math.min(MAX_ANCHOR_MS, Math.max(0, Math.round(seconds * 1000)));
 const unitFraction = (value: number): number => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5);
@@ -44,8 +102,11 @@ export function encodeAnimationAnchor(anchor: CommentAnchor): string {
       const x = unitFraction(anchor.x);
       const y = unitFraction(anchor.y);
       segments.push(`at-${anchorMs(anchor.t)}ms:nth-of-type(1)`, `x${fourDigits(x)}-y${fourDigits(y)}:nth-of-type(1)`);
-      if (anchor.box !== undefined)
+      if (anchor.box !== undefined) {
         segments.push(`w${fourDigits(Math.min(unitFraction(anchor.box.w), 1 - x))}-h${fourDigits(Math.min(unitFraction(anchor.box.h), 1 - y))}:nth-of-type(1)`);
+        const room = MAX_ANCHOR_SEGMENTS - segments.length - viewSegments(anchor.view).length;
+        for (const mark of (anchor.ink ?? []).slice(0, Math.max(0, room))) segments.push(mark + FIRST);
+      }
       break;
     }
     case 'range':
@@ -56,6 +117,7 @@ export function encodeAnimationAnchor(anchor: CommentAnchor): string {
       return never;
     }
   }
+  segments.push(...viewSegments(anchor.view));
   return segments.join(ANCHOR_SEPARATOR);
 }
 
@@ -68,14 +130,19 @@ export function decodeAnimationAnchor(path: unknown): CommentAnchor | null {
   const at = AT_PATTERN.exec(segments[1]!);
   if (at === null) return null;
   const t = filmSeconds(Number(at[1]) / 1000);
+  const view = readView(segments.slice(2));
+  const inView = view === undefined ? {} : { view };
   const to = TO_PATTERN.exec(segments[2]!);
-  if (to !== null) return { kind: 'range', from: t, to: filmSeconds(Number(to[1]) / 1000) };
+  if (to !== null) return { kind: 'range', from: t, to: filmSeconds(Number(to[1]) / 1000), ...inView };
   const xy = XY_PATTERN.exec(segments[2]!);
   if (xy === null) return null;
   const x = Number(xy[1]) / 1e4;
   const y = Number(xy[2]) / 1e4;
   const wh = segments[3] === undefined ? null : WH_PATTERN.exec(segments[3]);
-  return { kind: 'point', t, x, y, ...(wh !== null ? { box: { w: Number(wh[1]) / 1e4, h: Number(wh[2]) / 1e4 } } : {}) };
+  if (wh === null) return { kind: 'point', t, x, y, ...inView };
+  const ink = inkOf(segments.slice(4));
+  const box = { w: Math.min(1 - x, Number(wh[1]) / 1e4), h: Math.min(1 - y, Number(wh[2]) / 1e4) };
+  return { kind: 'point', t, x, y, box, ...(ink.length > 0 ? { ink } : {}), ...inView };
 }
 
 /** A moment as played, as the film's own second that a comment stores (rounded up to the millisecond). */
@@ -127,7 +194,25 @@ export const asPlayed = (played: string): string =>
   ` in the film’s own seconds (the ones its code counts; ${played} as played when this was written, see modules/recut.json)`;
 
 /** What the agent is told of where a comment points: `Location: <label>`, `Anchor detail: <detail>`. */
-export function describeAnimationAnchor(anchor: CommentAnchor, clock: AnchorClock = null): { label: string; detail: string } {
+export function describeAnimationAnchor(
+  anchor: CommentAnchor,
+  clock: AnchorClock = null,
+  versionOrder: readonly (string | null)[] = [],
+): { label: string; detail: string } {
+  const plain = describeMoment(anchor, clock);
+  const view = anchor.view;
+  if (view === undefined) return plain;
+  const shape = shapeOfName(view.ratio);
+  const said: string[] = [];
+  if (view.version !== null) said.push(`in version ${view.version} of the film (versions/${view.version})`);
+  if (shape !== null) said.push(`in its ${view.ratio} aspect ratio (${shape.width} by ${shape.height} pixels, from "ratios" in scenes.json)`);
+  if (said.length === 0) return plain;
+  const place = view.version === null ? -1 : versionOrder.indexOf(view.version);
+  const tags = [...(place >= 0 ? [`#${place + 1}`] : []), ...(shape !== null ? [view.ratio] : [])];
+  return { label: [plain.label, ...tags].join(' · '), detail: `${plain.detail}, ${said.join(', ')}` };
+}
+
+function describeMoment(anchor: CommentAnchor, clock: AnchorClock): { label: string; detail: string } {
   switch (anchor.kind) {
     case 'point': {
       const played = toPlaybackAnchorTime(clock, anchor.t);

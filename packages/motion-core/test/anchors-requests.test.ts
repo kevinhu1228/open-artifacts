@@ -8,7 +8,7 @@ import {
   animateLayerRequest,
   buildClock,
   continueRequest,
-  customFilmShape,
+  ratioShape,
   decodeAnimationAnchor,
   deleteSceneRequest,
   describeAnchorPosition,
@@ -87,8 +87,8 @@ describe('requests', () => {
   it('words scene requests', () => {
     assert.equal(continueRequest(['3 (gate)']).text, 'Continue the animation. Scenes left: 3 (gate).');
     assert.equal(deleteSceneRequest(2, 5).title, 'Delete scene 2');
-    assert.deepEqual(customFilmShape(21, 9), { ratio: '21:9', width: 1920, height: 822 });
-    assert.equal(customFilmShape(4, 1), null);
+    assert.deepEqual(ratioShape([21, 9]), { id: 'custom', ratio: '21:9', width: 1920, height: 822 });
+    assert.equal(ratioShape([4, 1]), null);
     assert.equal(shapeRequest(FILM_SHAPES.vertical).text, 'Make this animation again in another aspect ratio: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.');
   });
 

@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'reac
 import { Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
 import { ToolButton } from '@openartifactsai/editor-kit/react';
 import { announce } from '@openartifactsai/editor-kit';
-import { seekTo, setLoop, togglePlay } from '../engine/actions.ts';
+import { seekTo, togglePlay } from '../engine/actions.ts';
+import { toggleLoop, useLoopButton } from '../review/loop-span.ts';
 import { selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { cutAfter, cutBefore, cutTimes } from '../timeline/cuts.ts';
@@ -40,7 +41,7 @@ export function PlayRow(): ReactElement {
   const row = useRef<HTMLDivElement>(null);
   useRowRoom(row);
   const playing = usePlayback((s) => s.playing);
-  const loop = usePlayback((s) => s.loop);
+  const loop = useLoopButton();
   const time = usePlayback((s) => s.time);
   const ready = useFilm((s) => s.stage === 'ready');
   const total = useFilm(selectDuration);
@@ -79,7 +80,7 @@ export function PlayRow(): ReactElement {
       <TimeDisplay />
       <span className="flex-1" data-play-row-gap="" />
       <VolumeControl />
-      <ToolButton label={words.LOOP} size="lg" pressed={loop} icon={<Repeat />} onClick={() => setLoop(!loop)} />
+      <ToolButton label={words.LOOP} size="lg" pressed={loop.on} tip={loop.tip} icon={<Repeat />} onClick={toggleLoop} />
       <ZoomControl />
     </div>
   );

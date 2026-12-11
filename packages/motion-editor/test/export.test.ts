@@ -22,7 +22,7 @@ import {
   suggestsHalfRate,
   unfinishedNote,
 } from '../src/export/options.ts';
-import { chosenShape, ratioOf, shapeIdOf, typedStart } from '../src/export/shapes.ts';
+import { chosenShape, ownShapeDetail, ratioOf, shapeIdOf, typedStart } from '../src/export/shapes.ts';
 import * as words from '../src/export/words.ts';
 
 const wide = { width: 1920, height: 1080 };
@@ -53,9 +53,19 @@ test('a shape choice makes another shape, nothing, or cannot be made', () => {
   assert.equal(typed.ratio, '3:2');
 });
 
-test('a typed ratio starts turned from the film’s own', () => {
-  assert.deepEqual(typedStart(wide), { kind: 'typed', across: 9, down: 16 });
-  assert.deepEqual(typedStart({ width: 500, height: 500 }), { kind: 'typed', across: 4, down: 3 });
+test('a typed ratio starts at 21:9, or 4:3 on a film that is 21:9', () => {
+  assert.deepEqual(typedStart(wide), { kind: 'typed', across: 21, down: 9 });
+  assert.deepEqual(typedStart({ width: 1920, height: 822 }), { kind: 'typed', across: 4, down: 3 });
+});
+
+test('a typed ratio is made as large as fits 1920 by 1080, either way up', () => {
+  const made = (across: number, down: number) => chosenShape({ kind: 'typed', across, down }, wide);
+  assert.deepEqual(made(21, 9), { ratio: '21:9', width: 1920, height: 822 });
+  assert.deepEqual(made(4, 3), { ratio: '4:3', width: 1440, height: 1080 });
+  assert.deepEqual(made(3, 4), { ratio: '3:4', width: 1080, height: 1440 });
+  assert.deepEqual(made(9, 16), FILM_SHAPES.vertical);
+  assert.equal(ownShapeDetail({ width: 1920, height: 804 }), '1920 × 804');
+  assert.equal(ownShapeDetail({ width: 1920, height: 822 }), '21:9');
 });
 
 test('frame rates offer a quarter only at 12 fps or more', () => {

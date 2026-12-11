@@ -112,6 +112,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | `onClose` | `close` | 隐藏面板（有 `home: true` 时，回到你的作品库） |
 | `onOpenExternal(url)` | `open_external` | 按你的方式打开一个 `http(s)` 链接（默认 `window.open`） |
 | `onOpenBrowser(url)` | `open_browser` | 在电脑的浏览器里打开 Shell 的地址；给了它就设置 `caps.browser` |
+| `onSidebar(show)` | `sidebar` | 显示或收起你的侧栏（motion 影片的 `⌘\` 会连同它的侧边面板一起请求）；见下文 |
 | `onSavedFile(path)` | `saved_file` | 一次导出保存到了这个文件（绝对路径） |
 | `onSaved({ state, leaveLosesWork })` | `saved` | 页面的保存状态（`saved`、`saving`、`unsaved`、`reconnecting`、`readonly`，还不知道时为 `null`）；`leaveLosesWork` 为真时，关闭视图前先问人 |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | 顶栏隐藏时：显示页面在用模型（见下文） |
@@ -128,6 +129,8 @@ Shell 发来的是人做的事。提示是人对 Agent 说的话，绝不是给�
 `theme: { scheme: 'light' | 'dark', accent: '#rrggbb' }` 让 Shell 和页面跟随你的应用。主题变化时调用 `setTheme(theme)`；kit 会再发一次 `host_hello`。不带 `accent` 的主题会收回之前主题设的 accent，Shell 和页面上都是。
 
 `destinations: [{ id, label }]`（最多 8 个）在导出页签里增加去处（“保存到项目文件”）。选中一个会给 Agent 发一个写明该目的地的页面请求。只有已声明宿主的目的地会显示。
+
+`sidebar: true`（收起时为 `false`）表示你的应用在视图旁边有一个侧栏。侧栏打开或收起时调用 `setSidebar(shown)`；kit 会再发一次 `host_hello`。之后页面可以请求显示或收起它：motion 影片的 `⌘\` 会把它自己的侧边面板和你的侧栏一起收起，再按一次把它收起的东西放回来。`onSidebar(show)` 收到这个请求；照做，再调用 `setSidebar`。没说有侧栏的宿主不会收到请求。
 
 `toolbar: true` 表示你的应用画自己的工具栏；Shell 会隐藏它的关闭按钮。
 

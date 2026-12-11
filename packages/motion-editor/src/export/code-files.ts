@@ -4,7 +4,20 @@
  * the engine builds the one on show, with a person's records applied, but every asset is carried as bytes.
  */
 
-import { HAND_TITLES_MODULE, RETOUCHED_MODULE, SCENES_MODULE, filmModule, exportedRetouchedText, withRefacedSceneFonts, type Film } from '@openartifactsai/motion-core';
+import {
+  FETCHED_FONTS_MODULE,
+  HAND_TITLES_MODULE,
+  RECOLORED_MODULE,
+  REFACED_MODULE,
+  RETOUCHED_MODULE,
+  RETYPED_MODULE,
+  SCENES_MODULE,
+  filmForExport,
+  filmModule,
+  exportedRetouchedText,
+  withRefacedSceneFonts,
+  type Film,
+} from '@openartifactsai/motion-core';
 import { buildSourceZip, standaloneFile, type ExportedFile, type FilmFacts, type SourceFont, type SourceZip } from '@openartifactsai/motion-export';
 import type { StageAsset, StageFilm } from '@openartifactsai/motion-stage';
 // Load the scripts with the editor so an open tab can still export after a rebuild replaces its assets.
@@ -19,6 +32,7 @@ import { readFilmRecords } from '../engine/records.ts';
 import { buildStageFilm } from '../engine/stage-film.ts';
 import { assetBytes, assetUrl } from '../host/assets.ts';
 import { pageFontsIo } from '../host/fonts.ts';
+import { useFilm } from '../stores/film.ts';
 import { exportFonts, licenceNotices } from './fonts.ts';
 
 export interface CodeInput {
@@ -53,8 +67,18 @@ export function recordsOnShow(records: FilmRecords): FilmRecords {
   return records;
 }
 
+/** Records the exports have already written into the code; what they name does not keep a file. */
+const WRITTEN_IN: readonly string[] = [RETYPED_MODULE, RECOLORED_MODULE, REFACED_MODULE, FETCHED_FONTS_MODULE];
+
+/** The film as the exports carry it: what was hidden by hand and the scenes hidden from it left out, with the files nothing uses any more. */
+export function exportedFilm(film: Film): Film {
+  const parts = useFilm.getState().clock?.parts ?? [];
+  return filmForExport(film, WRITTEN_IN, parts.length > 0 && parts.every((part) => part.key !== null) ? parts : null);
+}
+
 /** The film as the standalone page plays it: records applied, typefaces on, every asset inlined. */
-export async function offlineStageFilm(film: Film): Promise<StageFilm> {
+export async function offlineStageFilm(shown: Film): Promise<StageFilm> {
+  const film = exportedFilm(shown);
   const records = readFilmRecords(film);
   const applied = applyFilmRecords(film, recordsOnShow(records));
   // Storing fetched families is the editor's business, not an export's.
@@ -114,7 +138,7 @@ export async function exportSourceZip(input: CodeInput): Promise<SourceZip> {
   const { title: _title, ...facts } = input.facts;
   return buildSourceZip({
     title: input.facts.title,
-    film: sourceFilm(input.film, input.records),
+    film: sourceFilm(exportedFilm(input.film), input.records),
     readAsset: async (asset) => {
       const bytes = await assetBytes(asset.ref);
       return bytes === null ? null : new Uint8Array(bytes);

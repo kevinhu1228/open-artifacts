@@ -7,8 +7,9 @@ pinned to a moment and fast export free.
 ## 1. Assets, and looking at pictures
 
 Modules are CSS, HTML, JS and data: `kit.module('app.css')`. Assets are images, fonts and clips: `kit.assets.url('board.webp')`.
-Keep rasters small. Each font file is a face named by its stem (`BrandSans-700.woff2` is `"BrandSans-700"`); other families
-come through `scenes.json`'s `fonts`.
+Raster images stay small. Font families arrive by way of `scenes.json`'s `fonts`, as do font files listed in a slot
+(rough-cut.md); a font file that no slot lists becomes a face named after its stem (`BrandSans-700.woff2` →
+`"BrandSans-700"`).
 
 To LOOK at a picture that a film holds as an upload, open its file in the film's folder: `<root>/_blobs/<id>.<ext>`,
 where `<id>` is the 32 characters after `_blob/` in the asset's `ref` (under a host, `root` is in the create or
@@ -29,7 +30,7 @@ filmed) and upload an MP4 no bigger than 20 MB; don't mix in an audio file or an
 A batch: 50 writes and 1 MB. A batch that would grow a collection past its size (`modules` and `version-modules` 16 MiB,
 `version-edits` 8 MiB, any other 2 MiB) is refused whole, naming the collection; shrink or delete documents first.
 
-**`assets/<file>`** `{"ref":"/_blob/<32 hex>", "mime":"image/webp", "w":1440, "h":900}`, one per image or font the cut uses, 96 at most. `ref` is this film's own upload or a small `data:…;base64,` URI. An SVG is never uploaded: put its markup in an html module. `mime` is required and exact, the upload reply's content type or the `data:` URI's own (`image/png|jpeg|gif|webp|svg+xml`, `font/woff2|woff|ttf|otf`, `video/mp4|webm`); missing or misspelt, the asset is silently dropped. There is no audio type for pictures: `audio/wav` and `audio/mpeg` are for voice clips alone, as uploads, never `data:` (voice.md). The cut reads an image as `kit.assets.url('<file>')` and places a clip with `kit.video('<file>')`, whose sound narration lines can play (voice.md); a font becomes a face named by its file's stem.
+**`assets/<file>`** `{"ref":"/_blob/<32 hex>", "mime":"image/webp", "w":1440, "h":900}`, one per image or font the cut uses, 96 at most. `ref` is this film's own upload or a small `data:…;base64,` URI. An SVG you draw belongs in an html module. An SVG that is uploaded or copied plays only as a picture: its `<style>`, its animation and any picture inside it are lost. `mime` is required and exact, the upload reply's content type or the `data:` URI's own (`image/png|jpeg|gif|webp|svg+xml`, `font/woff2|woff|ttf|otf`, `video/mp4|webm`, and `application/json` for an animation file, as an upload); missing or misspelt, the asset is silently dropped. There is no audio type for pictures: `audio/wav` and `audio/mpeg` are for voice clips alone, as uploads, never `data:` (voice.md). The cut reads an image as `kit.assets.url('<file>')` and places a clip with `kit.video('<file>')`, whose sound narration lines can play (voice.md); a font becomes a face named by its file's stem.
 
 ## 2. One film, one size
 
@@ -45,9 +46,22 @@ before each `render`. Destructure what you use: `const { seg, lerp, eo, eio, eob
 
 **DOM and content.** `kit.el(tag, {class, style, text, html, attrs:{…}}, [children])`; `kit.h('<div>…</div>')`, that element, or for several roots a box-less parent: move and select them, not it; a trailing `<style>` is dropped;
 `kit.esc(s)`; `kit.css(text)` adds a style inside the stage. `kit.module(name)`, `kit.json(name)`. `kit.assets.url(name)`,
-`.image(name)` (a Promise: await it in `init`), `.has(name)`, `.list()`. `kit.video(name, {…})` makes a
+`.image(name)` (a Promise: await it in `init`), `.has(name)`, `.list()`. For an SVG, `.url(name, {color: 'var(--main)'})`
+or `.image(name, {color})` (in `init`) gives a copy whose `currentColor` is that CSS color, and
+`{swap: {'22313f': 'var(--main)', '3a9d5d': 'none'}}` a copy with up to eight of the file's own hex colors (written
+without `#`) replaced, where `'none'` removes whatever wore that color. A one-color icon that has no `currentColor` takes
+a color as a mask instead: `style: 'background:var(--main);mask:url(' + kit.assets.url('icon.svg') + ') center/contain no-repeat'`
+on a `div` with a size. `kit.video(name, {…})` makes a
 clip for you to add to the stage (its options below), coming on at film time `start` (in a scene, from its beginning); `kit.seek(video, s)` in `render` shows second `s`. Its own sound plays through its `sound` option, or through narration lines that name it with a `from` (voice.md, "A clip's own sound"). `kit.fonts.sans`, `.serif`, `.mono`,
 `(kit.fonts.display || kit.fonts.sans)` hold double quotes, so inside a `style="…"` write the stack as `base.css` does. `kit.W`, `kit.H`.
+
+**Their animation files.** A vector animation in JSON with `layers`, uploaded unchanged (8 MB at most, mime
+`application/json`), plays through `kit.animFile(name, {w or h, start, from, dur, loop, speed, swap, label, class, style})`.
+Call it in `init`: it returns a transparent canvas, `w` or `h` pixels across, that you place on the stage yourself. Its
+timing works like a clip's (`start` counts from the scene's beginning inside a scene) and it stays on its final frame;
+`.seconds` gives its length, `swap` takes colors as for pictures above, and `kit.seek(canvas, s)` in `render` shows its
+second `s` (a painted set may then `drawImage` the canvas). Only shapes play: pictures, effects and expressions inside the
+file are skipped, and the console names whatever was dropped.
 
 **A clip's options.** Create it in `init`; the options object takes `start`, `from`, `dur`, `loop`, `sound`, `speed`,
 `captions`, `lang`, `class` and `style`. At `start` (scene time in a scene) it begins at its own second `from` (0 when left out)
@@ -88,8 +102,41 @@ Another starting value goes in `from`: counting down to the markup's 1.9% from 2
 `kit.count(el, t, t0, t1, { from: 2.4 })`. Give each element a single figure, and let the count finish by the middle of
 the scene. Such an element fades or moves as one piece, not through `kit.TextFx` and not inside a line that does. A bar
 or ring whose size follows a figure reads the figure's text in `init` and falls back when it isn't a number; with
-"68%" written, `const m = el.textContent.replace(/,/g, "").match(/\d+(\.\d+)?/);` then
-`const share = m ? Math.min(Number(m[0]), 100) / 100 : 0.68;`. Bars take each one's part of the largest.
+"68%" written, `const v = parseFloat(el.textContent.replace(/[^\d.,]|[.,](?=\D|\d+[.,]\d)|(?<!\b0)\b[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'));`
+then `const share = Math.min(1, (v >= 0 ? v : 68) / 100);`. Bars take each one's part of the largest. Keep that pattern
+as it is in every language: whichever way a person retypes the figure (37,5 or 1.200 or 1,200.50), it gets the value. A mark before
+exactly three digits counts as a thousands mark, so change it only for a figure with three decimals (9.584); multiply
+units (K, M) in yourself.
+
+**Drum hits.** Three calls read the drums of `score.js`, in the kit's own seconds; on a scene's kit, only that scene's.
+
+| Call | Gives |
+|---|---|
+| `kit.hits(kind)` | The seconds of every hit of `'kick'` (the default), `'snare'`, `'crash'` or `'all'`. Pass `{on, min, from, to}` to keep a window, and `min` to drop hits quieter than that share of the loudest (⅓). |
+| `kit.bounce(t, {on, decay})` | 1 at each hit, easing down to 0 over `decay` seconds (0.2); it takes no more than about three hits a second. |
+| `kit.slam(t, at, {from, dur})` | `{s, o}`, scale and opacity for something landing on the hit at `at`: hidden before, fully there on its first frame, scale `from` (1.3) settling to 1 over `dur` (0.28). |
+
+Hits follow the score as it is written, so a person changing speed or trimming a scene never shifts them. A landing at
+or beyond the end of its scene finds no hit; it shows plainly and the console names it once.
+
+**Wind and water.** One call in the film's kit, `W.air = FX.nature(kit, {wind, gusts})`, gives every scene the same
+weather. Gusts sweep across every few seconds, whatever they push overshoots and springs back, and in between a breeze
+keeps things alive. Most films want `wind: 1` (blowing right; −1 blows left, and less than 1 only for a stillness the
+person asked for); `gusts` names the film seconds where a gust must land. Outside, each tree, plant, flag and boat in
+each shot answers to it, distant rows, woods and foreground grass too, which means painting them on layers of their
+own. Leave its numbers as they are, however big they look on paper. Every call takes the set's own pixels and `f.T`;
+give each thing a different `n`, and `scale` (1, or .5 for far off and 2 for close).
+
+| Call | Gives | Use it for |
+|---|---|---|
+| `sway(x, y, t, {hz, n})` | How far something anchored at x, y leans: about half the wind in a gust, then a short swing back. | Stems, boughs, flags, signs. The tip moves sideways by the lean times .4 of the stem for grass or reeds, .15 for a bough; a big thing gets a low `hz` (.3 to 2). Read the tip at `t - .2`, and lean what hangs from it by as much. |
+| `flutter(x, y, t, n)` | A shiver, to multiply by .5 radians. | Single leaves. |
+| `wind(x, y, t)` | The push itself. | Leaning smoke. |
+| `bend(c, layer, x, y, w, h, t, {give, n})` | Draws the layer bent by the wind, foot fixed and top leaning, and returns `(x, y) => dx`. | Call it where you would call `drawImage`, for only a handful of layers per frame: one tree, a line of trees, woodland or a field, each painted on a transparent layer trimmed at its base. Set `give` to .1 for single trees and woodland, .15 for distant rows and .2 for reeds. Keep trunk, boughs and crown in one picture. Add `dx` to the x of anything drawn on it afterwards in the same transform (fruit, a leaf, a bird). |
+| `leaves(t, [x, y, w, h], [y0, y1], {every, scale, n})` | `[{x, y, turn, flip, show, n, land}]`: leaves or petals released inside the box (the crown, not open sky) every `every` seconds (.3), coming to rest between y0 and y1. | Each one is drawn rotated by `turn`, squashed vertically by `flip` (`scale(1, flip)`) and faded to `show`. |
+| `fall(t, [x, y, second], [x, y, second], {n})` | One leaf going from the first point to the second. | A fall the story places; its seconds are on whatever clock you pass as `t`. |
+| `water(x, y, t, scale)` | The swell, roughly −.5 to .5. | Only floating things and the shore line; the open water is a shader (shaders.md) that keeps rippling, gently while words are on screen. Raise each boat or buoy in view by it times 8% of its height, tilt it by how it changes along the hull times .06 radians, and draw its load in the same transform. |
+| `rings(t, [x, y, w, h], {every, scale})`, or `{at: second}` for one splash | `[{x, y, r, show}]`. | Flattened ellipses on still water. |
 
 **Drawing.** All of inline SVG and CSS is yours, and survives Export: paths, gradients, patterns, masks, clip paths,
 `color-mix()` and `var()` in `style` (give a gradient stop its color in `style` too). CSS 3D is the exception to watch:
@@ -122,8 +169,10 @@ belongs on the stage is each scene's `FX.backdrop` (paint.md).
 
 ## 6. The kit and the world
 
-`modules/shared.js` begins `window.W ||= {};` and after that holds nothing but `W.plan` and the runner that goes with it
-(`W.layer` among its parts). The film's own kit goes in `modules/shared-1-kit.js`. Any place, thing or small group of
+`modules/shared.js` begins `window.W ||= {};` and after that holds nothing but `W.plan` (a sizzle reel's holds its
+beat grid instead, as `sizzle.md` shows). The runner comes with the
+player and owns six names on `W` (ease, col, key, cam, run, layer). Pick other names for your own drawings and helpers
+(a drawn key could be `W.latchKey`): reusing one replaces the player's, and every scene relying on it breaks. The film's own kit goes in `modules/shared-1-kit.js`. Any place, thing or small group of
 things that appears in more than one scene becomes a function on `W` in a later module of its own,
 `modules/shared-<n>-<thing>.js`, each written whole by one `set`. Before any scene, the player runs `shared.js` and then
 those modules in the order of their numbers, each in a scope of its own (a name with no number never runs), so every

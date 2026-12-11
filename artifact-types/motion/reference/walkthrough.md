@@ -2,7 +2,7 @@
 
 For "show me how this flow works" pieces (a single flow 35–50 s; a
 multi-flow story up to 3–4 min) the tone is focused:
-deliberate, one speed, generous holds, an eased camera with a
+deliberate, one speed, generous holds, a camera at rest with a
 spotlight, an honest cursor, caption chips, chapters. Same cut contract,
 same kit, same rules — only the tempo and a few extra devices change.
 
@@ -19,12 +19,16 @@ whose names the player shows as chapters (their names are verbs:
 
 ## House numbers (defaults; every one was tuned in review)
 
-- Camera moves 0.55–1.2 s, eased `cubic-bezier(.22,.7,.24,1)` for
-  arrivals and `(.45,0,.2,1)` for repositioning. **Hold 1.4–2.2 s** on
-  every point of interest before anything else happens; if in doubt add
-  0.4 s. The window rests at ~92 % of the stage but rests rarely:
-  **every beat zooms 1.6–2.4×** onto its region; never sit on the full
-  window longer than ~1.2 s. Drift 1–2 % on holds.
+- The camera doesn't wander (motion.md §3); moving across to the next
+  region takes 0.55–1.2 s with `cubic-bezier(.45,0,.2,1)`. **Stay 1.4–2.2 s**
+  on each point of interest before the next thing happens, and add
+  0.4 s when unsure. The full window sits at ~92 % of the stage, but only
+  briefly: **every beat pushes in, 1.6–2.4×,** onto its own region, framed so
+  the line being read is complete; the whole window is never on screen
+  for more than ~1.2 s. A phone doesn't zoom unless asked: it is kept
+  whole at 85–90 % of the frame's height (less in a tall or square
+  frame, with the words above or below), and going close means an enlarged copy of the
+  beat's card or button beside it.
 - Cursor travel 0.5–0.9 s on arced paths, a visible 200–300 ms settle
   on the target, then the click; hover tint from arrival. Cross-fades
   350–600 ms; menus 160–200 ms from their anchor. Nothing snaps, nothing
@@ -39,8 +43,8 @@ whose names the player shows as chapters (their names are verbs:
   `init` → a 26 px white pill (pass `style: 'font-family:…'` for your
   font asset) with a 1.5 px leader line and anchor
   dot to the thing it names; `kit.show(chip, t, tIn, tOut)` in
-  `render`. Place it in the dimmed area — never over the region — on
-  screen ≥1.2–1.6 s. Labels, not sentences ("Pinned for you"), ≤6
+  `render`. Put it beside a phone, or on a blank, dimmed area of a
+  window, never on top of the region or its content; it stays up ≥1.2–1.6 s. Labels, not sentences ("Pinned for you"), ≤6
   words, never "successfully". A tooltip and a caption never say the
   same thing.
 - **Chapter title slide**: a breathing cut-paper number quad in the
@@ -67,12 +71,13 @@ whose names the player shows as chapters (their names are verbs:
 
 ## Don'ts (each was real feedback)
 
-Tiny text · resting zoomed out · speech bubbles over UI · a cursor that
-jumps · yellow-highlighter rectangles (use marks) · "Made with X"
+Text too small to read · a window left zoomed out · a phone cut off by
+the frame · titles or labels on top of UI content · speech bubbles on
+UI · a cursor that teleports · yellow-highlighter rectangles (use marks) · "Made with X"
 overlays · a speed toggle · player chrome cluttered with tickers · toasts
 firing off-frame while the camera is elsewhere (pan to them or skip
-them) · frozen holds · tooltip + caption duplication · hard cuts from
-slides into UI · real customer names or data.
+them) · a pause in which nothing happens · a tooltip and caption saying
+the same thing · hard cuts from slides into UI · real customer names or data.
 
 ## Checking a long film
 

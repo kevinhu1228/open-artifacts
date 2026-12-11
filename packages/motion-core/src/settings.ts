@@ -17,6 +17,14 @@ export const EXPORT_SETTINGS = {
   clippedTextWaitMs: 512,
   clippedTextWaitMsMax: 2000,
   stallsInView: 2,
+  /** An encoder quiet this long after its first packet has stopped (0: never). */
+  stoppedS: 30,
+  redoShort: true,
+  keepSoftware: true,
+  /** A supersampled frame this many seconds slow sends the next frames to 1× for a while (0: never). */
+  slowFrameS: 45,
+  /** On a phone's WebKit, frames wait while the page is hidden and a moment after it shows again. */
+  holdHidden: true,
   pressWaitS: 10,
   pressWaitSRange: [2, 60],
   pressBusyMs: 400,
@@ -93,10 +101,10 @@ export function sceneStickPx(value: unknown): number {
 
 export type SceneTrimSetting = 'on' | 'edges' | 'off';
 
-export const SHAPE_SETTINGS = { label: false, afterExport: 'none' } as const;
+export const SHAPE_SETTINGS = { label: true, afterExport: 'none' } as const;
 
-/** Versions of a film: how many it may have, the first counted (2 to 32). */
-export const VERSION_SETTINGS = { most: 8 } as const;
+/** Versions of a film: how many it may have, the first counted (2 to 32), and how many copies "Ask the agent for variations" makes (1 to 3). */
+export const VERSION_SETTINGS = { most: 8, variations: 3 } as const;
 
 /** How the scene cards show a scene: a picture of it, or only its name. */
 export type SceneCardLook = 'thumbs' | 'names';
@@ -172,7 +180,7 @@ export const TIME_LEFT_SETTINGS = {
 } as const;
 
 export const WORKING_SETTINGS = {
-  cursor: false,
+  cursor: true,
   afterIdle: true,
   unsaidAfterS: 90,
   unsaidAfterSRange: [0, 3600],

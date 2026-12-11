@@ -5,6 +5,8 @@ export const secs = (value: number): string => `${Math.round(value * 100) / 100}
 const pct = (value: number): number => Math.round(value * 100);
 
 export const ADD_SHAPE = 'Add shape';
+export const SHAPES = 'Shapes';
+export const MORE_SHAPES = 'More shapes';
 export const ADD_PHOTO = 'Photo…';
 export const ADD_VIDEO_OVER = 'Video over the picture…';
 export const SHAPE_NAMES: Record<LaidShape, string> = { rect: 'Rectangle', oval: 'Ellipse', line: 'Line', arrow: 'Arrow' };
@@ -13,13 +15,16 @@ export const whileWorking = (agent: string): string => `You can change the anima
 export const WHILE_COMMENTING = 'You can change the animation once you leave comment mode.';
 export const NO_ROOM = 'No room for more. Delete a shape, video, or photo first.';
 export const NOT_A_PICTURE = 'That file is not a picture this page can show.';
-export const NOT_A_VIDEO = 'That file is not a video this page can play (MP4 or WebM, at most 20 MB).';
+export const NOT_A_VIDEO = 'That file is not a video this page can play (MP4 or WebM, at most 32 MB).';
 export const COULDNT_STORE = 'The file could not be stored. Try again.';
 export const added = (name: string): string => `${name} added`;
 export const undoWhileWorking = (agent: string): string => `Undo is off while ${agent} is working.`;
 export const redoWhileWorking = (agent: string): string => `Redo is off while ${agent} is working.`;
 
 export const KIND_NAMES: Record<LaidItem['kind'], string> = { video: 'Video', photo: 'Photo', sound: 'Sound', shape: 'Shape' };
+/** What an item is called where it is listed: its own name, else what kind it is. */
+export const laidName = (item: LaidItem): string => item.name ?? KIND_NAMES[item.kind];
+export const deleteName = (name: string): string => `Delete ${name}`;
 export const deleted = (item: LaidItem): string => `${item.kind === 'shape' ? 'Shape' : KIND_NAMES[item.kind]} deleted`;
 
 export const ADD_LAID = 'Add';
@@ -50,6 +55,9 @@ export const resizedTo = (w: number, h: number): string => `Resized to ${pct(w)}
 
 export const FRONT_ROW = 'Videos and photos in front of titles';
 export const BACK_ROW = 'Videos and photos behind titles';
+export const MIXED_ROW = 'Media and shapes';
+export const MOVE_UP_ROW = 'Move up a row';
+export const MOVE_DOWN_ROW = 'Move down a row';
 export const SOUND_ROW = 'Sounds';
 export const CLIP_SOUND_ROW = 'Video sound';
 export const span = (name: string, from: number, to: number): string => `${name}, ${secs(from)} to ${secs(to)}`;
@@ -113,9 +121,22 @@ export const soundSays = (name: string, from: number, to: number, detached: bool
   `${name}${detached ? ', detached from its video' : ''}, ${secs(from)} to ${secs(to)}`;
 export const clipSoundSays = (scene: string, from: number, to: number, off: boolean): string =>
   off ? `Sound of ${scene}, off` : `Sound of ${scene}, ${secs(from)} to ${secs(to)}`;
+/** Why a laid video does not play. */
+export const TOO_MANY_AT_ONCE = 'Too many videos play at the same time here. Move this video, or delete one of the others.';
+export const TOO_MANY_VIDEOS = 'This animation already plays as many videos as it can. Delete another video to play this one.';
+/** Why a clip's sound cannot be muted where it plays. */
+export const MUTE_REPEATS = 'This sound repeats or runs across scenes, so it stays with its clip. Ask the agent to play the clip once, in one scene.';
+export const MUTE_NO_ROOM = 'The timeline has no room for another separate sound. Delete a video, photo, or sound laid on it first.';
 export const DETACH_BLOCKERS = {
   speed: 'Set this scene to 1× to detach its sound.',
   loop: 'A looping clip’s sound cannot be detached.',
   room: 'No room for more. Delete a sound, video, or photo first.',
   detached: 'This sound is detached already.',
 } as const;
+
+/** What a press on Replace asks for, and undo's name for it. */
+export const replacePrompt = (kind: 'photo' | 'video'): string => (kind === 'video' ? 'Replace video' : 'Replace the image');
+/** Replace's name for a laid photo or video. */
+export const replaceLabel = (kind: 'photo' | 'video'): string => (kind === 'video' ? 'Replace video' : 'Replace image');
+export const mediaReplaced = (kind: 'photo' | 'video'): string => (kind === 'video' ? 'Video replaced' : 'Image replaced');
+export const REPLACE_FAILED = 'Couldn’t replace it. Try again.';

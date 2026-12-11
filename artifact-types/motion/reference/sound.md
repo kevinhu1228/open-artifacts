@@ -49,12 +49,32 @@ When the title is in another script or ends on a digit, any row will do. The col
 
 The rest of the song:
 
-- **Sounds.** The player is a synthesizer, and it sounds best when used like one: base the song on the drums with
-  ebass, mute, rhodes, felt, pad, sub, synbass, pluck and supersaw. Its brass, woodwinds and bowed strings only imitate the
-  real thing, so use them for one or two long, soft colors. Ukulele, glockenspiel, marimba, chip and whistling mark
-  music as stock: leave them out unless someone asks.
+- **Sounds.** The player is a synthesizer and is at its best played as one: build the song on the band dealt below,
+  with synbass, sub, ebass and drums. Its brass, woodwind and bowed strings are at best imitations, so keep them to
+  one or two long, quiet colors. Ukulele, glockenspiel, marimba, chip and whistling mark music as stock, and
+  acoustic guitar comes out thin and sharp: leave them out unless someone asks (a guitar then at .25, below MIDI 70).
+- **A new score's band is dealt,** because left alone every film ends up as felt over pad. Take the fourth character
+  from the end of the film's id (the `<id>` in its `url`, `open-artifacts://artifact/<id>`; working standalone, the
+  film folder's name), skipping dashes, read a digit as itself and a letter as a = 10 onwards, and take it modulo 8; if
+  the mood clearly clashes with the result, step on to the next one that suits. The band decides what the chords sound
+  like, what holds under them, and how they move, also beneath a voice and in the simple loop:
+
+  | dealt | chords | held |
+  |---|---|---|
+  | 0 | rhodes, off-beat stabs | organ |
+  | 1 | supersaw alone: short on keys, long on pad, both at .55, swept to .6 | |
+  | 2 | eguitar, chords spread slowly, below MIDI 70 | pad |
+  | 3 | mute, a chopped rhythm | organ |
+  | 4 | piano, full chords | low strings |
+  | 5 | pluck stabs, sweep .5 | supersaw, sweep .3 |
+  | 6 | rhodes held long | ooh (pad under a voice) |
+  | 7 | felt, full chords | pad |
+
+  Apart from supersaw at the peak, no other keys play; an instrument they request takes over the chords. An existing
+  score holds on to its sounds until they ask for others. Single picked notes end up sounding like marimba, so
+  arpeggios only on mute or eguitar. Stories and serious subjects keep to the sounds of its tempo (below).
 - **Sections** run two to four bars and begin where scenes begin. Each one changes something nobody can miss: the
-  groove, the chords, or the instrument carrying them. A 30-second film has four to six of them, with two grooves or
+  groove, the chords, or the way the band plays them. A 30-second film has four to six of them, with two grooves or
   more and two chord runs or more that differ. The bar before a new section prepares it (a fill, a chord held over, a
   walking bass, a beat of silence), not with a riser. The last card arrives on the home chord and leaves it time to
   ring.
@@ -63,13 +83,15 @@ The rest of the song:
   sevenths are welcome, jazz extensions aren't; save one chord the film has not yet used for its biggest moment. Two
   chords to a bar when the music drives, one when it floats.
 - **Voicing.** Spell out every chord: four or five notes in MIDI 50 to 75, spread over more than an octave, without the
-  root (the bass has it), with the top voice stepping or holding from chord to chord. Avoid root-position blocks and any
-  interval tighter than a fifth under MIDI 52. Whenever the beat is playing, keep some pad or keys notes in the 48–60
-  range, otherwise the mix goes thin; an upbeat film also needs supersaw or pluck chords sitting higher, otherwise it
-  goes dull.
+  root (the bass plays that), with the top voice moving by step or staying put from one chord to the next. No
+  root-position blocks, and nothing narrower than a fifth below MIDI 52. Sustained parts (pad, strings, organ, a long
+  supersaw) play root, third and fifth only and let go half a beat before the next chord comes; sevenths and ninths go on
+  sounds that decay (felt, piano, rhodes, harp, mute, pluck). Never let a note sound 1 or 13 half steps above another one that is still
+  ringing: that is the clash listeners notice. Whenever the beat is playing, keep some pad or keys notes in the 48–60
+  range, otherwise the mix goes thin; in an upbeat film, supersaw chords come in at the peak to lift it.
 - **No tune.** The film rides on chords, bass and groove; a synthesized melody comes across as cheap. What moves
-  instead: rhythmic stabs of the chords, their top voice shifting, the moving bass, and a light `keys` arpeggio (kept
-  under MIDI 76, at .2 to .3). On `lead`, three or four quiet notes at most, and only on the last card. If they ask for
+  instead: rhythmic stabs of the chords, their top voice shifting and the moving bass. `lead` gets three or four soft
+  notes at the very most, on the last card only, using the chords' sound. If they ask for
   a tune, keep it brief, slow and built from chord tones: MIDI 66 to 79, loudness .45, on felt, rhodes or pluck. No
   pitched sound, effects included, goes above 84.
 - **The groove** lives on 16ths: kicks that land off the beat as well as on it, ghost notes at a quarter of full
@@ -85,26 +107,27 @@ The rest of the song:
 
   | last letter | loop |
   |---|---|
-  | e, y | Imaj7, vi7, IVmaj7, Vsus |
-  | r, l | Iadd9, iii7, vi7, IVmaj7 |
-  | t, w | mixolydian: I, ♭VIIadd9, IVmaj7, I |
-  | n, m, g | minor: i7, ♭VImaj7, ♭IIImaj7, ♭VII |
-  | d, k, h | dorian: i7, IV7, i7, ♭VIImaj7 |
-  | any other | Imaj7, IVmaj7, vi7, Vsus |
+  | e, y | I, vi, IV, Vsus |
+  | r, l | Iadd9, iii, vi, IV |
+  | t, w | mixolydian: I, ♭VII, IV, I |
+  | n, m, g | minor: i, ♭VI, ♭III, ♭VII |
+  | d, k, h | dorian: i, IV, i, ♭VII |
+  | any other | Iadd9, IV, vi, Vsus |
 
-In minor, the loop still feels warm and keeps moving, never slow or mournful. Each chord is held on `pad`, with supersaw
-saved for the peak and the last card. Drums: kick on every quarter, the backbeat on 2 and 4, hats and the arpeggio in
-8ths; the bass plays the root in one short figure. Keep it soft, since loud notes sound thin: loudness .3 to .42 for
+In minor, the loop still feels warm and keeps moving, never slow or mournful. Plain chords, add9 and sus, nothing
+jazzy: one seventh per loop at most, on keys. The `pad` track holds each chord as root, third and fifth. Drums: kick
+on every quarter, the backbeat on 2 and 4, hats in 8ths; the bass plays the root in one short figure. Keep it soft, since loud notes sound thin: loudness .3 to .42 for
 chords and drums, .15 to .3 for hats, .5 for the bass. Start with chords you can hear, bring in one more part with each
 scene, and drop back once before the end: roughly a dozen notes a second.
-- **Calm films, explainers and stories** use the simple loop, quietly and under MIDI 76, with the sounds matching
-  its tempo:
+- **Stories, grave subjects, and films they want calm or gentle** play the simple loop, softly and below MIDI 76, in a
+  major key: the minor row becomes vi, IV, I, Vsus, and the dorian row becomes IV, Vsus, vi, I, ending on I. The sounds follow its tempo (a film that is only calm or gentle takes its bass and drums from here and
+  keeps the dealt band):
 
   | tempo | sounds |
   |---|---|
-  | 75 | low strings with piano on top, no drums |
+  | 75 | low strings with piano on top, no drums (a story) |
   | 80 | a soft kick, sub, pad, felt |
-  | 86 | upright, pad, an arpeggio on guitar or harp, no drums |
+  | 86 | upright, pad, a mute arpeggio at .2 to .3, no drums (a story) |
   | 96 | shaker, brush, ebass, rhodes |
   | 100 | snap, a soft kick, sub, supersaw swept to .4 |
 
@@ -151,9 +174,12 @@ piano), guitar, mute (muted electric), piano, timpani. Drums: big (a deep film d
 cloth, puff, slurp, step, thunder (2 to 8 s), whoosh; with or without a note: boing, china, creak, gull, metal, roll
 (timpani), shimmer, twang. Air: birds, cicadas.
 
-**Places sound as well as play.** Each place gets an `air` bed that runs slightly past its cuts. Each contact sounds
-precisely on its beat. Use a sound to draw the viewer across a cut, and fall silent right before the biggest moment. No
-effects under spoken words.
+**Places sound as well as play.** Each place gets an `air` bed that runs slightly past its cuts. Choose the moments
+the film exists for: a few, and more the longer it runs. Only those get an effect, exactly on its beat, and the
+biggest one gets a drop to silence just before it. Everything else stays unheard: when everything makes a sound,
+nothing stands out. In a story, every contact is heard; a sizzle reel follows `sizzle.md`. A pitched effect or a `hum` sits on the root or fifth of the
+chord under it; a buzz, whistle or foghorn lasts one or two beats and is never placed under a sustained chord. No effects under spoken
+words.
 
 **Synths and club drums.** Pitched: chip (8-bit), fm (a bright bell), pluck (arpeggios and stabs), supersaw (broad and
 bright; chords of 4 to 6 notes, short as stabs or long as pads, brighter as they get louder), synbass (MIDI 28 to 52;
@@ -166,7 +192,8 @@ travels to `open` (.15 is muffled, .5 warm, 1 bright) and holds there until the 
 a section up, drop to .15 over .05 beats and climb back to 1 across the section. ooh, a wordless sung note, is the only
 voice the score has.
 
-**An upbeat film (a launch, a promo, an update or a sizzle reel)** peaks at five to seven parts. A paper, paint or
+**An upbeat film (a launch, a promo, an update or a sizzle reel)** peaks at five to seven parts. An explainer or a
+training film for work is scored like one, only softer: chords and drums at .3 to .45, no pump. A paper, paint or
 nature world brings one instrument of its own on top of the beat. Left to defaults every film would get punch, smack
 and synbass, so choose beat, drums and bass from the tempo closest to the cut:
 
@@ -186,9 +213,11 @@ simple loop keep open, tamb, shaker and hat at .4 to .6. For pumping, put `pump:
 kick or punch then ducks pad and bass by as much as that many dB (use 6 to 12), and keys and lead less. Effects for what
 happens on screen sit above the music, in its key.
 
-The player brings the whole mix to a single loudness (raising it by up to 12 dB) and limits its peaks, so pushing levels
-won't make it louder. Remove `loudness: -14` from any film that gains a voice or a clip's sound, as soon as either comes
-in. Judge the balance during your look at the film (look.md): an upbeat film should have its drums loudest and the
+The player evens the music out to one loudness (lifting it by as much as 12 dB) and caps its peaks, which means
+neither `gain` nor the notes' levels make it play louder or softer; note levels only balance the parts against each
+other. To make the music quieter or louder on request, put `loudness` in the single `S.master` call in score.js, roughly
+4 dB a step: -20 for quieter, -12 for louder (-16 by default; above -10 it hardly gets any louder). When the film has a
+voice or a clip's sound, `loudness` stays at -16 or below unless they asked for louder music, and remove a louder one nobody asked for when either comes in. Judge the balance during your look at the film (look.md): an upbeat film should have its drums loudest and the
 chords sitting just under them, and ambient beds stay 8 to 12 dB below the music. The film plays with sound on; mute and
 volume belong to the viewer.
 
@@ -228,6 +257,35 @@ doesn't know makes no sound. Never try to synthesise speech or words in code.
   with a word or two swapped. Their own lyrics, the public domain, or just naming the song or singer is fine.
 - **On a later turn, if they asked for other music, name it in a plain line:** a mood and two instruments in everyday words, with no key, BPM or
   apology. Music off by request is a film with no score; mute and volume are the viewer's own.
+
+## Variations of the music
+
+This section serves one request: "Make music variations 2 and 3" (any numbers from 2 to 9, or just one), or the person
+asking for that in their own words while the film's view context carries `"music":"on"`; then take the two lowest numbers
+that have no module yet and are not laid.json's "take". Anywhere else, ignore it and don't bring up variations or the
+Music row: the film has a single score, so change it as asked. In any version but the first, read and write that
+version's modules.
+
+Read `score.js`, every `score-<n>.js` the film already has, `scenes.json` and `shared.js`. Then send a single batch that
+writes `modules/score-<n>.js` for every number asked for, and nothing more. A number that has its module already stays as
+it is; say so.
+
+- Every variation is a complete `kit.score(function (S, T) {…})` for the cut as it stands: score.js's tempo and `t0`,
+  sections that begin where scenes begin, an ending on the final card. score.js's `S.master` covers them all, apart from
+  `pump`, which each sets for itself.
+- **Notes and drums, nothing more.** No `fx` or `air` track, no `S.fx`: score.js's effects keep playing under whichever
+  variation is picked, so choose a key their pitched sounds fit.
+- The picture's hits (`kit.hits`, `kit.bounce`, `kit.slam`) go on following score.js's drums: put a hit of your own on
+  those beats.
+- **Different from the first bar,** from score.js and from one another: a different band (the dealt number plus its own),
+  groove and chords (another row of the lookups than the title gives). Make one calmer and one livelier, unless the
+  subject is grave.
+- The rest of this page still applies, and so does anything they wanted from the music earlier on.
+- Close with a line for each and how to choose: "Music 2: calm, felt piano over a soft kick. Music 3: bright, with plucks
+  and claps. Choose one on the Music row below the timeline."
+
+**Going to change the music of a film with a `score-<n>.js`?** Read laid.json in the same turn first: its `"music"`
+`"take"` says which one is playing (by-hand.md).
 
 ## An older score
 

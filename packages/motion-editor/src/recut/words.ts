@@ -3,6 +3,16 @@ const seconds = (value: number): string => String(Math.round(value * 10) / 10);
 export const sceneLasts = (number: number, length: number): string => `Scene ${number} now lasts ${seconds(length)} seconds`;
 export const sceneLastsWhy = (number: number, length: number, why: string): string => `${sceneLasts(number, length)}. ${why}`;
 export const FLASH_SHORTER = 'Any shorter could flash too fast.';
+export const VOICE_SHORTER = 'Any shorter would cut into the voiceover.';
+export const VOICE_AT_SPEED = 'At this speed, the scene would be too short for its voiceover.';
+export const FLASH_AT_DOUBLE = 'At double speed, this scene could flash too fast.';
+export const UNCHECKED_AT_DOUBLE = 'This scene couldn’t be checked for flashing, so it can’t play at double speed.';
+export const CHECKING_FLASH = 'Checking for flashing…';
+export const STILL_CHECKING = 'Still checking this scene for flashing. Try again in a moment.';
+export const voiceNeedsAt = (scene: string, minimum: number): string =>
+  `${scene} can’t be shorter than ${seconds(minimum)} ${seconds(minimum) === '1' ? 'second' : 'seconds'}. Its voiceover needs the time.`;
+/** A scene's length, with the speed it plays at when that is one of the offered speeds. */
+export const lengthAtSpeed = (length: string, speed: number | null): string => (speed === null ? length : `${length}, ${new Intl.NumberFormat().format(speed)}× speed`);
 export const VOICE_NO_LONGER_FITS = 'The voiceover no longer fits. You can undo or move a line.';
 export const sceneRenamed = (number: number): string => `Scene ${number} renamed`;
 export const LENGTH_CHANGE = 'Length change';
@@ -47,9 +57,9 @@ export const UNDO = 'Undo';
 export const HIDDEN_SCENES = 'Hidden scenes';
 export const SHOW = 'Show';
 export const showNamed = (name: string): string => `Show ${name}`;
-export const showsAgain = (agent: string, name: string): string => `${agent} changed the animation, so ${name} shows again.`;
+export const showsAgain = (agent: string, name: string): string => `${agent} changed the edit, so ${name} shows again.`;
 export const CANT_HIDE = 'This scene can’t be hidden.';
-export const STILL_UPDATING = 'Still updating the animation. Try again in a moment.';
+export const STILL_UPDATING = 'Still updating the edit. Try again in a moment.';
 
 export const SPLIT_REJOINED = (agent: string): string => `${agent} changed the length of a scene you split, so it plays as one scene again.`;
 export const TRIM_START = 'Start';
@@ -66,7 +76,7 @@ export const SPLIT_TIP = 'Cuts this scene in two at the playhead.';
 export const SPLIT = 'Split';
 export const SPLIT_WHY = {
   place: 'Put the playhead in this scene, at least half a second from either end.',
-  wait: 'Still updating the animation. Try again in a moment.',
+  wait: 'Still updating the edit. Try again in a moment.',
   other: 'This scene can’t be split.',
   near: 'Move the playhead further from this scene’s start or end.',
   short: 'This scene is too short to split.',

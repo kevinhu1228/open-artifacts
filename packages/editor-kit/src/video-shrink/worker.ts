@@ -12,7 +12,6 @@ import {
   BufferTarget,
   canEncodeVideo,
   Conversion,
-  getFirstEncodableAudioCodec,
   Input,
   Mp4OutputFormat,
   Output,
@@ -20,7 +19,8 @@ import {
   type AudioCodec,
   type ConversionAudioOptions,
 } from 'mediabunny';
-import { baselineCodec, encoderQueueSize, isWebKitBrowser, SHRINK_SOUND_BITRATE, soundCopyFits, type ShrinkCodec, type ShrinkPlan, type ShrinkProbe } from './plan.ts';
+import { defaultTracks, EncoderSilent, firstAudioCodec, installCodecFixes, longestShownSize, watchForSilence } from '../video-codecs/index.ts';
+import { SHRINK_SOUND_BITRATE, soundCopyFits, type ShrinkCodec, type ShrinkPlan, type ShrinkProbe } from './plan.ts';
 import type { ShrinkAnswer, ShrinkJob, ShrinkSound } from './protocol.ts';
 
 interface ShrinkWorkerScope {
@@ -36,96 +36,13 @@ const STALL_MS = 5000;
 /** An H.264 write that fails before this much of it is done is tried as VP9. */
 const EARLY = 0.1;
 
-class EncoderStalled extends Error {
-  constructor() {
-    super('the video encoder stopped answering');
-  }
-}
-
-/** Frames handed to the browser's encoders and chunks they gave back, and whether H.264 is held to Baseline. */
-const encoders = { baseline: false, framesIn: 0, chunksOut: 0, lastAnswer: 0 };
-
-/** WebKit's encoders may report an empty queue and send no `dequeue` while frames wait; until one shows it counts, its queue is worked out here. */
-const QUEUE_UNCOUNTED = typeof navigator !== 'undefined' && isWebKitBrowser(navigator.userAgent);
-
-const NativeEncoder: typeof VideoEncoder | undefined = globalThis.VideoEncoder;
-if (NativeEncoder) {
-  class CountingEncoder extends NativeEncoder {
-    #counts = !QUEUE_UNCOUNTED;
-    constructor(init: VideoEncoderInit) {
-      const self: { encoder?: CountingEncoder } = {};
-      super({
-        error: init.error,
-        output: (chunk, metadata) => {
-          encoders.chunksOut++;
-          encoders.lastAnswer = performance.now();
-          init.output(chunk, metadata);
-          if (self.encoder !== undefined && !self.encoder.#counts) self.encoder.dispatchEvent(new Event('dequeue'));
-        },
-      });
-      self.encoder = this;
-      if (!this.#counts) this.addEventListener('dequeue', (event) => {
-        if (event.isTrusted) this.#counts = true;
-      });
-    }
-    override get encodeQueueSize(): number {
-      const reported = super.encodeQueueSize;
-      if (reported > 0) this.#counts = true;
-      return encoderQueueSize(reported, encoders.framesIn, encoders.chunksOut, this.#counts);
-    }
-    override configure(config: VideoEncoderConfig): void {
-      super.configure(encoders.baseline ? { ...config, codec: baselineCodec(config.codec) } : config);
-    }
-    override encode(frame: VideoFrame, options?: VideoEncoderEncodeOptions): void {
-      if (encoders.framesIn === encoders.chunksOut) encoders.lastAnswer = performance.now();
-      encoders.framesIn++;
-      super.encode(frame, options);
-    }
-  }
-  globalThis.VideoEncoder = CountingEncoder;
-}
+const encoders = installCodecFixes();
+/** Whether H.264 is held to the Baseline profile for this job (and, through the page, for the next ones). */
+let baseline = false;
 
 const openInput = (file: Blob): Input => new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
 
 const SOUND_FOR: Record<ShrinkCodec, AudioCodec[]> = { avc: ['aac', 'opus'], vp9: ['opus'] };
-
-/** How long the AAC check waits for an answer; no answer by then counts as working. */
-const AAC_CHECK_MS = 2000;
-/** Errors from the AAC check that mean the encoder cannot really write AAC. */
-const AAC_FAILURES = new Set(['OperationError', 'NotSupportedError', 'EncodingError']);
-let aacCheck: Promise<boolean> | undefined;
-
-/**
- * Whether AAC really encodes here: some browsers say they can and then fail
- * on the first samples. Writes a tenth of a second of silence, once.
- */
-function aacWorks(): Promise<boolean> {
-  aacCheck ??= (async () => {
-    let encoder: AudioEncoder | undefined;
-    let failure: unknown;
-    const attempt = (async () => {
-      encoder = new AudioEncoder({ output: () => undefined, error: (error) => (failure = error) });
-      encoder.configure({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48_000, bitrate: 128_000 });
-      const silence = new AudioData({ format: 'f32-planar', sampleRate: 48_000, numberOfFrames: 4800, numberOfChannels: 2, timestamp: 0, data: new Float32Array(9600) });
-      encoder.encode(silence);
-      silence.close();
-      await encoder.flush();
-    })().catch((error: unknown) => (failure ??= error));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([attempt, new Promise<void>((resolve) => (timer = setTimeout(resolve, AAC_CHECK_MS)))]);
-    clearTimeout(timer);
-    if (encoder !== undefined && encoder.state !== 'closed') encoder.close();
-    return !(failure instanceof DOMException && AAC_FAILURES.has(failure.name));
-  })();
-  return aacCheck;
-}
-
-/** The first of `codecs` the browser writes sound in, passing over an AAC encoder that only says it works. */
-async function soundCodec(codecs: AudioCodec[], options: Parameters<typeof getFirstEncodableAudioCodec>[1]): Promise<AudioCodec | null> {
-  const first = await getFirstEncodableAudioCodec(codecs, options);
-  if (first !== 'aac' || (await aacWorks())) return first;
-  return getFirstEncodableAudioCodec(codecs.filter((codec) => codec !== 'aac'), options);
-}
 const SOUND_IN: Record<ShrinkCodec, AudioCodec> = { avc: 'aac', vp9: 'opus' };
 
 /** How the sound goes into a `codec` file: written again, copied as it is, or not at all. */
@@ -135,7 +52,7 @@ async function soundOptions(input: Input, codec: ShrinkCodec): Promise<Conversio
     if (!track) return null;
     if (typeof AudioEncoder !== 'undefined' && (await track.canDecode())) {
       const numberOfChannels = Math.max(1, Math.min(2, track.numberOfChannels));
-      const written = await soundCodec(SOUND_FOR[codec], { numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE });
+      const written = await firstAudioCodec(SOUND_FOR[codec], { numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE });
       if (written) return { codec: written, numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE, forceTranscode: true };
     }
     if (track.codec !== SOUND_IN[codec]) return null;
@@ -163,17 +80,18 @@ async function encodableSizes(width: number, height: number): Promise<{ codec: S
   return { codec: null };
 }
 
-async function probe(file: Blob): Promise<ShrinkProbe> {
+async function probe(file: Blob, longest: boolean): Promise<ShrinkProbe> {
   const input = openInput(file);
   try {
     const video = await input.getPrimaryVideoTrack();
     if (!video) return { width: 0, height: 0, duration: 0, fps: 0, decodable: false, codec: null, sound: false };
     const [decodable, duration, stats] = await Promise.all([video.canDecode(), input.computeDuration(), video.computePacketStats(120).catch(() => null)]);
-    const { codec, largestShort } = await encodableSizes(video.displayWidth, video.displayHeight);
+    const size = (longest && decodable ? await longestShownSize(video, duration) : null) ?? { width: video.displayWidth, height: video.displayHeight };
+    const { codec, largestShort } = await encodableSizes(size.width, size.height);
     const sound = codec !== null && (await soundOptions(input, codec)) !== null;
     return {
-      width: video.displayWidth,
-      height: video.displayHeight,
+      width: size.width,
+      height: size.height,
       duration,
       fps: stats?.averagePacketRate ?? 0,
       decodable,
@@ -202,16 +120,17 @@ interface Attempt {
 async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withSound: boolean, attempt: Attempt): Promise<Written> {
   const input = openInput(file);
   attempt.progress = 0;
-  encoders.framesIn = 0;
-  encoders.chunksOut = 0;
-  encoders.lastAnswer = performance.now();
+  encoders.reset(baseline);
+  const { silent, stop } = watchForSilence(encoders, STALL_MS);
   let conversion: Conversion | undefined;
-  let watch: ReturnType<typeof setInterval> | undefined;
   try {
     const hadSound = (await input.getPrimaryAudioTrack().catch(() => null)) !== null;
     const sound = withSound && plan.withSound ? await soundOptions(input, codec) : null;
     attempt.writingSound = sound !== null && sound.codec !== undefined;
-    const output = new Output({ format: codec === 'avc' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(), target: new BufferTarget() });
+    const source = await input.getPrimaryVideoTrack();
+    const matrix = source ? (await source.getColorSpace().catch(() => null))?.matrix : null;
+    encoders.writeColours(matrix === undefined || matrix === null || matrix === 'bt709');
+    const output = defaultTracks(new Output({ format: codec === 'avc' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(), target: new BufferTarget() }));
     conversion = await Conversion.init({
       input,
       output,
@@ -242,21 +161,17 @@ async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withS
       attempt.progress = value;
       answer({ kind: 'progress', value });
     };
-    const stalled = new Promise<never>((_, reject) => {
-      watch = setInterval(() => {
-        if (encoders.framesIn > encoders.chunksOut && performance.now() - encoders.lastAnswer > STALL_MS) reject(new EncoderStalled());
-      }, 500);
-    });
-    await Promise.race([made.execute(), stalled]);
+    await Promise.race([made.execute(), silent]);
     const bytes = output.target.buffer;
     if (!bytes) throw new Error('the encoder wrote nothing');
     const keptSound = made.utilizedTracks.some((track) => track.isAudioTrack());
     return { bytes, type: codec === 'avc' ? 'video/mp4' : 'video/webm', sound: !hadSound ? 'none' : keptSound ? 'kept' : 'dropped' };
   } catch (error) {
+    encoders.closeAll();
     void conversion?.cancel().catch(() => undefined);
     throw error;
   } finally {
-    clearInterval(watch);
+    stop();
     input.dispose();
   }
 }
@@ -266,8 +181,8 @@ async function writeAs(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withSou
   try {
     return await writeOnce(file, plan, codec, withSound, attempt);
   } catch (error) {
-    if (codec !== 'avc' || encoders.baseline || !(error instanceof EncoderStalled)) throw error;
-    encoders.baseline = true;
+    if (codec !== 'avc' || baseline || !(error instanceof EncoderSilent)) throw error;
+    baseline = true;
     return writeOnce(file, plan, codec, withSound, attempt);
   }
 }
@@ -277,7 +192,7 @@ async function writeWithSound(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, 
   try {
     return await writeAs(file, plan, codec, true, attempt);
   } catch (error) {
-    if (!attempt.writingSound || error instanceof EncoderStalled) throw error;
+    if (!attempt.writingSound || error instanceof EncoderSilent) throw error;
     return writeAs(file, plan, codec, false, attempt);
   }
 }
@@ -292,7 +207,7 @@ async function encode(file: Blob, plan: ShrinkPlan): Promise<Written> {
   try {
     return await writeWithSound(file, plan, plan.codec, attempt);
   } catch (error) {
-    if (plan.codec !== 'avc' || (attempt.progress >= EARLY && !(error instanceof EncoderStalled)) || !(await vp9Fits(plan))) throw error;
+    if (plan.codec !== 'avc' || (attempt.progress >= EARLY && !(error instanceof EncoderSilent)) || !(await vp9Fits(plan))) throw error;
     return writeWithSound(file, { ...plan, codec: 'vp9' }, 'vp9', attempt);
   }
 }
@@ -302,9 +217,9 @@ const failed = (error: unknown): void => answer({ kind: 'failed', message: error
 scope.onmessage = (event) => {
   const job = event.data;
   if (job.kind === 'probe') {
-    probe(job.file).then((found) => answer({ kind: 'probed', probe: found }), failed);
+    probe(job.file, job.longest === true).then((found) => answer({ kind: 'probed', probe: found }), failed);
     return;
   }
-  encoders.baseline = job.baseline;
-  encode(job.file, job.plan).then((written) => answer({ kind: 'encoded', ...written, baseline: encoders.baseline }, [written.bytes]), failed);
+  baseline = job.baseline;
+  encode(job.file, job.plan).then((written) => answer({ kind: 'encoded', ...written, baseline }, [written.bytes]), failed);
 };

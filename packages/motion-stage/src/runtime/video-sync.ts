@@ -184,6 +184,8 @@ export interface VideoClock {
   /** Film seconds per played second at this moment; clips play at it while the scenes are retimed. */
   rate: number;
   retimed: boolean;
+  /** Played seconds per second while the page plays. */
+  pace: number;
 }
 
 /**
@@ -210,7 +212,7 @@ function syncVideo(video: HTMLVideoElement, t: FilmSeconds, mode: VideoMode, eps
   if (mode === 'play' && time.live && !time.explicit) {
     const steady = !video.paused && !video.seeking && video.readyState >= 3;
     const drift = time.at - video.currentTime;
-    const rate = nudgedRate(steady ? drift : 0, clock.retimed ? clock.rate : 1);
+    const rate = nudgedRate(steady ? drift : 0, (clock.retimed ? clock.rate : 1) * clock.pace);
     if (Math.abs(video.playbackRate - rate) > 1e-4) video.playbackRate = rate;
     if ((video.paused || steady) && Math.abs(drift) > RESEEK_SECONDS) video.currentTime = time.at;
     if (video.paused) {

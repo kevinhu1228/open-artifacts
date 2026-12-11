@@ -6,7 +6,9 @@ import {
   REFACED_MODULE,
   RETOUCHED_MODULE,
   RETYPED_MODULE,
+  collectSourceColors,
   filmModule,
+  filmSources,
   parseFetchedFontsRecord,
   parseHandTitles,
   parseRecoloredRecord,
@@ -74,4 +76,20 @@ export function recordsWithChanges(records: FilmRecords): string[] {
   if (records.refaced !== null) names.push(`modules/${REFACED_MODULE}`);
   if (records.handTitles !== null && records.handTitles.length > 0) names.push(`modules/${HAND_TITLES_MODULE}`);
   return names;
+}
+
+const colorsOf = new WeakMap<Pick<Film, 'script' | 'modules'>, ReadonlySet<string>>();
+
+/** Every colour the film's code writes (lower case); none when its code cannot be read for colours. */
+export function filmColors(film: Pick<Film, 'script' | 'modules'>): ReadonlySet<string> {
+  let colors = colorsOf.get(film);
+  if (colors === undefined) {
+    try {
+      colors = new Set([...collectSourceColors(filmSources(film))].map((color) => color.toLowerCase()));
+    } catch {
+      colors = new Set();
+    }
+    colorsOf.set(film, colors);
+  }
+  return colors;
 }

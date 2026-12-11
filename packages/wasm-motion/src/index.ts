@@ -19,6 +19,7 @@ export {
   FLASH_SAMPLE_PADDING_SECONDS,
   analyzeFlashes,
   createFlashAnalyzer,
+  flashesTooFast,
   flashSafeScale,
   planFlashSampling,
 } from './flash.ts';

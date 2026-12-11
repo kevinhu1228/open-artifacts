@@ -33,7 +33,9 @@ export type { GifPlan, GifPreset, GifPresetName, VideoFramePlan, VideoHeight, Vi
 export { VideoPartError } from './clip/problem.ts';
 export type { VideoFileFacts, VideoPart, VideoPartProblem } from './clip/problem.ts';
 export { convertVideoPart, readVideoFile } from './clip/in-worker.ts';
-export type { StartVideoWorker, VideoPartOptions } from './clip/in-worker.ts';
+export { opusSoundAsWebm } from './clip/opus-sound.ts';
+export { silenceVideoSpans, silentFrames } from './clip/silence.ts';
+export type { ReadVideoOptions, StartVideoWorker, VideoPartOptions } from './clip/in-worker.ts';
 export { describeVideoFormat } from './video/format.ts';
 export type { ExportAudioCodec, ExportVideoCodec, VideoFormat, VideoPlan } from './video/format.ts';
 export { newEncoderMemory } from './video/attempts.ts';
@@ -69,6 +71,7 @@ export {
 export type { ExportCheckCode, SourceRefusalCode } from './errors.ts';
 export { exportFileStem, exportFilename } from './filename.ts';
 export { createRasterHost } from './raster/host.ts';
+export { stageExportFrame } from './stage-frame.ts';
 export type { RasterCache, RasterHost, RasterHostOptions } from './raster/host.ts';
 
 export { STANDALONE_MAX_BYTES, standaloneFile, standaloneFilm, standaloneHtml } from './standalone/html.ts';

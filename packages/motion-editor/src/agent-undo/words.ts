@@ -1,4 +1,4 @@
-export const AGENT_CHANGED = 'The agent changed the animation';
+export const AGENT_CHANGED = 'The agent changed the edit';
 export const UNDO = 'Undo';
 export const CHECKING = 'Checking for newer edits…';
 export const UNDONE = 'The agent’s change undone';
@@ -10,7 +10,7 @@ export const CANT_CHECK = 'Can’t check for newer edits. Check your connection 
 export const NEWER_EDITS = 'Can’t undo. Newer edits would be lost. Ask the agent instead.';
 export const EDITS_WHILE_WORKING = 'Can’t undo. Edits made while the agent worked would be lost. Ask the agent instead.';
 export const MISSED_START = 'Can’t undo. This page may have missed the start of the change. Ask the agent instead.';
-export const MEDIA_REPLACED = 'Can’t undo. A recording, picture, video, or font was replaced or removed.';
+export const MEDIA_REPLACED = 'Can’t undo. A file was replaced or removed.';
 export const TOO_BIG = 'Can’t undo. This animation is too big. Ask the agent instead.';
 export const NO_REDO = 'The agent’s change can no longer be redone.';
 export const NO_UNDO = 'The agent’s change can no longer be undone.';

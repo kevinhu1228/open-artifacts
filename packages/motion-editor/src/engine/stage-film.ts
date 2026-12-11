@@ -1,6 +1,8 @@
 import { DEFAULT_NARRATION_LIMITS } from '@openartifactsai/motion-audio';
 import { EXPORT_SETTINGS, HAND_TITLES_MODULE, RETOUCHED_MODULE, type Film, type FilmAsset, type FilmModule } from '@openartifactsai/motion-core';
+import { namesAnimFile, namesMotifs } from '@openartifactsai/motion-stage';
 import type { RenderMode, StageAsset, StageFaces, StageFilm, StageModule } from '@openartifactsai/motion-stage';
+import type { StandInFont } from './stand-in-fonts.ts';
 
 /** Reads an asset's bytes (`null`: not to be had) and the URL a clip streams from. */
 export interface AssetReader {
@@ -19,7 +21,7 @@ export function stageModules(film: { modules: readonly FilmModule[] }): StageMod
   return film.modules.filter((module) => module.name !== RETOUCHED_MODULE && module.name !== HAND_TITLES_MODULE).map((module) => ({ name: module.name, kind: module.kind, text: module.text }));
 }
 
-async function stageAsset(asset: FilmAsset, reader: AssetReader): Promise<StageAsset | null> {
+async function stageAsset(asset: FilmAsset, reader: AssetReader, standIn?: (file: string) => Promise<StandInFont>): Promise<StageAsset | 'unshown' | null> {
   const base = { name: asset.name, mime: asset.mime, w: asset.w ?? 0, h: asset.h ?? 0 };
   if (streamsFromUrl(asset.mime)) {
     const url = reader.url(asset.ref);
@@ -27,7 +29,36 @@ async function stageAsset(asset: FilmAsset, reader: AssetReader): Promise<StageA
   }
   const bytes = await reader.bytes(asset.ref);
   // The port transfers nothing, so the kept buffer is copied by structured clone, never detached.
-  return bytes === null ? null : { ...base, bytes };
+  if (bytes !== null) return asset.mime !== 'application/json' || readsAsJson(bytes) ? { ...base, bytes } : null;
+  if (standIn === undefined || !asset.mime.startsWith('font/')) return null;
+  const font = await standIn(asset.name);
+  if (font === null || font === 'unshown') return font;
+  return { ...base, mime: 'font/woff2', bytes: font.bytes, ...(font.upright ? { upright: true } : {}) };
+}
+
+/** True when the bytes are UTF-8 text that parses as JSON: a JSON asset that does not is left out. */
+export function readsAsJson(bytes: ArrayBuffer): boolean {
+  try {
+    JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A 1×1 PNG with nothing in it. */
+const BLANK_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='), (char) => char.charCodeAt(0));
+const BLANK_SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+
+/**
+ * The film for stills, with a blank picture (an empty SVG for an SVG) in place of each picture that could not be read,
+ * so a frame still draws where the film shows one.
+ */
+export function withBlankPictures<Loaded extends { assets: StageAsset[] }>(stageFilm: Loaded, assets: readonly FilmAsset[], missing: readonly string[]): Loaded {
+  const blanks: StageAsset[] = assets
+    .filter((asset) => missing.includes(asset.name) && asset.mime.startsWith('image/'))
+    .map((asset) => ({ name: asset.name, mime: asset.mime, w: asset.w ?? 0, h: asset.h ?? 0, bytes: (asset.mime === 'image/svg+xml' ? BLANK_SVG : BLANK_PNG).slice().buffer }));
+  return blanks.length === 0 ? stageFilm : { ...stageFilm, assets: [...stageFilm.assets, ...blanks] };
 }
 
 /** The code the stage runs (records applied, see `applied-film.ts`) and the typefaces it declares. */
@@ -37,12 +68,56 @@ export interface StageCode {
   faces: StageFaces | null;
 }
 
-/** What the stage loads for a film; assets that cannot be had are left out (the film's own code then says so). */
-export async function buildStageFilm(film: Film, code: StageCode, mode: RenderMode, reader: AssetReader): Promise<{ stageFilm: StageFilm; missing: string[] }> {
-  const loaded = await Promise.all(film.assets.map((asset) => stageAsset(asset, reader)));
+let animPlayer: Promise<string | null> | null = null;
+
+/** The player for animation files, fetched the first time a film needs it. */
+function loadAnimPlayer(): Promise<string | null> {
+  animPlayer ??= import('virtual:motion-stage-anim').then(
+    (loaded) => loaded.default,
+    () => {
+      animPlayer = null;
+      return null;
+    },
+  );
+  return animPlayer;
+}
+
+let motifs: Promise<string | null> | null = null;
+
+/** The motifs' script, fetched the first time a film draws with `kit.motifs`. */
+function loadMotifs(): Promise<string | null> {
+  motifs ??= import('virtual:motion-stage-motifs').then(
+    (loaded) => loaded.default,
+    () => {
+      motifs = null;
+      return null;
+    },
+  );
+  return motifs;
+}
+
+/**
+ * What the stage loads for a film; assets that cannot be had are left out (the film's own code then says so). A font
+ * file that cannot be had is drawn from `standIn` when it gives one; one whose stand-in holds none of the letters the
+ * film shows is left out without a word.
+ */
+export async function buildStageFilm(
+  film: Film,
+  code: StageCode,
+  mode: RenderMode,
+  reader: AssetReader,
+  standIn?: (file: string) => Promise<StandInFont>,
+): Promise<{ stageFilm: StageFilm; missing: string[] }> {
+  const texts = [code.script, ...code.modules.map((module) => module.text)];
+  const [loaded, player, drawn] = await Promise.all([
+    Promise.all(film.assets.map((asset) => stageAsset(asset, reader, standIn))),
+    namesAnimFile(texts) ? loadAnimPlayer() : null,
+    namesMotifs(texts) ? loadMotifs() : null,
+  ]);
   const assets: StageAsset[] = [];
   const missing: string[] = [];
   loaded.forEach((asset, index) => {
+    if (asset === 'unshown') return;
     if (asset !== null) assets.push(asset);
     else missing.push(film.assets[index]?.name ?? '');
   });
@@ -55,6 +130,8 @@ export async function buildStageFilm(film: Film, code: StageCode, mode: RenderMo
       narration: { maxLines: DEFAULT_NARRATION_LIMITS.maxLines, maxLineSeconds: DEFAULT_NARRATION_LIMITS.maxLineSeconds },
       clippedTextWaitMs: EXPORT_SETTINGS.clippedTextWaitMs,
       mode,
+      ...(player !== null ? { animPlayer: player } : {}),
+      ...(drawn !== null ? { motifs: drawn } : {}),
     },
     missing,
   };

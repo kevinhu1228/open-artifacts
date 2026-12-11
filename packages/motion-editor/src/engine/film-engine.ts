@@ -15,6 +15,7 @@ import {
   filmModule,
   filmSeconds,
   paletteFallback,
+  retouchedWithPaletteLinks,
   type Film,
   type FilmRecordsHeld,
   type MissingFont,
@@ -23,18 +24,19 @@ import {
 import type { HostToStage, RenderMode, StageFilm, StageMeta, StageToHost } from '@openartifactsai/motion-stage';
 import { toast } from '@openartifactsai/ui';
 import type { FilmSource } from '../host/live-film.ts';
-import { addConsoleLine, useFilm } from '../stores/film.ts';
+import { addConsoleLine, selectDuration, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { applyFilmRecords, failedTryNote, filmTryCodes, recordsHeld, type FilmTryCode } from './applied-film.ts';
 import { useCameUp } from './came-up.ts';
 import { filmStageFaces, type FilmFontsIo } from './film-faces.ts';
 import { PlaybackLoop } from './playback-loop.ts';
-import { readFilmRecords, type FilmRecords } from './records.ts';
+import { filmColors, readFilmRecords, type FilmRecords } from './records.ts';
 import { loadFilmSound } from './sound.ts';
 import { withClipSound, type FootageState } from './clip-sound.ts';
 import { StageController, type FrameMessage, type ReadyMessage } from './stage-controller.ts';
 import { readStageMeta } from './stage-meta.ts';
-import { buildStageFilm, stageKey, stageModules, type AssetReader } from './stage-film.ts';
+import { buildStageFilm, stageKey, stageModules, withBlankPictures, type AssetReader } from './stage-film.ts';
+import { standInFontReader } from './stand-in-fonts.ts';
 import { ThumbnailCache } from './thumbnails.ts';
 import { SOUND_FAILED, STAGE_TITLE } from './words.ts';
 
@@ -131,7 +133,7 @@ export class FilmEngine {
     this.playback = new PlaybackLoop({
       stage: this.stage,
       sound: this.sound,
-      duration: () => useFilm.getState().meta?.duration ?? 0,
+      duration: () => selectDuration(useFilm.getState()),
       onTick: (tick) => usePlayback.setState(tick),
     });
   }
@@ -169,7 +171,7 @@ export class FilmEngine {
     this.stage.send(message);
   }
 
-  /** Listens to what the stage says beyond playback (`texts`, `layers`, `looked`, `frame-error`). */
+  /** Listens to what the stage says beyond playback (`texts`, `layers`, `looked`, `frame-error`), and each `ready` once the page has taken it. */
   onStageMessage(listener: (message: StageToHost) => void): () => void {
     this.#stageListeners.add(listener);
     return () => void this.#stageListeners.delete(listener);
@@ -279,7 +281,7 @@ export class FilmEngine {
     const records = readFilmRecords(film);
     const hasScript = film.script.trim() !== '';
     // Before the stores tell of it: a reading of the layers they set off is of the film with the record laid.
-    this.stage.retouch(records.retouched);
+    this.stage.retouch(retouchedWithPaletteLinks(records.retouched, records.recolored?.colors ?? [], filmColors(film)));
     this.stage.titles(filmModule(film, HAND_TITLES_MODULE)?.text ?? null);
     useFilm.setState({
       film,
@@ -312,7 +314,14 @@ export class FilmEngine {
     const applied = applyFilmRecords(film, records);
     const fonts = this.#fonts === undefined ? null : await filmStageFaces(applied.script, applied.modules, this.#fonts);
     if (token !== this.#loadToken) return;
-    const { stageFilm, missing } = await buildStageFilm(film, { script: applied.script, modules: applied.modules, faces: fonts?.faces ?? null }, this.#mode, this.#assets);
+    const standIn = standInFontReader({
+      script: applied.script,
+      modules: applied.modules,
+      assets: film.assets,
+      fetcher: this.#fonts?.fetcher(),
+      note: (text) => addConsoleLine({ level: 'info', text }),
+    });
+    const { stageFilm, missing } = await buildStageFilm(film, { script: applied.script, modules: applied.modules, faces: fonts?.faces ?? null }, this.#mode, this.#assets, standIn);
     if (token !== this.#loadToken) return;
     for (const text of [...applied.warnings, ...(fonts?.warnings ?? [])]) addConsoleLine({ level: 'warn', text });
     for (const text of fonts?.infos ?? []) addConsoleLine({ level: 'info', text });
@@ -324,7 +333,7 @@ export class FilmEngine {
     const revision = useFilm.getState().revision + 1;
     // The film on show keeps playing while the new one loads; anything else gives way to the loading state.
     useFilm.setState((state) => ({ revision, stage: state.stage === 'ready' ? 'ready' : 'loading' }));
-    this.thumbnails.setFilm(stageFilm, revision);
+    this.thumbnails.setFilm(withBlankPictures(stageFilm, film.assets, missing), revision);
     this.#stageFilm = stageFilm;
     tell(this.#loadListeners, { stageFilm, missingFonts: fonts?.prepared?.absent ?? [] });
     const tries = filmTryCodes(film, records, applied).map((code, index) => ({
@@ -360,6 +369,7 @@ export class FilmEngine {
     const meta = readStageMeta(message.meta);
     useFilm.setState({ stage: 'ready', meta, clock: clockFromMeta(meta, records), stageProblem: null, loadMs: message.loadMs });
     this.playback.stageReady();
+    tell(this.#stageListeners, message);
     const token = this.#loadToken;
     const film = this.#film;
     const give = (input: FilmSoundInput): void => {

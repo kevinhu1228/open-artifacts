@@ -1,11 +1,24 @@
-import { DEFAULT_ENTER_SECONDS, enterLook, enterProgress, enterSeconds, isSceneEnterKind, type SceneEnter, type SceneEnterKind } from '@openartifactsai/motion-core';
+import {
+  DEFAULT_ENTER_SECONDS,
+  enterLook,
+  enterProgress,
+  enterSeconds,
+  isSceneEnterKind,
+  type SceneEnter,
+  type SceneEnterKind,
+  type SceneFault,
+  type SceneFaultWhen,
+  type SharedFault,
+} from '@openartifactsai/motion-core';
 import { pickedEntrance, playedPieces, type PlayedPiece } from '../recut.ts';
 import type { RenderMode, SceneEntrance, SceneReport } from '../../protocol.ts';
 import type { Kit } from '../kit/index.ts';
 import { sceneSeed } from '../kit/random.ts';
 import { inkOn } from './card.ts';
-import { readScenes, sharedParts } from './read.ts';
+import { sceneFault, type RunningModule } from './faults.ts';
+import { readScenes, sharedNumber, sharedParts } from './read.ts';
 import type { SceneEntry } from './read.ts';
+import { giveSeam, type Arrival } from './seams.ts';
 import { scopedKit } from './scoped.ts';
 import type { Mounting } from './scoped.ts';
 
@@ -16,6 +29,8 @@ export interface SceneSystem {
   /** Runs a js module with `kit` in reach (`own`: strict, in a scope of its own); gives back what it threw, or null. */
   run(name: string, kit: Kit, own: boolean): unknown;
   reseed(seed: number): void;
+  /** The line the page gave for what the last module run threw, or null. */
+  thrownAt?(): number | null;
   /** Hears what deferred code throws while the film loads. */
   late(handler: ((error: unknown) => void) | null): void;
   now(): number;
@@ -29,6 +44,10 @@ export interface SceneSystem {
   mode(): RenderMode;
   /** Told, as a scene's module is about to run, whose code it is: the scene's id, or null for a shared module or the score. */
   scene?(id: string | null): void;
+  /** The music variation picked by hand: 1 is score.js's own. */
+  take?(): number;
+  /** Given the picked variation's score once its module has run; null when it wrote none. */
+  taken?(take: number, write: ((builder: unknown) => void) | null): void;
 }
 
 export interface SceneApi {
@@ -65,6 +84,7 @@ export interface SceneCut {
   duration: number;
   background: string;
   chapters: Array<{ t: number; label: string }>;
+  speed?: number;
   init(): Promise<void>;
   render(t: number): unknown;
   score?: (builder: unknown) => void;
@@ -117,6 +137,8 @@ export interface InstalledScenes {
   api: SceneApi;
   states: () => SceneReport[] | null;
   entrances: SceneEntrances;
+  /** The kit of the scene being brought up (its module running, or its init), while one is. */
+  mounting: () => Kit | null;
 }
 
 /** A film written one scene at a time. Adds kit.scene, kit.scenes, kit.score and kit.narration. */
@@ -125,14 +147,25 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
   const said = new Set<string>();
   const greys = new WeakSet<HTMLElement>();
   const definitions: ById<SceneDefinition> = new Map();
-  const kits: ById<Kit> = new Map();
-  const boxes: ById<HTMLElement> = new Map();
-  const pens: ById<() => void> = new Map();
-  const cards: ById<HTMLElement> = new Map();
-  let list: SceneEntry[] | null = null;
-  let open: string | null = null;
-  let mounting: Mounting | null = null;
+  /** Why each scene that failed did, and the shared module that had failed first by then. */
+  const faults = new Map<string, { why: SceneFault; first: SharedFault | null }>();
+  let firstShared: SharedFault | null = null;
+  const kits: ById<Kit> = new Map(),
+    pens: ById<() => void> = new Map();
+  const boxes: ById<HTMLElement> = new Map(),
+    cards: ById<HTMLElement> = new Map();
+  let list: SceneEntry[] | null = null,
+    open: string | null = null;
+  let mounting: Mounting | null = null,
+    mountingKit: Kit | null = null;
+  const faultIn = (error: unknown, when: SceneFaultWhen, own: RunningModule): SceneFault =>
+    sceneFault(error, when, own, {
+      thrownLine: sys.thrownAt?.() ?? null,
+      lines: (name) => (kit.module(name) ?? '').split('\n').length,
+      sceneNumber: (id) => (list?.findIndex((scene) => scene.id === id) ?? -1) + 1,
+    });
   let scoreWrite: ((builder: unknown, times: Record<string, number>) => void) | null = null;
+  const writtenScore = (): typeof scoreWrite => scoreWrite;
   let speak: ((times: Record<string, number>) => unknown) | null = null;
   let shown: HTMLElement | null = null;
   let ground = '#ffffff';
@@ -143,6 +176,8 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
   let runs: PlayedPiece[] = [];
   let ins: Array<{ kind: SceneEnterKind; dur: number } | null> = [];
   let begins: number[] = [];
+  /** The drawings scenes arrive by, by the arriving piece. */
+  const arrivals = new Map<string, Arrival>();
   let held: (from: string) => HTMLImageElement | null = () => null;
   /** The held picture on the stage, and what a push moved: [node, its own translate, its priority]. */
   let laid: HTMLImageElement | null = null;
@@ -253,17 +288,38 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
     mounting = me;
     const stage = box();
     const scoped = scopedKit(kit, stage, start, scene.dur, me, sys.run);
+    giveSeam(scoped, {
+      before() {
+        const k = runs.findIndex((piece) => piece.id === scene.id);
+        const piece = runs[k];
+        const last = runs[k - 1];
+        if (!piece || !last || ins[k] || !piece.start || !last.end) return null;
+        return { id: last.id, from: piece.a0 - start };
+      },
+      arrive(arrival) {
+        if (arrivals.has(scene.id)) return false;
+        arrivals.set(scene.id, arrival);
+        return true;
+      },
+    });
     const typed = kit.typing.times.length;
+    let when: SceneFaultWhen = 'read';
+    let unnamed = false;
     const fail = (error: unknown): void => {
       mounting = null;
+      mountingKit = null;
       me.gone = true;
       kit.typing.times.length = typed;
       tell(scene.id, 'load', error);
+      const own: RunningModule = { name: sceneFile(scene.id), in: 'scene', n: (list?.indexOf(scene) ?? -1) + 1 };
+      const late = me.late !== null && me.late.error === error;
+      faults.set(scene.id, { why: unnamed ? { kind: 'unnamed' } : faultIn(error, late ? 'later' : when, own), first: firstShared });
       if (me.late && me.late.error !== error) console.error(LATE + words(me.late.error));
     };
     sys.resetFx();
     show(stage);
     seed(scene.id, 0);
+    mountingKit = scoped;
     open = scene.id;
     sys.scene?.(scene.id);
     const thrown = sys.run(sceneFile(scene.id), scoped, true);
@@ -271,10 +327,15 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
     sys.scene?.(null);
     if (thrown) return fail(thrown);
     const definition = definitions.get(scene.id);
-    if (!definition) return fail("the module must call kit.scene('" + scene.id + "', { render(t, kit) { … } })");
+    if (!definition) {
+      unnamed = true;
+      return fail("the module must call kit.scene('" + scene.id + "', { render(t, kit) { … } })");
+    }
     try {
+      when = 'init';
       if (definition.rough) grey(stage);
       if (definition.init) await within(definition.init(scoped), ms, me);
+      when = 'render';
       // Its first frame is tried, so a render that can never draw is a scene that failed. A promise is not waited for.
       seed(scene.id, 0);
       const first = definition.render(0, scoped);
@@ -288,6 +349,7 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
       boxes.set(scene.id, stage);
       kits.set(scene.id, scoped);
       mounting = null;
+      mountingKit = null;
       sys.box(stage);
     } catch (error) {
       fail(error);
@@ -342,6 +404,24 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
     const before = runs[i - 1];
     const piece = runs[i];
     return ins[i] && before && piece && boxes.has(before.of) && boxes.has(piece.of) ? { from: before.id, t: Math.max(0, (begins[i] ?? 0) - HELD_BEFORE_S) } : null;
+  };
+  /** The arrival of piece `k`, where both sides of its seam play and the piece before has time for it. */
+  const arrivalOf = (k: number): Arrival | null => {
+    const piece = runs[k];
+    const last = runs[k - 1];
+    const arrival = piece ? arrivals.get(piece.id) : undefined;
+    if (!arrival || !piece || !last || arrival.from !== last.id || ins[k] || !piece.start || !last.end || !drawn(piece) || !drawn(last)) return null;
+    return last.nat >= arrival.lead - 1e-6 && piece.nat >= arrival.end - 1e-6 ? arrival : null;
+  };
+  /** Draws the arrival under way at film time `t`: the next piece's over the end of this one, or this one's own. */
+  const arriveAt = (t: number): void => {
+    const k = showing(t);
+    const local = t - (begins[k] ?? 0);
+    const nat = runs[k]?.nat ?? 0;
+    const next = arrivalOf(k + 1);
+    const own = arrivalOf(k);
+    if (next && local - nat >= -next.lead) next.draw(Math.min(local - nat, -1e-6));
+    else if (own && local < own.end) own.draw(Math.max(0, local));
   };
   const showing = (t: number): number => {
     let i = 0;
@@ -445,6 +525,7 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
     }
     times['END'] = end;
     begins = runs.map((piece) => piece.a0);
+    arrivals.clear();
     const cut: SceneCut = {
       width: record.width,
       height: record.height,
@@ -452,6 +533,7 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
       duration: end,
       background: ground,
       chapters: scenes.map((scene, i) => ({ t: starts[i] ?? 0, label: scene.name })),
+      ...(record.speed !== undefined ? { speed: record.speed } : {}),
       async init() {
         const have = kit.modules();
         const css = kit.module('base.css');
@@ -466,9 +548,16 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
           mounting.late = { error: error || new Error('error') };
           hurry(mounting);
         });
+        faults.clear();
+        firstShared = null;
         const aside = (name: string): void => {
           const thrown = have.includes(name) ? sys.run(name, kit, true) : null;
-          if (thrown) console.error(name + ': ' + words(thrown));
+          if (!thrown) return;
+          console.error(name + ': ' + words(thrown));
+          const number = sharedNumber(name);
+          if (number === null || firstShared !== null) return;
+          const n = number === 'main' ? undefined : number;
+          firstShared = { ...(n === undefined ? {} : { n }), why: faultIn(thrown, 'read', { name, in: 'shared', ...(n === undefined ? {} : { n }) }) };
         };
         if (css !== null) kit.css(css);
         sys.scene?.(null);
@@ -485,6 +574,8 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
           unwritten--;
           await mount(scene, starts[i] ?? 0, Math.max(KEPT_MS, Math.min(MOST_MS, LOAD_MS - (sys.now() - began) - KEPT_MS * unwritten)));
         }
+        // A picked variation gets the times as score.js was given them, whatever score.js does to its own.
+        const takeTimes: Record<string, number> = Object.assign(Object.create(null), times);
         seed('score.js', 0);
         aside('score.js');
         const write = scoreWrite;
@@ -493,6 +584,24 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
             seed('score.js', 0);
             write(builder, times);
           };
+        const take = sys.take?.() ?? 1;
+        const takeModule = `score-${take}.js`;
+        if (take > 1 && have.includes(takeModule)) {
+          scoreWrite = null;
+          seed(takeModule, 0);
+          aside(takeModule);
+          const variation = writtenScore();
+          scoreWrite = write;
+          sys.taken?.(
+            take,
+            variation === null
+              ? null
+              : (builder) => {
+                  seed(takeModule, 0);
+                  variation(builder, takeTimes);
+                },
+          );
+        }
         if (sys.voice) {
           // narration.js gets a copy of the times, and a kit.score call it makes is undone: the score is the same with the voice or without it.
           const kept = scoreWrite;
@@ -537,7 +646,14 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
         };
         // The piece before, held as a picture, laid over this one as it comes on.
         const at = showing(t);
-        const enter = (): void => lay(entering(at, t - (begins[at] ?? 0)), sceneBox);
+        const enter = (): void => {
+          try {
+            arriveAt(t);
+          } catch (error) {
+            console.error('kit.scene ' + scene.id + ': the drawing that brings on the next scene failed: ' + words(error));
+          }
+          lay(entering(at, t - (begins[at] ?? 0)), sceneBox);
+        };
         try {
           const drawn = definition.render(t - start, sceneKit);
           const pen = sketching() ? pens.get(scene.id) : undefined;
@@ -564,11 +680,13 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
   const states = (): SceneReport[] | null => {
     if (!list) return null;
     const have = kit.modules();
-    return list.map((scene) => ({
-      id: scene.id,
-      state: !have.includes(sceneFile(scene.id)) ? 'todo' : !boxes.has(scene.id) ? 'failed' : definitions.get(scene.id)?.rough ? 'rough' : 'final',
-    }));
+    return list.map((scene): SceneReport => {
+      const state = !have.includes(sceneFile(scene.id)) ? 'todo' : !boxes.has(scene.id) ? 'failed' : definitions.get(scene.id)?.rough ? 'rough' : 'final';
+      const fault = state === 'failed' ? faults.get(scene.id) : undefined;
+      if (fault === undefined) return { id: scene.id, state };
+      return { id: scene.id, state, why: fault.why, ...(fault.first === null ? {} : { first: fault.first }) };
+    });
   };
 
-  return { api, states, entrances };
+  return { api, states, entrances, mounting: () => mountingKit };
 }

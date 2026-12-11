@@ -12,6 +12,12 @@ import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
 import { versionContext } from '../versions/context.ts';
 import { useVersions } from '../versions/store.ts';
+import { useLaidUi } from '../laid/state.ts';
+import { useLayers } from '../layers/store.ts';
+import { useTitles } from '../titles/store.ts';
+import { useText } from '../text/text-store.ts';
+import { playSeconds } from '@openartifactsai/motion-core';
+import { currentPicks } from './view-picks.ts';
 import { videoViewContext, type ViewInputs } from './view-shape.ts';
 
 export const VIEW_CONTEXT_EVERY_MS = 750;
@@ -19,13 +25,18 @@ export const VIEW_CONTEXT_EVERY_MS = 750;
 function currentInputs(): ViewInputs {
   const { clock, records } = useFilm.getState();
   const { time, playing } = usePlayback.getState();
-  const part = clock?.parts[clock.partAtPlay(time)];
+  const index = clock ? clock.partAtPlay(playSeconds(time)) : -1;
+  const part = clock?.parts[index];
   return {
     panel: useUi.getState().panel,
     time,
     playing,
     sceneKey: part?.key ?? null,
+    place: clock && part ? { number: index + 1, count: clock.parts.length } : null,
+    filmTime: clock ? clock.toFilm(playSeconds(time)) : null,
+    picks: currentPicks(),
     dirty: filmPending() > 0,
+    music: true,
     ...versionContext(recordsWithChanges(records)),
   };
 }
@@ -51,7 +62,19 @@ export function startViewContext(): () => void {
   const schedule = (): void => {
     if (timer === undefined) timer = setTimeout(publish, VIEW_CONTEXT_EVERY_MS);
   };
-  const stops = [useFilm.subscribe(schedule), usePlayback.subscribe(schedule), useUi.subscribe(schedule), filmSource.subscribe(schedule), useVersions.subscribe(schedule)];
+  const stops = [
+    useFilm.subscribe(schedule),
+    usePlayback.subscribe(schedule),
+    useUi.subscribe(schedule),
+    filmSource.subscribe(schedule),
+    useVersions.subscribe(schedule),
+    useLayers.subscribe(schedule),
+    useLaidUi.subscribe(schedule),
+    useTitles.subscribe(schedule),
+    useText.subscribe(schedule),
+  ];
+  document.addEventListener('selectionchange', schedule);
+  stops.push(() => document.removeEventListener('selectionchange', schedule));
   schedule();
   return () => {
     stopped = true;

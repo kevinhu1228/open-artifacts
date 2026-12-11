@@ -5,7 +5,7 @@ import { loudnessGain, measureIntegratedLoudness } from './loudness.ts';
 import type { LoudnessMeasurement } from './loudness.ts';
 import { createMasterBus, setNormalization } from './mixer.ts';
 import { placeSpeech } from './narration/speech.ts';
-import type { DecodedNarration, Speech, SpeechClip } from './narration/speech.ts';
+import type { DecodedNarration, Speech, SpeechClip, SpeechHush } from './narration/speech.ts';
 import { playScore } from './played-score.ts';
 import type { PlayedScore } from './played-score.ts';
 import { createScoreSession } from './session.ts';
@@ -29,11 +29,13 @@ export interface FilmSoundInput {
   readonly timeline: FilmTimeline;
   /** The video clips' sound, already on the play clock. */
   readonly footage?: Footage | null;
+  /** Where the agent's narration is turned off. */
+  readonly hush?: SpeechHush | null;
 }
 
 /** Places the score and the narration in play time. */
 export function filmSound(input: FilmSoundInput): FilmSound {
-  return { score: playScore(input.score, input.timeline), speech: placeSpeech(input.narration, input.timeline), footage: input.footage ?? null };
+  return { score: playScore(input.score, input.timeline), speech: placeSpeech(input.narration, input.timeline, input.hush ?? null), footage: input.footage ?? null };
 }
 
 /** Whether a film's sound has anything spoken or recorded over the score. */
@@ -237,13 +239,14 @@ async function renderPass(
     origin: prerollFrames / sampleRate,
     rate: 1,
     band: sound.score.band ?? null,
+    mix: sound.score.mix ?? null,
   });
   // The narration's takes are few and start up front; the score's sounds are scheduled by stretch where they can be.
   if (withSpeech && hasVoices(sound)) session.speak(playSeconds(0));
   const { sounds } = sound.score;
   const schedule: ScheduleHeard = (bus, index) => {
     const heard = sounds[index];
-    return scheduleSound(bus, heard.patch, heard.sound, session.contextTime(heard.at));
+    return scheduleSound(bus === session.bus ? session.busFor(heard.patch) : bus, heard.patch, heard.sound, session.contextTime(heard.at));
   };
   const origin = prerollFrames / sampleRate;
   const onStop = onProgress === undefined ? undefined : (at: number): void => onProgress(Math.min(1, Math.max(0, (at - origin) / renderSeconds)));
@@ -352,7 +355,9 @@ function measureScore(score: PlayedScore, sampleRate: number, key: string | unde
     if (entry !== null) entry.fraction = fraction;
     for (const watcher of watchers) watcher(fraction);
   };
-  const done = renderPass({ score, speech: null }, seconds, sampleRate, 1, false, true, { onProgress: tell }).then((raw): MeasuredScore => {
+  // The whole score is measured, whatever its mix: turning the music down leaves the effects as loud as they were.
+  const { mix: _mix, ...whole } = score;
+  const done = renderPass({ score: whole, speech: null }, seconds, sampleRate, 1, false, true, { onProgress: tell }).then((raw): MeasuredScore => {
     const measurement = measureIntegratedLoudness(raw.buffer);
     const gain = loudnessGain(measurement, score.master.loudness);
     rememberGain(score, key, Number.isFinite(measurement.lufs) ? gain : undefined);
@@ -431,7 +436,7 @@ export async function renderFilmAudio(sound: FilmSound, options: RenderOptions =
   rememberGain(sound.score, key, Number.isFinite(raw.measurement.lufs) ? gain : undefined);
   // The score alone at unity is the film's sound when nothing is said over it and the gain is near enough to unity.
   const final =
-    !hasVoices(sound) && Math.abs(20 * Math.log10(gain)) < UNITY_TOLERANCE_DB && measured.seconds === renderSeconds
+    !hasVoices(sound) && sound.score.mix === undefined && Math.abs(20 * Math.log10(gain)) < UNITY_TOLERANCE_DB && measured.seconds === renderSeconds
       ? raw
       : await renderPass(sound, renderSeconds, sampleRate, gain, true, true, { signal, onProgress: (fraction) => onProgress?.(0.5 + fraction / 2) });
   onProgress?.(1);
@@ -444,6 +449,12 @@ export async function renderFilmAudio(sound: FilmSound, options: RenderOptions =
     gain,
     ...measurement,
   };
+}
+
+/** The score alone at unity, at a low rate, for drawing its wave: nothing is normalized or said over it. */
+export async function renderScoreAlone(score: PlayedScore, sampleRate = 8000, signal?: AbortSignal): Promise<AudioBuffer> {
+  const pass = await renderPass({ score, speech: null }, Math.max(0.1, score.duration), sampleRate, 1, false, true, { signal });
+  return pass.buffer;
 }
 
 /** Lays takes end to end, up to the first minute, as narration's loudness is measured on them. */

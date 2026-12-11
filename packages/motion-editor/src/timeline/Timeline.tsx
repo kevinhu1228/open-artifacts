@@ -8,13 +8,15 @@ import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
 import { formatPlaybackTime, spokenPosition } from '../transport/time-format.ts';
 import { TimelineMarks } from '../comments/TimelineMarks.tsx';
+import { LoopSpanBand } from '../review/LoopSpanBand.tsx';
 import { useTimelineSeams, type LaneContext } from './lanes.ts';
 import { SceneStrip } from './SceneStrip.tsx';
 import { partSpans, scrubTime, spanAt, timeToX } from './timeline-math.ts';
 import { useStill } from './use-still.ts';
 import { HiddenMarks } from './HiddenMarks.tsx';
 import { Ruler } from './Ruler.tsx';
-import { CARD_NAME_PX, DRAG_SLOP, STRIP_MIN_PX, clampStripHeight, heightAfterKey, setStripHeight, stripDefault, stripMost, useLowStrip, useShownStripHeight, useWindowHeight } from './strip-height.ts';
+import { CARD_NAME_PX, DRAG_SLOP, STRIP_MIN_PX, clampStripHeight, heightAfterClick, heightAfterKey, setStripHeight, stripDefault, stripMost, useLowStrip, useShownStripHeight, useWindowHeight } from './strip-height.ts';
+import { OPEN_POPUP } from '../layers/press-away.ts';
 import { useFilmStrip, useStripForm } from './strip-fit.ts';
 import { useTimelineGestures } from './gestures.ts';
 import { Overview } from './Overview.tsx';
@@ -82,14 +84,18 @@ function useWheel(element: RefObject<HTMLDivElement | null>, total: number): voi
 }
 
 /**
- * The timeline's top edge in film mode: drag it, or use the arrow and page keys on it, to make the filmstrip taller;
+ * The timeline's top edge in film mode: drag it, click it to step the height, or use the arrow and page keys on it;
  * Home and End go to the least and most, Enter back to the default.
  */
+/** How far sideways a press on the handle may travel and still be a click, in pixels. */
+const CLICK_SLOP = 8;
+
 function HeightHandle(): ReactElement {
   const height = useShownStripHeight();
   const low = useLowStrip();
   const most = stripMost(useWindowHeight());
-  const drag = useRef<{ y: number; height: number; moved: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; height: number; moved: boolean; closing: boolean } | null>(null);
+  const clicked = useRef(false);
   const keys = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const next = heightAfterKey(height, event.key, most);
@@ -100,7 +106,9 @@ function HeightHandle(): ReactElement {
   const grab = (event: ReactPointerEvent<HTMLDivElement>): void => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { y: event.clientY, height, moved: false };
+    clicked.current = false;
+    // A press that closes an open menu or dialog is not a click on the handle.
+    drag.current = { x: event.clientX, y: event.clientY, height, moved: false, closing: document.querySelector(OPEN_POPUP) !== null };
   };
   // A press only becomes a drag once the pointer has gone a few pixels, so a click on the edge changes nothing.
   const pull = (y: number): void => {
@@ -112,10 +120,18 @@ function HeightHandle(): ReactElement {
       setStripHeight(clampStripHeight(start.height + rise, most));
     }
   };
-  const reset = (): void => {
+  const release = (x: number): void => {
+    const start = drag.current;
     drag.current = null;
-    setStripHeight(null);
-    announce(words.scenesHigh(stripDefault(low) + CARD_NAME_PX));
+    clicked.current = start !== null && !start.moved && !start.closing && Math.abs(x - start.x) <= CLICK_SLOP;
+  };
+  const step = (): void => {
+    if (!clicked.current || most <= STRIP_MIN_PX) return;
+    clicked.current = false;
+    const base = stripDefault(low);
+    const next = heightAfterClick(height, base, most);
+    setStripHeight(next === base ? null : next);
+    announce(words.scenesHigh(next + CARD_NAME_PX));
   };
   return (
     <Tooltip label={words.HEIGHT_HANDLE_TIP} side="top">
@@ -137,9 +153,9 @@ function HeightHandle(): ReactElement {
       onPointerMove={(event) => {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) pull(event.clientY);
       }}
-      onPointerUp={() => (drag.current = null)}
+      onPointerUp={(event) => release(event.clientX)}
       onPointerCancel={() => (drag.current = null)}
-      onDoubleClick={reset}
+      onClick={step}
     />
     </Tooltip>
   );
@@ -177,11 +193,12 @@ export function Timeline(): ReactElement | null {
     <div ref={ref} role="group" aria-label={words.TIMELINE} className="relative flex shrink-0 flex-col px-3 pt-1 pb-3" data-video-timeline="">
       {filmStrip && TIMELINE_SETTINGS.cards !== 'names' ? <HeightHandle /> : null}
       {total > 0 && viewWidth > 0 ? <Overview total={total} /> : null}
+      {total === 0 && strip && viewWidth > 0 ? <BlankColumns width={viewWidth} /> : null}
       {total > 0 && viewWidth > 0 ? (
         <div ref={windowRef} className="overflow-clip" data-timeline-window="">
           <div className="relative flex flex-col gap-1.5" data-timeline-rows="" style={{ width: `${view.zoom * 100}%`, transform: `translateX(${-shift}px)` }}>
             {strip ? <Ruler total={total} width={width} /> : null}
-            <ScrubTrack total={total} fps={fps} width={width} rail={railRef} />
+            <ScrubTrack total={total} fps={fps} width={width} rail={railRef} marks={!strip} />
             <div className="relative">
               <SceneStrip context={context} />
               <HiddenMarks context={context} />
@@ -198,7 +215,32 @@ export function Timeline(): ReactElement | null {
   );
 }
 
-function ScrubTrack({ total, fps, width, rail }: { total: number; fps: number; width: number; rail: RefObject<HTMLDivElement | null> }): ReactElement {
+/** How far apart the empty timeline's time columns are, and what time each further one says. */
+const BLANK_COLUMN_REM = 5.5;
+const BLANK_COLUMN_SECONDS = 5;
+
+/** A timeline with no film yet: empty columns marked every few seconds. */
+function BlankColumns({ width }: { width: number }): ReactElement {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const count = Math.ceil(width / (BLANK_COLUMN_REM * rem)) + 2;
+  return (
+    <div aria-hidden="true" data-blank-tracks="" className="pointer-events-none relative h-12 overflow-hidden">
+      <div className="absolute inset-y-0 left-0 flex whitespace-nowrap tabular-nums">
+        {Array.from({ length: count }, (_, index) => (
+          <span
+            key={index}
+            className="h-full shrink-0 border-l border-chrome-line pt-0.5 pl-1.5 text-[10px] text-chrome-muted"
+            style={{ width: `${BLANK_COLUMN_REM}rem` }}
+          >
+            {formatPlaybackTime(index * BLANK_COLUMN_SECONDS)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ScrubTrack({ total, fps, width, rail, marks }: { total: number; fps: number; width: number; rail: RefObject<HTMLDivElement | null>; marks: boolean }): ReactElement {
   const time = usePlayback((s) => s.time);
   const chapters = useFilm(selectChapters);
   const parts = useFilm(selectParts);
@@ -252,6 +294,8 @@ function ScrubTrack({ total, fps, width, rail }: { total: number; fps: number; w
         onPointerUp={up}
         onPointerCancel={up}
         onPointerLeave={() => useUi.setState({ hoverTime: null })}
+        onFocus={(event) => useUi.setState({ playheadKeys: event.currentTarget.matches(':focus-visible') })}
+        onBlur={() => useUi.setState({ playheadKeys: false })}
       >
         <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-[var(--vid-track)]">
           <div className="h-full rounded-full bg-[var(--vid-played)]" style={{ width: `${(Math.min(time, total) / total) * 100}%` }} />
@@ -264,7 +308,8 @@ function ScrubTrack({ total, fps, width, rail }: { total: number; fps: number; w
             style={{ left: `${(mark.t / total) * 100}%` }}
           />
         ))}
-        <TimelineMarks total={total} />
+        {marks ? <TimelineMarks total={total} /> : null}
+        <LoopSpanBand total={total} />
         <span
           aria-hidden="true"
           className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--vid-played)] shadow"

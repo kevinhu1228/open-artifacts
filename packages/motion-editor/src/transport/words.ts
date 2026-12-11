@@ -16,5 +16,6 @@ export const ACTIONS = 'Actions';
 export const PLAYHEAD = 'Playhead';
 export const NO_ANIMATION_TO_PLAY = 'No animation to play yet';
 export const MORE = 'More';
+export const PLAYBACK_SPEED = 'Playback speed';
 export const PREVIOUS_CUT = 'Previous cut';
 export const NEXT_CUT = 'Next cut';

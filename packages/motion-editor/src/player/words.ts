@@ -12,6 +12,7 @@ export const STOPPED_ASK = (agent: string): string => `The animation has stopped
 export const COMING_UP = 'Coming up';
 export const NOT_MADE_YET = 'Not made yet';
 export const gettingStarted = (agent: string): string => `${agent} is getting started`;
+export const makingYourAnimation = (agent: string): string => `${agent} is making your animation`;
 export const makingIt = (agent: string): string => `${agent} is making your animation`;
 export const seemsStopped = (agent: string): string => `${agent} seems to have stopped`;
 export const LIVE_SYNC_UNAVAILABLE = 'Live sync is unavailable here. Reload to retry.';
@@ -30,6 +31,8 @@ export const scenesMissing = (count: number): string => (count === 1 ? '1 scene 
 export const PLAY_AGAIN = 'Play again';
 export const ANOTHER_SHAPE = 'Make it in another shape';
 export const shapeLabel = (ratio: string, name: string): string => `${name} (${ratio})`;
+/** A film's shape while it is made: its name, when it has one, and its ratio (`Wide 16:9`). */
+export const filmShape = (name: string | null, ratio: string): string => (name === null ? ratio : `${name} ${ratio}`);
 export const SHAPE_NAMES: Readonly<Record<'wide' | 'vertical' | 'square' | 'portrait', string>> = {
   wide: 'Wide',
   vertical: 'Vertical',

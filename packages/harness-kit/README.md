@@ -202,7 +202,8 @@ It answers `skill.get` (the protocol's template for your caps) and `commands.lis
   top-level view; `switcher` hides the Shell's artifact switcher, `home` puts a home button that calls `onClose` in
   place of its close button, `onOpenBrowser` gets the title menu's "Open in browser" in place of "Open in new tab",
   `onSaved` and `saved` give the page's save state, `onModelUse` and `onModelNotice` what the hidden Shell bar's AI
-  mark and notice would show) and
+  mark and notice would show, `sidebar`, `setSidebar` and `onSidebar` let a page hide and show the app's sidebar with
+  its own side panel) and
   `embedLibrary` (the home page). Reference: [docs/spec/embed.md](../../docs/spec/embed.md).
 - `./legacy` (also exported from `.`): the names from before 0.23, when Open Artifacts was "Open Artifact", that
   installs still use. `adoptLegacyEnv(env)` copies each `OPEN_ARTIFACT_*` variable to its `OPEN_ARTIFACTS_*` name when

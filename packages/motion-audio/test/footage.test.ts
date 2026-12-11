@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { playSeconds } from '@openartifactsai/motion-core';
 import type { ClipSoundUse } from '@openartifactsai/motion-core';
-import { FOOTAGE_DUCK_DB, lowerOf, placeFootage, samplesOf, useWithin } from '../src/clips/footage.ts';
+import { FOOTAGE_DUCK_DB, lowerOf, placeFootage, samplesOf, takeSpeech, useWithin } from '../src/clips/footage.ts';
 import type { BufferMaker } from '../src/clips/footage.ts';
 import { footageGain, loadFootage } from '../src/clips/load.ts';
 import { stretchChannels } from '../src/clips/stretch.ts';
@@ -100,6 +100,27 @@ describe('placing footage', () => {
     const low = Math.pow(10, FOOTAGE_DUCK_DB / 20);
     assert.ok(Math.abs(sampleEnvelope(footage.duck, 2) - low) < 1e-9);
     assert.equal(sampleEnvelope(footage.duck, 10), 1);
+  });
+
+  it('plays a recorded take on its own and dips the rest only where the take speaks', () => {
+    const sounds = new Map([
+      ['clip.mp4', fakeBuffer([tone(10, 220)])],
+      ['take.webm', fakeBuffer([tone(4, 180)])],
+    ]);
+    const footage = placeFootage([use({ dur: 10 }), use({ name: 'take.webm', at: playSeconds(2), dur: 4, second: 0, take: true })], sounds, { make, speech: () => [[1, 2]] });
+    assert.ok(footage?.under !== undefined);
+    assert.deepEqual(
+      footage.pieces.map((piece) => piece.take === true),
+      [false, true],
+    );
+    const low = Math.pow(10, FOOTAGE_DUCK_DB / 20);
+    assert.equal(sampleEnvelope(footage.under, 2.2), 1, 'not where the take is silent');
+    assert.ok(Math.abs(sampleEnvelope(footage.under, 3.5) - low) < 1e-9, 'down where it speaks');
+  });
+
+  it('maps a take’s speech onto its pieces, joining close stretches', () => {
+    assert.deepEqual(takeSpeech([{ at: 10, dur: 5, second: 2, rate: 1 }], [[3, 3.5], [4, 5], [9, 10]]), [{ at: 11, dur: 2 }]);
+    assert.deepEqual(takeSpeech([{ at: 10, dur: 5, second: 2, rate: 1 }], []), [{ at: 10, dur: 5 }]);
   });
 
   it('is null when no file is there', () => {
@@ -221,7 +242,7 @@ describe('playing footage in a session', () => {
     createBuffer: (_channels: number, length: number, sampleRate: number) => ({ ...fakeBuffer([new Float32Array(length)], sampleRate), copyToChannel: () => undefined }),
   };
 
-  it('starts each piece from where playback is, at the pass’s rate, and ducks the score under it', async () => {
+  it('starts each piece from where playback is, at the pass’s rate with its own pitch, and ducks the score under it', async () => {
     const { createScoreSession } = await import('../src/session.ts');
     const piece = (at: number) => ({ at: playSeconds(at), dur: 2, buffer: fakeBuffer([new Float32Array(2 * RATE)]), gain: 0.5 });
     const footage = { pieces: [piece(1), piece(10)], duck: [{ t: playSeconds(0.75), v: 1 }, { t: playSeconds(1), v: 0.2 }, { t: playSeconds(3), v: 0.2 }, { t: playSeconds(3.5), v: 1 }] };
@@ -230,8 +251,10 @@ describe('playing footage in a session', () => {
     const session = createScoreSession(master, { master: { gain: 0, fadeOut: 0 }, speech: null, footage, duration: playSeconds(20), origin: 0, rate: 2 });
     session.speak(playSeconds(2));
     assert.equal(sources.length, 2);
-    assert.deepEqual(sources[0]?.started, [1, 1]);
-    assert.equal(sources[0]?.playbackRate.value, 2);
+    // At twice the speed the piece plays a copy half as long, at its own pitch: one second in is half a second of it.
+    assert.deepEqual(sources[0]?.started, [1, 0.5]);
+    assert.equal(sources[0]?.playbackRate.value, 1);
+    assert.ok(Math.abs((sources[0]?.buffer?.length ?? 0) - RATE) <= 2, String(sources[0]?.buffer?.length));
     assert.deepEqual(sources[1]?.started, [5, 0]);
     assert.ok(duck.gain.events.some(([kind, v]) => kind === 'set' && Math.abs(v - 0.2) < 1e-9));
     assert.ok(duck.gain.events.some(([kind, v, t]) => kind === 'ramp' && v === 1 && t === 1.75));

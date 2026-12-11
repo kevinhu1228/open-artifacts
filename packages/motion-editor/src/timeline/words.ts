@@ -29,9 +29,7 @@ export const inView = (seconds: number): string => `${spokenSeconds(seconds)} in
 export const TIMELINE_HEIGHT = 'Timeline height';
 export const stripHeightText = (px: number): string => `Scene pictures ${px} pixels high`;
 export const scenesHigh = (px: number): string => `Scenes ${px} ${px === 1 ? 'pixel' : 'pixels'} high`;
-export const HEIGHT_HANDLE_TIP = 'Drag to resize, or double-click to reset';
-export const TALLER_TIMELINE = 'Taller timeline';
-export const SHORTER_TIMELINE = 'Shorter timeline';
+export const HEIGHT_HANDLE_TIP = 'Drag or click to resize';
 export const RULER = 'Ruler';
 export const TRANSITIONS = 'Transitions';
 
@@ -45,7 +43,7 @@ export const MOVE_REDONE = 'Move redone';
 export const MOVE_STALE = 'The scenes were edited after that move, so nothing changed.';
 export const MOVE_ONLY_VIDEO = 'Only video scenes can be moved.';
 export const MOVE_VOICE_ACROSS = 'A voiceover line plays across a cut this move would change, so the scene can’t go there.';
-export const MOVE_VOICE_UNREAD = 'This animation’s voiceover can’t be adjusted here, so its scenes can’t be moved.';
+export const MOVE_VOICE_UNREAD = 'This edit’s voiceover can’t be adjusted here, so its scenes can’t be moved.';
 export const MOVE_MUSIC = 'The music is timed to scenes this move would shift, so the scene can’t go there.';
 export const moveWhileWorking = (agent: string): string => `Moving scenes is off while ${agent} is working.`;
 export const SCENE_CANT_MOVE = 'This scene can’t be moved.';
@@ -58,4 +56,5 @@ export const movedToOwnRow = (number: number): string => `Scene ${number} moved 
 export const backInSceneRow = (number: number): string => `Scene ${number} is back in the row of scenes`;
 export const changeOnceDone = (agent: string): string => `You can change this once ${agent} has finished.`;
 export const OWN_ROW_STALE = 'That scene or its row changed since, so nothing changed.';
+export const VOICEOVER_OVERLAP_AFTER_MOVE = 'Two voiceover lines now play at once. You can undo the move, or move one of the lines.';
 export const OWN_ROW = 'Own row';

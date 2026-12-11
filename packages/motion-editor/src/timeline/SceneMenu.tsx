@@ -4,7 +4,7 @@ import { ConfirmDialog, Menu, MenuItem, MenuSeparator } from '@openartifactsai/u
 import { askDeleteScene } from '../agent/requests.ts';
 import { commentOnStretch, filmComments } from '../comments/comments.ts';
 import { useFilm } from '../stores/film.ts';
-import { useWorking } from '../stores/working.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
 import { useSceneMenu, type SceneMenuContext } from './scene-menu.ts';
 import type { PartSpan } from './timeline-math.ts';
 import * as words from './words.ts';
@@ -19,7 +19,7 @@ type SceneDialog = (close: () => void) => ReactNode;
 export function SceneMenu({ span, count, open, onOpenChange }: { span: PartSpan; count: number; open?: boolean; onOpenChange?: (open: boolean) => void }): ReactElement | null {
   const canAsk = useWorking((s) => s.canAsk);
   const agent = useWorking((s) => s.name);
-  const writable = useWorking((s) => s.readOnlyReason === null);
+  const writable = useWorking(editingShown);
   const added = useSceneMenu((s) => s.items);
   const [confirming, setConfirming] = useState(false);
   const [dialog, setDialog] = useState<SceneDialog | null>(null);

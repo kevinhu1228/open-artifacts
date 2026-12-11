@@ -110,7 +110,8 @@ export function movedPointAnchor(anchor: VideoAnchor, drop: Point, film: FilmSiz
   const within = (value: number, room: number): number => Math.min(Math.max(0, value), Math.max(0, 1 - room));
   const x = within(anchor.x + dx / film.width, w);
   const y = within(anchor.y + dy / film.height, h);
-  return { kind: 'point', t: anchor.t, x, y, ...(anchor.box !== undefined ? { box: anchor.box } : {}) };
+  const kept = { ...(anchor.box !== undefined ? { box: anchor.box } : {}), ...(anchor.ink !== undefined ? { ink: anchor.ink } : {}), ...(anchor.view !== undefined ? { view: anchor.view } : {}) };
+  return { kind: 'point', t: anchor.t, x, y, ...kept };
 }
 
 /** The box a point-with-box anchor outlines, in film pixels. */

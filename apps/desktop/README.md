@@ -34,7 +34,8 @@ switcher for the Open Artifacts sites (servers) the daemon knows.
 
 The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) draws the chrome and the home page:
 
-- **Sidebar** (240 px, can be folded; the choice is kept in `<userData>/settings.json`): room for the macOS traffic
+- **Sidebar** (240 px, can be folded; the choice is kept in `<userData>/settings.json`; each tab's page is told whether
+  it shows, and a motion film's `⌘\` folds and unfolds it with the film's side panel): room for the macOS traffic
   lights, fold, back and forward over the tabs the person went to and the library folders opened on the Library tab;
   New (the new dialog), Search (the library tab with its search field focused), Library (from another tab: the
   library as it was left; on the Library tab at a folder: its top level); Pinned (foldable: the pinned library folders

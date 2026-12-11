@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_HOST_DESTINATIONS, MAX_HOST_TEXT, accentVars, type ArtifactView } from '@openartifactsai/protocol';
+import { MAX_HOST_DESTINATIONS, MAX_HOST_TEXT, accentVars, shellToHostOf, type ArtifactView } from '@openartifactsai/protocol';
 import { browserAddress, destinationRequest, hostOf, hostVerdict, offersBrowser, offersSwitch, savedMessage, toHostMessage } from '../src/shell/model.ts';
 import { forHost, homeHostOf } from '../src/home/model.ts';
 import { hostsForHellos } from '../src/lib/host-origins.ts';
@@ -34,6 +34,17 @@ describe('host handshake', () => {
     assert.deepEqual(undeclared.destinations, [], 'an undeclared host offers no destinations');
     assert.equal(hostOf({ openArtifacts: 'goto', hash: '#x' }, 'app://host', true), null);
     assert.equal(hostOf('host_hello', 'app://host', true), null);
+  });
+
+  it('takes the host\'s sidebar, shown or hidden, and passes the page\'s ask to show or hide it', () => {
+    assert.equal(hostOf(hello({ sidebar: false }), 'app://host', true)!.sidebar, false);
+    assert.equal(hostOf(hello({ sidebar: true }), 'app://host', false)!.sidebar, true);
+    assert.equal(hostOf(hello({ sidebar: 'yes' }), 'app://host', true)!.sidebar, null, 'not a boolean: no sidebar said');
+    assert.equal(hostOf(hello(), 'app://host', true)!.sidebar, null);
+    assert.deepEqual(shellToHostOf({ openArtifacts: 'sidebar', show: false, extra: 1 }), { openArtifacts: 'sidebar', show: false });
+    assert.equal(shellToHostOf({ openArtifacts: 'sidebar', show: 'no' }), null);
+    const undeclared = hostOf(hello({ sidebar: true }), 'https://evil.example', false)!;
+    assert.deepEqual(toHostMessage(undeclared, { openArtifacts: 'sidebar', show: false }), { openArtifacts: 'sidebar', show: false });
   });
 
   it('sends an undeclared host no prompt or comment text, links or saved files', () => {

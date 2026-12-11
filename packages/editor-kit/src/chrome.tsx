@@ -36,6 +36,7 @@ import {
   type KeyChord,
 } from '@openartifactsai/ui';
 import { menuFit } from './menu-fit.ts';
+import { keepMenuFocus } from './menu-refocus.ts';
 
 /** A floating chrome card. */
 export const Card = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(function Card({ className, ...rest }, ref) {
@@ -222,6 +223,11 @@ export function ChromeMenu({
 }): ReactNode {
   const triggerElement = <BaseMenu.Trigger render={trigger} />;
   const { tree, popupProps } = useMenuShortcutPopup();
+  const stopKeeping = useRef<(() => void) | null>(null);
+  const keepFocus = (popup: HTMLDivElement | null): void => {
+    stopKeeping.current?.();
+    stopKeeping.current = popup === null ? null : keepMenuFocus(popup);
+  };
   return (
     <BaseMenu.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
       {tip ? (
@@ -234,6 +240,7 @@ export function ChromeMenu({
       <BaseMenu.Portal>
         <BaseMenu.Positioner side={side} align={align} sideOffset={sideOffset} className="z-[1000]">
           <BaseMenu.Popup
+            ref={keepFocus}
             {...marked(mark)}
             {...popupProps}
             onKeyDown={(event) => {

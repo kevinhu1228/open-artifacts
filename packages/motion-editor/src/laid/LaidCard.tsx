@@ -3,18 +3,21 @@
  * fields show in the Properties panel.
  */
 
-import type { ReactElement, ReactNode } from 'react';
-import { PanelRight, Trash2, X } from 'lucide-react';
+import { useId, useRef, type ReactElement, type ReactNode } from 'react';
+import { Film, PanelRight, Trash2, X } from 'lucide-react';
 import { Button, IconButton, ScrubNumberField, Segmented, SelectInput, Tooltip, cn } from '@openartifactsai/ui';
 import {
+  laidVideosLeftOutWhy,
   LAID_INK_ROLES,
   MAX_LAID_ROUND,
   MAX_LAID_WEIGHT,
   MIN_LAID_ALPHA,
   MIN_LAID_WEIGHT,
+  isLaidTake,
   isStrokeShape,
   laidAtEdge,
   laidDurationLimit,
+  laidLatestStart,
   laidLineEnds,
   laidSpan,
   moveLaidLineEnd,
@@ -33,9 +36,17 @@ import {
 import { useFilm } from '../stores/film.ts';
 import { canRestore, restoreSound } from './sound.ts';
 import { fitBox, soundOutOfStep } from './model.ts';
+import { VIDEO_FILE_ACCEPT, openReplaceVideo } from '../clips/add-video.ts';
+import { replaceBlock, replaceMediaFile } from './add.ts';
 import { useLaidPanelRoom } from './room.ts';
-import { changeItem, changeLaid, editInPanel, laidParts, selectLaid, useLaidRecord } from './state.ts';
+import { changeItem, changeLaid, editInPanel, isVideoAsset, laidNow, laidParts, selectLaid, useLaidEnd, useLaidRecord } from './state.ts';
 import * as words from './words.ts';
+import { flushLaidKeys } from './LaidRows.tsx';
+import { LaidCaptionRows, LaidDescRow, laidCaptionsAction } from '../captions/LaidCaptions.tsx';
+import { RowSteps } from './RowSteps.tsx';
+import { useTitleIds } from './rows.ts';
+import { TakeControls } from '../recording/VoiceViews.tsx';
+import * as voiceWords from '../recording/voice-words.ts';
 
 const isInkRole = (ink: string): ink is LaidInkRole => (LAID_INK_ROLES as readonly string[]).includes(ink);
 
@@ -49,12 +60,13 @@ const FULL: LaidBox = { x: 0, y: 0, w: 1, h: 1 };
 /** Bring to front and Send to back: over or under titles and everything else laid. */
 function OrderButtons({ item }: { item: LaidItem }): ReactElement {
   const record = useLaidRecord();
-  const top = laidAtEdge(record, item.id, 'front');
-  const bottom = laidAtEdge(record, item.id, 'back');
+  const titleIds = useTitleIds();
+  const top = laidAtEdge(record, item.id, 'front', titleIds);
+  const bottom = laidAtEdge(record, item.id, 'back', titleIds);
   const send = (layer: LaidLayer): void =>
     void changeLaid(layer === 'front' ? words.BRING_TO_FRONT : words.SEND_TO_BACK, (now) => setLaidLayer(now, item.id, layer), layer === 'front' ? words.IN_FRONT : words.AT_THE_BACK);
   return (
-    <div className="flex gap-1.5" data-laid-order="">
+    <div className="flex flex-wrap gap-1.5" data-laid-order="">
       <Tooltip label={words.IN_FRONT_HINT} side="top">
         <Button size="sm" data-laid-front="" aria-disabled={top} className={cn('flex-1', top && 'opacity-40')} onClick={() => !top && send('front')}>
           {words.BRING_TO_FRONT}
@@ -65,6 +77,7 @@ function OrderButtons({ item }: { item: LaidItem }): ReactElement {
           {words.SEND_TO_BACK}
         </Button>
       </Tooltip>
+      <RowSteps of={item.id} off={item.locked === true} variant="secondary" before={flushLaidKeys} />
     </div>
   );
 }
@@ -130,15 +143,29 @@ function Group({ title, children }: { title: string; children: ReactNode }): Rea
 /** The fields of one laid item. */
 export function LaidFields({ item }: { item: LaidItem }): ReactElement {
   const parts = laidParts();
-  const span = laidSpan(item, parts);
+  const end = useLaidEnd();
+  const span = laidSpan(item, parts, end);
   const box = item.box ?? FULL;
   const stroke = item.kind === 'shape' && isStrokeShape(item.shape);
   const setBox = (next: LaidBox, said: string): void => void changeItem(item.id, words.MOVE_LAID, (now) => ({ ...now, box: fitBox(next) }), said);
   const sounds = item.kind === 'video' || item.kind === 'sound';
   const clockParts = useFilm((s) => s.clock?.parts ?? null);
   const drift = clockParts !== null && soundOutOfStep(item, clockParts);
+  const record = useLaidRecord();
+  const outWhy = item.kind === 'video' ? laidVideosLeftOutWhy(record.items, parts, isVideoAsset).get(item.id) : undefined;
+  const whyId = useId();
   return (
-    <div className="flex flex-col gap-3" data-laid-fields={item.id}>
+    <fieldset
+      disabled={item.locked === true}
+      className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+      data-laid-fields={item.id}
+      aria-describedby={outWhy === undefined ? undefined : whyId}
+    >
+      {outWhy === undefined ? null : (
+        <p id={whyId} data-laid-out-why={outWhy} className="m-0 text-xs text-chrome-fg">
+          {outWhy === 'most' ? words.TOO_MANY_VIDEOS : words.TOO_MANY_AT_ONCE}
+        </p>
+      )}
       <Group title={words.TIMING}>
         <Row label={words.START}>
           <ScrubNumberField
@@ -147,7 +174,7 @@ export function LaidFields({ item }: { item: LaidItem }): ReactElement {
             unit="s"
             step={0.1}
             min={0}
-            onCommit={(value) => void changeItem(item.id, words.RETIME_LAID, (now) => placeLaidAt(now, parts, value), words.startsAt(value))}
+            onCommit={(value) => void changeItem(item.id, words.RETIME_LAID, (now) => placeLaidAt(now, parts, value, laidLatestStart(parts, laidNow().items, now)), words.startsAt(value))}
           />
         </Row>
         <Row label={words.LENGTH}>
@@ -157,8 +184,8 @@ export function LaidFields({ item }: { item: LaidItem }): ReactElement {
             unit="s"
             step={0.1}
             min={0.1}
-            max={laidDurationLimit(item, parts)}
-            onCommit={(value) => void changeItem(item.id, words.RETIME_LAID, (now) => setLaidDuration(now, parts, value), words.lasts(value))}
+            max={laidDurationLimit(item)}
+            onCommit={(value) => void changeItem(item.id, words.RETIME_LAID, (now) => setLaidDuration(now, value), words.lasts(value))}
           />
         </Row>
         {sounds ? (
@@ -231,6 +258,8 @@ export function LaidFields({ item }: { item: LaidItem }): ReactElement {
           ) : null}
         </Group>
       ) : null}
+      <LaidCaptionRows item={item} off={item.locked === true} />
+      <LaidDescRow item={item} />
       {item.kind !== 'sound' ? <OrderButtons item={item} /> : null}
       {item.kind === 'shape' ? (
         <Group title={words.APPEARANCE}>
@@ -301,6 +330,7 @@ export function LaidFields({ item }: { item: LaidItem }): ReactElement {
           </Row>
         </Group>
       ) : null}
+      <TakeControls item={item} />
       <div className="flex items-center justify-between gap-2">
         {canRestore(item) ? (
           <button type="button" className="text-[12px] text-chrome-accent hover:underline" data-laid-restore="" onClick={() => restoreSound(item.id)}>
@@ -314,15 +344,62 @@ export function LaidFields({ item }: { item: LaidItem }): ReactElement {
           icon={<Trash2 />}
           data-laid-delete=""
           onClick={() => {
-            if (changeLaid(words.DELETE_LAID, (record) => removeLaidItem(record, item.id), words.deleted(item)) !== null) selectLaid(null);
+            const said = isLaidTake(item) ? voiceWords.RECORDING_DELETED : words.deleted(item);
+            if (changeLaid(words.DELETE_LAID, (record) => removeLaidItem(record, item.id), said) !== null) selectLaid(null);
           }}
         />
       </div>
-    </div>
+    </fieldset>
   );
 }
 
 const CARD_WIDTH = 236;
+
+/** Replace: a file put in the place of a laid photo (shown small) or video; none for what cannot be replaced. */
+function ReplaceButton({ item }: { item: LaidItem }): ReactElement | null {
+  const record = useLaidRecord();
+  const file = useRef<HTMLInputElement>(null);
+  const src = useFilm((s) => (item.kind === 'photo' ? (s.film?.assets.find((asset) => asset.name === item.asset)?.ref ?? null) : null));
+  const block = replaceBlock(item, record);
+  if (block === null || (item.kind !== 'photo' && item.kind !== 'video')) return null;
+  const kind = item.kind;
+  const label = block ?? words.replaceLabel(kind);
+  const off = block !== undefined;
+  const pick = (): void => file.current?.click();
+  return (
+    <>
+      <input
+        ref={file}
+        type="file"
+        hidden
+        accept={kind === 'video' ? VIDEO_FILE_ACCEPT : 'image/*'}
+        onChange={(event) => {
+          const picked = event.target.files?.[0];
+          event.target.value = '';
+          if (picked === undefined) return;
+          if (kind === 'video') openReplaceVideo(item, picked);
+          else void replaceMediaFile(picked, item);
+        }}
+      />
+      {kind === 'photo' && src !== null ? (
+        <Tooltip label={label} side="bottom">
+          <button
+            type="button"
+            aria-label={label}
+            disabled={off}
+            data-laid-replace=""
+            className="size-7 shrink-0 overflow-hidden rounded-md ring-1 ring-chrome-ring hover:ring-chrome-focus disabled:opacity-40"
+            onClick={pick}
+          >
+            <img src={src} alt="" className="size-full object-cover" draggable={false} />
+          </button>
+        </Tooltip>
+      ) : (
+        <IconButton label={label} icon={<Film />} disabled={off} data-laid-replace="" onClick={pick} />
+      )}
+    </>
+  );
+}
 
 /** The card over the picture, on the side away from the item. */
 export function LaidCard({ item, size }: { item: LaidItem; size: { width: number; height: number } }): ReactElement {
@@ -330,6 +407,7 @@ export function LaidCard({ item, size }: { item: LaidItem; size: { width: number
   const right = box.x + box.w / 2 < 0.5;
   const name = item.name ?? words.KIND_NAMES[item.kind];
   const room = useLaidPanelRoom();
+  const captions = laidCaptionsAction(item);
   return (
     <div
       role="dialog"
@@ -354,11 +432,17 @@ export function LaidCard({ item, size }: { item: LaidItem; size: { width: number
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-[12px] font-medium">{name}</span>
         <div className="flex shrink-0 items-center gap-0.5">
+          <ReplaceButton item={item} />
           {room ? <IconButton label={words.EDIT_IN_PANEL} icon={<PanelRight />} data-laid-to-panel="" onClick={() => editInPanel(true)} /> : null}
           <IconButton label={words.CLOSE} icon={<X />} data-laid-close="" onClick={() => selectLaid(null)} />
         </div>
       </div>
       <LaidFields item={item} />
+      {room && captions !== null ? (
+        <Button size="sm" variant="secondary" data-laid-captions="" onClick={captions.go}>
+          {captions.label}
+        </Button>
+      ) : null}
     </div>
   );
 }

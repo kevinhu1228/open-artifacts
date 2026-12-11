@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { playSeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError } from '../src/errors.ts';
-import { FRAMES_AHEAD, afterFrames, createHeadway, renderExportFrames } from '../src/frames.ts';
+import { FRAMES_AHEAD, PLAIN_FRAMES_AFTER_SLOW, SLOW_FRAME_MS, afterFrames, createHeadway, frameSizes, renderExportFrames } from '../src/frames.ts';
 import { failedProblem, heldProblem } from '../src/problems.ts';
 import type { ExportFrame } from '../src/types.ts';
 
@@ -261,4 +261,22 @@ test('the export stops when it is cancelled', async () => {
     }),
     (error: unknown) => error instanceof DOMException && error.name === 'AbortError',
   );
+});
+
+test('a slow supersampled frame drawn in view sends the frames after it to 1x until they are quick again', () => {
+  const sizes = frameSizes(2, true);
+  assert.equal(sizes.scale(), 2);
+  assert.equal(sizes.took(SLOW_FRAME_MS, true), false);
+  assert.equal(sizes.scale(), 2);
+  assert.equal(sizes.took(SLOW_FRAME_MS, false), true);
+  assert.equal(sizes.scale(), 1);
+  for (let count = 1; count < PLAIN_FRAMES_AFTER_SLOW; count++) sizes.took(10, false);
+  assert.equal(sizes.scale(), 1);
+  sizes.took(10, false);
+  assert.equal(sizes.scale(), 2);
+  assert.equal(sizes.took(SLOW_FRAME_MS, false), true);
+  for (let count = 0; count < PLAIN_FRAMES_AFTER_SLOW; count++) sizes.took(10, false);
+  assert.equal(sizes.scale(), 1, 'the second run is twice as long');
+  assert.equal(frameSizes(1, true).took(SLOW_FRAME_MS, false), false);
+  assert.equal(frameSizes(2, false).took(SLOW_FRAME_MS, false), false);
 });

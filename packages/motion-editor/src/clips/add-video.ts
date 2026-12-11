@@ -36,13 +36,16 @@ import {
   videoSceneAsset,
   type AddVideoBlock,
   type AddVideoFilm,
+  type LaidItem,
 } from '@openartifactsai/motion-core';
 import { VideoPartError, convertVideoPart, readVideoFile, type VideoFileFacts } from '@openartifactsai/motion-export';
 import { filmSource, type FilmDocuments } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
-import { agentName, useWorking } from '../stores/working.ts';
+import { agentName, editingShown, useWorking } from '../stores/working.ts';
 import { moduleDocuments, writeStep } from './edits.ts';
-import { addBlock as rowBlock, layVideoPart } from '../laid/add.ts';
+import { addBlock as rowBlock, layVideoPart, replaceBlock, swapLaidVideo } from '../laid/add.ts';
+import * as laidWords from '../laid/words.ts';
+import { rowsNow } from '../laid/rows.ts';
 import { hearSpeech } from './speech.ts';
 import * as words from './words.ts';
 
@@ -64,6 +67,8 @@ type Phase = 'pick' | 'reading' | 'choose' | 'photo' | 'batch' | 'preparing' | '
 /** What an add put in: the first scene (from 1), whether the film was blank, how many, and of what. */
 export interface AddedMedia {
   scene: number;
+  /** The scene the focus goes to once the dialog closes (the first one added). */
+  sceneId?: string;
   blank: boolean;
   count?: number;
   photo?: boolean;
@@ -149,6 +154,12 @@ export interface AddVideoState {
   said: string;
   /** Captions read from an SRT or VTT file, in the file's seconds; used instead of the typed words. */
   cues: readonly CaptionCueRead[] | null;
+  /** The laid video the chosen part replaces, or `null` when it is added. */
+  over: LaidItem | null;
+  /** The chosen part is being made into a scene of its own: its card stands in the scene strip meanwhile. */
+  placing: boolean;
+  /** Opened with the rows showing and no scene to follow: what is added goes on its own row at the playhead. */
+  toRow: boolean;
 }
 
 const CLOSED: AddVideoState = {
@@ -173,6 +184,9 @@ const CLOSED: AddVideoState = {
   notes: [],
   said: '',
   cues: null,
+  over: null,
+  placing: false,
+  toRow: false,
 };
 
 export const useAddVideo = create<AddVideoState>()(() => CLOSED);
@@ -226,7 +240,7 @@ export const roomWords = (reason: AddVideoBlock): string => {
 /** The page can add videos here at all: it may write, and the host stores uploads. */
 export function addVideoAvailable(): boolean {
   const current = maybeSession();
-  return current !== null && current.assets !== null && current.canEdit && !current.inline && useWorking.getState().readOnlyReason === null;
+  return current !== null && current.assets !== null && current.canEdit && !current.inline && editingShown(useWorking.getState());
 }
 
 /** Why no video can be added now, or `null` with the longest part one add may keep. */
@@ -234,6 +248,11 @@ function addBlock(): { said: string } | { longest: number; blank: boolean } {
   if (useWorking.getState().activity === 'working') return { said: words.AGENT_WORKING(agentName()) };
   const room = addVideoRoom(filmFor(filmSource.documents()));
   return room.ok ? { longest: room.longest, blank: room.blank } : { said: roomWords(room.reason) };
+}
+
+/** The timeline shows rows of laid things that a new one can join. */
+export function rowsShown(): boolean {
+  return TIMELINE_SETTINGS.rows && rowsNow().length > 0 && rowBlock() === null;
 }
 
 /** Whether the film is blank: nothing to play yet (the place to offer a video). */
@@ -251,7 +270,8 @@ export function openAddVideo(after: string | null): void {
     toast.add({ title: block.said });
     return;
   }
-  useAddVideo.setState({ ...CLOSED, open: true, after, longest: block.longest });
+  const toRow = after === null && !block.blank && rowsShown();
+  useAddVideo.setState({ ...CLOSED, open: true, after, longest: toRow ? MAX_LAID_SECONDS : block.longest, toRow });
 }
 
 /** Opens the dialog to add a photo after scene `after` (`null`: last). */
@@ -262,7 +282,7 @@ export function openAddPhoto(after: string | null): void {
     toast.add({ title: words.AGENT_WORKING_MEDIA(agentName()) });
     return;
   }
-  useAddVideo.setState({ ...CLOSED, open: true, after, kind: 'photo' });
+  useAddVideo.setState({ ...CLOSED, open: true, after, kind: 'photo', toRow: after === null && !filmIsBlank() && rowsShown() });
 }
 
 export function closeAddVideo(): void {
@@ -320,14 +340,15 @@ export async function pickVideoFile(file: File): Promise<void> {
   }
   const state = useAddVideo.getState();
   if (!state.open || state.file !== file) return;
-  const end = roundToMs(Math.min(facts.duration, state.longest));
+  // A replacement starts as long as the video it replaces.
+  const end = roundToMs(Math.min(facts.duration, state.longest, state.over?.dur ?? Number.POSITIVE_INFINITY));
   useAddVideo.setState({ phase: 'choose', facts, url: URL.createObjectURL(file), start: 0, end });
 }
 
 /** Sets the part to keep, within the file, at least half a second and at most the longest allowed. */
-export function setVideoPart(start: number, end: number, moved: 'start' | 'end'): void {
+export function setVideoPart(start: number, end: number, moved: 'start' | 'end'): { start: number; end: number } | null {
   const { facts, longest } = useAddVideo.getState();
-  if (facts === null) return;
+  if (facts === null) return null;
   const total = facts.duration;
   const shortest = Math.min(MIN_CLIP_SCENE_SECONDS, total);
   let from = Math.min(Math.max(0, start), total - shortest);
@@ -340,7 +361,9 @@ export function setVideoPart(start: number, end: number, moved: 'start' | 'end')
     from = Math.min(Math.max(0, start), to - shortest);
     if (to - from > longest) from = to - longest;
   }
-  useAddVideo.setState({ start: roundToMs(from), end: roundToMs(to) });
+  const part = { start: roundToMs(from), end: roundToMs(to) };
+  useAddVideo.setState(part);
+  return part;
 }
 
 /** The scene's place, from 1, once the film has it. */
@@ -360,22 +383,37 @@ export function onRowBlock(): string | null {
   return TIMELINE_SETTINGS.rows ? rowBlock() : words.COULDNT_ADD;
 }
 
+/** Opens the dialog on `file` to replace laid video `item` with a part of it, converted as an add is. */
+export function openReplaceVideo(item: LaidItem, file: File): void {
+  const block = replaceBlock(item);
+  if (block !== undefined) {
+    if (block !== null) toast.add({ title: block });
+    return;
+  }
+  closeAddVideo();
+  useAddVideo.setState({ ...CLOSED, open: true, over: item, longest: MAX_LAID_SECONDS });
+  void pickVideoFile(file);
+}
+
 /**
  * Converts, stores and adds the chosen part: as a scene, or with `onRow` laid on its own row at the playhead (the same
  * part and conversion, shown whole inside the picture, with no captions).
  */
-export async function addVideoPart(onRow = false): Promise<void> {
+export async function addVideoPart(askedOnRow = false): Promise<void> {
   const state = useAddVideo.getState();
   const assets = maybeSession()?.assets ?? null;
   if (state.file === null || state.facts === null || state.phase !== 'choose' || assets === null) return;
-  const rowRefused = onRow ? onRowBlock() : null;
-  const block = onRow ? (rowRefused === null ? { longest: MAX_LAID_SECONDS, blank: false } : { said: rowRefused }) : addBlock();
+  const over = state.over;
+  const onRow = askedOnRow || state.toRow;
+  const rowRefused = onRow && over === null ? onRowBlock() : null;
+  const block =
+    over !== null ? { longest: MAX_LAID_SECONDS, blank: false } : onRow ? (rowRefused === null ? { longest: MAX_LAID_SECONDS, blank: false } : { said: rowRefused }) : addBlock();
   if ('said' in block) {
     useAddVideo.setState({ error: block.said });
     return;
   }
   const seconds = state.end - state.start;
-  const typed = !onRow && state.facts.hasSound && state.cues === null ? cleanSaidText(state.said) : '';
+  const typed = !onRow && over === null && state.facts.hasSound && state.cues === null ? cleanSaidText(state.said) : '';
   if (typed !== '' && !saidLinesFit(typed)) {
     useAddVideo.setState({ error: words.SAID_TOO_LONG });
     return;
@@ -388,11 +426,11 @@ export async function addVideoPart(onRow = false): Promise<void> {
   const controller = new AbortController();
   running?.abort();
   running = controller;
-  useAddVideo.setState({ phase: 'preparing', progress: 0, error: null });
+  useAddVideo.setState({ phase: 'preparing', progress: 0, error: null, placing: !onRow && over === null });
   const fail = (said: string): void => {
     if (running !== controller) return;
     running = null;
-    useAddVideo.setState({ phase: 'choose', progress: 0, error: said });
+    useAddVideo.setState({ phase: 'choose', progress: 0, error: said, placing: false });
   };
   let part: Awaited<ReturnType<typeof convertVideoPart>>;
   try {
@@ -411,6 +449,19 @@ export async function addVideoPart(onRow = false): Promise<void> {
   }
   if (running !== controller) return;
   useAddVideo.setState({ phase: 'saving' });
+  if (over !== null) {
+    const silent = state.facts.hasSound && !part.sound;
+    const problem = await swapLaidVideo(over, new Blob([part.bytes], { type: 'video/mp4' }), { w: part.width, h: part.height }, seconds, silent ? undefined : laidWords.mediaReplaced('video'));
+    if (problem !== null) {
+      fail(problem);
+      return;
+    }
+    if (running !== controller) return;
+    running = null;
+    closeAddVideo();
+    if (silent) toast.add({ title: words.REPLACED_SILENT });
+    return;
+  }
   if (onRow) {
     const laid = await layVideoPart(new Blob([part.bytes], { type: 'video/mp4' }), { w: part.width, h: part.height }, seconds, words.VIDEO_ADDED_ON_ROW);
     if ('problem' in laid) {
@@ -472,7 +523,7 @@ export async function addVideoPart(onRow = false): Promise<void> {
   const blank = film.script.trim() === '' && film.scenes === null;
   announce(words.videoAddedAs(scene));
   if (state.facts.hasSound && !part.sound) toast.add({ title: words.SOUND_NOT_KEPT });
-  useAddVideo.setState({ phase: 'added', progress: 1, added: { scene, blank } });
+  useAddVideo.setState({ phase: 'added', progress: 1, added: { scene, blank, sceneId: id } });
 }
 
 /**

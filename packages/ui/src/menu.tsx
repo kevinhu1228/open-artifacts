@@ -138,19 +138,24 @@ export interface MenuItemProps {
   danger?: boolean;
   /** Shown on hover: why a disabled row is unavailable, for one. */
   title?: string;
+  /** The menu stays open and the row keeps focus, for an action pressed several times in a row. */
+  stays?: boolean;
 }
 
 /** One action row. The rest of a double click on it does not reach what the closed menu uncovers. */
-export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title }: MenuItemProps) {
+export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, stays = false }: MenuItemProps) {
   const chord = menuChordParts(keys, hintOnly);
   return (
     <BaseMenu.Item
       className={cn(MENU_ITEM_CLASS, danger && 'text-danger')}
       disabled={disabled}
       title={title}
+      closeOnClick={!stays}
       onClick={(event) => {
-        swallowFollowUpClicks(event.nativeEvent);
+        const row = event.currentTarget;
+        if (!stays) swallowFollowUpClicks(event.nativeEvent);
         onSelect?.();
+        if (stays) row.focus({ preventScroll: true });
       }}
       onKeyDown={preventRepeatedActivation}
       {...chord?.rowProps}
@@ -165,6 +170,59 @@ export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, d
       ) : shortcut ? (
         <span className="ml-4 text-xs text-fg-subtle">{shortcut}</span>
       ) : null}
+    </BaseMenu.Item>
+  );
+}
+
+/** Props of {@link MenuGrid}. */
+export interface MenuGridProps {
+  /** What the grid holds, read out as its name. */
+  label: string;
+  /** Items in a row. */
+  across?: number;
+  children: ReactNode;
+}
+
+/** Icon items laid out as a grid inside a menu. */
+export function MenuGrid({ label, across = 4, children }: MenuGridProps) {
+  return (
+    <BaseMenu.Group aria-label={label} className="grid gap-0.5 p-0.5" style={{ gridTemplateColumns: `repeat(${across}, 2rem)` }}>
+      {children}
+    </BaseMenu.Group>
+  );
+}
+
+/** Props of {@link MenuGridItem}. */
+export interface MenuGridItemProps {
+  /** Its name, read out and shown on hover. */
+  label: string;
+  icon: ReactNode;
+  onSelect: () => void;
+  /** The one picked last: drawn pressed. */
+  current?: boolean;
+  /** Its key, shown with the name on hover. */
+  shortcut?: string;
+  /** `data-*` attributes it carries. */
+  data?: Readonly<Record<`data-${string}`, string>>;
+}
+
+/** One icon item of a {@link MenuGrid}. */
+export function MenuGridItem({ label, icon, onSelect, current = false, shortcut, data }: MenuGridItemProps) {
+  return (
+    <BaseMenu.Item
+      aria-label={label}
+      title={shortcut === undefined ? label : `${label} (${shortcut})`}
+      aria-keyshortcuts={shortcut}
+      aria-current={current || undefined}
+      className="flex size-8 cursor-default select-none items-center justify-center rounded-md text-fg-muted outline-none data-[highlighted]:bg-hover aria-[current=true]:bg-accent-soft aria-[current=true]:text-fg [&_svg]:size-4"
+      onClick={(event) => {
+        swallowFollowUpClicks(event.nativeEvent);
+        onSelect();
+      }}
+      onKeyDown={preventRepeatedActivation}
+      {...data}
+    >
+      {icon}
     </BaseMenu.Item>
   );
 }
@@ -196,15 +254,17 @@ export function MenuCheckboxItem({
   checked,
   onCheckedChange,
   closeOnClick = false,
+  disabled,
 }: {
   children: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   /** Close the menu on click (for a pick among options rather than a toggle). */
   closeOnClick?: boolean;
+  disabled?: boolean;
 }) {
   return (
-    <BaseMenu.CheckboxItem className={CHECK_ITEM_CLASS} checked={checked} closeOnClick={closeOnClick} onCheckedChange={(next) => onCheckedChange(next)} onKeyDown={preventRepeatedActivation}>
+    <BaseMenu.CheckboxItem className={CHECK_ITEM_CLASS} checked={checked} closeOnClick={closeOnClick} disabled={disabled} onCheckedChange={(next) => onCheckedChange(next)} onKeyDown={preventRepeatedActivation}>
       <span className="flex h-5 w-4 shrink-0 items-center justify-center">
         <BaseMenu.CheckboxItemIndicator>
           <Check className="size-3.5" />

@@ -29,7 +29,7 @@ export const SPLIT_AT_PLAYHEAD = 'Split at playhead';
 export const SPLIT_HINT = 'Cuts this scene in two at the playhead. You can also press S when a trim handle has focus.';
 export const SPLIT_DONE = 'Scene split in two';
 export const SPLIT_PLACE = 'Put the playhead in this scene, at least half a second from either end.';
-export const SPLIT_WAIT = 'Still updating the animation. Try again in a moment.';
+export const SPLIT_WAIT = 'Still updating the edit. Try again in a moment.';
 export const SPLIT_LOOKS = 'This scene has colors, sizes, or text styles you set yourself, so it can’t be split.';
 export const SPLIT_BARE = 'This scene shows more than its video, so it can’t be split.';
 export const SPLIT_OTHER = 'This scene can’t be split.';
@@ -95,14 +95,20 @@ export const IN_SECONDS = 'In seconds';
 export const ADD_ON_ROW = 'Add on its own row';
 export const ADDED_ON_ROW = 'Added on its own row at the playhead.';
 export const VIDEO_ADDED_ON_ROW = 'Video added on its own row';
+export const PHOTO_ADDED_ON_ROW = 'Photo added on its own row';
+export const ADDED_IN_TURN = 'Added on their own rows, one after another from the playhead.';
+export const addedOnRows = (count: number): string => (count === 1 ? 'Added on its own row.' : 'Added on their own rows, one after another.');
 export const DESCRIPTION_FULL = 'Description is full';
 export const DESCRIPTION_SAVED = 'Description saved';
+export const DESCRIPTION_HELD = 'The agent started working, so your words weren’t saved. Try again once it’s done.';
+export const DESCRIPTION_OFF = 'You can change the words once the agent has finished.';
 export const DESCRIPTION_STALE = 'This scene was edited after that change, so its description stays as it is.';
 export const DESCRIPTION_STEP_SAYS = { undo: 'Description undone', redo: 'Description redone' } as const;
 export const RIGHTS_NOTE_MEDIA = 'Only add what you have the rights to.';
 export const NOT_MEDIA = 'That file isn’t a photo or video this page can read. Try a JPEG, PNG, MP4, or MOV.';
 export const NOT_MEDIA_SHORT = 'Not a photo or video';
 export const NOT_A_PICTURE = 'That file isn’t a photo this page can read. Try a JPEG or PNG.';
+export const NOTHING_PASTED = 'Nothing was pasted. To use this file, attach it in a chat and ask the agent to add it.';
 export const CANT_READ_PICTURE = 'Couldn’t read that picture. Try a JPEG or PNG.';
 export const PICTURE_TOO_LARGE = 'That picture is too large. Try a smaller one.';
 export const SVG_REFUSED = 'Can’t add this SVG. Try a PNG.';
@@ -122,6 +128,11 @@ export const scenesAdded = (count: number, first: number, skipped = 0, silent = 
   if (count === 1 && skipped === 0 && silent === 0 && !videosOnly) return `Added as scene ${first}`;
   const tail = [silent > 0 ? `${silent} without sound` : '', skipped > 0 ? `${skipped} skipped` : ''].filter((part) => part !== '');
   return [`${many(count, videosOnly ? 'video' : 'scene', videosOnly ? 'videos' : 'scenes')} added from scene ${first}`, ...tail].join(', ');
+};
+/** Several files laid on rows: how many, and how many went without sound or were skipped. */
+export const rowsAdded = (count: number, skipped = 0, silent = 0, videosOnly = false): string => {
+  const head = `${many(count, videosOnly ? 'video' : 'file', videosOnly ? 'videos' : 'files')} added on ${count === 1 ? 'its own row' : 'their own rows'}`;
+  return [head, silent > 0 ? `${silent} without sound` : '', skipped > 0 ? `${skipped} skipped` : ''].filter((part) => part !== '').join(', ');
 };
 export const NO_VIDEOS_ADDED = 'No videos were added.';
 export const NOTHING_ADDED = 'Nothing was added.';
@@ -175,6 +186,8 @@ export const localVideosDetail = (names: readonly string[]): string =>
 export const WHATS_SAID = 'What’s said';
 export const WHATS_SAID_HINT = 'Optional. Shown as captions.';
 export const SAID_TOO_LONG = 'Your words are too long for this scene’s captions, so they weren’t saved. Shorten them to save.';
+export const REPLACED_SILENT = 'Video replaced. Its sound couldn’t be kept, so it’s silent.';
+export const REPLACE = 'Replace';
 export const SOUND_NOT_KEPT = 'This browser couldn’t keep the video’s sound, so the scene is silent.';
 export const addedVideosToBlank = (agent: string): string => `Your videos are in. Ask ${agent} to make an animation around them, or add more.`;
 export const USE_CAPTION_FILE = 'Use SRT or VTT';
@@ -191,3 +204,10 @@ export const noRoomToPutBack = (kind: 'video' | 'photo', block: 'scenes' | 'leng
 /** A removed video or photo whose place has gone. */
 export const putBackGone = (kind: 'video' | 'photo'): string =>
   kind === 'photo' ? 'Couldn’t put the photo back. You can add it again.' : 'The animation has changed since, so the video can’t be put back. You can add it again.';
+export const MEDIA_MENU = 'Media';
+export const IMAGE = 'Image';
+export const VIDEO = 'Video';
+export const titlesTrimmedOff = (count: number): string =>
+  count === 1
+    ? 'A title over the part you trimmed off was removed. Undo the trim to bring it back.'
+    : `${count} titles over the part you trimmed off were removed. Undo the trim to bring them back.`;

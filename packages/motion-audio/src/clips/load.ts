@@ -11,6 +11,8 @@ export const MOST_FOOTAGE_FILE_BYTES = 64 * 1024 * 1024;
 export const MOST_FOOTAGE_FILE_SECONDS = 1800;
 /** A clip's loudness is measured on this much of its sound at most. */
 const MEASURE_SECONDS = 120;
+/** How long the decoder is given for a sound copied into another file. */
+export const REWRAPPED_DECODE_MS = 15_000;
 
 export interface FootageOptions {
   /** False once the film has moved on, so a stale decode stops early. */
@@ -19,6 +21,8 @@ export interface FootageOptions {
   readonly make?: BufferMaker;
   /** Told the name of a clip whose file could not be read, so its sound is left out. */
   readonly onUnread?: (name: string) => void;
+  /** The file's sound copied into a file the decoder may take instead (Opus from an MP4 into a WebM); null when not. */
+  readonly rewrap?: (bytes: ArrayBuffer) => Promise<ArrayBuffer | null>;
 }
 
 /** What a decoded file's sound comes to, kept by its name and size so a reload of the same file is not decoded again. */
@@ -60,7 +64,20 @@ export function footageGain(buffer: PcmSource): number {
   return Math.min(loudnessGain(measured, FOOTAGE_LOUDNESS), Math.pow(10, FOOTAGE_MOST_BOOST_DB / 20));
 }
 
-async function decodeFile(name: string, bytes: ArrayBuffer, decoder: TakeDecoder): Promise<Decoded> {
+/** Decodes the sound copied into another file, giving up after {@link REWRAPPED_DECODE_MS}. */
+async function decodeRewrapped(bytes: ArrayBuffer, decoder: TakeDecoder, rewrap: NonNullable<FootageOptions['rewrap']>): Promise<AudioBuffer | null> {
+  const copied = await rewrap(bytes).catch((): null => null);
+  if (copied === null) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(resolve, REWRAPPED_DECODE_MS, null)));
+  try {
+    return await Promise.race([decoder.decodeAudioData(copied).catch((): null => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function decodeFile(name: string, bytes: ArrayBuffer, decoder: TakeDecoder, rewrap?: FootageOptions['rewrap']): Promise<Decoded> {
   const key = `${name}\n${bytes.byteLength}`;
   const kept = decodedFiles.get(key);
   if (kept !== undefined) return kept;
@@ -68,7 +85,8 @@ async function decodeFile(name: string, bytes: ArrayBuffer, decoder: TakeDecoder
   if (bytes.byteLength > MOST_FOOTAGE_FILE_BYTES) {
     warnOnce(`big:${name}`, `video "${name}": the file is too large to play its sound`);
   } else {
-    const buffer = await decoder.decodeAudioData(bytes.slice(0)).catch((): null => null);
+    let buffer = await decoder.decodeAudioData(bytes.slice(0)).catch((): null => null);
+    if (buffer === null && rewrap !== undefined) buffer = await decodeRewrapped(bytes, decoder, rewrap);
     if (buffer === null || buffer.length === 0) warnOnce(`none:${name}`, `video "${name}": the file has no sound to play`);
     else if (buffer.duration > MOST_FOOTAGE_FILE_SECONDS) warnOnce(`long:${name}`, `video "${name}": the file's sound is too long to play`);
     else decoded = { buffer, gain: footageGain(buffer) };
@@ -104,7 +122,7 @@ export async function loadFootage(
       options.onUnread?.(name);
       continue;
     }
-    const decoded = await decodeFile(name, bytes, decoder);
+    const decoded = await decodeFile(name, bytes, decoder, options.rewrap);
     if (decoded.buffer === null) continue;
     sounds.set(name, decoded.buffer);
     gains.set(name, decoded.gain);

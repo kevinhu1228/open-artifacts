@@ -12,7 +12,7 @@
  */
 
 import { Menu as BaseMenu } from '@base-ui/react/menu';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { Button, CheckboxMark, cn, Icon, MENU_ITEM, Menu, MenuPopup, panelClass, panelVars, RobotGlyph, Tooltip, useCdsRoot, type MenuItemSpec } from './cds/cds.tsx';
@@ -41,6 +41,20 @@ const COMPOSE_REFUSED: Record<ComposeRefusal, string> = {
 /** The empty panel's line when it has a composer. */
 const EMPTY_WITH_COMPOSER = 'Add a comment on the whole artifact, or press the comment button to comment on a specific spot.';
 
+/** A part of the artifact the panel lists comments under (a chapter of a film): its name and a word on where it is. */
+export interface CommentPage {
+  id: string;
+  name: string;
+  detail?: string;
+}
+
+/** The parts to list comments under, which one is showing, and which part a comment is on (`null`: none of them). */
+export interface CommentPages<A> {
+  pages: readonly CommentPage[];
+  open: string | null;
+  pageOf: (anchor: A) => string | null;
+}
+
 export interface AllCommentsProps<A> {
   comments: CommentsController<A>;
   agent: AgentBadge;
@@ -50,20 +64,22 @@ export interface AllCommentsProps<A> {
   hint?: string;
   /** Run the window's full height (down to the same gap from the bottom) rather than fit the threads. */
   fill?: boolean;
+  /** List the threads under the parts they are on (when any is), the one showing marked "Viewing". */
+  pages?: CommentPages<A> | null;
 }
 
 /**
  * The "All comments" panel, while the comments store says it is open; and the open card of a thread on the whole
  * artifact, which has no pin to open by.
  */
-export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false }: AllCommentsProps<A>): ReactNode {
+export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false, pages = null }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
   const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">
-      {open ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} /> : null}
+      {open ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} pages={pages} /> : null}
       {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} beside={open} /> : null}
     </CommentsLayer>
   );
@@ -71,7 +87,80 @@ export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = 
 
 const firstAt = (thread: CommentThread): string => thread.messages[0]?.at ?? '';
 
-function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllCommentsProps<A>, 'hint'>> & { hint?: string }): ReactNode {
+/** The threads in their parts: those on none first (no heading), then each part that has any, in order. */
+function pageGroups<A>(threads: readonly CommentThread[], pages: CommentPages<A>, anchorOf: (thread: CommentThread) => A): { page: CommentPage | null; threads: CommentThread[] }[] | null {
+  const known = new Set(pages.pages.map((page) => page.id));
+  const byPage = new Map<string | null, CommentThread[]>();
+  for (const thread of threads) {
+    const id = pages.pageOf(anchorOf(thread));
+    const key = id !== null && known.has(id) ? id : null;
+    byPage.set(key, [...(byPage.get(key) ?? []), thread]);
+  }
+  const groups = [null, ...pages.pages].flatMap((page) => {
+    const listed = byPage.get(page?.id ?? null);
+    return listed === undefined ? [] : [{ page, threads: listed }];
+  });
+  return groups.some((group) => group.page !== null) ? groups : null;
+}
+
+function PageHeading({ page, place, open, first }: { page: CommentPage; place: number; open: boolean; first: boolean }): ReactNode {
+  return (
+    <>
+      {first ? null : (
+        <div aria-hidden data-comment-page-gap="" className="pt-xs pb-sm">
+          <div className="h-px bg-border" />
+        </div>
+      )}
+      <h3
+        data-comment-page={page.id}
+        data-open={open ? '' : undefined}
+        className="sticky top-0 z-2 flex shrink-0 items-baseline gap-xs bg-surface-2 py-xs text-caption font-medium text-primary"
+      >
+        <span dir="auto" className="min-w-0 truncate">{page.name.trim() === '' ? `Page ${place}` : page.name}</span>
+        {page.detail !== undefined && page.detail !== '' ? (
+          <>
+            <span className="sr-only">, </span>
+            <span dir="auto" className="flex min-w-0 flex-1 truncate font-normal text-secondary">{page.detail}</span>
+          </>
+        ) : null}
+        {open ? (
+          <>
+            <span className="sr-only">, </span>
+            <span className="ms-auto shrink-0 text-secondary">Viewing</span>
+          </>
+        ) : null}
+      </h3>
+    </>
+  );
+}
+
+/** When the part showing changes, its threads come into view (not while the panel has the focus, or a row is current). */
+function useOpenPageInView(panel: { current: HTMLElement | null }, open: string | null, grouped: boolean): void {
+  const seen = useRef(false);
+  useLayoutEffect(() => {
+    if (!grouped || open === null || panel.current === null) return;
+    const heading = panel.current.querySelector<HTMLElement>(`[data-comment-page="${CSS.escape(open)}"]`);
+    const box = heading?.parentElement;
+    if (heading == null || box == null) return;
+    const first = !seen.current;
+    seen.current = true;
+    if (box.contains(box.ownerDocument.activeElement)) return;
+    const rows: HTMLElement[] = [];
+    for (let next = heading.nextElementSibling; next instanceof HTMLElement && !next.hasAttribute('data-comment-page-gap'); next = next.nextElementSibling) {
+      if (!next.hasAttribute('data-comment-page')) rows.push(next);
+    }
+    if (rows.length === 0) return;
+    const current = rows.find((row) => row.hasAttribute('data-active'));
+    if (current !== undefined) return current.scrollIntoView({ block: 'nearest' });
+    const frame = box.getBoundingClientRect();
+    const top = rows[0]!.getBoundingClientRect().top - heading.getBoundingClientRect().height - frame.top - box.clientTop;
+    const bottom = rows[rows.length - 1]!.getBoundingClientRect().bottom;
+    const still = first || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (top < 0 || bottom > frame.bottom) box.scrollBy({ top, behavior: still ? 'instant' : 'smooth' });
+  }, [panel, open, grouped]);
+}
+
+function Panel<A>({ comments, agent, top, hint, fill, pages }: Required<Omit<AllCommentsProps<A>, 'hint' | 'pages'>> & { hint?: string; pages: CommentPages<A> | null }): ReactNode {
   const { dark } = useCdsRoot();
   const threads = comments.store((s) => s.threads);
   const showResolved = comments.store((s) => s.showResolved);
@@ -90,9 +179,17 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
   const startComposing = (): void => setRefused(comments.composeWhole() !== null);
   const shown = all.filter((t) => showResolved || t.status === 'open').sort((a, b) => firstAt(b).localeCompare(firstAt(a)));
   const resolved = all.filter((t) => t.status === 'resolved').length;
+  const groups = pages === null ? null : pageGroups(shown, pages, (thread) => comments.anchorOf(thread));
+  const panel = useRef<HTMLElement>(null);
+  useOpenPageInView(panel, pages?.open ?? null, groups !== null);
+  const row = (thread: CommentThread): ReactNode => (
+    // The current row is the thread whose card is showing (out of comment mode no card shows, but for one on the whole artifact).
+    <PanelThread key={thread.id} comments={comments} agent={agent} thread={thread} current={(on || comments.isWhole(thread)) && active === thread.id} />
+  );
 
   return (
     <section
+      ref={panel}
       aria-label="All comments"
       data-comments-panel=""
       className={cn(panelClass(true), 'fixed flex flex-col text-body text-primary')}
@@ -170,10 +267,16 @@ function Panel<A>({ comments, agent, top, hint, fill }: Required<Omit<AllComment
             ) : null}
           </span>
         ) : null}
-        {shown.map((thread) => (
-          // The current row is the thread whose card is showing (out of comment mode no card shows, but for one on the whole artifact).
-          <PanelThread key={thread.id} comments={comments} agent={agent} thread={thread} current={(on || comments.isWhole(thread)) && active === thread.id} />
-        ))}
+        {groups === null
+          ? shown.map(row)
+          : groups.map((group, index) => (
+              <Fragment key={group.page?.id ?? '\u0000'}>
+                {group.page === null ? null : (
+                  <PageHeading page={group.page} place={pages!.pages.indexOf(group.page) + 1} open={pages!.open === group.page.id} first={index === 0} />
+                )}
+                {group.threads.map(row)}
+              </Fragment>
+            ))}
       </div>
     </section>
   );

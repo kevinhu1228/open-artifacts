@@ -6,7 +6,10 @@ import { Backdrop } from './backdrop.ts';
 import type { FxHost } from './backdrop.ts';
 import { GlPainter, probeGl } from './gl.ts';
 import { tnoiseSource } from './glsl.ts';
+import { makeNature } from './nature.ts';
 import { hash, kick, noise, rng, spring } from './numbers.ts';
+import { makePoster } from './poster/index.ts';
+import type { Kit } from '../kit/index.ts';
 import { newPace, liveScale, notePaint } from './pace.ts';
 import type { PaceState } from './pace.ts';
 import { bloomOver, coverBox, glowAt, grainOver, linear, makeLayer, radial, vignetteOver } from './paint.ts';
@@ -54,7 +57,8 @@ function frameOf(f: unknown): Frame {
 }
 
 function makeFx(state: Installed, stage: FxStage, flat: boolean): Record<string, unknown> {
-  return {
+  const posters = new WeakMap<object, Record<string, unknown>>();
+  const fx: Record<string, unknown> = {
     TAU: Math.PI * 2,
     flat,
     mk: (w: number, h: number) => makeLayer(w, h),
@@ -77,6 +81,12 @@ function makeFx(state: Installed, stage: FxStage, flat: boolean): Record<string,
     vignette: (c: Paintable, f: unknown, a: unknown = 0.35, color: unknown = '#000000') => vignetteOver(c, frameOf(f), asNumber(a, 0.35), rgbOf(color)),
     bloom: (c: Paintable, f: unknown, a: unknown = 0.35) => bloomOver(c, frameOf(f), asNumber(a, 0.35)),
     tnoise: (seed: unknown) => tnoiseSource(typeof seed === 'number' ? seed : NaN),
+    nature: (kit: unknown, options?: unknown) =>
+      makeNature({ W: kit && typeof kit === 'object' ? Reflect.get(kit, 'W') : undefined, H: kit && typeof kit === 'object' ? Reflect.get(kit, 'H') : undefined }, options, {
+        hash,
+        noise,
+        canvas: (w, h) => makeLayer(w, h),
+      }),
     backdrop(kit: unknown, options: unknown = {}) {
       const read = (from: unknown, name: string): unknown => (from && typeof from === 'object' ? Reflect.get(from, name) : undefined);
       const given = options && typeof options === 'object' ? options : {};
@@ -100,7 +110,37 @@ function makeFx(state: Installed, stage: FxStage, flat: boolean): Record<string,
       };
     },
   };
+  // One poster a film's kit: its sheets share their inks, joins and headline count.
+  fx['poster'] = (kit: unknown) => {
+    if (!isKit(kit)) throw new TypeError('FX.poster(kit) takes the film’s kit');
+    let made = posters.get(kit);
+    if (!made) {
+      const backdrop = fx['backdrop'];
+      made = makePoster(kit, {
+        backdrop(on, options) {
+          if (typeof backdrop !== 'function') throw new Error('FX.backdrop is missing');
+          const given: unknown = Reflect.apply(backdrop, fx, [on, options]);
+          const paint = given && typeof given === 'object' ? Reflect.get(given, 'paint') : undefined;
+          const thing = given && typeof given === 'object' ? Reflect.get(given, 'thing') : undefined;
+          if (typeof paint !== 'function' || typeof thing !== 'function') throw new Error('FX.backdrop gave no paint');
+          return {
+            paint: (draw) => Reflect.apply(paint, given, [draw]),
+            thing: (name, how, draw) => Reflect.apply(thing, given, [name, how, draw]),
+          };
+        },
+        hex: (css) => toHex(readColor(css)),
+        rgba: (hex, a) => rgbaText(rgbOf(hex), a),
+        kick: (t, hz, damp) => kick(t, hz, damp),
+        reseed: stage.reseed,
+      });
+      posters.set(kit, made);
+    }
+    return made;
+  };
+  return fx;
 }
+
+const isKit = (v: unknown): v is Kit => typeof v === 'object' && v !== null && Reflect.get(v, 'stage') instanceof HTMLElement && typeof Reflect.get(v, 'h') === 'function';
 
 /** Puts FX on the window for the film's code. Its WebGL is tried once, here. */
 export function installFx(stage: FxStage): void {
@@ -148,6 +188,13 @@ export function fxFrameBegins(): void {
   if (!installed) return;
   installed.frame++;
   for (const backdrop of installed.backdrops) backdrop.hideThings();
+}
+
+/** The backdrop canvas a painted thing is drawn on, with that thing alone on it; null for anything else. */
+export function paintedAlone(el: Element): { canvas: HTMLCanvasElement; alone: HTMLCanvasElement | null } | null {
+  if (!installed || !el.hasAttribute('data-film-thing')) return null;
+  for (const backdrop of installed.backdrops) if (backdrop.holder.contains(el)) return { canvas: backdrop.canvas, alone: backdrop.thingAlone(el) };
+  return null;
 }
 
 function paintAll(state: Installed, share: number, hold: boolean): void {

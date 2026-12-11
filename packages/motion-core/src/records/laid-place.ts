@@ -1,6 +1,8 @@
 import type { ClipSoundUse } from '../clip-sound.ts';
 import type { PlaySeconds } from '../units.ts';
 import {
+  LAID_BANDS,
+  LAID_VOICES,
   MAX_LAID_ITEMS,
   resolveLaidItem,
   type ResolvedLaidItem,
@@ -19,6 +21,7 @@ import {
   type LaidPoint,
   type LaidRecord,
 } from './laid.ts';
+import { laidAtStackEnd, laidStack, laidStackPictures } from './laid-stack.ts';
 
 /**
  * Where laid items fall on the timeline, and the pure changes the page makes to them. Times here are seconds of
@@ -42,6 +45,8 @@ export interface LaidSpan {
 
 /** An item that starts past its scene's end is pulled back to half a second before it. */
 export const LAID_END_BACKOFF = 0.5;
+/** On the last scene an item may start up to this little before the film's end and keep its own time. */
+export const LAID_END_SLACK = 0.05;
 /** Shorter than this on the timeline, an item is not shown. */
 export const MIN_LAID_SHOWN = 0.05;
 /** At least this share of a box stays on the picture when it is moved or resized. */
@@ -58,15 +63,55 @@ export function laidPartIndex(parts: readonly LaidPart[], key: string): number {
   return parts.findIndex((part) => part.key === key);
 }
 
-/** Where the item plays on the timeline, or `null` when its scene is gone or nothing of it is left. */
-export function laidSpan(item: Pick<LaidItem, 'scene' | 'at' | 'dur'>, parts: readonly LaidPart[]): LaidSpan | null {
+/** Where the scenes end. */
+export const laidPartsEnd = (parts: readonly LaidPart[]): number => {
+  const last = parts.at(-1);
+  return last === undefined ? 0 : last.start + last.dur;
+};
+
+/**
+ * Where the item starts on the timeline (`null`: its scene is gone). One that starts past its scene's end is pulled
+ * back into it, except on the last scene: there a video, or anything starting before the film's `end`, keeps its time.
+ */
+export function laidStart(item: Pick<LaidItem, 'scene' | 'at' | 'kind'>, parts: readonly LaidPart[], end: number = laidPartsEnd(parts)): number | null {
   const index = laidPartIndex(parts, item.scene);
   const part = parts[index];
   if (part === undefined) return null;
-  const offset = item.at < part.dur ? item.at : Math.max(0, part.dur - LAID_END_BACKOFF);
-  const start = part.start + offset;
-  const end = Math.min(part.start + part.dur, start + item.dur);
-  return end - start < MIN_LAID_SHOWN ? null : { start, end, part: index };
+  const runsOn = index === parts.length - 1 && (item.kind === 'video' || part.start + item.at + LAID_END_SLACK <= end);
+  return part.start + (item.at < part.dur || runsOn ? item.at : Math.max(0, part.dur - LAID_END_BACKOFF));
+}
+
+/**
+ * Where the item plays on the timeline, or `null` when its scene is gone or nothing of it is left: from its start for
+ * its length, over the scenes after its own, up to the film's `end` (by default the scenes' end).
+ */
+export function laidSpan(item: Pick<LaidItem, 'scene' | 'at' | 'dur' | 'kind'>, parts: readonly LaidPart[], end: number = laidPartsEnd(parts)): LaidSpan | null {
+  const start = laidStart(item, parts, end);
+  if (start === null) return null;
+  const stop = Math.min(end, start + item.dur);
+  return stop - start < MIN_LAID_SHOWN ? null : { start, end: stop, part: laidPartIndex(parts, item.scene) };
+}
+
+/**
+ * Where the film ends with its laid videos: a video may run on past the scenes, up to the time limit, and the film
+ * plays on to its end. With `isVideo`, only items whose file is a video count.
+ */
+export function laidFilmEnd(parts: readonly LaidPart[], items: readonly LaidItem[], isVideo?: (asset: string) => boolean): number {
+  let end = laidPartsEnd(parts);
+  for (const item of items) {
+    if (item.kind !== 'video' || (isVideo !== undefined && (item.asset === undefined || !isVideo(item.asset)))) continue;
+    const start = laidStart(item, parts);
+    if (start === null || start + LAID_END_SLACK > MAX_LAID_SECONDS) continue;
+    end = Math.max(end, Math.min(MAX_LAID_SECONDS, start + item.dur));
+  }
+  return end;
+}
+
+/** The latest an item may start: before the film's end, and a video before the end the other videos make. */
+export function laidLatestStart(parts: readonly LaidPart[], items: readonly LaidItem[], item: LaidItem): number {
+  if (item.kind !== 'video') return laidFilmEnd(parts, items) - MIN_LAID_SECONDS;
+  const others = laidFilmEnd(parts, items.filter((other) => other.id !== item.id));
+  return Math.max(0, laidStart(item, parts) ?? 0, Math.min(MAX_LAID_SECONDS - item.dur, others));
 }
 
 /** The scene holding `time` (the last one at the very end). */
@@ -76,41 +121,46 @@ export function laidPartAt(parts: readonly LaidPart[], time: number): number {
   return parts.length - 1;
 }
 
-/** The item moved to start at `time`, on the scene there; its length is kept as far as that scene allows. */
-export function placeLaidAt<T extends LaidItem>(item: T, parts: readonly LaidPart[], time: number): T {
-  const index = laidPartAt(parts, time);
-  const part = parts[index];
-  if (part === undefined) return item;
-  const at = roundLaid(clamp(time - part.start, 0, Math.min(MAX_LAID_SECONDS, Math.max(0, part.dur - MIN_LAID_SECONDS))));
-  const room = Math.max(MIN_LAID_SECONDS, part.dur - at);
-  return { ...item, scene: part.key, at, dur: roundLaid(clamp(item.dur, MIN_LAID_SECONDS, Math.min(MAX_LAID_SECONDS, room))) };
+/** The item moved to start at `time` (at most `latest`), on the scene there; it keeps its length. */
+export function placeLaidAt<T extends LaidItem>(item: T, parts: readonly LaidPart[], time: number, latest: number = laidPartsEnd(parts) - MIN_LAID_SECONDS): T {
+  const anchor = laidAnchorAt(parts, clamp(time, 0, Math.max(0, latest)));
+  return anchor === null ? item : { ...item, ...anchor };
 }
 
-/** The longest the item may last from where it starts: to its scene's end, at most 300 s. */
-export function laidDurationLimit(item: LaidItem, parts: readonly LaidPart[]): number {
-  const index = laidPartIndex(parts, item.scene);
-  const part = parts[index];
-  if (part === undefined) return MAX_LAID_SECONDS;
-  return clamp(part.dur - Math.min(item.at, part.dur), MIN_LAID_SECONDS, MAX_LAID_SECONDS);
+/** The scene and its own second at a time of the timeline; on the last scene the time may run on past its end. */
+function laidAnchorAt(parts: readonly LaidPart[], time: number): { scene: string; at: number } | null {
+  if (parts.length === 0) return null;
+  let index = parts.findIndex((part) => time < part.start + part.dur - 0.0005);
+  if (index < 0) index = parts.length - 1;
+  const part = parts[index]!;
+  const runsOn = index === parts.length - 1;
+  return { scene: part.key, at: roundLaid(clamp(time - part.start, 0, Math.min(MAX_LAID_SECONDS, runsOn ? MAX_LAID_SECONDS : part.dur))) };
 }
 
-export function setLaidDuration<T extends LaidItem>(item: T, parts: readonly LaidPart[], dur: number): T {
-  return { ...item, dur: roundLaid(clamp(dur, MIN_LAID_SECONDS, laidDurationLimit(item, parts))) };
+/** The longest the item may last: what is left of its file after where it starts in it, else 300 s. */
+export function laidDurationLimit(item: LaidItem, fileLength?: number): number {
+  const left = !isStillLaidKind(item.kind) && fileLength !== undefined && fileLength > 0 ? Math.max(MIN_LAID_SECONDS, fileLength - (item.from ?? 0)) : MAX_LAID_SECONDS;
+  return Math.min(MAX_LAID_SECONDS, left);
+}
+
+export function setLaidDuration<T extends LaidItem>(item: T, dur: number, fileLength?: number): T {
+  return { ...item, dur: roundLaid(clamp(dur, MIN_LAID_SECONDS, laidDurationLimit(item, fileLength))) };
 }
 
 /**
  * The item's start moved to `time` on its own scene while its end stays: it grows or shrinks from the front. A
  * video or sound keeps each moment where it was, so where it starts in its file moves too (never before 0).
  */
-export function moveLaidStart<T extends LaidItem>(item: T, parts: readonly LaidPart[], time: number): T {
-  const span = laidSpan(item, parts);
-  const part = parts[laidPartIndex(parts, item.scene)];
-  if (span === null || part === undefined) return item;
-  let start = clamp(time, part.start, span.end - MIN_LAID_SECONDS);
-  if (!isStillLaidKind(item.kind)) start = Math.max(start, span.start - (item.from ?? 0));
-  const shift = start - span.start;
-  const next: T = { ...item, at: roundLaid(start - part.start), dur: roundLaid(span.end - start) };
-  if (!isStillLaidKind(item.kind)) next.from = roundLaid(Math.max(0, (item.from ?? 0) + shift));
+export function moveLaidStart<T extends LaidItem>(item: T, parts: readonly LaidPart[], time: number, end: number = laidPartsEnd(parts)): T {
+  const start = laidStart(item, parts, end);
+  if (start === null) return item;
+  const from = item.from ?? 0;
+  const earliest = isStillLaidKind(item.kind) ? -Infinity : start - from;
+  const wanted = clamp(time, Math.max(0, earliest, start + item.dur - MAX_LAID_SECONDS), start + item.dur - MIN_LAID_SECONDS);
+  const placed = placeLaidAt(item, parts, wanted, item.kind === 'video' ? wanted : end - MIN_LAID_SECONDS);
+  const moved = (laidStart(placed, parts, end) ?? wanted) - start;
+  const next: T = { ...placed, dur: roundLaid(Math.min(MAX_LAID_SECONDS, item.dur - moved)) };
+  if (!isStillLaidKind(item.kind)) next.from = roundLaid(Math.min(MAX_LAID_SECONDS, Math.max(0, from + moved)));
   return next;
 }
 
@@ -135,10 +185,9 @@ export function clampLaidBox(box: LaidBox): LaidBox {
   return { x: r(x), y: r(y), w: r(w), h: r(h) };
 }
 
-/** The ids in the order they are drawn, topmost first: the front layer over the back, each in record order. */
-export function laidPictureOrder(items: readonly LaidItem[]): string[] {
-  const shown = items.filter((item) => item.kind !== 'sound');
-  return [...shown.filter((item) => item.layer === 'front'), ...shown.filter((item) => item.layer !== 'front')].map((item) => item.id);
+/** The ids in the order they are drawn, topmost first: the stack's rows, else the front layer over the back, each in record order. */
+export function laidPictureOrder(items: readonly LaidItem[], stack?: readonly (readonly string[])[]): string[] {
+  return laidStackPictures({ items: [...items], mutes: [], ...(stack !== undefined ? { stack: stack.map((row) => [...row]) } : {}) }).map((item) => item.id);
 }
 
 export function setLaidLayer(record: LaidRecord, id: string, layer: LaidLayer): LaidRecord {
@@ -151,15 +200,21 @@ export function setLaidLayer(record: LaidRecord, id: string, layer: LaidLayer): 
   else delete placed.layer;
   const others = [...record.items.slice(0, index), ...record.items.slice(index + 1)];
   // Brought to the front it is drawn over everything; sent to the back, under everything.
-  return { ...record, items: layer === 'front' ? [placed, ...others] : [...others, placed] };
+  const moved: LaidRecord = { ...record, items: layer === 'front' ? [placed, ...others] : [...others, placed] };
+  if (record.stack === undefined) return moved;
+  // Rows of its own: it becomes the top or the bottom one.
+  const rows = laidStack({ ...record, items: others }).rows;
+  return { ...moved, stack: layer === 'front' ? [[id], ...rows] : [...rows, [id]] };
 }
 
-/** Whether Bring to front (`front`) or Send to back (`back`) would change nothing: the item is there already. */
-export function laidAtEdge(record: LaidRecord, id: string, edge: LaidLayer): boolean {
-  const order = laidPictureOrder(record.items);
+/**
+ * Whether Bring to front (`front`) or Send to back (`back`) would change nothing: the item is alone on the top or
+ * bottom row already, given the titles' ids (their rows count).
+ */
+export function laidAtEdge(record: LaidRecord, id: string, edge: LaidLayer, titles: readonly string[] = []): boolean {
   const item = record.items.find((entry) => entry.id === id);
   if (item === undefined || item.kind === 'sound') return true;
-  return edge === 'front' ? item.layer === 'front' && order[0] === id : item.layer !== 'front' && order.at(-1) === id;
+  return laidAtStackEnd(record, item, edge, titles);
 }
 
 /**
@@ -167,7 +222,7 @@ export function laidAtEdge(record: LaidRecord, id: string, edge: LaidLayer): boo
  * layer at its bottom, and past the bottom of the front layer the back layer at its top.
  */
 export function moveLaidInOrder(record: LaidRecord, id: string, step: -1 | 1): LaidRecord {
-  const order = laidPictureOrder(record.items);
+  const order = laidPictureOrder(record.items, record.stack);
   const at = order.indexOf(id);
   const target = at + step;
   if (at < 0) return record;
@@ -196,10 +251,10 @@ export function moveLaidInOrder(record: LaidRecord, id: string, step: -1 | 1): L
   return { ...record, items: [...ordered, ...sounds] };
 }
 
-/** Whether two items play at the same time somewhere on the timeline. */
-export function laidItemsOverlap(parts: readonly LaidPart[], a: LaidItem, b: LaidItem): boolean {
-  const one = laidSpan(a, parts);
-  const two = laidSpan(b, parts);
+/** Whether two items play at the same time somewhere on the timeline (which ends at `end`). */
+export function laidItemsOverlap(parts: readonly LaidPart[], a: LaidItem, b: LaidItem, end?: number): boolean {
+  const one = laidSpan(a, parts, end);
+  const two = laidSpan(b, parts, end);
   return one !== null && two !== null && one.start < two.end - 0.001 && two.start < one.end - 0.001;
 }
 
@@ -209,7 +264,7 @@ export function laidItemsOverlap(parts: readonly LaidPart[], a: LaidItem, b: Lai
  */
 export function laidOverlapping(record: LaidRecord, parts: readonly LaidPart[], item: LaidItem): LaidItem[] {
   const byId = new Map(record.items.map((entry) => [entry.id, entry]));
-  return laidPictureOrder(record.items)
+  return laidPictureOrder(record.items, record.stack)
     .map((id) => byId.get(id)!)
     .filter((other) => other.id === item.id || item.kind !== 'shape' || other.kind !== 'shape' || laidItemsOverlap(parts, item, other));
 }
@@ -229,7 +284,7 @@ export function moveLaidShapeInOrder(record: LaidRecord, parts: readonly LaidPar
   let now = record;
   for (;;) {
     const byId = new Map(now.items.map((entry) => [entry.id, entry]));
-    const order = laidPictureOrder(now.items);
+    const order = laidPictureOrder(now.items, now.stack);
     const at = order.indexOf(id);
     const item = byId.get(id);
     const next = byId.get(order[at + step] ?? '');
@@ -252,12 +307,20 @@ export function reorderLaidBy(record: LaidRecord, parts: readonly LaidPart[], id
 export const laidItemsOffTimeline = (record: LaidRecord, parts: readonly LaidPart[]): LaidItem[] =>
   record.items.filter((item) => item.kind !== 'sound' && laidPartIndex(parts, item.scene) < 0);
 
+/** Why a laid video does not play: past the most in all (`most`), or one too many at once (`atOnce`). */
+export type LaidVideoOutWhy = 'most' | 'atOnce';
+
 /** The items a scene's laid videos leave out: past eight in all, or a third at once (front ones are kept first). */
-export function laidVideosLeftOut(items: readonly LaidItem[], parts: readonly LaidPart[]): Set<string> {
-  const out = new Set<string>();
+export const laidVideosLeftOut = (items: readonly LaidItem[], parts: readonly LaidPart[], isVideo?: (asset: string) => boolean): Set<string> =>
+  new Set(laidVideosLeftOutWhy(items, parts, isVideo).keys());
+
+/** The laid videos left out, each with why. Hidden ones take no place; the film runs to the end its videos make. */
+export function laidVideosLeftOutWhy(items: readonly LaidItem[], parts: readonly LaidPart[], isVideo?: (asset: string) => boolean): Map<string, LaidVideoOutWhy> {
+  const out = new Map<string, LaidVideoOutWhy>();
+  const end = laidFilmEnd(parts, items, isVideo);
   const videos = items
-    .filter((item) => item.kind === 'video')
-    .map((item) => ({ item, span: laidSpan(item, parts) }))
+    .filter((item) => item.kind === 'video' && item.hidden !== true)
+    .map((item) => ({ item, span: laidSpan(item, parts, end) }))
     .filter((entry): entry is { item: LaidItem; span: LaidSpan } => entry.span !== null);
   const ranked = [...videos.filter((entry) => entry.item.layer === 'front'), ...videos.filter((entry) => entry.item.layer !== 'front')];
   const kept: LaidSpan[] = [];
@@ -265,7 +328,7 @@ export function laidVideosLeftOut(items: readonly LaidItem[], parts: readonly La
     const lead = Math.max(0, span.start - LAID_VIDEO_LEAD);
     const overlapping = kept.filter((other) => Math.max(0, other.start - LAID_VIDEO_LEAD) < span.end && lead < other.end);
     if (kept.length >= MAX_LAID_VIDEOS || atOnce(overlapping, lead, span.end) >= MAX_LAID_VIDEOS_AT_ONCE) {
-      out.add(item.id);
+      out.set(item.id, kept.length >= MAX_LAID_VIDEOS ? 'most' : 'atOnce');
       continue;
     }
     kept.push(span);
@@ -329,7 +392,21 @@ export function mergeLaid(base: LaidRecord, mine: LaidRecord, theirs: LaidRecord
   const mutes = theirs.mutes.filter((mute) => !(baseMutes.has(muteKey(mute)) && !mineMutes.has(muteKey(mute))));
   const kept = new Set(mutes.map(muteKey));
   for (const mute of mine.mutes) if (!baseMutes.has(muteKey(mute)) && !kept.has(muteKey(mute))) mutes.push(mute);
-  return { ...theirs, items, mutes: mutes.slice(0, MAX_LAID_MUTES) };
+  const merged: LaidRecord = { ...theirs, items, mutes: mutes.slice(0, MAX_LAID_MUTES) };
+  // A voice we turned on or off, and owed spans we changed, follow our change; the rest stay as theirs.
+  const off = LAID_VOICES.filter((voice) => ((base.voices?.[voice] === 'off') !== (mine.voices?.[voice] === 'off') ? mine : theirs).voices?.[voice] === 'off');
+  delete merged.voices;
+  if (off.length > 0) merged.voices = Object.fromEntries(off.map((voice) => [voice, 'off' as const]));
+  const owed = sameJson(base.owed ?? null, mine.owed ?? null) ? theirs.owed : mine.owed;
+  delete merged.owed;
+  if (owed !== undefined) merged.owed = owed;
+  // So do the music and the effects.
+  for (const band of LAID_BANDS) {
+    const kept = sameJson(base[band] ?? null, mine[band] ?? null) ? theirs[band] : mine[band];
+    delete merged[band];
+    if (kept !== undefined) merged[band] = kept;
+  }
+  return merged;
 }
 
 /** The assets any item or mute still uses. */
@@ -437,6 +514,8 @@ export interface LaidPlan {
   /** The sounds laid items play, on the play clock. */
   sounds: ClipSoundUse[];
   leftOut: { id: string; why: LaidLeftOutReason }[];
+  /** Where the film ends with its laid videos: past the scenes when one runs on. */
+  end: number;
 }
 
 const fitsAsset = (item: LaidItem, kind: LaidAssetKind): boolean =>
@@ -445,6 +524,8 @@ const fitsAsset = (item: LaidItem, kind: LaidAssetKind): boolean =>
 /** How the stage lays a record over the film: what shows when, what plays, and what is left out and why. */
 export function planLaid(record: LaidRecord, parts: readonly LaidPart[], assetKind: (name: string) => LaidAssetKind): LaidPlan {
   const leftOut: LaidPlan['leftOut'] = [];
+  const isVideo = (name: string): boolean => assetKind(name) === 'video';
+  const end = laidFilmEnd(parts, record.items, isVideo);
   const placed: PlacedLaid[] = [];
   const usable: LaidItem[] = [];
   for (const item of record.items) {
@@ -452,7 +533,7 @@ export function planLaid(record: LaidRecord, parts: readonly LaidPart[], assetKi
       leftOut.push({ id: item.id, why: 'asset' });
       continue;
     }
-    const span = laidSpan(item, parts);
+    const span = laidSpan(item, parts, end);
     if (span === null) {
       leftOut.push({ id: item.id, why: 'scene' });
       continue;
@@ -460,7 +541,7 @@ export function planLaid(record: LaidRecord, parts: readonly LaidPart[], assetKi
     usable.push(item);
     placed.push({ item: resolveLaidItem(item), start: span.start, end: span.end });
   }
-  const tooMany = laidVideosLeftOut(usable, parts);
+  const tooMany = laidVideosLeftOut(usable, parts, isVideo);
   for (const id of tooMany) leftOut.push({ id, why: 'videos' });
   const kept = placed.filter((entry) => !tooMany.has(entry.item.id));
   const sounds: ClipSoundUse[] = kept
@@ -474,9 +555,9 @@ export function planLaid(record: LaidRecord, parts: readonly LaidPart[], assetKi
       second: entry.item.from,
       rate: 1,
     }));
-  const order = laidPictureOrder(kept.map((entry) => entry.item));
+  const order = laidPictureOrder(kept.map((entry) => entry.item), record.stack);
   const byId = new Map(kept.map((entry) => [entry.item.id, entry]));
-  return { shown: order.map((id) => byId.get(id)!), sounds, leftOut };
+  return { shown: order.map((id) => byId.get(id)!), sounds, leftOut, end };
 }
 
 /**

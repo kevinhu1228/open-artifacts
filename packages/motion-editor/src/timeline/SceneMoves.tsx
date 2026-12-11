@@ -6,7 +6,7 @@ import { shortcuts } from '../keyboard/registry.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { partAt } from '../tweaks/scene-place.ts';
-import { focusedScenePart, moveScene, watchScoreForMoves } from './move-scene.ts';
+import { focusedScenePart, moveScene } from './move-scene.ts';
 import { mayMoveToOwnRow, moveToOwnRow } from './own-row.ts';
 import { registerSceneMenuItem, type SceneMenuContext } from './scene-menu.ts';
 import * as words from './words.ts';
@@ -53,7 +53,6 @@ const hasScenes = (): boolean => (useFilm.getState().clock?.parts.length ?? 0) >
 export function installSceneMoves(): () => void {
   if (!TIMELINE_SETTINGS.move) return () => undefined;
   const stops = [
-    watchScoreForMoves(),
     registerSceneMenuItem({ id: 'scene-move', order: MOVE_MENU_ORDER, writes: true, render: (context) => createElement(MoveItems, context) }),
     shortcuts.register({ id: 'scene-earlier', keys: [{ key: 'ArrowLeft', alt: true, shift: true }], label: words.MOVE_EARLIER, when: hasScenes, run: () => moveAndFollow(movingPart(), -1) }),
     shortcuts.register({ id: 'scene-later', keys: [{ key: 'ArrowRight', alt: true, shift: true }], label: words.MOVE_LATER, when: hasScenes, run: () => moveAndFollow(movingPart(), 1) }),

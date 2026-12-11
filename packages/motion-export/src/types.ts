@@ -20,6 +20,8 @@ export interface ExportProgress {
   /** Video only: packets the encoder put out so far, and their bytes. */
   packets?: number;
   bytes?: number;
+  /** The frames began again, made another way (after the canvas was lost). */
+  again?: true;
 }
 
 /** Frames that could not be drawn, each replaced by the one before. */

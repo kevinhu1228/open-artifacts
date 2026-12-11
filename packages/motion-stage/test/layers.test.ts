@@ -53,6 +53,8 @@ test('rows flatten each before what it holds', () => {
 test('a press picks the outermost row first, then one level in each time', () => {
   assert.equal(hitTestLayers(rows, null, at)?.id, 'film:0/div');
   assert.equal(hitTestLayers(rows, 'film:0/div', at)?.id, 'film:0.0/h1');
+  assert.equal(hitTestLayers(rows, 'film:0/div', { ...at, clicks: 1 })?.id, 'film:0/div', 'a second click keeps the picked layer');
+  assert.equal(hitTestLayers(rows, 'film:0/div', { ...at, clicks: 2 })?.id, 'film:0.0/h1', 'a double click goes in');
   assert.equal(hitTestLayers(rows, null, { ...at, deep: true })?.id, 'film:0.0/h1');
   assert.equal(hitTestLayers(rows, null, { ...at, x: 1800, y: 1000 }), null, 'the Background is never picked');
   assert.equal(hitTestLayers(rows, null, { ...at, x: 505, y: 130 })?.id, 'film:0/div', 'slack finds a row just outside its box');

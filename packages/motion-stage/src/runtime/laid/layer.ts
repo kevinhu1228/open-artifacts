@@ -1,9 +1,13 @@
 import {
   LAID_VIDEO_LEAD,
+  faceSpotOf,
   isStrokeShape,
   laidAssetKind,
   laidSceneKey,
   planLaid,
+  planWithTakes,
+  type LaidBox,
+  type LaidFace,
   type LaidPart,
   type LaidPlan,
   type LaidPoint,
@@ -23,6 +27,8 @@ import { nudgedRate, RESEEK_SECONDS, warnOnce, watchVideo, type VideoMode } from
 
 export const PLACED_ATTRIBUTE = 'data-film-placed';
 export const PLACED_ITEM_ATTRIBUTE = 'data-film-placed-item';
+/** On the circle of a take's face: the id of the take's piece it starts with. */
+export const TAKE_FACE_ATTRIBUTE = 'data-film-take-face';
 export const isPlaced = (node: Node): boolean => node instanceof Element && node.hasAttribute(PLACED_ATTRIBUTE);
 
 /** Played time and the stage's size, for drawing. */
@@ -31,7 +37,7 @@ export interface LaidLayer {
   /** A record tried without a reload; `null` takes back to the one the film loaded with. */
   set(record: LaidRecord | null): void;
   /** Laid videos follow played time at their own speed: play, hold or settle on a frame. */
-  sync(t: number, mode: VideoMode, quick: boolean): Promise<unknown> | null;
+  sync(t: number, mode: VideoMode, quick: boolean, pace?: number): Promise<unknown> | null;
   readonly plan: LaidPlan;
 }
 
@@ -196,8 +202,15 @@ interface Drawn {
   look: string;
 }
 
-function placeBox(box: HTMLElement, item: ResolvedLaidItem): void {
-  const { x, y, w, h } = item.box;
+/** Where a take's face circle sits on the picture, as fractions of its width and height. */
+function faceBox(face: LaidFace, width: number, height: number): LaidBox {
+  const spot = faceSpotOf(face, { width, height });
+  const h = (spot.w * width) / height;
+  return { x: spot.x - spot.w / 2, y: spot.y - h / 2, w: spot.w, h };
+}
+
+function placeBox(box: HTMLElement, item: ResolvedLaidItem, width: number, height: number): void {
+  const { x, y, w, h } = item.face === undefined ? item.box : faceBox(item.face, width, height);
   IMPORTANT(box.style, 'position', 'absolute');
   IMPORTANT(box.style, 'left', `${x * 100}%`);
   IMPORTANT(box.style, 'top', `${y * 100}%`);
@@ -267,7 +280,8 @@ export function makeLaidLayer(loaded: LaidRecord | null, parts: readonly FilmPar
   const back = holder('back');
   const front = holder('front');
   const drawn = new Map<string, Drawn>();
-  let plan: LaidPlan = { shown: [], sounds: [], leftOut: [] };
+  const none = (): LaidPlan => ({ shown: [], sounds: [], leftOut: [], end: 0 });
+  let plan: LaidPlan = none();
   let told = '';
 
   const tell = (next: LaidPlan, record: LaidRecord): void => {
@@ -287,12 +301,12 @@ export function makeLaidLayer(loaded: LaidRecord | null, parts: readonly FilmPar
 
   const take = (record: LaidRecord | null): void => {
     try {
-      const next = record === null ? { shown: [], sounds: [], leftOut: [] } : planLaid(record, laidPartsNow, kindOf);
+      const next = record === null ? none() : planWithTakes(planLaid(record, laidPartsNow, kindOf), record, laidPartsNow);
       if (record !== null) tell(next, record);
       plan = next;
     } catch (error) {
       // A record that cannot be laid drops what was laid, never the film.
-      plan = { shown: [], sounds: [], leftOut: [] };
+      plan = none();
       console.warn('laid.json could not be laid over the film: ' + String(error instanceof Error ? error.message : error));
     }
   };
@@ -330,7 +344,8 @@ export function makeLaidLayer(loaded: LaidRecord | null, parts: readonly FilmPar
         }
         if (each === undefined) {
           const box = document.createElement('div');
-          box.setAttribute(PLACED_ITEM_ATTRIBUTE, item.id);
+          if (item.face === undefined) box.setAttribute(PLACED_ITEM_ATTRIBUTE, item.id);
+          else box.setAttribute(TAKE_FACE_ATTRIBUTE, item.id);
           let video: HTMLVideoElement | null = null;
           if (item.kind !== 'shape') {
             const made = media(item);
@@ -344,14 +359,19 @@ export function makeLaidLayer(loaded: LaidRecord | null, parts: readonly FilmPar
         const look = lookOf(item, width, height);
         if (each.look !== look) {
           each.look = look;
-          placeBox(each.box, item);
+          placeBox(each.box, item, width, height);
           if (item.kind === 'shape') drawShape(each.box, item, stage, width, height);
           else {
             const node = each.box.firstElementChild;
             if (node instanceof HTMLElement) IMPORTANT(node.style, 'object-fit', item.fit);
+            if (item.face !== undefined) {
+              IMPORTANT(each.box.style, 'border-radius', '50%');
+              IMPORTANT(each.box.style, 'box-sizing', 'border-box');
+              IMPORTANT(each.box.style, 'border', `${Math.max(1, 0.004 * Math.min(width, height))}px solid #ffffff`);
+            }
           }
         }
-        IMPORTANT(each.box.style, 'visibility', visible(entry, t) ? 'visible' : 'hidden');
+        IMPORTANT(each.box.style, 'visibility', item.hidden !== true && visible(entry, t) ? 'visible' : 'hidden');
         order[item.layer].push(each.box);
       }
       for (const [layer, list] of [
@@ -367,7 +387,7 @@ export function makeLaidLayer(loaded: LaidRecord | null, parts: readonly FilmPar
         front.remove();
       } else seatHolders<Element>(stage, back, front);
     },
-    sync(t, mode, quick) {
+    sync(t, mode, quick, pace = 1) {
       const waits: Promise<void>[] = [];
       for (const each of drawn.values()) {
         const video = each.video;
@@ -383,7 +403,7 @@ export function makeLaidLayer(loaded: LaidRecord | null, parts: readonly FilmPar
         if (mode === 'play' && on && t >= entry.start) {
           const steady = !video.paused && !video.seeking && video.readyState >= 3;
           const drift = second - video.currentTime;
-          const rate = nudgedRate(steady ? drift : 0, 1);
+          const rate = nudgedRate(steady ? drift : 0, pace);
           if (Math.abs(video.playbackRate - rate) > 1e-4) video.playbackRate = rate;
           if ((video.paused || steady) && Math.abs(drift) > RESEEK_SECONDS) video.currentTime = second;
           if (video.paused)

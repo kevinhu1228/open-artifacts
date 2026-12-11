@@ -107,6 +107,7 @@ export const ASSET_MIMES = [
   'application/pdf',
   'audio/mpeg',
   'audio/wav',
+  'application/json',
 ] as const;
 export type AssetMime = (typeof ASSET_MIMES)[number];
 
@@ -141,6 +142,7 @@ export const ASSET_FILE_EXTENSIONS: Readonly<Record<AssetMime, RegExp>> = {
   'application/pdf': /\.pdf$/i,
   'audio/mpeg': /\.mp3$/i,
   'audio/wav': /\.wav$/i,
+  'application/json': /\.json$/i,
 };
 
 /** The kind a module file's name ends with ({@link MODULE_FILE_EXTENSIONS}), or `null` when it ends with none. */

@@ -7,6 +7,9 @@ import { registerToolbarItem } from '../transport/slots.ts';
 import { closeAddVideo } from './add-video.ts';
 import { AddPhotoMenuItem, AddVideoMenuItem, AddVideoToolbar, RemoveVideoMenuItem } from './AddVideoEntries.tsx';
 import { watchLocalVideos } from './local-videos.ts';
+import { feedAddingCard } from './adding-card-feed.ts';
+import { watchDroppedMedia } from './page-drop.ts';
+import { watchPastedMedia } from './paste.ts';
 import { SceneEnds } from './TrimHandles.tsx';
 
 /** After the scene's name, length and speed. */
@@ -25,6 +28,9 @@ export function installClips(): () => void {
     registerSceneMenuItem({ id: 'add-video', order: ADD_VIDEO_MENU_ORDER, writes: true, render: (context) => createElement(AddVideoMenuItem, context) }),
     registerSceneMenuItem({ id: 'add-photo', order: ADD_PHOTO_MENU_ORDER, writes: true, render: (context) => createElement(AddPhotoMenuItem, context) }),
     watchLocalVideos(),
+    watchPastedMedia(),
+    watchDroppedMedia(),
+    feedAddingCard(),
     registerSceneMenuItem({ id: 'remove-video', order: REMOVE_VIDEO_MENU_ORDER, writes: true, render: (context) => createElement(RemoveVideoMenuItem, context) }),
   ];
   return () => {

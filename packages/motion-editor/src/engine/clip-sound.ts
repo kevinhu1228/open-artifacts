@@ -4,6 +4,7 @@
  */
 
 import { loadFootage, type FilmSoundInput, type Footage } from '@openartifactsai/motion-audio';
+import { opusSoundAsWebm } from '@openartifactsai/motion-export';
 import type { ReadyMessage } from './stage-controller.ts';
 import type { SoundLoad } from './sound.ts';
 
@@ -37,7 +38,7 @@ export function withClipSound(
     const asset = load.assets.find((each) => each.name === name);
     return asset === undefined ? null : load.bytes(asset.ref);
   };
-  loadFootage(uses, bytesOf, { isCurrent: load.isCurrent, onUnread: () => void (unread = true) })
+  loadFootage(uses, bytesOf, { isCurrent: load.isCurrent, onUnread: () => void (unread = true), rewrap: opusSoundAsWebm })
     .then((found) => {
       if (!load.isCurrent()) return;
       if (found !== null) {

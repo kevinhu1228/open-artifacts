@@ -496,6 +496,49 @@ export function pruneRecutText(text: string | null, parts: readonly RecutPart[],
   return serializeRecutRecord(pruned);
 }
 
+/** One entry for each id: the split of the first entry that has one, then each value as the last entry that has it gives it. */
+function mergedById(entries: readonly RecutEntry[], ids: Iterable<string>): RecutEntry[] {
+  return [...ids].map((id) => {
+    const own = entries.filter((entry) => entry.target.by === 'id' && entry.target.id === id);
+    const merged: RecutEntry = { target: { by: 'id', id } };
+    const split = own.find((entry) => entry.split !== undefined)?.split;
+    if (split !== undefined) merged.split = split;
+    for (const key of ['gone', 'trim', 'enter', 'dur', 'name'] as const) {
+      const last = own.findLast((entry) => entry[key] !== undefined);
+      if (last !== undefined) Object.assign(merged, { [key]: last[key] });
+    }
+    return merged;
+  });
+}
+
+/**
+ * What the hand set on a scene (its trim, split, entrance, length and name, not its hiding), kept when the scene is
+ * taken out so that putting it back brings them back: none when it set nothing.
+ */
+export function sceneRecutEntries(text: string | null, id: string): RecutEntry[] {
+  const raw = text === null ? null : readVersionOneRecord(text, 'scenes');
+  if (raw === null) return [];
+  return mergedById(parseRecutRecord(raw).scenes, [id]).flatMap(({ gone: _gone, ...rest }) =>
+    rest.dur !== undefined || rest.name !== undefined || rest.enter !== undefined || rest.trim !== undefined || rest.split !== undefined ? [rest] : [],
+  );
+}
+
+/**
+ * `recut.json` with these entries put back, merged with any it has for the same scenes (its own values win).
+ * `undefined`: left as it is (nothing to add, nothing changes, it would get too long, or it is another version's).
+ */
+export function withRecutEntriesText(text: string | null, added: readonly RecutEntry[]): string | null | undefined {
+  if (added.length === 0) return undefined;
+  const raw = text === null ? { v: FILM_SCHEMA_VERSION, scenes: [] } : readVersionOneRecord(text, 'scenes');
+  if (raw === null) return undefined;
+  const entries = parseRecutRecord(raw).scenes;
+  const ids = new Set(added.flatMap((entry) => (entry.target.by === 'id' ? [entry.target.id] : [])));
+  const merged = mergedById([...added, ...entries], ids);
+  const next = [...entries.filter((entry) => entry.target.by !== 'id' || !ids.has(entry.target.id)), ...merged];
+  if (next.length > MAX_RECUT_SCENES || JSON.stringify(merged) === JSON.stringify(mergedById(entries, ids))) return undefined;
+  return serializeRecutRecord({ scenes: next });
+}
+
 function entryJson(entry: RecutEntry): Record<string, unknown> {
   const target = entry.target.by === 'id' ? { id: entry.target.id } : { part: entry.target.part };
   return {

@@ -80,14 +80,23 @@ export interface SectionProps {
   children: ReactNode;
   /** Controls at the right of the heading (add, reset…). */
   actions?: ReactNode;
-  /** Collapsed state is uncontrolled; start open unless `defaultOpen` is false. */
+  /** Collapsed state is uncontrolled unless `open` is given; start open unless `defaultOpen` is false. */
   defaultOpen?: boolean;
+  /** Whether the section is open, for a page that keeps it (with `onOpenChange`). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** A collapsible group of inspector rows. Carries `data-ui-section` (its heading `data-ui-section-head`) for page styles. */
-export function Section({ title, children, actions, defaultOpen = true }: SectionProps) {
+export function Section({ title, children, actions, defaultOpen = true, open, onOpenChange }: SectionProps) {
   return (
-    <Collapsible.Root defaultOpen={defaultOpen} className="border-b border-line px-3 py-2" data-ui-section="">
+    <Collapsible.Root
+      defaultOpen={defaultOpen}
+      open={open}
+      onOpenChange={onOpenChange === undefined ? undefined : (next) => onOpenChange(next)}
+      className="border-b border-line px-3 py-2"
+      data-ui-section=""
+    >
       <div className="flex h-7 items-center gap-1" data-ui-section-head="">
         <Collapsible.Trigger className="group flex flex-1 items-center gap-1 text-left text-xs font-semibold text-fg outline-none">
           <ChevronDown className="size-3 text-fg-subtle transition-transform group-data-[panel-open]:rotate-0 -rotate-90" />

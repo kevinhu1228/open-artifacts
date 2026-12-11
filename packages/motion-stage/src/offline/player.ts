@@ -127,6 +127,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
       case 'navigating':
         stop();
         return;
+      case 'pong':
       case 'presented':
       case 'frame':
       case 'frame-error':
@@ -135,6 +136,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
       case 'looked':
       case 'clip-sound':
       case 'titles':
+      case 'typed':
         return;
       default: {
         const never: never = message;

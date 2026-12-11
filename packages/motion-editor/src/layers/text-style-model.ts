@@ -8,11 +8,14 @@ import { useMemo } from 'react';
 import type { ColorSwatch } from '@openartifactsai/ui';
 import {
   clampLoadedFontWeight,
+  filmTextSizes,
   getLoadedFontCapabilities,
   getLoadedFontVariants,
   isEquivalentLoadedFontWeight,
   type RetouchProperty,
   type TextAlign,
+  type TextSizeName,
+  type TextSizeStyle,
 } from '@openartifactsai/motion-core';
 import type { AskedLook, LayerRow, OwnTextStyle } from '@openartifactsai/motion-stage/protocol';
 import { useFilmSize } from '../player/StageView.tsx';
@@ -21,6 +24,7 @@ import { countsIn, isSetByHand, useFilmSwatches, useRetouchState } from './Appea
 import { opaqueHexColor, pickedColor } from './entry.ts';
 import { commitLive, previewLayerProperties, setLayerProperties, shownValue, type LayerChange } from './retouch.ts';
 import { useLayers, type AskedStyles } from './store.ts';
+import { sizeStyleChanges, sizeStyleRows, wornSizeStyle } from './text-size-styles.ts';
 import { TYPE_STEPS, boldToggle, isClearInk, ownsStyle, roundTo, spacingSize, trackingPx, typeRange, type BoldToggle } from './type-style.ts';
 import * as words from './words.ts';
 
@@ -69,6 +73,15 @@ export interface TextStyleModel {
   swatches: readonly ColorSwatch[];
   align: TextAlign | null;
   setAlign(align: TextAlign): void;
+  /** The film's own text sizes the line may take, two or more; null where it has none to offer. */
+  sizes: TextSizeChoices | null;
+}
+
+/** The film's text sizes offered on a line, and the one it wears. */
+export interface TextSizeChoices {
+  rows: readonly TextSizeStyle[];
+  worn: TextSizeName | null;
+  pick(name: TextSizeName): void;
 }
 
 /** The text styles asked for a row: the stage's answer as it stands, and the model once there is something to offer. */
@@ -82,6 +95,8 @@ export function useTextStyles(row: LayerRow): TextStyles {
   useRetouchState();
   const styles = useLayers((s) => (s.styles !== null && s.styles.id === row.id ? s.styles : null));
   const modules = useFilm((s) => s.film?.modules ?? null);
+  const script = useFilm((s) => s.film?.script ?? '');
+  const filmSizes = useMemo(() => (modules === null ? [] : filmTextSizes({ script, modules })), [script, modules]);
   const { height } = useFilmSize();
   const swatches = useFilmSwatches();
   const fonts = useMemo(() => getLoadedFontCapabilities(modules === null ? null : { modules, faces: null }), [modules]);
@@ -121,6 +136,30 @@ export function useTextStyles(row: LayerRow): TextStyles {
   const spacingPx = spacingSize(pxValue, look.linePx, look.px === null ? (shown('px') as number | null) : null);
   const trackingValue = look.tracking === null || spacingPx === null ? null : trackingPx((shown('tracking') as number | null) ?? look.tracking, spacingPx);
 
+  // The film's own sizes.
+  const pxRange = look.px === null ? null : typeRange('px', look.px, height);
+  const sizeRows = sizeStyleRows(filmSizes, row.id, pxRange);
+  const wornName = sizeRows === null ? null : wornSizeStyle(sizeRows, { px: pxValue, leading: look.leading === null ? null : (leadingShown as number | 'normal' | null) }, ownsStyle(look, 'px'));
+  const sizes: TextSizeChoices | null =
+    sizeRows === null
+      ? null
+      : {
+          rows: sizeRows,
+          worn: wornName,
+          pick: (name) => {
+            const style = sizeRows.find((size) => size.name === name);
+            if (style === undefined) return;
+            const keep = {
+              weight,
+              italic: look.italic === null ? null : (shown('italic') as number | null) === 1,
+              boldFrom: weights.length === 0 ? 600 : Math.max(600, Math.min(...weights) + 1),
+              weightOf: (to: number) => clampLoadedFontWeight(look.family, fonts, to),
+              worn: sizeRows.find((size) => size.name === wornName) ?? null,
+            };
+            set(sizeStyleChanges(style, look, keep).map(([property, v]) => change(property, v)), words.TEXT_STYLE);
+          },
+        };
+
   // Color.
   const inkShown = opaqueHexColor(shown('ink') as string | null) ?? null;
   const inkValue = (picked: string): string | null => pickedColor(picked, look.ink, true);
@@ -139,7 +178,7 @@ export function useTextStyles(row: LayerRow): TextStyles {
       bold: boldToggle(weight, filmWeight, weights),
       italic: look.italic === null ? null : (shown('italic') as number | null) === 1,
       setItalic: (on) => set([change('italic', on ? 1 : 0)], words.ITALIC),
-      px: pxValue === null ? null : number('px', words.FONT_SIZE, pxValue, typeRange('px', look.px, height), commitLive),
+      px: pxValue === null || pxRange === null ? null : number('px', words.FONT_SIZE, pxValue, pxRange, commitLive),
       leading:
         look.leading === null
           ? null
@@ -165,6 +204,7 @@ export function useTextStyles(row: LayerRow): TextStyles {
       swatches,
       align: look.align === null ? null : ((shown('align') as TextAlign | null) ?? look.align),
       setAlign: (align) => set([change('align', align)], words.ALIGNMENT),
+      sizes,
     },
   };
 }

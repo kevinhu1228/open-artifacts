@@ -22,16 +22,21 @@ export interface PopoverProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   className?: string;
+  /** Where focus goes as it opens (`false`: it stays where it was) and as it closes. */
+  initialFocus?: BasePopover.Popup.Props['initialFocus'];
+  finalFocus?: BasePopover.Popup.Props['finalFocus'];
 }
 
 /** A floating panel anchored to a trigger, on any of its four sides. A held Enter opens it once. */
-export function Popover({ trigger, children, side = 'bottom', align = 'center', open, onOpenChange, className }: PopoverProps) {
+export function Popover({ trigger, children, side = 'bottom', align = 'center', open, onOpenChange, className, initialFocus, finalFocus }: PopoverProps) {
   return (
     <BasePopover.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
       <BasePopover.Trigger render={trigger} onKeyDown={preventRepeatedActivation} />
       <BasePopover.Portal>
         <BasePopover.Positioner side={side} align={align} sideOffset={8} className="z-[1000]">
-          <PopoverPopup className={className}>{children}</PopoverPopup>
+          <PopoverPopup className={className} initialFocus={initialFocus} finalFocus={finalFocus}>
+            {children}
+          </PopoverPopup>
         </BasePopover.Positioner>
       </BasePopover.Portal>
     </BasePopover.Root>
@@ -39,10 +44,20 @@ export function Popover({ trigger, children, side = 'bottom', align = 'center', 
 }
 
 /** A popover's panel: inside a dialog, it takes the Escapes typed outside it while it is open. */
-function PopoverPopup({ className, children }: { className?: string; children: ReactNode }) {
+function PopoverPopup({
+  className,
+  children,
+  initialFocus,
+  finalFocus,
+}: {
+  className?: string;
+  children: ReactNode;
+  initialFocus?: BasePopover.Popup.Props['initialFocus'];
+  finalFocus?: BasePopover.Popup.Props['finalFocus'];
+}) {
   const handoffRef = useEscapeHandoffRef();
   return (
-    <BasePopover.Popup ref={handoffRef} className={cn(POPUP_CLASS, 'p-3', className)}>
+    <BasePopover.Popup ref={handoffRef} initialFocus={initialFocus} finalFocus={finalFocus} className={cn(POPUP_CLASS, 'p-3', className)}>
       {children}
     </BasePopover.Popup>
   );
@@ -101,6 +116,21 @@ export interface DialogProps {
   initialFocus?: BaseDialog.Popup.Props['initialFocus'];
   /** The element focused when the dialog closes; by default the one focused before it opened. */
   finalFocus?: BaseDialog.Popup.Props['finalFocus'];
+  /** A click outside leaves it open. */
+  keepOnOutsideClick?: boolean;
+  /**
+   * Shrinks the dialog onto this box of the page (viewport pixels): the page stays visible around it with a busy
+   * pointer, the title is kept for screen readers only, and the children fill the box.
+   */
+  place?: DialogPlace | null;
+}
+
+/** A box of the page, in viewport pixels. */
+export interface DialogPlace {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 /**
@@ -108,7 +138,7 @@ export interface DialogProps {
  * what gets the focus next. With a menu or popover open in it, Escape closes
  * that first, wherever the focus is.
  */
-export function Dialog({ open, onOpenChange, title, description, children, footer, className, onOpenChangeComplete, onKeyCapture, initialFocus, finalFocus }: DialogProps) {
+export function Dialog({ open, onOpenChange, title, description, children, footer, className, onOpenChangeComplete, onKeyCapture, initialFocus, finalFocus, keepOnOutsideClick, place }: DialogProps) {
   const enterHeld = useRef(false);
   const wasOpen = useRef(open);
   const [handoff] = useState(createEscapeHandoff);
@@ -134,25 +164,43 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
     <EscapeHandoffContext.Provider value={handoff}>
     <BaseDialog.Root
       open={open}
+      disablePointerDismissal={keepOnOutsideClick === true || (place ?? null) !== null}
       onOpenChange={(next, details) => {
         if (!handEscapeToPopup(handoff, details)) onOpenChange(next);
       }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-[900] bg-black/30 transition-opacity data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        {place != null ? (
+          <BaseDialog.Backdrop className="fixed inset-0 z-[900] cursor-progress" />
+        ) : (
+          <BaseDialog.Backdrop className="fixed inset-0 z-[900] bg-black/30 transition-opacity data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        )}
         <BaseDialog.Popup
           ref={popupMounted}
-          className={cn(
-            'fixed left-1/2 top-1/2 z-[901] max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-xl bg-surface p-5 text-fg shadow-popup outline-none',
-            'transition-[opacity,transform] data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0',
-            className,
-          )}
+          className={
+            place != null
+              ? 'fixed z-[901] flex overflow-hidden rounded-md bg-surface/95 text-fg shadow-popup outline-none'
+              : cn(
+                  'fixed left-1/2 top-1/2 z-[901] max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-xl bg-surface p-5 text-fg shadow-popup outline-none',
+                  'transition-[opacity,transform] data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0',
+                  className,
+                )
+          }
+          style={place != null ? { left: place.left, top: place.top, width: place.width, height: place.height } : undefined}
+          data-placed={place != null ? '' : undefined}
           onKeyDownCapture={keyCapture}
           onKeyUpCapture={keyCapture}
           initialFocus={initialFocus}
           finalFocus={finalFocus}
         >
+          {place != null ? (
+            <>
+              <BaseDialog.Title className="sr-only">{title}</BaseDialog.Title>
+              {children}
+            </>
+          ) : (
+          <>
           <div className="mb-3 flex items-start gap-3">
             <div className="flex-1">
               <BaseDialog.Title className="text-[15px] font-semibold">{title}</BaseDialog.Title>
@@ -164,6 +212,8 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
           </div>
           {children}
           {footer ? <div className="mt-4 flex justify-end gap-2">{footer}</div> : null}
+          </>
+          )}
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

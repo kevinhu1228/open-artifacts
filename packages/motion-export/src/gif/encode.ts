@@ -3,6 +3,7 @@ import { GifTooLargeError } from '../errors.ts';
 import { renderExportFrames } from '../frames.ts';
 import type { GifPlan } from '../plan.ts';
 import type { ExportFrame, ExportProgress, HeldFrames } from '../types.ts';
+import { stopIfLost } from '../canvas-loss.ts';
 import { createOpaqueSurface } from './surface.ts';
 import type { SurfaceMaker } from './surface.ts';
 
@@ -16,6 +17,8 @@ export interface GifEncodeOptions {
   frame: ExportFrame;
   maxBytes: number;
   surface?: SurfaceMaker;
+  /** A lost canvas ends the export with a CanvasLostError. */
+  endsIfLost?: boolean;
   page?: Document;
   onProgress?: (progress: ExportProgress) => void;
   signal?: AbortSignal;
@@ -32,6 +35,7 @@ export async function encodeGif(options: GifEncodeOptions): Promise<EncodedGif> 
   const { plan, signal, maxBytes } = options;
   const startedAt = performance.now();
   const target = (options.surface ?? createOpaqueSurface)(plan);
+  const lost = options.endsIfLost === true ? target.watchLoss?.() : undefined;
   const session = openGifSession({ width: plan.width, height: plan.height });
   const shared = {
     frame: options.frame,
@@ -52,8 +56,9 @@ export async function encodeGif(options: GifEncodeOptions): Promise<EncodedGif> 
         sample.catch(() => undefined);
         sampled.push(sample);
       },
-      commit: () => undefined,
+      commit: () => stopIfLost(lost, signal),
     });
+    stopIfLost(lost, signal);
     await Promise.all(sampled);
     let size = 0;
     const held = await renderExportFrames({
@@ -64,10 +69,12 @@ export async function encodeGif(options: GifEncodeOptions): Promise<EncodedGif> 
         if (bitmap !== null || index === 0) target.paint(bitmap);
       },
       commit: async () => {
+        stopIfLost(lost, signal);
         size = await session.add(target.pixels(), plan.delayCs);
         if (size > maxBytes) throw new GifTooLargeError(maxBytes);
       },
     });
+    stopIfLost(lost, signal);
     options.onProgress?.({ done: plan.frames, total: plan.frames, phase: 'mux' });
     const bytes = await session.finish();
     if (bytes.length > maxBytes) throw new GifTooLargeError(maxBytes);

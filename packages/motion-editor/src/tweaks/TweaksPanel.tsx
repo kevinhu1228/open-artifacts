@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useRef, type ReactElement } from 'react';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { ChromeButton, Tip, ToolButton } from '@openartifactsai/editor-kit/react';
 import type { ClockPart } from '@openartifactsai/motion-core';
@@ -7,16 +7,20 @@ import { pause, seekTo } from '../engine/actions.ts';
 import { recordsWithChanges } from '../engine/records.ts';
 import { LaidSection } from '../laid/LaidSection.tsx';
 import { LayersSection } from '../layers/LayersSection.tsx';
+import { useKeyFocus } from '../panels/key-focus.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
-import { useWorking } from '../stores/working.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
 import { TextSection } from '../text/TextSection.tsx';
+import { useText } from '../text/text-store.ts';
 import { TitlesSection } from '../titles/TitlesSection.tsx';
 import { VoiceoverSection } from '../voiceover/VoiceoverSection.tsx';
 import { resetAllChanges } from './reset-all.ts';
 import { HiddenScenes } from './HiddenScenes.tsx';
 import { SceneRowsFocus, SceneSection } from './SceneSection.tsx';
+import { SceneDescSection } from '../clips/PhotoDescRow.tsx';
+import { SaidSection } from '../captions/SaidSection.tsx';
 import { hasScenes, partAt, sceneStep } from './scene-place.ts';
 import * as words from './words.ts';
 
@@ -32,10 +36,19 @@ function stepScene(parts: readonly ClockPart[], index: number, by: number): void
 function SceneNavigation({ parts, index }: { parts: readonly ClockPart[]; index: number }): ReactElement {
   const title = useFilm((s) => s.film?.meta?.title ?? '');
   const placed = index >= 0;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useKeyFocus(() => heading.current, useText((s) => s.waiting));
   return (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-chrome-line pr-1 pl-4">
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium text-chrome-fg">{placed ? words.sceneOf(index + 1, parts.length) : words.ON_SCREEN_NOW}</span>
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          className="truncate rounded-sm text-xs font-medium text-chrome-fg outline-none focus-visible:ring-2 focus-visible:ring-chrome-focus"
+          data-video-tweaks-head=""
+        >
+          {placed ? words.sceneOf(index + 1, parts.length) : words.ON_SCREEN_NOW}
+        </h2>
         {title !== '' ? <span className="truncate text-[11px] text-chrome-muted">{title}</span> : null}
       </div>
       {placed ? (
@@ -57,7 +70,7 @@ function SceneNavigation({ parts, index }: { parts: readonly ClockPart[]; index:
 function ResetAll(): ReactElement | null {
   const shown = useFilm((s) => s.stage === 'ready' && recordsWithChanges(s.records).length > 0);
   const paused = usePlayback((s) => !s.playing);
-  const writable = useWorking((s) => s.readOnlyReason === null);
+  const writable = useWorking(editingShown);
   const agent = useWorking((s) => s.name);
   if (!shown || !paused || !writable) return null;
   return (
@@ -80,12 +93,20 @@ export function TweaksPanel(): ReactElement {
   const index = usePlayback((s) => (scenes ? partAt(parts, s.time) : -1));
   const playing = usePlayback((s) => s.playing);
   const commentsOn = useComments((s) => s.on);
-  const writable = useWorking((s) => s.readOnlyReason === null);
+  const writable = useWorking(editingShown);
   const fullscreen = useUi((s) => s.fullscreen);
   return (
     <div className="flex min-h-full flex-col" data-video-tweaks="">
       <SceneNavigation parts={parts} index={index} />
-      <SceneRowsFocus>{index >= 0 && !commentsOn && writable ? <SceneSection parts={parts} index={index} off={playing} /> : null}</SceneRowsFocus>
+      <SceneRowsFocus>
+        {index >= 0 && !commentsOn && writable ? (
+          <>
+            <SceneSection parts={parts} index={index} off={playing} />
+            {parts[index]?.key ? <SaidSection key={parts[index].key} sceneId={parts[index].key} off={playing} /> : null}
+            <SceneDescSection sceneId={parts[index]?.key ?? null} off={playing} />
+          </>
+        ) : null}
+      </SceneRowsFocus>
       <HiddenScenes />
       <TitlesSection />
       <LaidSection />

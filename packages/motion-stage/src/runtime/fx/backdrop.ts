@@ -5,6 +5,8 @@ import type { UniformValue } from './glsl.ts';
 import { stepKey } from './key.ts';
 import type { KeyContext } from './key.ts';
 import { mix32 } from './numbers.ts';
+import { firstLook, laidPointsOn, noteDrawn, paintedAwake, paintsPicture, paintThrough } from './painted.ts';
+import { pictureId, pictureSize } from './picture.ts';
 import type { Frame } from './paint.ts';
 
 export type PaintDraw = (c: CanvasRenderingContext2D, data: unknown, f: Frame) => void;
@@ -84,7 +86,7 @@ export class Backdrop {
   readonly canvas: HTMLCanvasElement;
   readonly label: string;
   private readonly context: CanvasRenderingContext2D;
-  private readonly holder: HTMLElement;
+  readonly holder: HTMLElement;
   private readonly standIns = new Map<string, HTMLElement>();
   private steps: Step[] = [];
   private askedIn = -1;
@@ -172,6 +174,14 @@ export class Backdrop {
       s.backgroundColor = typeof props.color === 'string' ? props.color : '';
       s.display = '';
       this.record({ kind: 'thing', draw: thing, props, standIn: own });
+      if (!paintedAwake()) return;
+      // So that its outlines can be read, for a person to pull their points.
+      const t = this.host.filmTime();
+      if (firstLook(own)) paintsPicture(own, this.probe(thing, props, t));
+      noteDrawn(own, t, this.W, (c, k) => {
+        c.scale(k, k);
+        this.drawThing(c, thing, props, lookOf(own), { W: this.W, H: this.H, pw: this.W * k, ph: this.H * k, px: k, T: t });
+      });
     };
   }
 
@@ -214,7 +224,7 @@ export class Backdrop {
         else if (step.kind === 'thing') {
           const look = lookOf(step.standIn);
           looks.set(step, look);
-          key += '|t' + stepKey(step.props, keys) + JSON.stringify(look) + at(false);
+          key += '|t' + stepKey(step.props, keys) + JSON.stringify(look) + (laidPointsOn(step.standIn)?.key ?? '') + at(false);
         } else {
           const values = this.uniformValues(step.values);
           shaderValues.set(step, values);
@@ -242,7 +252,7 @@ export class Backdrop {
         c.save();
         c.setTransform(px, 0, 0, px, 0, 0);
         if (step.kind === 'paint') step.draw(c, step.data, step.still ? { ...f, T: 0 } : f);
-        else if (step.kind === 'thing') this.drawThing(c, step.draw, step.props, looks.get(step), f);
+        else if (step.kind === 'thing') this.drawStep(c, step, looks.get(step), f);
         else this.drawShader(c, step.body, shaderValues.get(step) ?? new Map(), step.memo, mode, f);
         c.restore();
       }
@@ -250,6 +260,25 @@ export class Backdrop {
     } catch (error) {
       this.fail(error);
     }
+  }
+
+  /** The thing standing in as `standIn`, drawn alone on a clear canvas the size the backdrop was last painted at. */
+  thingAlone(standIn: Element): HTMLCanvasElement | null {
+    if (this.broken || this.askedIn !== this.host.frame()) return null;
+    const step = this.steps.find((each): each is Extract<Step, { kind: 'thing' }> => each.kind === 'thing' && each.standIn === standIn);
+    if (step === undefined) return null;
+    const [pw, ph] = [Math.max(1, this.canvas.width), Math.max(1, this.canvas.height)];
+    const alone = Object.assign(document.createElement('canvas'), { width: pw, height: ph });
+    const c = alone.getContext('2d');
+    if (c === null) return null;
+    const px = pw / this.W;
+    try {
+      c.setTransform(px, 0, 0, px, 0, 0);
+      this.drawStep(c, step, lookOf(step.standIn), { W: this.W, H: this.H, pw, ph, px, T: this.host.filmTime() });
+    } catch {
+      return null;
+    }
+    return alone;
   }
 
   private fail(error: unknown): void {
@@ -264,6 +293,9 @@ export class Backdrop {
       if (typeof value === 'string') {
         const color = readColor(value, this.canvas);
         out.set(name, [color[0], color[1], color[2]]);
+      } else if (typeof value === 'object' && value !== null && pictureSize(value) !== null) {
+        const [w, h] = pictureSize(value) ?? [0, 0];
+        out.set(name, { picture: value as TexImageSource, key: 'picture ' + pictureId(value) + ' ' + w + 'x' + h });
       } else if (typeof value === 'number' || typeof value === 'boolean') {
         if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('uniform "' + name + '" is not a number');
         out.set(name, value);
@@ -275,6 +307,18 @@ export class Backdrop {
       } else throw new Error('uniform "' + name + '" is not a number');
     }
     return out;
+  }
+
+  /** A thing drawn once on a one-pixel canvas, as its first call does, to tell whether it paints a picture. */
+  private probe(draw: ThingDraw, props: ThingProps, t: number): (c: CanvasRenderingContext2D) => void {
+    return (c) => draw(c, { ...props, color: toHexAlpha(readColor(props.color)) }, { W: this.W, H: this.H, pw: 1, ph: 1, px: 1 / this.W, T: t });
+  }
+
+  /** A thing, with the points a person pulled laid on its outlines; never on one that paints a picture. */
+  private drawStep(c: CanvasRenderingContext2D, step: Extract<Step, { kind: 'thing' }>, look: ThingLook | undefined, f: Frame): void {
+    const change = laidPointsOn(step.standIn);
+    if (change && !paintsPicture(step.standIn, this.probe(step.draw, step.props, f.T))) paintThrough(c, change.meet, () => this.drawThing(c, step.draw, step.props, look, f));
+    else this.drawThing(c, step.draw, step.props, look, f);
   }
 
   private drawThing(c: CanvasRenderingContext2D, draw: ThingDraw, props: ThingProps, look: ThingLook | undefined, f: Frame): void {

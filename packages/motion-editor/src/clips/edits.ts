@@ -8,6 +8,8 @@ import { announce } from '@openartifactsai/editor-kit';
 import type { DocumentValue } from '@openartifactsai/live-store';
 import { toast } from '@openartifactsai/ui';
 import {
+  HAND_TITLES_MODULE,
+  LAID_MODULE,
   MODULES_COLLECTION,
   RECUT_MODULE,
   RETOUCHED_MODULE,
@@ -15,7 +17,10 @@ import {
   isModuleDocument,
   moduleDocumentPath,
   sceneModuleName,
+  pinnedSoundsAfterTrim,
   splitClipScene,
+  titlesAfterTrim,
+  titlesTrimmedOff,
   trimClipScene,
   type ClipSceneTexts,
   type ClipSplitBlock,
@@ -26,10 +31,11 @@ import { toastOnce } from '../player/toasts.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { agentName, useWorking } from '../stores/working.ts';
+import { recordText } from '../tweaks/record-documents.ts';
 import { knownClipLength, sceneClip } from './scene-clip.ts';
 import * as words from './words.ts';
 
-type Changes = Map<string, DocumentValue | null>;
+export type Changes = Map<string, DocumentValue | null>;
 
 /** Two stored values say the same: a module by its text, anything else as JSON. */
 function sameDocument(a: DocumentValue | null | undefined, b: DocumentValue | null | undefined): boolean {
@@ -65,6 +71,8 @@ export interface StepSays {
   redo: string;
   /** Runs once an undo or a redo has written. */
   then?: () => void;
+  /** More documents the undo writes with what it puts back, read as it runs (what the film has lost since). */
+  alsoBack?: () => Changes;
 }
 
 function saying(declined: UndoDeclined | undefined, said: string | undefined, then?: () => void): UndoDeclined | undefined {
@@ -89,12 +97,37 @@ export function writeStep(next: ReadonlyMap<string, DocumentValue | null>, label
     toast.add({ title: words.NOT_WRITTEN });
     return false;
   }
+  pushChangeStep(before, after, label, stale, says);
+  return true;
+}
+
+/** What changed in the film's documents since `then`: each changed path as it was then, and as it is now. */
+export function changesSince(then: FilmDocuments): { before: Changes; after: Changes } {
+  const now = filmSource.documents();
+  const before: Changes = new Map();
+  const after: Changes = new Map();
+  for (const path of new Set([...then.keys(), ...now.keys()])) {
+    const was = then.get(path) ?? null;
+    const is = now.get(path) ?? null;
+    if (sameDocument(was, is)) continue;
+    before.set(path, was);
+    after.set(path, is);
+  }
+  return { before, after };
+}
+
+const withAlso = (back: Changes, also: (() => Changes) | undefined): Changes => {
+  const more = also?.();
+  return more === undefined || more.size === 0 ? back : new Map([...more, ...back]);
+};
+
+/** Makes documents already written one undo step: undo puts `before` back, redo writes `after` again. */
+export function pushChangeStep(before: Changes, after: Changes, label: string, stale: string, says?: StepSays): void {
   pushUndo({
     label,
-    undo: () => saying(swap(after, before, stale, words.UNDO_WHILE_WORKING(agentName())), says?.undo, says?.then),
+    undo: () => saying(swap(after, withAlso(before, says?.alsoBack), stale, words.UNDO_WHILE_WORKING(agentName())), says?.undo, says?.then),
     redo: () => saying(swap(before, after, stale, words.REDO_WHILE_WORKING(agentName())), says?.redo, says?.then),
   });
-  return true;
 }
 
 const textChanges = (sceneId: string, texts: ClipSceneTexts): Map<string, string | null> =>
@@ -115,8 +148,19 @@ export function trimScene(sceneId: string, from: number, to: number, number: num
     return false;
   }
   if (result.texts === clip.texts) return true;
-  if (!writeStep(moduleDocuments(textChanges(sceneId, result.texts)), words.TRIM, words.TRIM_STALE)) return false;
+  const changes = textChanges(sceneId, result.texts);
+  // Titles and the pieces of its muted sound keep their moment in the footage: they move with the start.
+  const part = useFilm.getState().clock?.parts.find((candidate) => candidate.key === sceneId);
+  const shift = (result.from - clip.form.from) / clip.form.speed;
+  const titles = titlesAfterTrim(recordText(HAND_TITLES_MODULE), sceneId, shift);
+  if (titles !== undefined) changes.set(HAND_TITLES_MODULE, titles);
+  const played = part !== undefined && part.filmDur > 0 ? part.playDur / part.filmDur : 1;
+  const laid = pinnedSoundsAfterTrim(recordText(LAID_MODULE), sceneId, clip.form.asset, [clip.form.from, result.from], shift * played);
+  if (laid !== undefined) changes.set(LAID_MODULE, laid);
+  const gone = titlesTrimmedOff(recordText(HAND_TITLES_MODULE), sceneId, shift);
+  if (!writeStep(moduleDocuments(changes), words.TRIM, words.TRIM_STALE)) return false;
   announce(words.sceneTrimmed(number));
+  if (gone > 0) toast.add({ title: words.titlesTrimmedOff(gone) });
   return true;
 }
 

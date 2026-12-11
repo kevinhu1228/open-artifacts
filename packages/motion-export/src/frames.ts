@@ -1,7 +1,7 @@
 import { playSeconds } from '@openartifactsai/motion-core';
 import { FrameRenderError, exportAbortError, isAborted } from './errors.ts';
 import type { ExportFrame, ExportProgress, FramePlan, HeldFrames } from './types.ts';
-import { STALLS_IN_VIEW, retryBackgroundFrame } from './visibility.ts';
+import { STALLS_IN_VIEW, retryBackgroundFrame, watchDocumentHidden } from './visibility.ts';
 import { words } from './words.ts';
 
 /** A held frame that took longer than this, and much longer than good ones, counts toward giving up. */
@@ -47,6 +47,8 @@ export interface RenderFramesOptions {
   frame: ExportFrame;
   /** Frames are drawn this many times the plan's size (2 to supersample). */
   scale: number;
+  /** With `scale` over 1: a frame slow to draw while the page stays in view sends the frames after it to 1× for a while. */
+  slowFrames?: boolean;
   signal?: AbortSignal;
   page?: Document;
   stalls?: number;
@@ -160,16 +162,51 @@ const closeLater = (pending: Promise<ImageBitmap>): void => {
   );
 };
 
+/** A supersampled frame this slow, drawn in view, sends the next frames to 1×. */
+export const SLOW_FRAME_MS = 10_000;
+/** Frames at 1× this quick count down to supersampling again. */
+export const QUICK_FRAME_MS = 1000;
+/** How many quick frames at 1× come before supersampling again the first time; the count doubles with each slow frame. */
+export const PLAIN_FRAMES_AFTER_SLOW = 30;
+
+/**
+ * The size each frame is drawn at: supersampled, until a frame is slow to draw; then plain for a run of quick frames
+ * (twice as long each time), and supersampled again.
+ */
+export function frameSizes(scale: number, watch: boolean): { scale(): number; took(ms: number, hidden: boolean): boolean } {
+  let run = PLAIN_FRAMES_AFTER_SLOW / 2;
+  let plain = 0;
+  return {
+    scale: () => (plain > 0 ? 1 : scale),
+    took(ms, hidden) {
+      if (plain > 0) {
+        plain = ms < QUICK_FRAME_MS ? plain - 1 : run;
+        return false;
+      }
+      if (!watch || scale <= 1 || hidden || ms < SLOW_FRAME_MS) return false;
+      run *= 2;
+      plain = run;
+      return true;
+    },
+  };
+}
+
 /** Draws every frame of the plan in order, asking for the ones after it while one is drawn and handed on. */
 export async function renderExportFrames(options: RenderFramesOptions): Promise<HeldFrames> {
   const { plan, signal, onProgress } = options;
   const page = options.page ?? document;
   const controller = new AbortController();
   const held: HeldFrames = { count: 0, total: plan.frames };
+  const sizes = frameSizes(options.scale, options.slowFrames === true);
   const frame = retryBackgroundFrame(
-    (clock: { at: number }, t: number, width: number, height: number) => {
+    (clock: { at: number }, t: number) => {
       clock.at = performance.now();
-      return options.frame(playSeconds(t), width, height);
+      const scale = sizes.scale();
+      const hidden = watchDocumentHidden(page);
+      return options.frame(playSeconds(t), plan.width * scale, plan.height * scale).finally(() => {
+        hidden.stop();
+        if (sizes.took(performance.now() - clock.at, hidden.seen())) console.info('video export: a frame was slow to draw; the frames after it are drawn at 1× until they are quick again');
+      });
     },
     controller.signal,
     page,
@@ -197,15 +234,13 @@ export async function renderExportFrames(options: RenderFramesOptions): Promise<
   };
   signal?.addEventListener('abort', abort, { once: true });
   const timing = newFrameTiming();
-  const width = plan.width * options.scale;
-  const height = plan.height * options.scale;
   // In index order: the first is the frame drawn next.
   const asked: Asked[] = [];
   let nextIndex = 0;
   const askAhead = (upTo: number): void => {
     for (; nextIndex < plan.frames && nextIndex < upTo; nextIndex++) {
       const clock = { at: performance.now() };
-      const bitmap = frame(clock, nextIndex / plan.fps, width, height);
+      const bitmap = frame(clock, nextIndex / plan.fps);
       bitmap.catch(() => undefined);
       asked.push({ bitmap, clock });
     }

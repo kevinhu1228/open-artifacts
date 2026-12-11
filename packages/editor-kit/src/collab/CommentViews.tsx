@@ -89,15 +89,36 @@ export interface CommentCaptureProps<A> {
   onHover?(anchor: A | null): void;
   /** Changes when what lies under the pointer may have changed without it moving (e.g. an artboard finished loading). */
   revision?: unknown;
+  /** Drags that draw marks instead of areas; without it every drag draws an area. */
+  ink?: CommentInk;
 }
 
-/** In comment mode: clicks place threads, drags draw areas. */
-export function CommentCapture<A>({ comments, enabled, panning = false, camera, anchorAt, areaAnchor, highlight, onHover, revision }: CommentCaptureProps<A>): ReactNode {
+/** Freehand marks drawn in comment mode. */
+export interface CommentInk {
+  /** Whether a press draws a mark (the rest draw areas). */
+  draws(event: { pointerType: string; altKey: boolean }): boolean;
+  /** A mark drawn, in this layer's pixels. */
+  stroke(points: Point[]): void;
+  /** The pen went down: what waits on the drawing waits on this mark too. */
+  pressed?(): void;
+  /** The press came to nothing (a click, Esc, or the pen lost). */
+  nothing?(): void;
+}
+
+/** Marks keep a point at least this far (layer pixels) from the last, and this many points at most. */
+const INK_SPACING = 2;
+const INK_MOST_POINTS = 1500;
+
+/** In comment mode: clicks place threads, drags draw areas (or marks, with `ink`). */
+export function CommentCapture<A>({ comments, enabled, panning = false, camera, anchorAt, areaAnchor, highlight, onHover, revision, ink }: CommentCaptureProps<A>): ReactNode {
   const on = comments.store((s) => s.on);
   const open = comments.store((s) => s.draft !== null || Boolean(s.active));
   const element = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
   const [area, setArea] = useState<Box | null>(null);
+  /** The mark being drawn (layer pixels), while the press draws one. */
+  const marking = useRef<Point[] | null>(null);
+  const [mark, setMark] = useState<Point[] | null>(null);
   // The box under the pointer, in this layer's pixels (one pick per frame).
   const [hover, setHover] = useState<Box | null>(null);
   const hoverFrame = useRef(0);
@@ -117,11 +138,14 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
       event.preventDefault();
       event.stopPropagation();
       press.current = null;
+      marking.current = null;
       setArea(null);
+      setMark(null);
+      ink?.nothing?.();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [area !== null]);
+  }, [area !== null || mark !== null]);
   // Leaving comment mode forgets the pointer.
   useEffect(() => {
     if (live) return;
@@ -139,6 +163,8 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
     event.stopPropagation();
     event.preventDefault();
     press.current = local(event);
+    marking.current = ink?.draws(event) ? [press.current] : null;
+    if (marking.current) ink?.pressed?.();
     try {
       element.current!.setPointerCapture(event.pointerId);
     } catch {
@@ -169,8 +195,21 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
     if (resting.current && !press.current) trackHover(resting.current);
   };
   const cancelDrag = (): void => {
+    if (marking.current) ink?.nothing?.();
     press.current = null;
+    marking.current = null;
     setArea(null);
+    setMark(null);
+  };
+  /** Adds the pointer's points (all of them since the last event) to the mark. */
+  const sampleMark = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const points = marking.current;
+    if (!points) return;
+    for (const each of [...(event.nativeEvent.getCoalescedEvents?.() ?? []), event.nativeEvent]) {
+      const point = local(each);
+      const last = points[points.length - 1]!;
+      if (points.length < INK_MOST_POINTS && Math.hypot(point.x - last.x, point.y - last.y) >= INK_SPACING) points.push(point);
+    }
   };
   const onMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const start = press.current;
@@ -187,7 +226,12 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
     const point = local(event);
     // Hidden while pressed; what lies under the pointer stays as it was (the release picks it).
     if (hover) setHover(null);
-    if (!area && Math.hypot(point.x - start.x, point.y - start.y) < DRAG_THRESHOLD) return;
+    sampleMark(event);
+    if (!area && !mark && Math.hypot(point.x - start.x, point.y - start.y) < DRAG_THRESHOLD) return;
+    if (marking.current) {
+      setMark([...marking.current]);
+      return;
+    }
     setArea({ x: Math.min(start.x, point.x), y: Math.min(start.y, point.y), w: Math.abs(point.x - start.x), h: Math.abs(point.y - start.y) });
   };
   const onUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -201,7 +245,16 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
     // Decided from the press and the release, not the drawn area: the last move may not have rendered yet.
     const w = Math.abs(point.x - start.x);
     const h = Math.abs(point.y - start.y);
-    if (area || Math.hypot(w, h) >= DRAG_THRESHOLD) {
+    const points = marking.current;
+    marking.current = null;
+    if (points && (mark || Math.hypot(w, h) >= DRAG_THRESHOLD)) {
+      sampleMark(event);
+      setMark(null);
+      ink?.stroke(points);
+      return;
+    }
+    if (points) ink?.nothing?.();
+    if (!points && (area || Math.hypot(w, h) >= DRAG_THRESHOLD)) {
       setArea(null);
       // Too small to be an area: dropped.
       if (w < AREA_MIN || h < AREA_MIN) return;
@@ -233,10 +286,27 @@ export function CommentCapture<A>({ comments, enabled, panning = false, camera, 
         <div data-comment-hover="" className="pointer-events-none absolute rounded" style={{ left: hover.x, top: hover.y, width: hover.w, height: hover.h, border: `1.5px solid ${COMMENT_TARGET}` }} />
       ) : null}
       {area && press.current ? <AreaOutline area={area} start={press.current} /> : null}
+      {mark ? <InkLine points={mark} /> : null}
     </div>
   );
 }
 
+
+/** A mark as it is drawn: a line through its points (layer pixels). */
+export function InkLine({ points, className }: { points: readonly Point[]; className?: string }): ReactNode {
+  const d = points.map((point, i) => `${i === 0 ? 'M' : 'L'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join('');
+  return <InkPaths d={d} className={className} />;
+}
+
+/** Ink as it shows on the picture: a dark edge under a light core; `open` draws it thicker, `resolved` dashed. */
+export function InkPaths({ d, className, open = false, resolved = false }: { d: string; className?: string; open?: boolean; resolved?: boolean }): ReactNode {
+  return (
+    <svg data-comment-ink="" aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round" className={cn('pointer-events-none absolute inset-0 size-full overflow-visible', className)}>
+      <path d={d} className="stroke-neutral-950" strokeWidth={open ? 7 : 5} />
+      <path d={d} className={resolved ? 'stroke-neutral-400' : 'stroke-amber-200'} strokeWidth={open ? 5 : 3} strokeDasharray={resolved ? '6 6' : undefined} strokeLinecap={resolved ? 'butt' : 'round'} />
+    </svg>
+  );
+}
 
 function AreaOutline({ area, start }: { area: Box; start: Point }): ReactNode {
   return (

@@ -10,10 +10,15 @@ export const fieldlessHint = (agent: string): string =>
 export const fieldlessNote = (agent: string): string => `The animation sets this text itself. Ask ${agent} to change it.`;
 export const changeWords = (words: string): string => `${words}, change`;
 export const noTextHere = (agent: string): string => `No text here can be changed. Ask ${agent} instead.`;
-export const FINISH_COMMENTING = 'Finish commenting to change text.';
+export const FINISH_COMMENTING = 'Leave comment mode to change text.';
 export const PAUSE_TO_CHANGE_TEXT = 'Pause to change text';
 export const LINE_GONE = 'That text is no longer in the animation, so your change wasn’t kept.';
 export const TOO_MUCH_TEXT = 'You’ve changed too much text to save more. Reset some of it and try again.';
 export const TEXT_CHANGED = 'Text changed';
 export const TEXT_RESET = 'Text reset';
 export const TEXT_CHANGE = 'Text change';
+export const TEXT_CHANGE_UNDONE = 'Text change undone';
+export const TEXT_CHANGE_REDONE = 'Text change redone';
+/** Undo's name for a change to a duplicate's words. */
+export const WORDS_STEP = 'Words';
+export const TEXT_ON_PICTURE = 'Text on the picture';

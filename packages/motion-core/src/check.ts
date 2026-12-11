@@ -61,6 +61,9 @@ export const SHARED_PART_PATTERN = /^shared-\d+-.+\.js$/;
 /** A module calling for a drawn person or animal, which this player does not draw. */
 const PEOPLE_CALL_PATTERN = /\bkit\s*\.\s*(person|animal)\s*\(/;
 
+/** Whether any of these scripts calls for a drawn person or animal. */
+export const callsForFigures = (texts: readonly string[]): boolean => texts.some((text) => PEOPLE_CALL_PATTERN.test(text));
+
 interface Reporter {
   error(path: string, message: string, line?: number): void;
   warn(path: string, message: string): void;

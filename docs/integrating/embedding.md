@@ -145,6 +145,7 @@ all of this (`OriginAllowlist`: `follow(oa)`, `allows(url)`, `trust(origin)`).
 | `onClose` | `close` | hide the pane (with `home: true`, go back to your library) |
 | `onOpenExternal(url)` | `open_external` | open an `http(s)` link your way (default `window.open`) |
 | `onOpenBrowser(url)` | `open_browser` | open the Shell's address in the computer's browser; passing it sets `caps.browser` |
+| `onSidebar(show)` | `sidebar` | show or hide your sidebar (a motion film's `⌘\` asks it with its side panel); see below |
 | `onSavedFile(path)` | `saved_file` | an export was saved to this file (absolute path) |
 | `onSaved({ state, leaveLosesWork })` | `saved` | the page's save state (`saved`, `saving`, `unsaved`, `reconnecting`, `readonly`, or `null` while none is known); with `leaveLosesWork`, ask the person before you close the view |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | with the bar hidden: show that a page uses a model (see below) |
@@ -172,6 +173,11 @@ earlier one set, on the Shell and on the page.
 
 `destinations: [{ id, label }]` (at most 8) adds places to the Export tab ("Save to project files"). Picking one sends
 the agent a page request that names the destination. Only a declared host's destinations are shown.
+
+`sidebar: true` (or `false` while hidden) says your app has a sidebar beside the view. Call `setSidebar(shown)` when it
+opens or closes; the kit sends `host_hello` again. A page may then ask to show or hide it: a motion film's `⌘\` hides its
+own side panel and your sidebar together, and the next press brings back what it hid. `onSidebar(show)` hears the ask;
+do it and call `setSidebar`. A host that says nothing of a sidebar is never asked.
 
 `toolbar: true` says your app draws its own toolbar; the Shell hides its close button.
 

@@ -43,7 +43,8 @@ export async function loadFilmSound(give: (input: FilmSoundInput) => void, ready
   const duration = filmSeconds(ready.meta.duration);
   const timeline = identityTimeline(duration);
   const score = scoreOnPlayClock(ready.score);
-  give({ score, narration: null, timeline });
+  const hush = ready.narration?.hush ?? null;
+  give({ score, narration: null, timeline, hush });
   const narration = narrationOnPlayClock(ready.narration);
   const plan = narration === null ? null : planNarration(narration, duration);
   if (plan === null) return;
@@ -61,5 +62,5 @@ export async function loadFilmSound(give: (input: FilmSoundInput) => void, ready
   if (!load.isCurrent()) return;
   const decoded = await decodeNarration(plan, takes, { isCurrent: load.isCurrent });
   if (!load.isCurrent()) return;
-  give({ score, narration: decoded, timeline });
+  give({ score, narration: decoded, timeline, hush });
 }

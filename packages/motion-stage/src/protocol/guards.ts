@@ -4,9 +4,14 @@ import { isAskedLook, isLayersReport, isRetouchedRecord } from './layer-guards.t
 import { STAGE_CONNECT } from './types.ts';
 import type {
   TitleBox,
+  FilmRect,
+  Typed,
+  TypedCaret,
+  TypingAsk,
   Chapter,
   FilmPart,
   HostToStage,
+  LayerSolo,
   NarrationLimits,
   NarrationReport,
   PlayedScore,
@@ -88,8 +93,16 @@ function isFilm(value: unknown): value is StageFilm {
     isNullable(value['faces'], isFaces) &&
     isNullable(value['narration'], isLimits) &&
     isNumber(value['clippedTextWaitMs']) &&
-    isMode(value['mode'])
+    isMode(value['mode']) &&
+    isOptional(value['animPlayer'], isString) &&
+    isOptional(value['motifs'], isString)
   );
+}
+
+function isLayerSolo(value: unknown): value is LayerSolo {
+  if (typeof value !== 'object' || value === null) return false;
+  const path = Reflect.get(value, 'path');
+  return Array.isArray(path) && path.every((step) => Number.isInteger(step) && step >= 0) && typeof Reflect.get(value, 'tag') === 'string' && isOptional(Reflect.get(value, 'bare'), isBoolean);
 }
 
 export function isStageConnect(value: unknown): value is StageConnect {
@@ -104,6 +117,45 @@ const isLaidRecordShape = (value: unknown): value is LaidRecord =>
   value['items'].every((item: unknown) => parseLaidItem(item) !== null) &&
   value['mutes'].every((mute: unknown) => isFields(mute) && isLaidSceneKey(mute['scene']) && isLaidAsset(mute['asset']));
 
+const isFilmRect = (value: unknown): value is FilmRect =>
+  isFields(value) && isNumber(value['x']) && isNumber(value['y']) && isNumber(value['w']) && isNumber(value['h']);
+
+const isFilmPoint = (value: unknown): value is { x: number; y: number } => isFields(value) && isNumber(value['x']) && isNumber(value['y']);
+
+function isTypingAsk(value: unknown): value is TypingAsk {
+  if (!isFields(value)) return false;
+  const copy = value['copy'];
+  return (
+    isNumber(value['key']) &&
+    isListOf(value['was'], isString) &&
+    isFilmRect(value['box']) &&
+    isOptional(value['all'], isBoolean) &&
+    isOptional(value['title'], isString) &&
+    (copy === undefined || (isFields(copy) && isString(copy['id']) && isString(copy['key']))) &&
+    isString(value['text']) &&
+    isNumber(value['a']) &&
+    isNumber(value['b']) &&
+    isOptional(value['at'], isFilmPoint) &&
+    isOptional(value['done'], isBoolean)
+  );
+}
+
+const isTypedCaret = (value: unknown): value is TypedCaret => isFields(value) && isNumber(value['x']) && isNumber(value['y']) && isNumber(value['h']);
+
+function isTyped(value: unknown): value is Typed {
+  return (
+    isFields(value) &&
+    isNumber(value['key']) &&
+    (value['none'] === undefined || value['none'] === true) &&
+    isOptional(value['box'], isFilmRect) &&
+    (value['sel'] === undefined || isListOf(value['sel'], isFilmRect)) &&
+    (value['caret'] === undefined || value['caret'] === null || isTypedCaret(value['caret'])) &&
+    isOptional(value['ink'], isString) &&
+    isOptional(value['hit'], isNumber) &&
+    (value['painted'] === undefined || value['painted'] === true)
+  );
+}
+
 /** Checked in the frame before any message is acted on. */
 export function isHostToStage(value: unknown): value is HostToStage {
   if (!isFields(value) || !isString(value['type'])) return false;
@@ -112,7 +164,7 @@ export function isHostToStage(value: unknown): value is HostToStage {
     case 'load':
       return isFilm(message['film']);
     case 'render':
-      return isNumber(message['seq']) && isNumber(message['t']) && isBoolean(message['playing']);
+      return isNumber(message['seq']) && isNumber(message['t']) && isBoolean(message['playing']) && isOptional(message['pace'], isNumber);
     case 'mode':
       return isMode(message['mode']);
     case 'frame':
@@ -123,7 +175,8 @@ export function isHostToStage(value: unknown): value is HostToStage {
         isBoolean(message['smallMedia']) &&
         isBoolean(message['readFx']) &&
         isBoolean(message['smooth']) &&
-        isOptional(message['lift'], isBoolean)
+        isOptional(message['lift'], isBoolean) &&
+        isOptional(message['solo'], isLayerSolo)
       );
     case 'watch':
       return isBoolean(message['on']) && isBoolean(message['places']);
@@ -146,6 +199,10 @@ export function isHostToStage(value: unknown): value is HostToStage {
       return isNumber(message['seq']) && isString(message['id']) && isNullable(message['t'], isNumber);
     case 'titles':
       return isNullable(message['text'], isString);
+    case 'typing':
+      return isNullable(message['ask'], isTypingAsk);
+    case 'ping':
+      return true;
     default: {
       const never: never = message.type;
       void never;
@@ -174,7 +231,12 @@ function isPart(value: unknown): value is FilmPart {
 
 const SCENE_STATES: readonly string[] = ['todo', 'failed', 'rough', 'final'];
 const isSceneReport = (value: unknown): value is SceneReport =>
-  isFields(value) && isString(value['id']) && isString(value['state']) && SCENE_STATES.includes(value['state']);
+  isFields(value) &&
+  isString(value['id']) &&
+  isString(value['state']) &&
+  SCENE_STATES.includes(value['state']) &&
+  (value['why'] === undefined || isFields(value['why'])) &&
+  (value['first'] === undefined || (isFields(value['first']) && isFields(value['first']['why'])));
 
 const ENTRANCE_KINDS: readonly string[] = ['fade', 'push', 'wipe', 'iris'];
 const isSceneEntrance = (value: unknown): value is SceneEntrance =>
@@ -202,7 +264,8 @@ function isMeta(value: unknown): value is StageMeta {
     background.length === 2 &&
     background.every(isString) &&
     isListOf(value['parts'], isPart) &&
-    (value['entrances'] === undefined || isListOf(value['entrances'], isSceneEntrance))
+    (value['entrances'] === undefined || isListOf(value['entrances'], isSceneEntrance)) &&
+    isOptional(value['speed'], isNumber)
   );
 }
 
@@ -237,9 +300,11 @@ function isScore(value: unknown): value is PlayedScore {
 }
 
 function isNarration(value: unknown): value is NarrationReport {
+  const hush = isFields(value) ? value['hush'] : undefined;
   return (
     isFields(value) &&
     isNullable(value['duck'], isNumber) &&
+    (hush === undefined || hush === 'all' || isListOf(hush, (span: unknown): span is [number, number] => Array.isArray(span) && span.length === 2 && isNumber(span[0]) && isNumber(span[1]))) &&
     isListOf(value['lines'], (line: unknown): line is NarrationReport['lines'][number] =>
       isFields(line) &&
       isNumber(line['at']) &&
@@ -278,6 +343,8 @@ export function isStageToHost(value: unknown): value is StageToHost {
   switch (message.type) {
     case 'hello':
       return isNumber(message['version']);
+    case 'pong':
+      return true;
     case 'ready':
       return (
         isMeta(message['meta']) &&
@@ -324,6 +391,8 @@ export function isStageToHost(value: unknown): value is StageToHost {
       return isClipSoundList(message['own']);
     case 'titles':
       return isNullable(message['boxes'], (boxes: unknown): boxes is TitleBox[] => isListOf(boxes, isTitleBox));
+    case 'typed':
+      return isTyped(message['typed']);
     default: {
       const never: never = message.type;
       void never;

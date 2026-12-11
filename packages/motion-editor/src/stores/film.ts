@@ -40,6 +40,8 @@ export interface FilmState {
   stageProblem: StageProblem | null;
   console: ConsoleLine[];
   loadMs: number | null;
+  /** Where a laid video runs the film on past its scenes to; 0 when none does. */
+  laidEnd: number;
 }
 
 export const useFilm = create<FilmState>()(() => ({
@@ -55,12 +57,14 @@ export const useFilm = create<FilmState>()(() => ({
   stageProblem: null,
   console: [],
   loadMs: null,
+  laidEnd: 0,
 }));
 
 const NO_PARTS: readonly ClockPart[] = [];
 const NO_CHAPTERS: readonly Chapter<PlaySeconds>[] = [];
 
-export const selectDuration = (state: FilmState): number => state.meta?.duration ?? 0;
+/** How long the film plays: its scenes, and on to the end of a laid video that runs past them. */
+export const selectDuration = (state: FilmState): number => (state.meta === null ? 0 : Math.max(state.meta.duration, state.laidEnd));
 export const selectFps = (state: FilmState): number => state.meta?.fps ?? 30;
 export const selectParts = (state: FilmState): readonly ClockPart[] => state.clock?.parts ?? NO_PARTS;
 export const selectChapters = (state: FilmState): readonly Chapter<PlaySeconds>[] => state.meta?.chapters ?? NO_CHAPTERS;

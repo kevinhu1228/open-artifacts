@@ -5,7 +5,7 @@ import { showScene } from '../recut/actions.ts';
 import * as recutWords from '../recut/words.ts';
 import { readRecord } from '../tweaks/record-documents.ts';
 import { useFilm } from '../stores/film.ts';
-import { useWorking } from '../stores/working.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
 import type { LaneContext } from './lanes.ts';
 import { cardsEndingOnMarks } from './timeline-math.ts';
 
@@ -29,7 +29,7 @@ export function useCardsEndingOnMark(spans: readonly { key: string | null }[]): 
 export function HiddenMarks({ context }: { context: LaneContext }): ReactElement | null {
   useFilm((s) => s.records.recut);
   const listed = useFilm((s) => s.scenes?.scenes ?? null);
-  const writable = useWorking((s) => s.readOnlyReason === null);
+  const writable = useWorking(editingShown);
   const hidden = listed === null ? [] : goneScenes(readRecord(RECUT_MODULE, parseRecutRecord), listed);
   if (hidden.length === 0 || context.spans.length === 0) return null;
   const last = context.spans[context.spans.length - 1];

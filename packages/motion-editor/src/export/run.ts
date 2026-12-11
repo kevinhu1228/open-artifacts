@@ -27,6 +27,7 @@ import {
   type VideoSettings,
 } from '@openartifactsai/motion-export';
 import type { FilmSound } from '@openartifactsai/motion-audio';
+import { announce } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { askShape } from '../agent/requests.ts';
 import { isStaleBuildError } from '../app/stale-build.ts';
@@ -293,7 +294,7 @@ async function save(format: ExportFormatId, made: MadeFile, settled: () => void)
 }
 
 function progressOf(update: ExportProgress | { phase: 'files'; done: number; total: number }): Progress {
-  return { phase: update.phase, done: update.done, total: update.total };
+  return { phase: update.phase, done: update.done, total: update.total, ...('again' in update && update.again === true ? { again: true } : {}) };
 }
 
 function plannedFormat(format: 'video' | 'gif' | 'mov', options: VideoOptions, preset: ExportState['gif']): ExportFormat {
@@ -406,8 +407,14 @@ export async function startExport(): Promise<void> {
   const run = new AbortController();
   exportRun = run;
   const rate = frameRateMeter();
-  const report = (progress: Progress): void => {
+  let restarted = false;
+  const report = (update: Progress): void => {
     if (exportRun !== run) return;
+    if (update.again === true) {
+      restarted = true;
+      announce(words.RESTARTED_ANOTHER_WAY);
+    }
+    const progress: Progress = restarted ? { ...update, restarted: true } : update;
     // While the frames are drawn, how many a second: how fast this computer makes this film.
     const shown = progress.phase === 'frames' ? { ...progress, fps: rate(progress.done, performance.now()) } : progress;
     set({ step: { kind: 'running', format, progress: shown } });

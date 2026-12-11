@@ -21,6 +21,7 @@ export const INK_NAMES: Readonly<Record<string, string>> = {
 
 export const moveTitle = (words: string): string => `${words}, move title`;
 export const MOVE_TITLE_HINT = 'Drag or use the arrow keys to move. Click to edit. Press Delete to remove.';
+export const MOVE_TITLE_KEYS_HINT = 'Use the arrow keys to move, Enter to edit, and Delete to remove.';
 export const TITLE_ADDED = 'Title added';
 export const TITLE_DELETED = 'Title deleted';
 export const TITLE_CHANGED = 'Title changed';

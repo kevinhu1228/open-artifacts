@@ -136,6 +136,8 @@ export interface NumberInputProps {
    * saying it ({@link numberLimitMessage}).
    */
   onLimit?: (limits: readonly NumberLimit[]) => void;
+  /** Drawn at the field's end, after the unit: a menu of values to pick, say. */
+  caret?: ReactNode;
 }
 
 /** Base UI's step sizes for Alt and Shift with an arrow key (the field sets neither). */
@@ -183,7 +185,7 @@ function retype(field: HTMLInputElement, text: string): boolean {
  * readers, unless `onLimit` takes them over. ⌘S /
  * Ctrl+S commits what is typed before the page saves.
  */
-export function NumberInput({ value, onChange, onCommit, label, unit, min, max, step = 1, placeholder, className, onLimit, ...aria }: NumberInputProps) {
+export function NumberInput({ value, onChange, onCommit, label, unit, min, max, step = 1, placeholder, className, onLimit, caret, ...aria }: NumberInputProps) {
   const input = useRef<HTMLInputElement>(null);
   /** The text in the field was typed or pasted and not committed yet. */
   const typed = useRef(false);
@@ -275,7 +277,8 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
         }}
         className={cn('h-full w-full min-w-0 bg-transparent text-[13px] text-fg outline-none', label === undefined && 'pl-2')}
       />
-      {unit ? <span className="pr-2 text-[11px] text-fg-subtle">{unit}</span> : null}
+      {unit ? <span className={cn('text-[11px] text-fg-subtle', caret === undefined ? 'pr-2' : 'pr-0.5')}>{unit}</span> : null}
+      {caret}
     </BaseNumberField.Root>
   );
 }

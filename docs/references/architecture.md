@@ -1088,7 +1088,9 @@ at a file that exists in this repository.
   and keeps its JSON in the tab's session storage for the next view (`hot.data`, `hot.from`), and a page that
   registered `accept` is offered the change first (`__frame_hot_update`, answered `applied`, `deferred` or a reload).
   A page's `#name` (`PAGE_FRAGMENT`) goes up as `page_anchor` to the Shell's address and the host's `place`, and
-  comes back down as the `goto_anchor` chrome command.
+  comes back down as the `goto_anchor` chrome command. A motion film's place (`FILM_PLACE_FRAGMENT`: `#watch`, or a
+  moment `#t12.5` / `#watch-t12.5`) works the same way: the page reports `#watch` with `film_place` and asks for a
+  moment link with `copy_moment_link`, and the Shell hands a place on its address back as `goto_moment`.
 
 - **Page artifacts on the Node site** (`packages/host/src/node/frames.ts`, `core/page-host.ts`): the rooms send
   `/page/…` on an artifact's content host (the inner shell and its API, under the viewer's page token) and every page
@@ -1589,7 +1591,8 @@ then gives Edit details what that page keeps, and `saveDetails` saves through it
 its title in its own data, so `saveDetails` renames it through the page (`renameInPage` in `bridge.ts`): a
 `chrome_cmd rename` with a `request`, answered by `chrome_rename` (`done`, `refused` or `failed`; the page then shows
 no toast of its own). A page that does not answer within `RENAME_TIMEOUT_MS` (15 s) has saved it when the title it
-reports by then is the new one.
+reports by then is the new one. A film keeps its title in `film/meta` as well as in the Library: `saveDetails` renames it through the page first
+(the motion editor writes `film/meta` and answers the same way), then in the Library.
 
 Between the Shell and its framed page, `bridge.ts` speaks the chrome messages of the same file (`chrome_hello`,
 `chrome_report`, `chrome_cmd`). The Shell covers the frame while its document loads and lifts the cover on the page's

@@ -1,6 +1,6 @@
 import { MAX_RETOUCHED_LAYERS, RETOUCH_PROPERTIES, TEXT_ALIGNS, isRetouchParts, parseRetouchLayer } from '@openartifactsai/motion-core';
 import type { RetouchedRecord } from '@openartifactsai/motion-core';
-import type { AskedLook, LayerBox, LayerLook, LayerMotion, LayerRow, LayersReport, OwnTextStyle } from './layers.ts';
+import type { AskedLook, LayerBox, LayerLook, LayerMotion, LayerOutline, LayerOutlinePoint, LayerRow, LayersReport, OwnTextStyle } from './layers.ts';
 
 type Fields = Record<string, unknown>;
 
@@ -30,6 +30,30 @@ function isMotion(value: unknown): value is LayerMotion {
   return isFields(value) && isNullable(value['how'], (how: unknown): how is string[] => isListOf(how, isOneOf(LAYER_EFFECTS))) && isNumber(value['from']) && isNumber(value['to']);
 }
 
+/** Most outlines a look offers, and most points in one. */
+const MOST_OUTLINES = 300;
+const MOST_OUTLINE_POINTS = 120;
+
+const isOutlinePoint = (value: unknown): value is LayerOutlinePoint => isFields(value) && isNumber(value['x']) && isNumber(value['y']) && Number.isInteger(value['of']) && (value['of'] as number) >= -2;
+
+function isOutline(value: unknown): value is LayerOutline {
+  if (!isFields(value) || !isString(value['key']) || !isString(value['d']) || value['d'].length > 6000) return false;
+  const m = value['m'];
+  const pts = value['pts'];
+  return (
+    Array.isArray(m) &&
+    m.length === 6 &&
+    m.every(isNumber) &&
+    m[0] * m[3] !== m[1] * m[2] &&
+    isListOf(pts, isOutlinePoint) &&
+    pts.length >= 2 &&
+    pts.length <= MOST_OUTLINE_POINTS &&
+    pts.every((point) => point.of < pts.length)
+  );
+}
+
+const isOutlines = (value: unknown): value is LayerOutline[] => isListOf(value, isOutline) && value.length > 0 && value.length <= MOST_OUTLINES;
+
 function isLayerLook(value: unknown): value is LayerLook {
   return (
     isFields(value) &&
@@ -46,7 +70,9 @@ function isLayerLook(value: unknown): value is LayerLook {
     isNullable(value['entry'], isString) &&
     isBoolean(value['loose']) &&
     isBoolean(value['home']) &&
-    isListOf(value['lapsed'], isOneOf(PROPERTIES))
+    isListOf(value['lapsed'], isOneOf(PROPERTIES)) &&
+    (value['points'] === undefined || isNullable(value['points'], isString)) &&
+    (value['outlines'] === undefined || isOutlines(value['outlines']))
   );
 }
 
@@ -57,6 +83,7 @@ export function isLayerRow(value: unknown): value is LayerRow {
     isOneOf(LAYER_KINDS)(value['kind']) &&
     isBoolean(value['round']) &&
     isString(value['name']) &&
+    (value['coded'] === undefined || isBoolean(value['coded'])) &&
     (value['hidden'] === 'held' || value['hidden'] === 'own' || value['hidden'] === false) &&
     isNullable(value['under'], isString) &&
     isBoolean(value['own']) &&

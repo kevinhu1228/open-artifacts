@@ -1,4 +1,5 @@
-import { drawnValue, isArtWords, styleOf } from '../layers/parts.ts';
+import { drawnValue, isArtWords, pictured, styleOf } from '../layers/parts.ts';
+import { middleOf } from './place.ts';
 import type { Entry, Verdict } from './entry.ts';
 import { CORNERS, KEYS, propsOf, same, seenLook, trial } from './look.ts';
 import type { Key, Seen, Value } from './look.ts';
@@ -198,13 +199,16 @@ export function judge(stage: HTMLElement, el: Element, e: Entry, so: Verdict | n
     if (pinned && b === without && b.values.px !== now.values.px) return !ownRules().some((rule) => declarations(key, rule, el).some((d) => d.value === null));
     return same(key, b.values[key], v) || handed(stage, el, key, v, ownRules(), true);
   };
-  const verdict: Verdict = so ?? { round: now.round, art: isArtWords(el), own: {}, holds: {} };
+  const verdict: Verdict = so ?? { round: now.round, art: isArtWords(el), own: {}, holds: {}, free: { move: now.values.move, tall: now.values.tall }, mid: middleOf(el) };
+  if (now.values.move === null) verdict.free.move = null;
+  if (now.values.tall === null) verdict.free.tall = null;
   for (const key of KEYS) {
     const pair = e.pairs[key];
     if (!pair || verdict.holds[key] === false) continue;
     const value = now.values[key];
     if (!so) verdict.own[key] = !same(key, value, pair.was) && value !== null && shared(key, value) ? value : pair.was;
-    verdict.holds[key] = same(key, value, verdict.own[key] ?? pair.was);
+    // A stretch would change a face or a body in a photo or a video: it never holds there.
+    verdict.holds[key] = same(key, value, verdict.own[key] ?? pair.was) && !(key === 'tall' && pictured(el, new Map()));
   }
   return verdict;
 }

@@ -3,7 +3,7 @@
  * store, so it runs under `node --test`.
  */
 
-import { BOARD_PAGE_FRAGMENT, ELEMENT_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
 import {
   CHROME_PEER_KEY,
   FRAME_DENIED_REASONS,
@@ -252,6 +252,8 @@ export interface HostInfo {
   theme: HostTheme | null;
   /** Where the host can send an export (a declared host's only, at most `MAX_HOST_DESTINATIONS`). */
   destinations: HostDestination[];
+  /** The host's sidebar beside the artifact: shown or hidden; `null` when it has none or did not say. */
+  sidebar: boolean | null;
 }
 
 /**
@@ -275,6 +277,7 @@ export function hostOf(message: unknown, origin: string, declared: boolean, via:
     via,
     theme: hello.theme ?? null,
     destinations: declared ? (hello.destinations ?? []) : [],
+    sidebar: hello.sidebar ?? null,
   };
 }
 
@@ -494,6 +497,7 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     if (boot.type === 'sheets') at.hash = sheetPageFragment(shell.hash);
     if (boot.type === 'whiteboard' && (ELEMENT_FRAGMENT.test(shell.hash) || BOARD_PAGE_FRAGMENT.test(shell.hash))) at.hash = shell.hash;
     if (boot.type === 'page' && PAGE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
+    if (boot.type === 'motion' && FILM_PLACE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
     if (boot.type === 'design') {
       const hash = DESIGN_PLACE_FRAGMENT.test(shell.hash) ? shell.hash : designPageFragment(shell.hash);
       if (hash) at.hash = hash;

@@ -111,10 +111,13 @@ export function useStripGrowth(): number {
 }
 
 /**
- * The height after Taller timeline (`1`) or Shorter timeline (`-1`): a page step from what is shown; taller goes from
- * the chosen height when the window holds the strip below it.
+ * The height a click on the handle gives the strip, from `height` with `base` the default and `most` the tallest: at the
+ * tallest it drops to the least; below the default it goes to the default; within two page steps above the default it
+ * goes two page steps up; higher, to the tallest.
  */
-export function nudgedStripHeight(direction: 1 | -1, shown: number, chosen: number | null, low: boolean, most: number): number {
-  const from = direction > 0 ? Math.max(shown, chosen ?? stripDefault(low)) : shown;
-  return clampStripHeight(from + direction * HEIGHT_PAGE_STEP, most);
+export function heightAfterClick(height: number, base: number, most: number): number {
+  if (height >= most) return STRIP_MIN_PX;
+  if (height < base) return base;
+  const raised = base + 2 * HEIGHT_PAGE_STEP;
+  return height < raised ? Math.min(most, raised) : most;
 }

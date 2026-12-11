@@ -14,17 +14,27 @@ import {
   decodeAnimationAnchor,
   describeAnimationAnchor,
   encodeAnimationAnchor,
+  decodeInk,
+  inkMarks,
+  inkWords,
   makeRangeCommentAnchor,
   playSeconds,
+  withQuotedPart,
+  type QuotedPart,
+  versionOrder,
+  withInkWords,
   type AnchorClock,
+  type CommentAnchor,
 } from '@openartifactsai/motion-core';
 import { pause, seekTo } from '../engine/actions.ts';
 import { maybeSession } from '../host/session.ts';
 import { onShellCommand, setShellReport } from '../host/shell.ts';
-import { useFilm } from '../stores/film.ts';
+import { selectDuration, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';
+import { useVersions } from '../versions/store.ts';
 import { FILM_ANCHOR, filmMomentOf, pointAnchorAt, revealTime, type VideoAnchor } from './anchor-place.ts';
+import { inCurrentView, showCommentView } from './view.ts';
 import * as words from './words.ts';
 
 export const MAX_THREADS = 500;
@@ -32,21 +42,45 @@ const MODE_ATTR = 'data-video-commenting';
 const HOST_MODE_ATTR = 'data-comment-mode';
 
 const clock = (): AnchorClock => useFilm.getState().clock;
+/** The most a comment's location detail holds, in UTF-8 bytes. */
+const MOST_DETAIL_BYTES = 512;
+
+/** Drafts made on part of a text: the text, and the part highlighted. */
+const quotedDrafts = new WeakMap<CommentAnchor, { text: string; part: QuotedPart }>();
+
+/** Where a comment points, as the agent reads it, with the part of a text it is on. */
+function described(anchor: CommentAnchor): { label: string; detail: string } {
+  const place = describedPlace(anchor);
+  const quote = quotedDrafts.get(anchor);
+  return quote === undefined ? place : withQuotedPart(place, quote.text, quote.part);
+}
+
+/** Where a comment points: in the version and ratio it was made in, and what was drawn. */
+function describedPlace(anchor: CommentAnchor): { label: string; detail: string } {
+  const said = describeAnimationAnchor(anchor, clock(), versionOrder(useVersions.getState().versions));
+  if (anchor.kind !== 'point' || anchor.box === undefined || anchor.ink === undefined) return said;
+  const drawn = decodeInk(anchor.ink, { x: anchor.x, y: anchor.y, w: anchor.box.w, h: anchor.box.h });
+  if (drawn === null || drawn.strokes.length === 0) return said;
+  const { width, height } = drawn.picture;
+  const marks = inkMarks(drawn.strokes.map((stroke) => stroke.map((point) => ({ x: point.x * width, y: point.y * height }))));
+  return { label: said.label, detail: withInkWords(said.detail, inkWords(marks, drawn.picture), MOST_DETAIL_BYTES) };
+}
 
 export const filmComments = createComments<VideoAnchor>({
   notify: (message) => toast.add(message),
   parse: (text) => decodeAnimationAnchor(text) ?? FILM_ANCHOR,
   serialize: (anchor) => (anchor.kind === 'film' ? ANCHOR_ROOT : encodeAnimationAnchor(anchor)),
-  label: (anchor) => (anchor.kind === 'film' ? words.WHOLE_ANIMATION : describeAnimationAnchor(anchor, clock()).label),
-  detail: (anchor) => (anchor.kind === 'film' ? undefined : describeAnimationAnchor(anchor, clock()).detail),
-  location: (anchor) => ({ location: anchor.kind === 'film' ? words.WHOLE_ANIMATION : describeAnimationAnchor(anchor, clock()).label }),
+  label: (anchor) => (anchor.kind === 'film' ? words.WHOLE_ANIMATION : described(anchor).label),
+  detail: (anchor) => (anchor.kind === 'film' ? undefined : described(anchor).detail),
+  location: (anchor) => ({ location: anchor.kind === 'film' ? words.WHOLE_ANIMATION : described(anchor).label }),
   state: (anchor) => {
     if (anchor.kind === 'film') return 'ok';
-    const total = useFilm.getState().meta?.duration ?? null;
+    const total = useFilm.getState().meta === null ? null : selectDuration(useFilm.getState());
     return total !== null && revealTime(anchor, clock()) > total + 0.05 ? 'orphaned' : 'ok';
   },
   reveal: (anchor) => {
     pause();
+    showCommentView(anchor);
     seekTo(revealTime(anchor, clock()));
   },
   canComment: () => maybeSession()?.canComment ?? false,
@@ -70,11 +104,20 @@ export const useComments = filmComments.store;
 /** Where R marked the start of a stretch (seconds as played), or `null`. */
 export const useRangeMark = create<{ from: number | null }>()(() => ({ from: null }));
 
-/** Turns comment mode on or off (on only for someone who may comment). */
-export function setCommentMode(on: boolean): void {
+/** When comment mode was last turned on by the Comment button or its keys. */
+let pressedOnAt = Number.NEGATIVE_INFINITY;
+/** A press this recent turned comment mode on. */
+const PRESS_MS = 1000;
+
+/** Turns comment mode on or off (on only for someone who may comment); `pressed`: by the Comment button or its keys. */
+export function setCommentMode(on: boolean, pressed = false): void {
   if (on && !filmComments.canComment()) return;
+  if (on && pressed) pressedOnAt = performance.now();
   useComments.getState().setOn(on);
 }
+
+/** Comment mode was just turned on by the Comment button or its keys. */
+export const commentPressedOn = (now: number = performance.now()): boolean => now - pressedOnAt <= PRESS_MS;
 
 export const commenting = (): boolean => useComments.getState().on;
 /** Comment mode is on with nothing open: the keys that place comments apply. */
@@ -83,8 +126,8 @@ export const placing = (): boolean => {
   return on && draft === null && active === null;
 };
 
-/** Opens the composer on an anchor (comment mode on); on the whole animation, in the list. */
-export function draftComment(anchor: VideoAnchor): void {
+/** Opens the composer on an anchor (comment mode on); on the whole animation, in the list. `quote`: the part of a text it is on. */
+export function draftComment(anchor: VideoAnchor, quote: { text: string; part: QuotedPart } | null = null): void {
   if (!filmComments.canComment()) return;
   if (anchor.kind === 'film') {
     // The whole animation is commented on in the list.
@@ -95,7 +138,9 @@ export function draftComment(anchor: VideoAnchor): void {
   setCommentMode(true);
   const state = useComments.getState();
   state.setActive(null);
-  state.setDraft(anchor);
+  const draft = inCurrentView(anchor);
+  if (quote !== null) quotedDrafts.set(draft, quote);
+  state.setDraft(draft);
 }
 
 /** R: marks where a stretch starts; pressed again, forgets it. */

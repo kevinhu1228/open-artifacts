@@ -1,5 +1,5 @@
-import { useCallback, useMemo, type ReactElement } from 'react';
-import { CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { useCallback, useEffect, useId, useMemo, useRef, type KeyboardEvent, type ReactElement } from 'react';
+import { CommentCapture, CommentPins, CommentPopover, CommentsLayer, ThreadCard, type AgentBadge, type CommentInk } from '@openartifactsai/editor-kit/react';
 import { toWorldPoint, type Box, type PinPlace, type Point } from '@openartifactsai/editor-kit';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useFilmSize } from '../player/StageView.tsx';
@@ -9,11 +9,24 @@ import { useUi } from '../stores/ui.ts';
 import { useWorking } from '../stores/working.ts';
 import { anchorShowsAt, anchorWorldBox, boxAnchorAt, filmMomentOf, movedPointAnchor, pinWorldPoint, pointAnchorAt, stageCamera, type VideoAnchor } from './anchor-place.ts';
 import { maybeSession } from '../host/session.ts';
-import { filmComments, useComments, useRangeMark } from './comments.ts';
+import { commentHere, filmComments, toggleRangeMark, useComments, useRangeMark } from './comments.ts';
+import { focusFrom, focusLater, stageActionLabel, stageKeyHelp } from './stage-focus.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';
 import * as words from './words.ts';
+import { addInkStroke, inkNothing, inkPressed, setInkStage, startCommentInk } from './ink.ts';
+import { InkMarks } from './InkMarks.tsx';
+import { inCurrentView, shownInView } from './view.ts';
+import { useVersions } from '../versions/store.ts';
 
 const NO_CAMERA = { x: 0, y: 0, zoom: 1 };
+
+/** A mouse or pen drag draws; Alt-drag (and touch) marks an area. */
+const COMMENT_INK: CommentInk = {
+  draws: (event) => event.pointerType !== 'touch' && !event.altKey,
+  stroke: addInkStroke,
+  pressed: inkPressed,
+  nothing: inkNothing,
+};
 
 export function useAgentBadge(): AgentBadge {
   const available = useWorking((s) => s.available);
@@ -37,7 +50,10 @@ export function CommentLayer(): ReactElement | null {
   const time = usePlayback((s) => s.time);
   const film = useFilmSize();
   const agent = useAgentBadge();
+  const view = useVersions((s) => s.view);
   const camera = useMemo(() => (box === null ? NO_CAMERA : stageCamera(box, film)), [box, film]);
+  useEffect(() => setInkStage(box === null ? null : { camera, film }), [box, camera, film]);
+  useEffect(() => startCommentInk(), []);
   const activeAnchor = useMemo(() => {
     const thread = active === null ? undefined : threads.find((t) => t.id === active);
     return thread === undefined ? null : filmComments.anchorOf(thread);
@@ -47,13 +63,15 @@ export function CommentLayer(): ReactElement | null {
       const world = pinWorldPoint(anchor, film);
       if (world === null) return null;
       const open = anchor === draft || anchor === parked?.anchor || anchor === activeAnchor || (activeAnchor !== null && sameAnchor(anchor, activeAnchor));
+      if (!open && !shownInView(anchor, view)) return null;
       return open || anchorShowsAt(anchor, time, clock) ? { world, state: 'ok' } : null;
     },
-    [film, draft, parked, activeAnchor, time, clock],
+    [film, draft, parked, activeAnchor, time, clock, view],
   );
-  const highlight = useCallback((anchor: VideoAnchor): Box | null => anchorWorldBox(anchor, film), [film]);
-  const anchorAt = useCallback((world: Point): VideoAnchor => pointAnchorAt(world, film, filmMomentOf(clock, usePlayback.getState().time)), [film, clock]);
-  const areaAnchor = useCallback((a: Point, b: Point): VideoAnchor => boxAnchorAt(a, b, film, filmMomentOf(clock, usePlayback.getState().time)), [film, clock]);
+  // A comment with a drawing shows the drawing, not its box.
+  const highlight = useCallback((anchor: VideoAnchor): Box | null => (anchor.kind === 'point' && anchor.ink !== undefined ? null : anchorWorldBox(anchor, film)), [film]);
+  const anchorAt = useCallback((world: Point): VideoAnchor => inCurrentView(pointAnchorAt(world, film, filmMomentOf(clock, usePlayback.getState().time))), [film, clock]);
+  const areaAnchor = useCallback((a: Point, b: Point): VideoAnchor => inCurrentView(boxAnchorAt(a, b, film, filmMomentOf(clock, usePlayback.getState().time))), [film, clock]);
   const move = useCallback(
     (id: string, screen: Point): void => {
       const thread = useComments.getState().threads.find((t) => t.id === id);
@@ -64,6 +82,29 @@ export function CommentLayer(): ReactElement | null {
     },
     [camera, film],
   );
+  const surface = useRef<HTMLDivElement>(null);
+  const helpId = useId();
+  const playing = usePlayback((s) => s.playing);
+  const from = useRangeMark((s) => s.from);
+  const fullscreen = useUi((s) => s.fullscreen);
+  const wasOn = useRef(on);
+  useEffect(() => {
+    const turnedOn = on && !wasOn.current;
+    wasOn.current = on;
+    if (!turnedOn) return;
+    const leaving = focusFrom(document);
+    if (leaving === undefined) return;
+    return focusLater(() => surface.current, () => useComments.getState().on, leaving);
+  }, [on]);
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (!on || event.target !== event.currentTarget || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    const marks = !playing && ((event.key.toLowerCase() === 'r' && !event.shiftKey) || (event.key === 'Enter' && event.shiftKey));
+    if (!marks && event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (marks) toggleRangeMark();
+    else commentHere();
+  };
   if (!available || box === null) return null;
   const found = active === null ? undefined : threads.find((t) => t.id === active);
   // One on the whole animation opens by the list (`AllComments`).
@@ -75,8 +116,21 @@ export function CommentLayer(): ReactElement | null {
   };
   return (
     // Out of comment mode only the pins and an open thread take presses: the rest reach the words and the picture.
-    <div className="absolute inset-0 z-[5]" style={on ? undefined : { pointerEvents: 'none' }} data-uncommentable="">
-      <CommentCapture comments={filmComments} enabled camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} highlight={highlight} revision={time} />
+    <div
+      ref={surface}
+      className="absolute inset-0 z-[5] focus-visible:outline-none"
+      style={on ? undefined : { pointerEvents: 'none' }}
+      data-uncommentable=""
+      {...(on ? { role: 'button', tabIndex: 0, 'aria-label': stageActionLabel(time, playing, from), 'aria-describedby': helpId } : {})}
+      onKeyDown={onKeyDown}
+    >
+      {on ? (
+        <span id={helpId} className="sr-only">
+          {stageKeyHelp(playing, from !== null, !fullscreen)}
+        </span>
+      ) : null}
+      <InkMarks camera={camera} film={film} place={place} />
+      <CommentCapture comments={filmComments} enabled camera={() => camera} anchorAt={anchorAt} areaAnchor={areaAnchor} highlight={highlight} revision={time} ink={COMMENT_INK} />
       <CommentPins comments={filmComments} camera={camera} viewport={viewport} place={place} highlight={highlight} agent={agent} revision={time} movable={canMoveThread} onMove={move} piles={false} />
       <RangeMarkNote />
       {unplaced === undefined ? null : (

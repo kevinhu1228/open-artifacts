@@ -148,6 +148,13 @@ export interface EmbedArtifactOptions {
   theme?: HostTheme;
   /** Places the host sends exports to; the Shell lists at most {@link MAX_HOST_DESTINATIONS} in its Export tab. */
   destinations?: HostDestination[];
+  /**
+   * The host has a sidebar beside the view: shown (`true`) or hidden (`false`). Tell its changes with
+   * {@link EmbeddedArtifact.setSidebar}; the page may ask to show or hide it ({@link EmbedArtifactOptions.onSidebar}).
+   */
+  sidebar?: boolean;
+  /** The page asked to show (`true`) or hide the host's sidebar (a motion film's ⌘\). Only with `sidebar` set. */
+  onSidebar?(show: boolean): void;
   /** The Shell said hello and took the host's answer. */
   onReady?(info: EmbedReadyInfo): void;
   /** Show the session that owns the artifact (`session` is `null` when none does). Sets caps `sessions`. */
@@ -199,6 +206,8 @@ export interface EmbeddedArtifact {
   goto(hash: string): void;
   /** Follows a new colour scheme or accent (sends `host_hello` again). */
   setTheme(theme: HostTheme): void;
+  /** The host's sidebar opened (`true`) or closed (sends `host_hello` again when it changed). */
+  setSidebar(shown: boolean): void;
   /** The Shell's address with the place last reported (without a view ticket), or `null` when unknown. */
   url(): string | null;
   /** Stops listening (and leaves the iframe as it is). */
@@ -255,6 +264,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
   if (frame && !win) throw new Error('embedArtifact: no window to listen on.');
 
   let theme = options.theme;
+  let sidebar = options.sidebar;
   let info: EmbedReadyInfo | null = null;
   let place: string | null = null;
   let saved: EmbedSavedState | null = null;
@@ -303,6 +313,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
       ...(options.harness ? { harness: options.harness } : {}),
       ...(theme ? { theme } : {}),
       ...(options.destinations?.length ? { destinations: options.destinations.slice(0, MAX_HOST_DESTINATIONS).map((d) => ({ id: d.id, label: d.label })) } : {}),
+      ...(typeof sidebar === 'boolean' ? { sidebar } : {}),
     };
   };
 
@@ -357,6 +368,9 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
         break;
       case 'close':
         safely(() => options.onClose?.());
+        break;
+      case 'sidebar':
+        if (typeof sidebar === 'boolean') safely(() => options.onSidebar?.(message.show));
         break;
       case 'open_external':
         safely(() => {
@@ -421,6 +435,11 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
     },
     setTheme(next) {
       theme = next;
+      if (helloed) send(hello());
+    },
+    setSidebar(shown) {
+      if (sidebar === shown) return;
+      sidebar = shown;
       if (helloed) send(hello());
     },
     url: () => addressOf(shellUrl, place),

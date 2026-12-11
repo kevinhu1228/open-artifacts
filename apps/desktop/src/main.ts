@@ -546,6 +546,14 @@ async function start() {
     allowlist,
     topInset: () => BAR_HEIGHT,
     leftInset: () => (settings.get('sidebarCollapsed') ? 0 : SIDEBAR_WIDTH),
+    sidebarShown: () => !settings.get('sidebarCollapsed'),
+    showSidebar: (show) => {
+      if (settings.get('sidebarCollapsed') === !show) return;
+      settings.set('sidebarCollapsed', !show);
+      tabs.layout();
+      log(`sidebar ${show ? 'open' : 'collapsed'} (asked by a page)`);
+      send();
+    },
     onChange: send,
     openExternal,
     onSavedFile: (path, id) => {

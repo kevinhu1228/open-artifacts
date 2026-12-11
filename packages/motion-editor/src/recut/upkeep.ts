@@ -5,7 +5,7 @@
  */
 
 import { toast } from '@openartifactsai/ui';
-import { RECUT_MODULE, goneSceneIds, moduleDocumentPath, parseRecutRecord, pruneRecutText, recordVersion, recutMatchesScenes, splitScenes } from '@openartifactsai/motion-core';
+import { HAND_TITLES_MODULE, RECUT_MODULE, goneSceneIds, titlesAfterFold, moduleDocumentPath, parseRecutRecord, pruneRecutText, recordVersion, recutMatchesScenes, splitScenes } from '@openartifactsai/motion-core';
 import { writeFilmDocument } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
 import { useFilm } from '../stores/film.ts';
@@ -39,7 +39,13 @@ export function startRecutUpkeep(): () => void {
     const shown = listed === null ? null : listed.filter((scene) => !hidden.has(scene.id));
     if (!recutMatchesScenes(shown, parts)) return;
     const pruned = pruneRecutText(text, parts, hidden);
-    if (pruned !== text) writeFilmDocument(moduleDocumentPath(RECUT_MODULE), pruned === null ? null : { kind: 'json', text: pruned });
+    if (pruned === text) return;
+    // A trim or length the agent made the scene's own: its hand titles move into the scene's new seconds.
+    const titles = recordText(HAND_TITLES_MODULE);
+    const lengths = new Map((own ?? []).map((scene) => [scene.id, scene.dur]));
+    const refitted = titlesAfterFold(titles, record, parseRecutRecord(pruned), lengths);
+    writeFilmDocument(moduleDocumentPath(RECUT_MODULE), pruned === null ? null : { kind: 'json', text: pruned });
+    if (refitted !== titles && refitted !== null) writeFilmDocument(moduleDocumentPath(HAND_TITLES_MODULE), { kind: 'json', text: refitted });
   };
   const stop = useFilm.subscribe((state, previous) => {
     if (state.clock !== previous.clock || state.scenes !== previous.scenes || state.records.recut !== previous.records.recut) look();
