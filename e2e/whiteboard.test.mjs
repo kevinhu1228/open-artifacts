@@ -637,7 +637,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(embedded.startsWith('data:image/'));
         assert.equal(await p.evaluate(`(async () => {
           const img = new Image(); img.src = ${JSON.stringify(embedded)}; await img.decode(); return img.naturalWidth;
-        })()`), 2);
+        })()`), 130, 'the picture is embedded as the board shows it, one pixel per unit');
         assert.equal(exported.items.find(el => el.id === 'video').video, undefined);
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
@@ -6629,6 +6629,92 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
           ['The picture shows only this page.']);
         assert.equal(await read(p, `(() => { const done = [...(document.querySelector('[data-export-notes]')?.closest('[role=dialog]')?.querySelectorAll('button') ?? [])].find(button => button.textContent === 'Done'); done?.click(); return done ? true : undefined; })()`), true);
         assert.ok(await p.waitFor(`${ready} && !document.querySelector('[data-export-notes]') && !${details}`, 5000), 'Done left the dialog or the notice open');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
+  describe('whiteboard polish: board file items', { skip: noBrowser }, () => {
+    let board, entry;
+    before(async () => {
+      board = tmpDir('whiteboard-board-file-items');
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Board file', order: [] }));
+      ({ url: entry } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(() => run.run(['stop', board]));
+
+    it('writes each element into the board file as the board draws it', async () => {
+      const p = await browser.load(entry + '?open_artifacts_bench=1', { ready });
+      try {
+        const bench = 'window.__openArtifactsWhiteboard';
+        assert.ok(await p.waitFor(bench));
+        const photo = 'data:image/png;base64,' + bytes.toString('base64');
+        const drawing = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#2F7CC4"/></svg>').toString('base64');
+        const elements = [
+          { type: 'container', id: 'sec', x: -40, y: -40, w: 900, h: 700, color: 'blue', text: 'Plan' },
+          { type: 'note', id: 'n1', x: 0, y: 0, w: 180, h: 120, color: 'yellow', tilt: 2, turn: 10, text: '- **Ship** it\n- read [notes](https://example.org/notes?sk=abcDEF0123456789&x=1)' },
+          { type: 'shape', id: 's1', kind: 'rect', x: 300, y: 0, w: 120, h: 80, color: 'white', text: 'A' },
+          { type: 'shape', id: 's2', kind: 'rect', x: 600, y: 0, w: 120, h: 80, color: 'white', text: 'B' },
+          { type: 'arrow', id: 'a1', from: 's1', to: 's2', head: 'end', dash: false, color: 'ink', bow: 0, label: 'next' },
+          { type: 'table', id: 't1', x: 0, y: 200, head: true, color: 'blue', cols: { c1: { at: 1 }, c2: { at: 2 } },
+            rows: { r1: { at: 1, c1: 'Name', c2: 'Link' }, r2: { at: 2, c1: 'Ann', c2: '[site](https://example.org/a?b=c)' } } },
+          { type: 'image', id: 'pic', x: 400, y: 200, w: 100, h: 80, src: photo, crop: { zoom: 2, x: 0.5, y: 0.5 } },
+          { type: 'timer', id: 'tm', x: 0, y: 450, durationMs: 300000, endsAt: null, remainingMs: 125000 },
+          { type: 'html', id: 'h1', x: 300, y: 450, w: 200, h: 100, html: '<title>Chart</title><p>x</p>' },
+          { type: 'link', id: 'l1', x: 600, y: 450, href: webCardHref + '?q=1', title: 'Diagram', kind: 'whiteboard' },
+          { type: 'image', id: 'drw', x: 1000, y: 0, w: 120, h: 120, src: drawing },
+          { type: 'image', id: 'sk', x: 1000, y: 200, w: 360, sketch: '<main><h1>Welcome back</h1><button>Sign in</button></main>' },
+        ];
+        assert.equal(await p.evaluate(`${bench}.show(${JSON.stringify(elements)})`), elements.length);
+        const text = await p.evaluate(`${bench}.boardFile()`, { timeout: 30000 });
+        assert.doesNotMatch(text, /sk=/, 'sharing keys stay out');
+        const file = JSON.parse(text);
+        const item = id => file.items.find(each => each.id === id);
+        assert.equal(file.items[0].id, 'sec', 'sections come first');
+        assert.deepEqual([item('sec').type, item('sec').text], ['section', 'Plan']);
+        const n1 = item('n1');
+        assert.deepEqual([n1.type, n1.turn, n1.tilt, n1.text], ['note', 10, undefined, '- Ship it\n- read notes']);
+        assert.deepEqual(n1.rich.find(run => run.link), { text: 'notes', link: 'https://example.org/notes' });
+        assert.match(n1.color, /^#[0-9A-F]{6}$/i);
+        const a1 = item('a1');
+        assert.deepEqual([a1.type, a1.from, a1.to, a1.route, a1.heads, a1.label], ['arrow', 's1', 's2', 'straight', ['none', 'arrow'], 'next']);
+        const t1 = item('t1');
+        assert.deepEqual(t1.rows, [['Name', 'Link'], ['Ann', 'site (https://example.org/a)']]);
+        assert.equal(t1.heights.length, 2);
+        assert.ok(Math.abs(t1.h - t1.heights.reduce((sum, h) => sum + h, 0)) < 0.02, 'the table is as tall as its rows');
+        assert.match(t1.color, /^#[0-9A-F]{6}$/i);
+        assert.deepEqual([item('tm').type, item('tm').text], ['shape', 'Timer: 02:05 left']);
+        assert.equal(item('h1').text, 'Chart');
+        assert.deepEqual([item('l1').text, item('l1').link], ['Diagram', webCardHref]);
+        const pic = item('pic');
+        assert.deepEqual([pic.type, pic.crop], ['image', undefined]);
+        assert.ok(pic.src.startsWith('data:image/jpeg;base64,'), 'a photo is embedded as a JPEG as it shows');
+        assert.equal(await p.evaluate(`(async () => {
+          const img = new Image(); img.src = ${JSON.stringify(pic.src)}; await img.decode(); return img.naturalWidth;
+        })()`), 100);
+        const width = src => p.evaluate(`(async () => {
+          const img = new Image(); img.src = ${JSON.stringify(src)}; await img.decode(); return img.naturalWidth;
+        })()`);
+        const drw = item('drw');
+        assert.ok(drw.type === 'image' && drw.src.startsWith('data:image/png;base64,'), 'a drawing is embedded as a PNG');
+        assert.equal(await width(drw.src), 240, 'a drawing is embedded at twice its size');
+        const sk = item('sk');
+        assert.ok(sk.type === 'image' && sk.src.startsWith('data:image/png;base64,'), 'a screen sketch is embedded as a PNG');
+        assert.equal(await width(sk.src), 720, 'a screen sketch is embedded at twice its size');
+        const skWords = file.items.filter(each => each.id.startsWith('sk~'));
+        assert.ok(skWords.length >= 2 && skWords.every(each => each.type === 'text'), 'a sketch\u2019s words are text items');
+        assert.equal(file.items[file.items.indexOf(sk) + 1].id, 'sk~0', 'the words follow their sketch');
+        assert.ok(file.outline.includes('Welcome back'));
+        assert.equal(file.outline.split('\n')[0], 'Plan');
+        assert.ok(file.outline.includes('site (https://example.org/a)'));
+
+        const crowd = Array.from({ length: 800 }, (_, i) => ({ type: 'shape', id: 'x' + i, kind: 'rect', x: (i % 40) * 20, y: 2000 + Math.floor(i / 40) * 20, w: 10, h: 10, color: 'white', text: '' }));
+        assert.equal(await p.evaluate(`${bench}.show(${JSON.stringify([...elements, ...crowd])})`), elements.length + crowd.length);
+        const crowded = JSON.parse(await p.evaluate(`${bench}.boardFile()`, { timeout: 60000 }));
+        assert.equal(crowded.items.some(each => each.id.startsWith('sk~')), false, 'past the word limit a sketch keeps its words');
+        const keeping = crowded.items.find(each => each.id === 'sk');
+        assert.ok(keeping.type === 'image' && keeping.src !== sk.src, 'the words are drawn into its picture');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

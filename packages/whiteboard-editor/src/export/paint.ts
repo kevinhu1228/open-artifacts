@@ -733,9 +733,8 @@ function clipSketchWord(ctx: Ctx, word: SketchWord): void {
   ctx.clip('evenodd');
 }
 
-/** Writes a screen sketch's words over its drawing, as the board does. */
-function paintSketchWords(scope: PaintScope, el: ImageElement): void {
-  const { ctx, options } = scope;
+/** Writes a screen sketch's words over its drawing (at the sketch's place on the board), as the board does. */
+export function drawSketchWords(ctx: Ctx, el: ImageElement, scheme: ColorScheme): void {
   if (el.sketchAt === undefined || el.sketchWords === undefined) return;
   ctx.save();
   ctx.translate(el.x, el.y);
@@ -748,7 +747,7 @@ function paintSketchWords(scope: PaintScope, el: ImageElement): void {
     ctx.save();
     clipSketchWord(ctx, word);
     ctx.font = canvasFontFor(style.px, style.weight);
-    const ink = sketchWordInk(word, el.style, options.scheme);
+    const ink = sketchWordInk(word, el.style, scheme);
     const measure = (text: string): number => ctx.measureText(text).width;
     const lines = word.wrap === undefined ? [word.text] : sketchWordLines(word.text, word.wrap, measure);
     const placed = lines.map((line, index) => ({
@@ -762,7 +761,7 @@ function paintSketchWords(scope: PaintScope, el: ImageElement): void {
       ctx.lineWidth = style.px * 0.2;
       for (const { line, x, y } of placed) ctx.strokeText(line, x, y);
     }
-    ctx.fillStyle = ink.color ?? BOARD_THEME_COLORS[options.scheme].ink;
+    ctx.fillStyle = ink.color ?? BOARD_THEME_COLORS[scheme].ink;
     for (const { line, x, y } of placed) ctx.fillText(line, x, y);
     ctx.restore();
   }
@@ -779,7 +778,7 @@ function paintImage(scope: PaintScope, el: ImageElement, turn: number): void {
     const view = el.crop ? imageCropNormalizedViewport(el, natural, el.crop) : undefined;
     if (view) ctx.drawImage(img, view.x * natural.w, view.y * natural.h, view.w * natural.w, view.h * natural.h, el.x, el.y, el.w, el.h);
     else ctx.drawImage(img, el.x, el.y, el.w, el.h);
-    paintSketchWords(scope, el);
+    drawSketchWords(ctx, el, options.scheme);
     return;
   }
   ctx.save();

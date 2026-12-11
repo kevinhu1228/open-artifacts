@@ -6,6 +6,7 @@
  */
 
 import { measuredArrowGeometry, normalizeElement, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
+import { exportBoardFile } from '../export/board-file.ts';
 import { useBoard, setBoardSnapshot } from '../state/board.ts';
 import type { Camera } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
@@ -27,6 +28,8 @@ export interface WhiteboardBench {
   arrowLine(id: ElementId): { x1: number; y1: number; x2: number; y2: number } | null;
   /** The board's exported picture (PNG) or animation (GIF, MP4) as base64, as the Export tab makes it; `null` when there is none. */
   picture(format: 'png' | 'gif' | 'mp4'): Promise<string | null>;
+  /** The board file's JSON text, as the Export tab makes it. */
+  boardFile(): Promise<string>;
 }
 
 declare global {
@@ -79,6 +82,11 @@ export function installBenchHook(search: string = location.search): () => void {
       let binary = '';
       for (const byte of new Uint8Array(await blob.arrayBuffer())) binary += String.fromCharCode(byte);
       return btoa(binary);
+    },
+    async boardFile() {
+      const { board, page } = useBoard.getState();
+      const { data } = await exportBoardFile({ board, page, measures: currentMeasures() });
+      return data.text();
     },
   };
   return () => {

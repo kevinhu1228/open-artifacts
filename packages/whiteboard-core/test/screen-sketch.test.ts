@@ -5,7 +5,6 @@ import {
   SCREEN_SKETCH_LIMITS,
   SCREEN_SKETCH_REASONS,
   applyBoardDiff,
-  boardFileItem,
   buildBoardFile,
   checkBoardDocuments,
   composeBoard,
@@ -175,13 +174,13 @@ describe('screen sketch history and files', () => {
     assert.equal(keepSketchMarkup(note, note), note);
   });
 
-  it('puts the words in the outline and leaves the drawn fields out of the items', () => {
+  it('puts the words in the board file outline, whatever its picture item holds', () => {
     const element = sketch();
-    const file = buildBoardFile({ title: 'B', content: { elements: [element] } });
-    assert.match(file.outline, /Welcome back/);
-    const item = boardFileItem(element) as ImageElement;
-    assert.equal(item.sketchWords, undefined);
-    assert.equal(item.sketchAt, undefined);
-    assert.equal(item.sketch, SIGN_IN);
+    const picture = { id: element.id, type: 'image' as const, x: 0, y: 0, w: 360, h: 200, src: 'data:image/png;base64,AAAA' };
+    for (const items of [[], [picture]]) {
+      const file = buildBoardFile({ title: 'B', content: { elements: [element] } }, items);
+      assert.match(file.outline, /Welcome back/);
+      assert.doesNotMatch(file.outline, /<main/);
+    }
   });
 });
