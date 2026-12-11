@@ -37,6 +37,7 @@ import {
   embedAccessKeys,
   orderCopyForReading,
   pastedFormattedText,
+  pastedGrid,
   plainPastedText,
   findFreePasteOffset,
   isElementLocked,
@@ -439,7 +440,7 @@ function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
  * or read from another app's `html` or Markdown (with ⇧⌘V, every
  * character as typed).
  */
-export function pasteText(text: string, html = '', own = ''): boolean {
+export function pasteText(text: string, html = '', own = '', fromThisApp = false): boolean {
   if (!ensureEditable()) return false;
   // Words copied from a text here stand for the paste, even for a plain paste.
   const read = own !== '' ? own : text;
@@ -455,7 +456,9 @@ export function pasteText(text: string, html = '', own = ''): boolean {
   const at = pointerOrCenter();
   const step = pasteStep(useCamera.getState().camera.zoom);
   const measures = currentMeasures();
-  const table = tableFromPaste(read, content.elements, at, step, measures);
+  const grid = pastedGrid(read, html, fromThisApp);
+  // A list copied from a word processor is not a table, unless its HTML holds one.
+  const table = grid === undefined && html.includes('mso-list:') ? undefined : tableFromPaste(read, content.elements, at, step, measures, grid);
   if (typeof table === 'string') return refuse(TABLE_PASTE_MESSAGES[table]);
   const plain = pastingPlainText();
   const words = !plain && own !== '' ? own : plain ? plainPastedText(text) : (pastedFormattedText(text, html) ?? read);
@@ -575,8 +578,20 @@ export function installClipboard(): () => void {
     const text = data.getData('text/plain');
     const files = [...data.files];
     const payload = html === '' ? undefined : parseArtifactClipboardHtml(html);
+    if (payload !== undefined && payload.kind !== BOARD_CLIPBOARD_KIND) {
+      // A copy from another kind of artifact: its pictures unless its words hold a table, else its words.
+      const media = files.filter(isBoardMediaFile);
+      if (media.length > 0 && pastedGrid(text, html, true) === undefined) {
+        event.preventDefault();
+        void insertMediaFiles(media);
+        return;
+      }
+      if (text.trim() === '') return;
+      event.preventDefault();
+      pasteText(text, html, '', true);
+      return;
+    }
     if (payload !== undefined) {
-      if (payload.kind !== BOARD_CLIPBOARD_KIND) return;
       event.preventDefault();
       const picture = files.find((file) => file.type.startsWith('image/'));
       void pasteBoardElements(readBoardClipboardElements(payload.data), null, picture, payload.from);

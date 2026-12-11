@@ -83,7 +83,7 @@ export function linePaddedWith<T extends PastedLine>(line: T, before: string, af
 /* ------------------------------------------------------------------------ */
 
 /** The declarations of an inline style, names and values lower-case; a later one wins. */
-function declarationsOf(style: string): Map<string, string> {
+export function styleDeclarations(style: string): Map<string, string> {
   const declarations = new Map<string, string>();
   for (const part of style.toLowerCase().split(';')) {
     const colon = part.indexOf(':');
@@ -125,8 +125,8 @@ export function pastedHref(raw: string | undefined): string | undefined {
 }
 
 /** The look of the words inside an element, given the look around it. */
-function lookInside(name: string, attributes: ReadonlyMap<string, string>, around: PastedLook): PastedLook {
-  const style = declarationsOf(attributes.get('style') ?? '');
+export function lookInside(name: string, attributes: ReadonlyMap<string, string>, around: PastedLook): PastedLook {
+  const style = styleDeclarations(attributes.get('style') ?? '');
   const decoration = style.get('text-decoration-line') ?? style.get('text-decoration') ?? '';
   const href = name === 'a' ? pastedHref(attributes.get('href')) : around.href;
   const bold = weightIsBold(style.get('font-weight')) ?? (name === 'b' || name === 'strong' || around.bold === true);
@@ -143,7 +143,7 @@ function lookInside(name: string, attributes: ReadonlyMap<string, string>, aroun
 }
 
 /** Whether an element stands apart from the words around it, and whether its children each do. */
-interface Layout {
+export interface Layout {
   apart: boolean;
   parts: boolean;
 }
@@ -160,14 +160,14 @@ function blockDisplay(style: string): string | undefined {
   return undefined;
 }
 
-function layoutOf(attributes: ReadonlyMap<string, string>, around: Layout | undefined): Layout {
+export function layoutOf(attributes: ReadonlyMap<string, string>, around: Layout | undefined): Layout {
   const display = blockDisplay(attributes.get('style') ?? '');
   return { apart: display !== undefined || around?.parts === true, parts: display === 'flex' || display === 'grid' };
 }
 
 /** Whether the words of an element keep their spaces and line breaks. */
 function keepsSpaces(name: string, attributes: ReadonlyMap<string, string>, around: { keepSpaces: boolean } | undefined): boolean {
-  const whiteSpace = declarationsOf(attributes.get('style') ?? '').get('white-space');
+  const whiteSpace = styleDeclarations(attributes.get('style') ?? '').get('white-space');
   if (whiteSpace?.startsWith('normal') === true || whiteSpace?.startsWith('nowrap') === true) return false;
   if (whiteSpace?.startsWith('pre') === true || whiteSpace?.startsWith('break-spaces') === true) return true;
   return name === 'pre' || around?.keepSpaces === true;
@@ -180,7 +180,7 @@ function attributeNumber(value: string | undefined, fallback: number): number {
 
 /** The numbering style an `ol` or `li` asks for: from its style's list-style, else its `type`. */
 function numberingOf(attributes: ReadonlyMap<string, string>): string | undefined {
-  const style = declarationsOf(attributes.get('style') ?? '');
+  const style = styleDeclarations(attributes.get('style') ?? '');
   const declared = (style.get('list-style-type') ?? style.get('list-style') ?? '').slice(0, 60);
   const named = declared.split(/\s+/).find((word) => word === 'decimal' || /^(?:lower|upper)-(?:alpha|latin|roman)$/.test(word));
   if (named !== undefined) return named;

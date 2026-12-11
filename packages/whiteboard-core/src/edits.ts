@@ -46,11 +46,16 @@ import {
   type ShapeElement,
   type StickerElement,
   type TableElement,
+  type TableFills,
   type TextElement,
+  type HexColor,
+  HEX_COLOR_PATTERN,
   arrowBow,
 } from './schema.ts';
 import { defaultShapeSize } from './shape-paths.ts';
-import { TABLE_LIMITS, exceedsTableCellLimit, mergeTableEdit, parseTsvGrid, pinColumnWidths, tableFromGrid } from './table.ts';
+import { TABLE_LIMITS, exceedsTableCellLimit, mergeTableEdit, parseTsvGrid, pinColumnWidths, tableColumnIds, tableFromGrid, tableRowIds } from './table.ts';
+import type { PastedGrid } from './pasted-grid.ts';
+import { formattedPastedWords } from './pasted-text.ts';
 import { plainLineAsMarkup } from './text/markup.ts';
 import { truncateAuthorName } from './text-limits.ts';
 
@@ -75,8 +80,8 @@ export function tableContentBytes(table: Pick<TableElement, 'cols' | 'rows' | 'f
 }
 
 /** A new table (at the origin, header row on, white header) from pasted cell text. */
-export function createPastedTable(grid: readonly (readonly string[])[]): TableElement {
-  return normalizeElementOrKeep<TableElement>({ type: 'table', id: createElementId(), x: 0, y: 0, ...tableFromGrid(grid), head: true, color: 'white' });
+export function createPastedTable(grid: readonly (readonly string[])[], header = true): TableElement {
+  return normalizeElementOrKeep<TableElement>({ type: 'table', id: createElementId(), x: 0, y: 0, ...tableFromGrid(grid), head: header, color: 'white' });
 }
 
 /** True when pasted text reads as a table: tab-separated, at least two rows. */
@@ -844,18 +849,29 @@ export function linkCardFromPaste(
   return { ...card, x: Math.round(dx), y: Math.round(dy) };
 }
 
-/** Pasted cells with Markdown markers escaped and capped like element text; `cut` when a cell was cut. */
-export function trimPastedTableCells(rows: readonly (readonly string[])[]): { lists: string[][]; cut: boolean } {
-  const cleaned = rows.map((row) => row.map((cell) => cell.split('\n').map(plainLineAsMarkup).join('\n')));
+/**
+ * Pasted cells as stored text, capped like element text: with their
+ * formatting where the paste gave some (`looks`), else with Markdown
+ * markers escaped; `cut` when a cell was cut.
+ */
+export function trimPastedTableCells(rows: readonly (readonly string[])[], looks?: PastedGrid['looks']): { lists: string[][]; cut: boolean } {
+  const cleaned = rows.map((row, r) =>
+    row.map((cell, c) => {
+      const marks = looks?.[`${r}.${c}`]?.marks;
+      return marks !== undefined ? formattedPastedWords(cell, marks) : cell.split('\n').map(plainLineAsMarkup).join('\n');
+    }),
+  );
   const cells = cleaned.map((row) => row.map(clampElementText));
   return { lists: cells, cut: cells.some((row, rowIndex) => row.some((cell, columnIndex) => cell !== cleaned[rowIndex]?.[columnIndex])) };
 }
 
 /**
- * A table for pasted tab-separated text (two or more rows), placed like a
- * paste. `undefined` when the text is not a table; `'cells'` or `'bytes'`
- * when it is over a {@link TABLE_LIMITS} limit; else the table (`el`) and
- * whether a cell was cut.
+ * A table for a pasted grid (`grid`, read from the paste with its looks)
+ * or, without one, for tab-separated text; two or more rows, placed like a
+ * paste. `undefined` when there is no table; `'cells'` or `'bytes'` when it
+ * is over a {@link TABLE_LIMITS} limit (a grid too big with its looks is
+ * tried again without them); else the table (`el`) and whether a cell was
+ * cut.
  */
 export function tableFromPaste(
   text: string,
@@ -863,13 +879,25 @@ export function tableFromPaste(
   center: Point,
   step: number,
   measures?: ElementMeasures,
+  grid?: PastedGrid,
 ): { el: TableElement; cut: boolean } | 'cells' | 'bytes' | undefined {
-  const rows = parseTsvGrid(text);
-  if (rows === undefined || !isPastedTable(text)) return undefined;
+  const rows = grid?.rows ?? parseTsvGrid(text);
+  if (rows === undefined || rows.length < 2) return undefined;
   if (exceedsTableCellLimit(rows.length, rows[0]?.length ?? 0)) return 'cells';
-  const { lists: cells, cut } = trimPastedTableCells(rows);
-  const table = createPastedTable(cells);
-  if (tableContentBytes(pinColumnWidths(table)) > TABLE_LIMITS.bytes) return 'bytes';
+  const { lists: cells, cut } = trimPastedTableCells(rows, grid?.looks);
+  const plain = createPastedTable(cells, grid?.header);
+  const columnIds = tableColumnIds(plain);
+  const fills: TableFills = {};
+  tableRowIds(plain).forEach((rowId, r) =>
+    columnIds.forEach((columnId, c) => {
+      const fill = grid?.looks?.[`${r}.${c}`]?.fill;
+      if (fill !== undefined && HEX_COLOR_PATTERN.test(fill)) (fills[rowId] ??= {})[columnId] = fill as HexColor;
+    }),
+  );
+  const table = Object.keys(fills).length > 0 ? normalizeElementOrKeep<TableElement>({ ...plain, fills }) : plain;
+  if (tableContentBytes(pinColumnWidths(table)) > TABLE_LIMITS.bytes) {
+    return grid?.looks !== undefined ? tableFromPaste(text, existing, center, step, measures, { rows: grid.rows, header: grid.header }) : 'bytes';
+  }
   const { dx, dy } = pastePlacementOffset([table], existing, center, step, measures);
   return { el: { ...table, x: Math.round(dx), y: Math.round(dy) }, cut };
 }

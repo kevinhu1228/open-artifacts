@@ -122,7 +122,7 @@ const literal = (text: string): string => keepLineMarksAsTyped(escapeInlineMarkd
  * words hide link syntax, or when reading it back would not give the same
  * words.
  */
-function wordsWithMarks(text: string, marks: readonly PastedMark[]): string {
+export function formattedPastedWords(text: string, marks: readonly PastedMark[]): string {
   const joined = marks.reduce<PastedMark[]>((runs, mark) => {
     const last = runs[runs.length - 1];
     if (mark.href !== undefined && last?.href === mark.href && last.end === mark.start) runs[runs.length - 1] = { ...last, end: mark.end };
@@ -157,7 +157,7 @@ export function storedTextOfPastedLines(lines: readonly PastedLine[]): string {
   const prefixes = listPrefixes(lines);
   return lines
     .map((line, at) => {
-      const words = wordsWithMarks(line.text, headingMarks(line, lines));
+      const words = formattedPastedWords(line.text, headingMarks(line, lines));
       return (prefixes[at] ?? '') + (line.list !== undefined ? words : escapeListMarker(words));
     })
     .join('\n');

@@ -3653,6 +3653,46 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it('pastes another app’s table with its header, formatting and fills, a Markdown table as a table, and a copied list as words', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const known = new Set(Object.keys(saved()));
+        const added = type => Object.entries(saved()).filter(([id, e]) => !known.has(id) && e.type === type).map(([, e]) => e);
+        const grid = t => {
+          const cols = Object.keys(t.cols).sort((a, b) => (t.cols[a].at ?? 0) - (t.cols[b].at ?? 0));
+          return Object.keys(t.rows).sort((a, b) => (t.rows[a].at ?? 0) - (t.rows[b].at ?? 0)).map(r => cols.map(c => t.rows[r][c] ?? ''));
+        };
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, {
+          text: 'Name\tLink\nAnn\tsite\nBo\tnone',
+          html: '<meta charset="utf-8"><table><tr><th>Name</th><th>Link</th></tr><tr><td style="background-color:#ffeeaa"><b>Ann</b></td><td><a href="https://example.com/a">site</a></td></tr><tr><td>Bo</td><td style="background:#f8f8f8">none</td></tr></table>',
+        });
+        assert.ok(await until(() => added('table').length === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.type)));
+        const [fromApp] = added('table');
+        assert.deepEqual(grid(fromApp), [['Name', 'Link'], ['**Ann**', '[site](https://example.com/a)'], ['Bo', 'none']]);
+        assert.equal(fromApp.head, true);
+        assert.deepEqual(Object.values(fromApp.fills ?? {}).flatMap(row => Object.values(row)), ['#ffeeaa']);
+        for (const [id, e] of Object.entries(saved())) if (e.type === 'table') known.add(id);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: '| Step | Owner |\n|---|---|\n| *Plan* | Ann |' });
+        assert.ok(await until(() => added('table').length === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.type)));
+        assert.deepEqual(grid(added('table')[0]), [['Step', 'Owner'], ['*Plan*', 'Ann']]);
+        for (const [id, e] of Object.entries(saved())) if (e.type === 'table') known.add(id);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: '·\tFirst\n·\tSecond', html: '<p class="MsoListParagraph" style="mso-list:l0 level1 lfo1">First</p><p class="MsoListParagraph" style="mso-list:l0 level1 lfo1">Second</p>' });
+        assert.ok(await until(() => added('text').length === 1, 4000), JSON.stringify(Object.values(saved()).map(e => [e.type, e.text])));
+        assert.equal(added('table').length, 0);
+        // A copy from another kind of artifact pastes its words, as a table when they hold one.
+        const encoded = Buffer.from(JSON.stringify({ openArtifacts: 1, kind: 'sheet-cells', data: { cells: 4 } })).toString('base64');
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: "'=1+1\tB\nC\tD", html: `<span data-open-artifacts-object="${encoded}"><table><tr><td>'=1+1</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table></span>`, picture: true });
+        assert.ok(await until(() => added('table').length === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.type)));
+        assert.deepEqual(grid(added('table')[0]), [['=1+1', 'B'], ['C', 'D']]);
+        assert.equal(added('image').length, 0);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
     it('keeps the description of a picture copied from a page', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {

@@ -658,9 +658,10 @@ export function mergeTableEdit<T extends { type: string }>(current: T, incoming:
 /**
  * Parses tab-separated text (as spreadsheets copy it, with `"…"` quoting)
  * into a grid; `undefined` unless it has at least two columns, every row has
- * the same number of cells and some first cell is not empty.
+ * the same number of cells and some first cell is not empty (or
+ * `firstColumnMayBeBlank`).
  */
-export function parseTsvGrid(text: string): string[][] | undefined {
+export function parseTsvGrid(text: string, firstColumnMayBeBlank = false): string[][] | undefined {
   if (!text.includes('\t')) return undefined;
   const normalized = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
   const rows: string[][] = [[]];
@@ -687,7 +688,7 @@ export function parseTsvGrid(text: string): string[][] | undefined {
   }
   endCell();
   const columnCount = rows[0]?.length ?? 0;
-  return columnCount >= 2 && rows.every((row) => row.length === columnCount) && rows.some((row) => row[0] !== '') ? rows : undefined;
+  return columnCount >= 2 && rows.every((row) => row.length === columnCount) && (firstColumnMayBeBlank || rows.some((row) => row[0] !== '')) ? rows : undefined;
 }
 
 /** The table as tab-separated text. */
