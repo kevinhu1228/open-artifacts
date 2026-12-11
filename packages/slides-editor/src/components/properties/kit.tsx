@@ -25,7 +25,7 @@ import { captureNumberScrubPointer, SCRUBBED, useNumberScrubGesture } from '../.
 import { NO_LANDING_ATTRIBUTE, NO_LANDING_MARK, ROW_ATTRIBUTE, ROW_MARK } from '../../lib/focus-landing.ts';
 import { popoverTabTarget } from '../../lib/popover-focus.ts';
 import { hasForeignText, isForeignKey, strictNumberText } from '../../lib/strict-number.ts';
-import { isMinusSign, notANumberMessage, numberLimitMessage, readTypedNumber, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from '@openartifactsai/ui/number-entry';
+import { commaIsDecimal, isMinusSign, notANumberMessage, numberLimitMessage, readTypedNumber, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from '@openartifactsai/ui/number-entry';
 
 /* --------------------------------- layout --------------------------------- */
 
@@ -336,13 +336,15 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
   };
   /**
    * The value to pass on for one the field reports. Typed text with a refused minus sign keeps its number
-   * without the sign (the field would hold it at the minimum); a typed value held at a limit is announced.
+   * without the sign (the field would hold it at the minimum), a decimal comma in a narrow field is read as
+   * one (the field takes it for grouping); a typed value held at a limit is announced.
    */
   const typedValue = (next: number | null, reason: string, committed: boolean): number | null => {
     const text = input.current?.value;
     if (text === undefined || (reason !== 'input-change' && reason !== 'input-blur')) return next;
     const settled = settleTypedText(text, bounds, decimal);
-    if (!settled || (!settled.limits.some((limit) => limit.reason === 'no-minus') && settled.value !== next)) return next;
+    const decimalComma = decimal === '.' && text.includes(',') && commaIsDecimal(text, bounds);
+    if (!settled || (!settled.limits.some((limit) => limit.reason === 'no-minus') && !decimalComma && settled.value !== next)) return next;
     if (committed) tell(settled.limits);
     return settled.value;
   };

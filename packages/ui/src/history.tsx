@@ -255,9 +255,9 @@ export function HistoryPanel({ history, viewerId, onPreview, previewing = null, 
 
   const header = (title: ReactNode, back?: () => void) => (
     <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
-      {back ? <IconButton label="Back" size="sm" icon={<ArrowLeft className="size-4" />} onClick={back} /> : null}
+      {back ? <IconButton label="Back" icon={<ArrowLeft className="size-4" />} onClick={back} /> : null}
       <div className="min-w-0 flex-1 truncate px-1 text-[13px] font-semibold text-fg">{title}</div>
-      {onClose ? <IconButton label="Close" size="sm" icon={<X className="size-4" />} onClick={onClose} /> : null}
+      {onClose ? <IconButton label="Close" icon={<X className="size-4" />} onClick={onClose} /> : null}
     </div>
   );
 

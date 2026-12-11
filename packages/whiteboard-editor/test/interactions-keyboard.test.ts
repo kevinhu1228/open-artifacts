@@ -84,6 +84,11 @@ describe('undo from a focused field', () => {
     assert.equal(fieldTakesUndo(field({ role: 'spinbutton' })), false);
   });
 
+  it('reaches the board from an empty list search that hands it on', () => {
+    assert.equal(fieldTakesUndo(field({ committed: true })), true);
+    assert.equal(fieldTakesUndo(field({ type: 'search', committed: true })), true);
+  });
+
   it('reaches the board from checkboxes, sliders and buttons', () => {
     assert.equal(fieldTakesUndo(field({ type: 'checkbox' })), true);
     assert.equal(fieldTakesUndo(field({ type: 'range' })), true);

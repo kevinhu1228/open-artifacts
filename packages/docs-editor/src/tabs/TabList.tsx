@@ -208,7 +208,7 @@ export function TabList({ onOpened, className }: TabListProps): ReactNode {
                   <span aria-hidden="true" className="size-5 shrink-0" />
                 )}
                 {renaming === id ? (
-                  <TabRenameInput id={id} />
+                  <TabRenameInput id={id} name={name} />
                 ) : (
                   <button
                     type="button"

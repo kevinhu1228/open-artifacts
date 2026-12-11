@@ -14,10 +14,10 @@ import { cn } from './cn.ts';
 import { blurredWithWindow } from './focusables.ts';
 import { isComposingKey, preventRepeatedActivation, shortcutLetter } from './keys.ts';
 import { POPUP_CLASS } from './menu.tsx';
-import { announceFromField, prepareFieldAnnounce } from './field-announce.ts';
+import { noticeFromField, prepareFieldAnnounce } from './field-announce.ts';
 import { holdNumberTextOnWheel } from './number-wheel.ts';
 import { useEscapeHandoffRef } from './escape-to-popup.ts';
-import { isMinusSign, limitsKept, numberLimitMessage, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from './number-entry.ts';
+import { commaIsDecimal, isMinusSign, limitsKept, numberLimitMessage, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from './number-entry.ts';
 import { createSelectAnnouncer } from './select-announce.ts';
 import { DRAG_ENDS, endsDrag, isContextClick, largeStepOf, sliderValueText } from './slider-session.ts';
 import { onApplePlatform } from './key-chord.ts';
@@ -181,9 +181,11 @@ function retype(field: HTMLInputElement, text: string): boolean {
  * Typed text past `min` or `max` is held at the bound. When `min` is zero or
  * more the field takes no negative numbers: the minus key does nothing, and
  * typed or pasted text that starts with a minus sign keeps its number without
- * the sign (`-5` is 5, not the minimum). The field says both to screen
- * readers, unless `onLimit` takes them over. ⌘S /
- * Ctrl+S commits what is typed before the page saves.
+ * the sign (`-5` is 5, not the minimum). The field says both, unless
+ * `onLimit` takes them over: in a toast where the page shows toasts, else to
+ * screen readers. In a field whose bounds both lie within 1000 either way a
+ * comma is a decimal point (`1,5` is 1.5) unless it groups thousands.
+ * Cmd+S / Ctrl+S commits what is typed before the page saves.
  */
 export function NumberInput({ value, onChange, onCommit, label, unit, min, max, step = 1, placeholder, className, onLimit, caret, ...aria }: NumberInputProps) {
   const input = useRef<HTMLInputElement>(null);
@@ -195,7 +197,7 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
     if (limits.length === 0) return;
     if (onLimit) return onLimit(limits);
     const name = aria['aria-label'] ?? (typeof label === 'string' ? label : undefined);
-    if (input.current) announceFromField<HTMLSpanElement>(input.current, numberLimitMessage(limits, { name, unit }));
+    if (input.current) noticeFromField<HTMLSpanElement>(input.current, numberLimitMessage(limits, { name, unit }));
   };
   /**
    * The value to pass on for one the field reports. Typed text that starts with a minus sign the field refuses
@@ -211,7 +213,9 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
     const settled = settleTypedText(text, bounds, decimal);
     if (settled === null) return next;
     const minusDropped = settled.limits.some((limit) => limit.reason === 'no-minus');
-    const kept = minusDropped && !stepped ? settled.value : next;
+    // A decimal comma ("1,5" in a narrow field) is read here: the field itself takes it for grouping.
+    const decimalComma = decimal === '.' && text.includes(',') && commaIsDecimal(text, bounds);
+    const kept = (minusDropped || decimalComma) && !stepped ? settled.value : next;
     if (committed) tell(limitsKept(settled.limits, kept));
     return kept;
   };

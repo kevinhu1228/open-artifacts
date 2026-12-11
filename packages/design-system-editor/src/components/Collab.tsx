@@ -48,7 +48,7 @@ export function HistoryAside(): ReactNode {
   const history = historyCapability();
   if (!history) return null;
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-surface" aria-label="Version history">
+    <aside className="flex w-84 shrink-0 flex-col border-l border-line bg-surface" aria-label="Version history">
       <HistoryPanel
         className="min-h-0 flex-1"
         history={history}

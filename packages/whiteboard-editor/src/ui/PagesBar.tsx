@@ -10,7 +10,7 @@
  * board and closes once a page is picked.
  */
 
-import { ConfirmDialog, cn } from '@openartifactsai/ui';
+import { ConfirmDialog, cn, useRenameField } from '@openartifactsai/ui';
 import { MAX_PAGES, cleanPageName, dropPlace, pageAncestors, type ListedPage, type PageId, type PagePlace } from '@openartifactsai/whiteboard-core';
 import { ChevronDown, ChevronRight, Ellipsis, FileText, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -344,6 +344,7 @@ export function PagesBar() {
           aria-label={PAGE_MESSAGES.list}
           data-wb-pages-list=""
           data-wb-pages-docked={pops ? undefined : ''}
+          data-ui-keyboard-lift=""
           data-wb-dragging={drag === null ? undefined : ''}
           className="wb-pages-panel flex flex-col items-stretch gap-0.5 p-1.5"
           style={{ width: `min(${LIST_WIDTH}px, calc(100% - 24px))` }}
@@ -716,7 +717,7 @@ function PageFaces({ id, people, following, onFollow }: { id: string; people: Pa
   );
 }
 
-/** The inline name field: Enter keeps the name, Escape cancels, leaving keeps it too. */
+/** The inline name field: Enter keeps the name, Escape cancels, leaving keeps it too (see `useRenameField`). */
 function RenameField({ name, onDone }: { name: string; onDone(name: string | undefined): void }) {
   const field = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -729,6 +730,8 @@ function RenameField({ name, onDone }: { name: string; onDone(name: string | und
     done.current = true;
     onDone(value);
   };
+  const typed = useRef(name);
+  const ends = useRenameField(field, name, (keep) => finish(keep ? typed.current : undefined));
   return (
     <input
       ref={field}
@@ -747,7 +750,11 @@ function RenameField({ name, onDone }: { name: string; onDone(name: string | und
           finish(undefined);
         }
       }}
-      onBlur={(event) => finish(event.currentTarget.value)}
+      onChange={(event) => {
+        typed.current = event.currentTarget.value;
+      }}
+      onFocus={ends.onFocus}
+      onBlur={ends.onBlur}
     />
   );
 }

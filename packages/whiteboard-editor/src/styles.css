@@ -992,7 +992,7 @@ html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb
   right: 12px;
   top: calc(60px + env(safe-area-inset-top, 0px));
   bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-  width: min(340px, calc(100% - 24px));
+  width: min(336px, calc(100% - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

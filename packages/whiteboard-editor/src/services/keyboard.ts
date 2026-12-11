@@ -41,11 +41,13 @@
  * contenteditable) and inside chrome popups (`[data-wb-chrome]` menus and
  * dialogs), which handle their own keys. Undo is held back only in text
  * fields and selects: a number field with nothing typed since its last
- * commit (`data-wb-committed`) lets it reach the board.
+ * commit (`data-wb-committed`, or the shared fields' `data-ui-committed`)
+ * lets it reach the board.
  */
 
 import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
+import { COMMITTED_FIELD_ATTRIBUTE } from '@openartifactsai/ui/number-entry';
 import { DEFAULT_STICKER_SIZE, FACE_STICKER_ART, isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, isApplePlatform, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
@@ -278,7 +280,7 @@ export interface FieldFacts {
   role: string | null;
   /** Content-editable, or a text box by role. */
   editable: boolean;
-  /** A number field with nothing typed since its value was last committed. */
+  /** A number field with nothing typed since its value was last committed, or an empty list search that hands undo on. */
   committed: boolean;
 }
 
@@ -290,7 +292,7 @@ export function fieldTakesUndo(field: FieldFacts): boolean {
   if (field.editable || field.tag === 'textarea' || field.tag === 'select') return false;
   if (field.tag !== 'input') return true;
   if (field.role === 'spinbutton' || field.type === 'number') return field.committed;
-  return !TEXT_INPUT_TYPES.has(field.type);
+  return field.committed || !TEXT_INPUT_TYPES.has(field.type);
 }
 
 /** {@link FieldFacts} of a DOM node (the typing target itself, or the field it is in). */
@@ -303,7 +305,7 @@ function fieldFactsOf(target: EventTarget | null): FieldFacts | undefined {
     type: field instanceof HTMLInputElement ? (field.getAttribute('type') ?? '').toLowerCase() : '',
     role: field.getAttribute('role'),
     editable: field.matches('[contenteditable=""], [contenteditable="true"], [role="textbox"]'),
-    committed: field.hasAttribute('data-wb-committed'),
+    committed: field.hasAttribute('data-wb-committed') || field.hasAttribute(COMMITTED_FIELD_ATTRIBUTE),
   };
 }
 

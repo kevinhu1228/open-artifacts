@@ -136,6 +136,7 @@ import {
 } from '../services/actions.ts';
 import { ColorPopover, TextColorChip, hexOf, useInkSwatches } from './ColorPopover.tsx';
 import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
+import { CustomSizeRow, useInlineCustomSize } from './CustomTextSize.tsx';
 import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
 import { pickTableHeatColor, setTableCellFill, setTableColumnAligns, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
@@ -802,6 +803,7 @@ function moveBetweenSizes(event: KeyboardEvent<HTMLDivElement>): void {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(SIZE_ITEM)];
   const at = items.indexOf(event.target as HTMLButtonElement);
+  if (at < 0) return;
   const next =
     event.key === 'ArrowDown'
       ? items[(at + 1) % items.length]
@@ -840,6 +842,7 @@ const TextSizeButton = forwardRef<HTMLButtonElement, ChromeButtonProps & { tipSi
 function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardTextSize | undefined; px: number | undefined; chip: TextStyleChip }) {
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const inline = useInlineCustomSize();
   const commit = (size: BoardTextSize | undefined) => {
     if (size !== undefined && size !== current) setTextSize(size);
   };
@@ -855,7 +858,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
         openedBy !== 'keyboard' && openedBy !== ''
           ? false
           : panelRef.current?.querySelector<HTMLElement>(`${SIZE_ITEM}[aria-pressed="true"]`) ??
-        panelRef.current?.querySelector<HTMLElement>(typeof current === 'number' ? 'input' : SIZE_ITEM) ??
+        panelRef.current?.querySelector<HTMLElement>(typeof current === 'number' ? 'input, [data-custom-size]' : SIZE_ITEM) ??
         null
       }
       trigger={
@@ -897,26 +900,47 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
               </button>
             );
           })}
+          {inline ? null : (
+            <>
+              <div role="separator" className="mx-2.5 my-1 h-px bg-chrome-line" />
+              <CustomSizeRow
+                shown={typeof current === 'number' ? current : undefined}
+                itemAttribute="data-size-item"
+                choice={{
+                  px,
+                  ...TEXT_SIZE_PIXEL_RANGE,
+                  onPick: (size) => {
+                    commit(normalizeBoardTextSize(size));
+                    setOpen(false);
+                  },
+                }}
+              />
+            </>
+          )}
         </div>
-        <div role="separator" className="mx-2.5 my-1 h-px bg-chrome-line" />
-        <label
-          className="flex items-center justify-between gap-3 pt-0.5 pb-1 ps-2.5 pe-1"
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) setOpen(false);
-          }}
-        >
-          Custom
-          <ScrubNumberField
-            aria-label="Custom text size"
-            unit="px"
-            value={px ?? null}
-            mixed={px === undefined}
-            min={TEXT_SIZE_PIXEL_RANGE.min}
-            max={TEXT_SIZE_PIXEL_RANGE.max}
-            className="w-24"
-            onCommit={(value) => commit(normalizeBoardTextSize(value))}
-          />
-        </label>
+        {inline ? (
+          <>
+            <div role="separator" className="mx-2.5 my-1 h-px bg-chrome-line" />
+            <label
+              className="flex items-center justify-between gap-3 pt-0.5 pb-1 ps-2.5 pe-1"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) setOpen(false);
+              }}
+            >
+              Custom
+              <ScrubNumberField
+                aria-label="Custom text size"
+                unit="px"
+                value={px ?? null}
+                mixed={px === undefined}
+                min={TEXT_SIZE_PIXEL_RANGE.min}
+                max={TEXT_SIZE_PIXEL_RANGE.max}
+                className="w-24"
+                onCommit={(value) => commit(normalizeBoardTextSize(value))}
+              />
+            </label>
+          </>
+        ) : null}
       </div>
     </ChromePopover>
   );

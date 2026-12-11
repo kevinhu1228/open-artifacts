@@ -2948,18 +2948,25 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     it('sets a pixel text size from Custom in the text size panel and shows it on the button', async () => {
       const p = await fresh();
       const sizeButton = `document.querySelector('button[aria-label^="Text style: "]')`;
+      const row = `document.querySelector('[data-custom-size]')`;
+      const search = `document.querySelector('input[aria-label="Type a size"]')`;
       const custom = `document.querySelector('input[aria-label="Custom text size"]')`;
       const stored = () => JSON.parse(fs.readFileSync(path.join(board, 'db/elements/under.json'), 'utf8')).size;
+      const typeASize = async size => {
+        await clickOn(p, sizeButton, 'the text size button');
+        assert.ok(await p.waitFor(row, 3000), 'the panel has a Custom row');
+        await clickOn(p, row, 'the Custom row');
+        assert.ok(await p.waitFor(`document.activeElement === ${search}`, 3000), 'it opens Type a size');
+        await p.type(size);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`!${search} && !${row}`, 3000), 'Enter closes the panels');
+      };
       try {
         await selectOnly(p, 'under');
         await clickOn(p, sizeButton, 'the text size button');
-        assert.ok(await p.waitFor(custom, 3000), 'the panel has a Custom field');
-        assert.equal(await p.evaluate(`${custom}.value`), '15', 'the field shows the size the block is drawn at');
-        await clickOn(p, custom, 'the Custom field');
-        await p.evaluate(`${custom}.select()`);
-        await p.type('31');
-        await p.press('Enter');
-        assert.ok(await p.waitFor(`!${custom}`, 3000), 'Enter closes the panel');
+        assert.ok(await p.waitFor(row, 3000), 'the panel has a Custom row');
+        await p.press('Escape');
+        await typeASize('31');
         assert.ok(await p.waitFor(`${sizeButton}?.getAttribute('aria-label') === 'Text style: Sans 31'`, 3000), await p.evaluate(`${sizeButton}?.getAttribute('aria-label') ?? ''`));
         assert.ok(await p.waitFor("document.querySelector('.wb-announcer')?.textContent === 'Text size 31 pixels'", 3000),
           await p.evaluate("document.querySelector('.wb-announcer')?.textContent ?? ''"));
@@ -2967,9 +2974,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         for (let i = 0; i < 50 && stored() !== 31; i++) await new Promise(resolve => setTimeout(resolve, 100));
         assert.equal(stored(), 31, 'the pixel size is saved');
 
-        // A size past the range is held at its end.
+        // A size past the range is held at its end: typed in the Custom field, as on a touch screen.
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
         await clickOn(p, sizeButton, 'the text size button');
-        assert.ok(await p.waitFor(custom, 3000));
+        assert.ok(await p.waitFor(custom, 3000), 'with touch the Custom row holds a field');
         await clickOn(p, custom, 'the Custom field');
         await p.evaluate(`${custom}.select()`);
         await p.type('500');
@@ -2977,14 +2985,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor(`${sizeButton}?.getAttribute('aria-label') === 'Text style: Sans 400'`, 3000), await p.evaluate(`${sizeButton}?.getAttribute('aria-label') ?? ''`));
         for (let i = 0; i < 50 && stored() !== 400; i++) await new Promise(resolve => setTimeout(resolve, 100));
         assert.equal(stored(), 400);
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 
         // 16 is Body's size: it is stored by name, and the panel opened from the keyboard starts on it.
-        await clickOn(p, sizeButton, 'the text size button');
-        assert.ok(await p.waitFor(custom, 3000));
-        await clickOn(p, custom, 'the Custom field');
-        await p.evaluate(`${custom}.select()`);
-        await p.type('16');
-        await p.press('Enter');
+        await typeASize('16');
         assert.ok(await p.waitFor(`${sizeButton}?.getAttribute('aria-label') === 'Text style: Body 16'`, 3000));
         for (let i = 0; i < 50 && stored() !== 'body'; i++) await new Promise(resolve => setTimeout(resolve, 100));
         assert.equal(stored(), 'body');
@@ -5914,6 +5918,170 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor("document.querySelector('#wb-video video')?.paused === true", 3000));
         assert.ok(await p.waitFor(button('Play video'), 3000));
       } finally { await p.close(); }
+    });
+  });
+
+  describe('whiteboard polish: shared fields and notices', { skip: noBrowser }, () => {
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const at = selector => `document.querySelector(${JSON.stringify(selector)})`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const sizeButton = 'button[aria-label^="Text style: "]';
+    const thickness = 'input[aria-label="Line thickness"]';
+    const makeBoard = (name, elements, pages) => {
+      const board = tmpDir(name);
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: name, order: Object.keys(elements) }));
+      if (pages) fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      return { board, saved: id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'))) };
+    };
+    const openBoard = async board => {
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      return browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+    };
+    const selectBox = async (p, id) => {
+      const spot = await p.evaluate(`(() => { const r = document.querySelector('#wb-${id}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 12]; })()`);
+      await p.click(...spot);
+      assert.ok(await p.waitFor(`JSON.stringify(window.__openArtifactsWhiteboard.state().selection) === '["${id}"]'`, 5000), `${id} is selected`);
+    };
+    const openThickness = async p => {
+      const hit = await p.evaluate(`(() => { const hit = document.querySelector('#wb-k .wb-hit'); const at = hit.getPointAtLength(hit.getTotalLength() / 2); const m = hit.getScreenCTM(); return [at.x * m.a + at.y * m.c + m.e, at.x * m.b + at.y * m.d + m.f]; })()`);
+      await p.click(...hit);
+      const button = '[data-wb-bar="selection"] button[aria-label="Line thickness"]';
+      assert.ok(await p.waitFor(at(button), 5000), 'a drawing has a Line thickness button');
+      await p.click(...await p.evaluate(center(button)));
+      assert.ok(await p.waitFor(at(thickness), 3000), 'its popover has the field');
+    };
+    const typeInto = async (p, selector, text) => {
+      await p.evaluate(`(() => { const field = ${at(selector)}; field.focus(); field.select(); })()`);
+      await p.type(text);
+      await p.press('Enter');
+    };
+
+    it('picks a custom text size from "Type a size" beside the text size panel', { timeout: 60000 }, async () => {
+      const { board, saved } = makeBoard('whiteboard-type-a-size', { box: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 200, h: 100, color: 'yellow', text: 'Box', size: 31 } });
+      const p = await openBoard(board);
+      const search = 'input[aria-label="Type a size"]';
+      const choices = `[...document.querySelectorAll('[data-size-choice]')].map(row => row.textContent + (row.getAttribute('aria-pressed') === 'true' ? '*' : ''))`;
+      const said = "document.querySelector('.wb-announcer')?.textContent";
+      try {
+        await selectBox(p, 'box');
+        await p.click(...await p.evaluate(center(sizeButton)));
+        assert.ok(await p.waitFor(at('[data-custom-size]'), 3000), 'the panel ends in a Custom row');
+        assert.equal(await p.evaluate(`${at('[data-custom-size]')}.getAttribute('aria-label')`), 'Custom: 31', 'it shows the custom size');
+        assert.equal(await p.evaluate(`Boolean(${at('input[aria-label="Custom text size"]')})`), false, 'with no field of its own on a desktop');
+        await p.click(...await p.evaluate(center('[data-custom-size]')));
+        assert.ok(await p.waitFor(`document.activeElement === ${at(search)}`, 3000), 'the row opens "Type a size" with the focus in its search');
+        const offered = await p.evaluate(choices);
+        assert.equal(offered[0], '10', 'common sizes from the smallest');
+        assert.ok(offered.includes('31*'), `the size in use is offered and checked: ${offered}`);
+        await p.type('3');
+        assert.ok(await p.waitFor(`${choices}[0] === '30' && ${said} === '30'`, 3000), 'typing lists the sizes starting with it and says the first');
+        await p.type('9');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`${at(sizeButton)}?.getAttribute('aria-label') === 'Text style: Sans 39' && !${at(search)}`, 3000), 'Enter picks the first size and closes both panels');
+        assert.ok(await p.waitFor(`document.activeElement === ${at(sizeButton)}`, 3000), 'the focus goes back to the text size button');
+        assert.ok(await until(() => saved('box').size === 39), 'the size is saved');
+
+        // From the keyboard: the arrow key toward it opens it; text that is no whole number says what to type.
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement === ${at('[data-custom-size]')}`, 3000), 'the panel opens on the Custom row');
+        await p.press('ArrowRight');
+        assert.ok(await p.waitFor(`document.activeElement === ${at(search)}`, 3000));
+        await p.type('0');
+        const message = 'Enter a whole number from 8 to 400.';
+        assert.ok(await p.waitFor(`${choices}.length === 0 && document.body.textContent.includes(${JSON.stringify(message)}) && ${said} === ${JSON.stringify(message)}`, 3000), 'nothing fits, and it says so');
+        await p.press('Backspace');
+        await p.type('16');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`${at(sizeButton)}?.getAttribute('aria-label') === 'Text style: Body 16'`, 3000), '16 is Body');
+        assert.ok(await until(() => saved('box').size === 'body'), 'stored by name');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('keeps a number field for Custom with touch, holding a size past the range and showing that in a toast', { timeout: 60000 }, async () => {
+      const { board, saved } = makeBoard('whiteboard-custom-touch', { box: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 200, h: 100, color: 'yellow', text: 'Box' } });
+      const p = await openBoard(board);
+      const custom = 'input[aria-label="Custom text size"]';
+      try {
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        assert.ok(await p.waitFor(`matchMedia('(pointer: coarse)').matches`, 3000), 'the page sees a touch screen');
+        await selectBox(p, 'box');
+        await p.click(...await p.evaluate(center(sizeButton)));
+        assert.ok(await p.waitFor(at(custom), 3000), 'the Custom row holds a number field');
+        assert.equal(await p.evaluate(`Boolean(${at('[data-custom-size]')})`), false);
+        await typeInto(p, custom, '500');
+        assert.ok(await until(() => saved('box').size === 400), 'held at the largest size');
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('[data-toast]')].some(t => t.textContent.includes('Custom text size can\u2019t go higher.'))`, 3000), 'and a toast says so');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('works out arithmetic in a number field, reads a comma in a narrow one, and hands undo to the board once committed', { timeout: 60000 }, async () => {
+      const { board, saved } = makeBoard('whiteboard-number-fields', { k: { type: 'stroke', x: 100, y: 100, points: [0, 0, 40, 30, 80, 10, 120, 60], color: 'purple', width: 4 } });
+      const p = await openBoard(board);
+      const limit = 'Line thickness can\u2019t go higher.';
+      const limitToasts = `[...document.querySelectorAll('[data-toast]')].filter(t => t.textContent.includes(${JSON.stringify(limit)})).length`;
+      try {
+        await openThickness(p);
+        await typeInto(p, thickness, '2\u00d73');
+        assert.ok(await until(() => saved('k').width === 6), `times: ${saved('k').width}`);
+        await typeInto(p, thickness, '1,5');
+        assert.ok(await until(() => saved('k').width === 1.5), `a decimal comma: ${saved('k').width}`);
+        await typeInto(p, thickness, '9');
+        assert.ok(await until(() => saved('k').width === 9));
+        assert.ok(await p.evaluate(`${at(thickness)}.hasAttribute('data-ui-committed')`), 'the field counts as committed');
+        await p.press('z', mod);
+        assert.ok(await until(() => saved('k').width === 1.5), `one undo takes back the last commit: ${saved('k').width}`);
+        assert.ok(await p.waitFor(`${at(thickness)}.value === '1.5'`, 3000), 'and the field shows it');
+
+        await typeInto(p, thickness, '999');
+        assert.ok(await until(() => saved('k').width === 40), 'held at the thickest');
+        assert.ok(await p.waitFor(`${limitToasts} === 1`, 3000), 'a toast says the field held it');
+        await typeInto(p, thickness, '999');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        assert.equal(await p.evaluate(limitToasts), 1, 'the same words are not shown again so soon');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('keeps a popover with a field being typed in above an on-screen keyboard', { timeout: 60000 }, async () => {
+      const { board } = makeBoard('whiteboard-keyboard-lift', { k: { type: 'stroke', x: 100, y: 100, points: [0, 0, 40, 30, 80, 10, 120, 60], color: 'purple', width: 4 } });
+      const p = await openBoard(board);
+      const box = `${at(thickness)}.closest('[role="dialog"]').parentElement`;
+      try {
+        await openThickness(p);
+        await p.evaluate(`${at(thickness)}.focus()`);
+        // A keyboard leaves 100px of the window visible (the visual viewport, as a phone reports it).
+        await p.evaluate(`(() => { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => 100 }); visualViewport.dispatchEvent(new Event('resize')); })()`);
+        assert.ok(await p.waitFor(`/^0(px)? -\\d+px$/.test(${box}.style.translate)`, 3000), `the popover moves up: ${await p.evaluate(`${box}.style.translate`)}`);
+        assert.ok(await p.evaluate(`${at(thickness)}.closest('[role="dialog"]').getBoundingClientRect().bottom <= 93`), 'to end above the keyboard');
+        assert.equal(await p.evaluate(`${at(thickness)}.closest('[role="dialog"]').style.maxHeight`), '96px', 'no taller than the room left, and never very short');
+        await p.evaluate(`(() => { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => innerHeight }); visualViewport.dispatchEvent(new Event('resize')); })()`);
+        assert.ok(await p.waitFor(`${box}.style.translate === ''`, 3000), 'and back down when the keyboard goes');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('keeps a page name being typed when the page is left', { timeout: 60000 }, async () => {
+      const { board } = makeBoard('whiteboard-rename-leave', { a: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'first' } }, { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } });
+      const pages = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/pages.json'))).pages;
+      const p = await openBoard(board);
+      try {
+        await p.click(...await p.evaluate(center('[data-wb-pages-button]')));
+        assert.ok(await p.waitFor(at('[data-wb-page-row="p2"] [data-wb-page-name]'), 3000));
+        await p.hover(...await p.evaluate(center('[data-wb-page-row="p2"]')));
+        await p.click(...await p.evaluate(center('[data-wb-page-row="p2"] [data-wb-page-menu]')));
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('[role=menuitem]')].some(item => item.textContent.trim() === 'Rename')`, 3000), 'the row menu offers Rename');
+        await p.click(...await p.evaluate(`(() => { const r = [...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === 'Rename').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        assert.ok(await p.waitFor(`document.activeElement?.matches('[data-wb-page-rename]')`, 3000), 'Rename starts naming the page');
+        await p.evaluate(`document.activeElement.select()`);
+        await p.type('Plans');
+        await p.evaluate(`window.dispatchEvent(new PageTransitionEvent('pagehide'))`);
+        assert.ok(await until(() => pages().p2.name === 'Plans'), `the name is kept: ${pages().p2.name}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
 });

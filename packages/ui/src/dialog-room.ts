@@ -87,7 +87,8 @@ export function scrollFocusIntoDialogView(dialog: HTMLElement): void {
   }
 }
 
-const TYPING_FIELD =
+/** Fields that bring up an on-screen keyboard. */
+export const TYPING_FIELD =
   'input:not([type=button],[type=checkbox],[type=radio],[type=range],[type=submit],[type=reset],[type=color],[type=file],[type=image],[type=hidden],[readonly]), textarea:not([readonly]), [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
 
 function typingInside(dialog: HTMLElement): boolean {

@@ -9,8 +9,11 @@ import { ChevronDown, CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'l
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { cn } from './cn.ts';
 import { scrollStanding } from './focusables.ts';
-import { guardHeldActivation } from './keys.ts';
+import { guardHeldActivation, isComposingKey } from './keys.ts';
+import { FIELD_NOTICE_MS, showFieldNoticesWith } from './field-announce.ts';
+import { watchKeyboardLift } from './keyboard-lift.ts';
 import { TOAST_TOP_GAP_PX, toastBodyLimit, type ToastExtent } from './toast-fit.ts';
+import { escapeEndsInToast } from './toast-escape.ts';
 import { failureTone, troubleToast, type ToastWords } from './toast-tone.ts';
 import { sayToastWhenFocusSettles, watchFocusForToasts } from './toast-voice.ts';
 
@@ -300,6 +303,21 @@ function closeLabel(item: ToastItem): string {
   return typeof label === 'string' && label !== '' ? label : 'Dismiss';
 }
 
+/**
+ * Escape with the focus in a toast that stays until it is closed closes it
+ * there and then (see {@link escapeEndsInToast}), the focus going back to
+ * where it was before it moved into the toasts.
+ */
+function closeOnEscape(item: ToastItem, event: KeyboardEvent<HTMLDivElement>, returnTo: () => HTMLElement | null) {
+  const card = event.currentTarget;
+  const press = { key: event.key, composing: isComposingKey(event.nativeEvent), defaultPrevented: event.defaultPrevented, timeout: item.timeout, focusInside: card.contains(card.ownerDocument.activeElement) };
+  if (!escapeEndsInToast(press)) return;
+  event.preventDefault();
+  toast.close(item.id);
+  const back = returnTo();
+  if (back !== null && back.isConnected && !card.contains(back)) back.focus({ preventScroll: true });
+}
+
 /** One toast; said late when it shows up while the focus is moving (see {@link sayToastWhenFocusSettles}). */
 function ToastCard({ item, returnTo }: { item: ToastItem; returnTo: () => HTMLElement | null }) {
   const card = useRef<HTMLDivElement>(null);
@@ -314,6 +332,7 @@ function ToastCard({ item, returnTo }: { item: ToastItem; returnTo: () => HTMLEl
       ref={card}
       toast={item}
       data-toast=""
+      onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => closeOnEscape(item, event, returnTo)}
       className="pointer-events-auto flex w-80 items-start gap-3 rounded-lg bg-surface p-3 text-fg shadow-popup transition-[opacity,transform] data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
     >
       <ToastIcon type={item.type} />
@@ -341,12 +360,29 @@ function ToastList({ viewport, returnTo }: { viewport: HTMLElement | null; retur
   return toasts.map((item) => <ToastCard key={item.id} item={item} returnTo={returnTo} />);
 }
 
-/** Mount once near the app root to show toasts. */
+/**
+ * Mount once near the app root to show toasts. Number fields with nothing
+ * else to tell show what they did with typed text here too. It also keeps a
+ * popup with a field being typed in above an on-screen keyboard
+ * (`keyboard-lift.ts`): one watcher per page.
+ */
 export function Toaster({ children }: { children?: ReactNode }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const shown = useRef<HTMLDivElement | null>(null);
+  shown.current = viewport;
   const before = useRef<HTMLElement | null>(null);
   const returnTo = (): HTMLElement | null => before.current;
   useEffect(() => watchFocusForToasts(document), []);
+  useEffect(() => watchKeyboardLift(document), []);
+  useEffect(
+    () =>
+      showFieldNoticesWith((message) => {
+        toast.add({ title: message, timeout: FIELD_NOTICE_MS });
+        const column = shown.current;
+        return column !== null && column.closest('[aria-hidden="true"], [inert]') === null;
+      }),
+    [],
+  );
   return (
     <Toast.Provider toastManager={toast} timeout={4000}>
       {children}
