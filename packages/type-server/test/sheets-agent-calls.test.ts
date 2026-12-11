@@ -181,6 +181,14 @@ describe('the agent\'s calls on a Sheet', () => {
     edit(store, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A2', rows: [['Bug, Mobile']] }]);
     assert.equal(refusalOf(() => edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2:A3', options: [...options, { label: 'Web', color: none }], allowsSeveral: true }])), 'severalOptionsInCell');
     assert.equal(refusalOf(() => edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2', options, allowsSeveral: true }])), 'severalOptionsInCell');
+    // Over part of its cells (as a read clipped to A2 gives them), the refusal names all of them.
+    try {
+      edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'A2', options, allowsSeveral: true }]);
+      assert.fail('refused');
+    } catch (error) {
+      const data = (error as { body?: { data?: JsonObject } }).body?.data;
+      assert.deepEqual([data?.address, data?.ranges], ['A2', ['A2:A3']]);
+    }
     assert.deepEqual(Object.values(read(store, { kind: 'readCells', sheet: 'Sheet1', range: 'A2:A3' }).rows as Record<string, Json[]>), [['Bug, Mobile'], ['Mobile']]);
     // The same options match whatever order their colors' keys come in, as readCells gives them back too.
     edit(store, [{ kind: 'makeDropdown', sheet: 'Sheet1', range: 'D2:D3', options: [{ label: 'Done', color: { kind: 'standard', hue: 'green', shade: 200 } }], allowsSeveral: true }]);

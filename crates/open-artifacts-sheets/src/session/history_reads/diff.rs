@@ -4,10 +4,12 @@
 //! 1. Cells that hold something now and nothing in the target, emptied (in the order of the sheets now): an edit of
 //!    their own when a sheet is then deleted, removed, brought back, made anew or renamed, else the first operations
 //!    of the one edit.
-//! 2. The sheets: those deleted and kept, in the order now; those undeleted, in the order of every sheet now; those
-//!    removed for good (`removedAs`: the target does not have them, or makes them anew), in the order now; those made
-//!    anew (without the lines the edits taken back made) (their sheet and its last runs of rows and
-//!    columns, `workbook/rebuild.rs`), in the target's order; the names; the order of all sheets, when it changed.
+//! 2. The sheets: those deleted and kept, in the order now; those undeleted (a deleted one made anew too), in the order
+//!    of every sheet now; those removed for good (`removedAs`: the target does not have them, or makes them anew), in
+//!    the order of every sheet now; those made anew (without the lines the edits taken back made) (their sheet and its
+//!    last runs of rows and columns, `workbook/rebuild.rs`, without dropdowns whose ids are not well formed, cell tables
+//!    the target does not show, nor any merged range when the lines' moves have turned the corners of one about), in
+//!    the target's order; the names; the order of all sheets, when it changed.
 //! 3. The lines: the rest of those of the sheets made anew, in the target's order; then of each other sheet whose lines
 //!    change, in the target's order: merged ranges unmerged (those the target does not have, and those whose lines
 //!    differ there, in the order of every line, deleted ones too, among the lines both have had; not merged again),
@@ -23,12 +25,15 @@
 //!    placements); or the rest of a sheet made anew.
 //!    Before all that, the named ranges taken away, the time zone and the locale.
 //! 5. The settings of every sheet, the named ranges set, then the views (a view a placement set shows, and the
-//!    workbook does not have as the target does, is set just before the placement).
+//!    workbook does not have as the target does, is set just before the placement; one a sheet still shows, a deleted
+//!    one too, is not taken away).
 //!
 //! Cells and merged ranges go in the order of the texts of their ids (row, then column). A sheet is made anew when
 //! what differs on it cannot be set by operations: a group, a dropdown, a cell table or a named view whose id is not
 //! well formed, or its protections or connected table. When one such sheet has had no line inserted, deleted,
-//! undeleted or moved by the edits taken back, every sheet the edits changed is made anew.
+//! undeleted or moved by the edits taken back, every sheet the edits changed is made anew, a deleted one too. When the
+//! operations found so would still name an object by an id that is not well formed (a conditional format, a placement,
+//! …), every sheet they change is made anew instead; what is still not well formed then is refused by the caller.
 
 use std::collections::BTreeMap;
 
@@ -52,6 +57,41 @@ use crate::workbook::{Sheet, Workbook};
 /// The operations that take `now` to `target`, as edits (before they are cut to size): `taken` are the operations
 /// of the edits taken back.
 pub fn take_back(now: &Workbook, target: &Workbook, taken: &[&[Op]]) -> Option<Vec<Vec<Op>>> {
+    // Operations that name an object by an id the engine would not make: every sheet the operations change is made
+    // anew instead (what is made anew is still looked at by the caller).
+    let edits = take_back_with(now, target, taken, &HashSet::new())?;
+    if edits.iter().all(|ops| crate::session::new_ids::are_well_formed(ops)) {
+        return Some(edits);
+    }
+    let changed: HashSet<String> =
+        edits.iter().flatten().filter_map(rebuild::sheet_of).filter(|id| live_in(target, id)).collect();
+    take_back_with(now, target, taken, &changed)
+}
+
+/// A sheet's dropdowns without those whose ids the engine would not make (none left: no operation): a sheet made anew
+/// is made without them. (Its other objects so are kept, and refused by the caller.)
+fn only_well_formed(op: Op) -> Option<Op> {
+    use crate::session::new_ids::are_well_formed;
+    macro_rules! keep {
+        ($variant:ident, $sheet_id:ident, $list:ident) => {{
+            let $list: Vec<_> = $list
+                .into_iter()
+                .filter(|e| are_well_formed(&[Op::$variant { $sheet_id: $sheet_id.clone(), $list: vec![e.clone()] }]))
+                .collect();
+            (!$list.is_empty()).then_some(Op::$variant { $sheet_id, $list })
+        }};
+    }
+    match op {
+        Op::SetDropdowns { sheet_id, dropdowns } => keep!(SetDropdowns, sheet_id, dropdowns),
+        op => Some(op),
+    }
+}
+
+fn live_in(wb: &Workbook, id: &str) -> bool {
+    wb.sheet_index(id).is_some()
+}
+
+fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &HashSet<String>) -> Option<Vec<Vec<Op>>> {
     let mut w = now.clone();
     fn live<'a>(wb: &'a Workbook, id: &str) -> Option<&'a Sheet> {
         wb.sheet_index(id).map(|i| &wb.sheets[i])
@@ -74,11 +114,13 @@ pub fn take_back(now: &Workbook, target: &Workbook, taken: &[&[Op]]) -> Option<V
     }
     let differing: Vec<String> =
         anew.iter().filter(|id| live(now, id).is_some()).cloned().collect();
+    // (Those made anew for an id the engine would not make, `forced`, do not take the others with them.)
+    anew.extend(forced.iter().cloned());
     if differing.iter().any(|id| !taken.iter().any(|ops| ops.iter().any(|op| moves_lines_of(op, id)))) {
         for ops in taken {
             for op in ops.iter() {
                 let Some(id) = rebuild::sheet_of(op) else { continue };
-                if live(now, &id).is_some() && live(target, &id).is_some() {
+                if live(target, &id).is_some() {
                     anew.insert(id);
                 }
             }
@@ -115,15 +157,22 @@ pub fn take_back(now: &Workbook, target: &Workbook, taken: &[&[Op]]) -> Option<V
             sheets.push(Op::DeleteSheet { sheet_id: s.id.clone(), removed_as: None });
         }
     }
+    // A deleted sheet made anew is brought back first, and removed with the others.
     for id in &now.sheet_order {
-        if deleted(now, id) && live(target, id).is_some() && !anew.contains(id) {
+        if deleted(now, id) && live(target, id).is_some() {
             sheets.push(Op::UndeleteSheet { sheet_id: id.clone() });
         }
     }
-    for s in &now.sheets {
-        if removed(s) {
-            sheets.push(Op::DeleteSheet { sheet_id: s.id.clone(), removed_as: Some(s.name.clone()) });
-        }
+    for id in &now.sheet_order {
+        let s = match live(now, id) {
+            Some(s) if removed(s) => s,
+            None if anew.contains(id) && live(target, id).is_some() => {
+                let Some(s) = now.deleted_sheets.iter().find(|s| &s.id == id) else { continue };
+                s
+            }
+            _ => continue,
+        };
+        sheets.push(Op::DeleteSheet { sheet_id: s.id.clone(), removed_as: Some(s.name.clone()) });
     }
     let mut made: HashMap<String, (Vec<Op>, Vec<Op>)> = HashMap::new();
     for (index, t) in target.sheets.iter().enumerate() {
@@ -133,7 +182,24 @@ pub fn take_back(now: &Workbook, target: &Workbook, taken: &[&[Op]]) -> Option<V
         // Made as the target has it, without the lines the edits taken back made.
         let mut stripped = target.clone();
         without_lines(&mut stripped.sheets[index], &made_lines(&target.bases, taken, &t.id));
-        let ops = rebuild::rebuild(&stripped, index);
+        let ops: Vec<Op> = rebuild::rebuild(&stripped, index)
+            .into_iter()
+            .filter_map(only_well_formed)
+            .filter_map(|op| match op {
+                // When the lines' moves have turned the corners of one range about, none is merged again.
+                Op::MergeCells { sheet_id, ranges } => (!ranges
+                    .iter()
+                    .any(|r| turned_about(&target.bases, &stripped.sheets[index], r)))
+                .then_some(Op::MergeCells { sheet_id, ranges }),
+                // Cell tables the target does not show are not made.
+                Op::SetCellTables { sheet_id, mut cell_tables } => {
+                    let sheet = &stripped.sheets[index];
+                    cell_tables.retain(|c| c.cell_table.as_ref().is_none_or(|table| shown(&target.bases, sheet, table)));
+                    (!cell_tables.is_empty()).then_some(Op::SetCellTables { sheet_id, cell_tables })
+                }
+                op => Some(op),
+            })
+            .collect();
         let head = ops.iter().take_while(|op| matches!(op, Op::InsertSheet { .. } | Op::InsertRows { .. } | Op::InsertColumns { .. })).count();
         // The sheet and its last runs of rows and columns; the other runs and the deleted lines with the lines.
         let first = ops.iter().take(head).enumerate().filter(|(_, op)| !matches!(op, Op::InsertSheet { .. })).take(2).count() + 1;
@@ -310,9 +376,14 @@ pub fn take_back(now: &Workbook, target: &Workbook, taken: &[&[Op]]) -> Option<V
     }
     let mut views = Vec::new();
     let keys: std::collections::BTreeSet<_> = w.views.keys().chain(target.views.keys()).cloned().collect();
+    // A view a sheet still shows, a deleted one too, is not taken away.
+    let shown: HashSet<&str> = w.sheets.iter().chain(&w.deleted_sheets).flat_map(Sheet::shown_views).collect();
     for key in keys {
         let (a, b) = (w.views.get(&key), target.views.get(&key));
         if format!("{:?}", a.map(|v| &v.1)) == format!("{:?}", b.map(|v| &v.1)) {
+            continue;
+        }
+        if b.is_none() && a.is_some_and(|a| shown.contains(a.0.as_str())) {
             continue;
         }
         let view_id = b.or(a).map(|v| v.0.clone()).unwrap_or_default();
@@ -473,6 +544,17 @@ fn range_key(r: &crate::workbook::layout::RangeIds) -> (String, String, String, 
 /// The rows and columns a range covers on the sheet, from one end to the other in the order of every line the sheet
 /// has had, deleted ones too (none when an end is unknown): a line deleted or brought back does not change it, a line
 /// moved does.
+/// Whether a range's last row or column now comes before its first.
+fn turned_about(bases: &Bases, sheet: &Sheet, range: &crate::workbook::layout::RangeIds) -> bool {
+    let before = |axis: &Axis, a: &str, b: &str| {
+        let all = axis.all();
+        let at = |id: &str| bases.parse(id).and_then(|l| all.iter().position(|&x| x == l));
+        matches!((at(a), at(b)), (Some(a), Some(b)) if b < a)
+    };
+    before(&sheet.rows, &range.top_left.r, &range.bottom_right.r)
+        || before(&sheet.columns, &range.top_left.c, &range.bottom_right.c)
+}
+
 fn covered(bases: &Bases, sheet: &Sheet, range: &crate::workbook::layout::RangeIds) -> Option<(Vec<LineId>, Vec<LineId>)> {
     let lines = |axis: &Axis, a: &str, b: &str| -> Option<Vec<LineId>> {
         let all = axis.all();

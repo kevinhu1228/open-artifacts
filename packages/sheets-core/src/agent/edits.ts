@@ -297,7 +297,9 @@ function applyEdit(edit: unknown, context: EditContext): boolean {
         const several = view.filled().find(({ row, column, cell, spilled }) => !spilled && overlap({ top: row, bottom: row, left: column, right: column }, block) !== null && isObject(cell.input) && cell.input.kind === 'dropdownOptions');
         if (several !== undefined) {
           const address = a1(several.row, several.column);
-          throw new AgentError('severalOptionsInCell', `${address} holds several options of a dropdown, and a new dropdown would leave it blank. Change those options with setDropdownOptions, or write the cells first.`, { address });
+          const held = dropdownCellsAt(view, several.row, several.column);
+          if (held === undefined) throw new AgentError('severalOptionsInCell', `${address} holds several options of a dropdown, and a new dropdown would leave it blank. Change those options with setDropdownOptions, or write the cells first.`, { address });
+          throw new AgentError('severalOptionsInCell', `${address} holds several options of dropdown ${held.dropdownId}, whose cells are ${held.ranges.join(', ')}, and a new dropdown would leave it blank. To switch allowsSeveral, makeDropdown over exactly those cells with the same options; to change the options, setDropdownOptions; or write the cells first.`, { address, ...held });
         }
       }
       const made = !same && queued(context, { kind: 'makeDropdown', cells: view.engineBlock(block), options });
@@ -433,6 +435,16 @@ function dropdownOfBlock(view: SheetView, block: Block): SheetDropdown | undefin
     for (let row = b.top; row <= b.bottom; row++)
       for (let column = b.left; column <= b.right; column++) if (overlap({ top: row, bottom: row, left: column, right: column }, block) === null && dropdownAt(row, column) === id) return undefined;
   return (view.contents.dropdowns ?? []).find((d) => d.dropdownId === id);
+}
+
+/** The dropdown a cell offers and all of its cells, wherever a read clipped them. */
+function dropdownCellsAt(view: SheetView, row: number, column: number): { dropdownId: string; ranges: string[] } | undefined {
+  const blocks = formatBlocks(view).filter(({ format }) => 'cellControl' in format);
+  const control = blocks.findLast(({ block }) => overlap(block, { top: row, bottom: row, left: column, right: column }) !== null)?.format.cellControl;
+  if (!isObject(control) || control.kind !== 'dropdown' || typeof control.dropdownId !== 'string') return undefined;
+  const dropdownId = control.dropdownId;
+  const ranges = blocks.filter(({ format }) => isObject(format.cellControl) && format.cellControl.dropdownId === dropdownId).map(({ block }) => blockA1(block));
+  return { dropdownId, ranges };
 }
 
 /** Whether a dropdown has these options, in this order: the same labels and the same colors. */

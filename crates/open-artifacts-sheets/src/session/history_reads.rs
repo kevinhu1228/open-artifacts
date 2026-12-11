@@ -213,10 +213,14 @@ pub fn edits_that_take_back(workbook: &Workbook, edits: &[Kept], taking: Taking,
         if !diffed.iter().all(|ops| super::new_ids::are_well_formed(ops)) {
             return refused("reverseNotAccepted");
         }
-        // Each edit must leave the workbook whole once the ones before it are applied.
+        // Each edit must leave the workbook whole once the ones before it are applied, its groups nesting as they did.
         let mut state = workbook.clone();
         for ops in &diffed {
-            if state.apply_in_place(ops).is_err() || !is_whole(workbook, &state) {
+            let before = state.clone();
+            if state.apply_in_place(ops).is_err()
+                || !is_whole(workbook, &state)
+                || !history::all_groups_still_nest(&before, &state)
+            {
                 return refused("reverseNotAccepted");
             }
         }

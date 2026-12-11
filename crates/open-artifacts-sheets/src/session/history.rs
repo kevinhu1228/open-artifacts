@@ -737,6 +737,22 @@ pub fn groups_still_nest(before: &Workbook, after: &Workbook, reverse: &[Op]) ->
     })
 }
 
+/// Whether the groups of every sheet that nested in `before` still nest in `after` (each edit a take-back answers is
+/// looked at so).
+pub fn all_groups_still_nest(before: &Workbook, after: &Workbook) -> bool {
+    after.sheets.iter().all(|sheet| {
+        // A sheet the edit brings back is looked at as it was deleted.
+        let was = match before.sheet_index(&sheet.id) {
+            Some(i) => &before.sheets[i],
+            None => match before.deleted_sheets.iter().find(|s| s.id == sheet.id) {
+                Some(s) => s,
+                None => return true,
+            },
+        };
+        [true, false].into_iter().all(|rows| !groups_nest(was, &before.bases, rows) || groups_nest(sheet, &after.bases, rows))
+    })
+}
+
 /// Takes back operations applied earlier (`ops`) by their reverse (`reverse`, last first, as applying them answered),
 /// when what the operations did is still so (`edit_holds`) and the reverse applies. Answers the reverse of what it
 /// applied.
