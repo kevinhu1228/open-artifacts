@@ -20,6 +20,7 @@ import {
   fontKindOf,
   isDocFont,
   isFontSize,
+  pictureOnlyAlign,
   storedBlockStyle,
   type DocLanguage,
   escapeAttr,
@@ -285,7 +286,7 @@ class DocumentWriter {
     const attrs = block.attrs ?? {};
     const indent = storedBlockStyle('paragraph', 'indent', attrs.indent) as number | undefined;
     const place = indent === undefined ? within : { ...within, left: within.left + indent * 20 };
-    const aligned = storedBlockStyle('paragraph', 'align', attrs.align) ?? place.align;
+    const aligned = storedBlockStyle('paragraph', 'align', attrs.align) ?? pictureOnlyAlign(block.inline ?? []) ?? place.align;
     const jc = typeof aligned === 'string' ? WORD_JC[aligned] : undefined;
     const spacing = spacingOf(attrs, place.cell);
     const heading = headingOf(block);

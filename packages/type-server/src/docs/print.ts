@@ -125,8 +125,10 @@ section + section { break-before: page; }
 
 /** A picture travels inside the page, as everything does: the page loads nothing. */
 function imageHtml(image: SegmentImage): string {
-  const size = image.width ? ` style="width:${image.width}px"` : '';
-  return `<img src="data:${image.mime};base64,${Buffer.from(image.bytes).toString('base64')}" alt="${escapeAttr(image.alt)}"${size}>`;
+  // A picture set to the middle or the right stands on a line of its own there, as on the page.
+  const css = [image.width ? `width:${image.width}px` : '', image.align ? 'display:block' : '', image.align === 'center' ? 'margin-inline:auto' : image.align === 'right' ? 'margin-inline-start:auto' : ''].filter(Boolean);
+  const style = css.length ? ` style="${css.join(';')}"` : '';
+  return `<img src="data:${image.mime};base64,${Buffer.from(image.bytes).toString('base64')}" alt="${escapeAttr(image.alt)}"${style}>`;
 }
 
 function inlineHtml(inline: Inline[], source: ExportSource, notes: ExportNotes): string {

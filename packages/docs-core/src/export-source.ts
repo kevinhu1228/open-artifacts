@@ -193,6 +193,21 @@ export interface SegmentImage {
   /** The size to show it at, in CSS pixels, when known. */
   width?: number;
   height?: number;
+  /** Where the picture stands when it is set apart from the words: on its own line, in the middle or at the right. */
+  align?: 'center' | 'right';
+}
+
+/** Where a picture is set: its own line's middle or right; undefined for a picture in the line of words. */
+export const imageAlignOf = (value: unknown): 'center' | 'right' | undefined => (value === 'center' || value === 'right' ? value : undefined);
+
+/**
+ * The alignment a paragraph takes from the one picture it holds, set to the middle or the right, when it holds no words
+ * beside it: a file that can't set a picture on a line of its own aligns the paragraph instead.
+ */
+export function pictureOnlyAlign(inline: Inline[]): 'center' | 'right' | undefined {
+  const pictures = inline.filter(item => isAtom(item) && item.atom === 'media');
+  if (pictures.length !== 1 || inline.some(item => (isAtom(item) ? item.atom !== 'media' : item.ch.trim() !== ''))) return undefined;
+  return imageAlignOf((pictures[0] as Atom).attrs?.align);
 }
 
 /** A run of text with one set of marks. A chip (date, mention, dropdown) is a run of its own, and so is a picture. */
@@ -241,7 +256,8 @@ function imageOf(item: Atom, source: ExportSource): SegmentImage | null {
   const dims = attrs.dims as { w?: unknown; h?: unknown } | undefined;
   const width = Number(dims?.w ?? info.width);
   const height = Number(dims?.h ?? info.height);
-  return { bytes, mime: info.mime, alt: String(attrs.alt ?? attrs.name ?? ''), ...(width > 0 && height > 0 ? { width, height } : {}) };
+  const align = imageAlignOf(attrs.align);
+  return { bytes, mime: info.mime, alt: String(attrs.alt ?? attrs.name ?? ''), ...(width > 0 && height > 0 ? { width, height } : {}), ...(align ? { align } : {}) };
 }
 
 /** A text block's items as runs: its characters joined by marks, each chip as itself. */
