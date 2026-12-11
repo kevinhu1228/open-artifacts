@@ -10,7 +10,7 @@
  * picked by hand.
  */
 
-import { lineSpanText, listMarkMeasureSample, textLinesWithHang, zeroDigits, type TextAlign } from '@openartifactsai/whiteboard-core';
+import { TABLE_CELL_PADDING, lineSpanText, listMarkMeasureSample, textLinesWithHang, zeroDigits, type TextAlign } from '@openartifactsai/whiteboard-core';
 import { ellipsizeLine, isRightToLeftText, rasterSpanFont, wrapRichText, type SpanFontStyle, type SpanKind, type WrappedLine } from './text-layout.ts';
 
 /** How a text is set and colored. */
@@ -181,4 +181,9 @@ export function drawRasterTextLines(ctx: TextCanvas, lines: readonly RasterLine[
     }
   });
   ctx.restore();
+}
+
+/** How tall a table row draws: its cell with the most lines, at the cells' size, with the cell padding. */
+export function rasterTableRowHeight(lineCounts: readonly number[], px: number): number {
+  return Math.max(1, ...lineCounts) * px * TABLE_CELL_PADDING.line + 2 * TABLE_CELL_PADDING.padY + 1;
 }

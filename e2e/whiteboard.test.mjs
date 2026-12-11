@@ -3693,6 +3693,54 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it('stacks words and tables pasted together as separate items, and pastes a table into a text as lines', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const known = new Set(Object.keys(saved()));
+        const added = () => Object.entries(saved()).filter(([id]) => !known.has(id)).map(([, e]) => e).sort((a, b) => a.y - b.y);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: '# Plan\n\n| Step | Owner |\n|---|---|\n| Ship | Ann |\n\nThen review.' });
+        assert.ok(await until(() => added().length === 3, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        const [title, table, after] = added();
+        assert.deepEqual([title.type, title.text, table.type, after.type, after.text], ['text', '**Plan**', 'table', 'text', 'Then review.']);
+        assert.equal(new Set([title.x, table.x, after.x]).size, 1, 'the pieces share a left edge');
+        for (const id of Object.keys(saved())) known.add(id);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, {
+          text: 'a b c d\nBetween\ne f g h',
+          html: '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table><p><i>Between</i></p><table><tr><td>e</td><td>f</td></tr><tr><td>g</td><td>h</td></tr></table>',
+        });
+        assert.ok(await until(() => added().length === 3, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        assert.deepEqual(added().map(e => e.type === 'table' ? 'table' : e.text), ['table', '*Between*', 'table']);
+        // As drawn: a long paragraph and a table with cells of several lines, each under the last, a gap apart.
+        for (const id of Object.keys(saved())) known.add(id);
+        const long = 'This paragraph runs on long enough to wrap over several lines once it is placed on the board. '.repeat(4).trim();
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: `${long}\n\n| Step | Notes |\n|---|---|\n| One | first<br>second<br>third<br>fourth |\n\nDone.` });
+        assert.ok(await until(() => added().length === 3, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        const ids = Object.entries(saved()).filter(([id]) => !known.has(id)).sort(([, a], [, b]) => a.y - b.y).map(([id]) => id);
+        await p.waitFor(ids.map(id => `${byId(id)} !== null`).join(' && '), 4000);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const zoom = await p.evaluate('window.__openArtifactsWhiteboard.state().camera.zoom');
+        const rects = await p.evaluate(`${JSON.stringify(ids)}.map(id => (r => [r.top, r.bottom])(document.querySelector('#wb-' + id).getBoundingClientRect()))`);
+        for (let at = 1; at < rects.length; at++) {
+          const gap = (rects[at][0] - rects[at - 1][1]) / zoom;
+          assert.ok(gap >= 8 && gap <= 40, `gap ${gap} between pieces ${at - 1} and ${at}: ${JSON.stringify(rects)}`);
+        }
+        // Words copied from a text here paste as they are, pipes and all, as one item.
+        for (const id of Object.keys(saved())) known.add(id);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: 'Kept\n\n| a | b |\n|---|---|\n| 1 | 2 |', own: 'Kept\n\n| a | b |\n|---|---|\n| 1 | 2 |' });
+        assert.ok(await until(() => added().length === 1, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        assert.equal(added()[0].type, 'text');
+        await typeInto(p, 'u');
+        await pasteFlavors(p, { text: 'Intro\na\tb\nc\td', html: '<p><b>Intro</b></p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>' });
+        // The note holds a list from an earlier paste: these lines come last, as its items.
+        assert.ok(await until(() => /\*\*Intro\*\*\n(?:- )?a\tb\n(?:- )?c\td$/.test(saved().u?.text ?? ''), 4000), JSON.stringify(saved().u?.text));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
     it('keeps the description of a picture copied from a page', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {

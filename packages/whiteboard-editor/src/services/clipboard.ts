@@ -38,6 +38,7 @@ import {
   orderCopyForReading,
   pastedFormattedText,
   pastedGrid,
+  pastedPieces,
   plainPastedText,
   findFreePasteOffset,
   isElementLocked,
@@ -55,6 +56,7 @@ import {
   selectionAsPlainText,
   stickersForPaste,
   tableFromPaste,
+  stackedPastePieces,
   topLevelSelectedIds,
   wouldExceedElementLimit,
   type BoardClipboardCopy,
@@ -85,6 +87,7 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
+import { drawnHeight } from '../lib/drawn-height.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
 import { convertElementKind } from '../selection/kind-change.ts';
@@ -456,11 +459,24 @@ export function pasteText(text: string, html = '', own = '', fromThisApp = false
   const at = pointerOrCenter();
   const step = pasteStep(useCamera.getState().camera.zoom);
   const measures = currentMeasures();
-  const grid = pastedGrid(read, html, fromThisApp);
+  // Words copied from a text here count as this app's own, as a copy from another artifact does.
+  const fromHere = fromThisApp || own !== '';
+  const grid = pastedGrid(read, html, fromHere);
   // A list copied from a word processor is not a table, unless its HTML holds one.
   const table = grid === undefined && html.includes('mso-list:') ? undefined : tableFromPaste(read, content.elements, at, step, measures, grid);
   if (typeof table === 'string') return refuse(TABLE_PASTE_MESSAGES[table]);
   const plain = pastingPlainText();
+  // Words with tables among them: the words and tables stacked as separate items.
+  const pieces = table === undefined && !fromHere ? pastedPieces(read, html, !plain) : undefined;
+  const stack = pieces && stackedPastePieces(pieces, content.elements, at, step, measures, drawnHeight);
+  if (typeof stack === 'string') return refuse(TABLE_PASTE_MESSAGES[stack]);
+  if (stack !== undefined) {
+    if (wouldExceedElementLimit(useBoard.getState().whole.content, stack.els.length)) return refuse(BOARD_FULL_MESSAGE);
+    if (!addElements(stack.els, 'Paste table')) return false;
+    announce(addedMessage('table'));
+    if (stack.cut) notify(TEXT_CUT_NOTICE);
+    return true;
+  }
   const words = !plain && own !== '' ? own : plain ? plainPastedText(text) : (pastedFormattedText(text, html) ?? read);
   if (table === undefined && hasBlankText({ text: clampElementText(words) })) return false;
   const element: BoardElement = pastedCard(stored, content.elements, at, step, measures) ?? table?.el ?? pastedTextItem(words, at, content.elements, step, measures);
@@ -524,7 +540,8 @@ function tidyPasteEvent(event: ClipboardEvent): void {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const pasted: PastedFlavors = { text: data.getData('text/plain'), html: data.getData('text/html'), files: [...data.files] };
   if (data.types.includes(RICH_TEXT_CLIPBOARD_TYPE) || (pasted.html !== '' && parseArtifactClipboardHtml(pasted.html) !== undefined)) return;
-  const tidied = tidyPaste(pasted, pastingPlainText());
+  const inText = event.target instanceof HTMLElement && event.target.isContentEditable;
+  const tidied = tidyPaste(pasted, pastingPlainText(), inText);
   if (tidied === 'nothing') {
     event.preventDefault();
     refuse(NOTHING_TO_PASTE_MESSAGE);

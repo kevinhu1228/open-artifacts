@@ -92,9 +92,9 @@ function listPrefixes(lines: readonly PastedLine[]): string[] {
   });
 }
 
-/** A heading's marks when the paste has more than one line: bold over the whole line. */
-function headingMarks(line: PastedLine, lines: readonly PastedLine[]): PastedMark[] {
-  if (line.heading === undefined || lines.length === 1) return line.marks;
+/** A heading's marks, bold over the whole line when `bold` (a paste of more than one line). */
+function headingMarks(line: PastedLine, bold: boolean): PastedMark[] {
+  if (line.heading === undefined || !bold) return line.marks;
   const looks = line.text.split('').map((_, at) => {
     const { start: _start, end: _end, ...look } = line.marks.find((mark) => mark.start <= at && at < mark.end) ?? { start: 0, end: 0 };
     return { ...look, bold: true as const };
@@ -152,15 +152,22 @@ export function formattedPastedWords(text: string, marks: readonly PastedMark[])
   return faithful ? written : escapedPastedWords(text);
 }
 
+/**
+ * Pasted lines written as the board's text, line by line (lists numbered
+ * across them all); headings are written bold unless the paste is one
+ * line, or always with `boldHeadings`.
+ */
+export function storedLinesOfPastedLines(lines: readonly PastedLine[], boldHeadings = lines.length !== 1): string[] {
+  const prefixes = listPrefixes(lines);
+  return lines.map((line, at) => {
+    const words = formattedPastedWords(line.text, headingMarks(line, boldHeadings));
+    return (prefixes[at] ?? '') + (line.list !== undefined ? words : escapeListMarker(words));
+  });
+}
+
 /** Pasted lines written as the board's text. */
 export function storedTextOfPastedLines(lines: readonly PastedLine[]): string {
-  const prefixes = listPrefixes(lines);
-  return lines
-    .map((line, at) => {
-      const words = formattedPastedWords(line.text, headingMarks(line, lines));
-      return (prefixes[at] ?? '') + (line.list !== undefined ? words : escapeListMarker(words));
-    })
-    .join('\n');
+  return storedLinesOfPastedLines(lines).join('\n');
 }
 
 /** Text pasted with ⇧⌘V on the board: every line kept as typed, list markers and formatting characters escaped. */
@@ -169,7 +176,7 @@ export function plainPastedText(text: string): string {
 }
 
 /** Whether clipboard HTML holds a table, its rows or cells (pasted as words, not formatting). */
-function holdsTable(html: string): boolean {
+export function holdsTable(html: string): boolean {
   return /<t(?:r|d|h|able)(?=[\s>])/i.test(html);
 }
 

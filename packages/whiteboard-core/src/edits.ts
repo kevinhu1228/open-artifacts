@@ -12,7 +12,7 @@
 import { followPastedLinks, relinkCopies, type CopiedLinkBoards } from './anchors.ts';
 import { carriedArrowEnds, findStickerHost, gridArrangePositions, type CarriedArrowEnds } from './attachments.ts';
 import { normalizeElementOrKeep } from './derived.ts';
-import { elementsBounds, rotatedBoundingBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
+import { elementLayoutBox, elementsBounds, rotatedBoundingBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
 import { copiedGroupFate, everyArrowEndId, groupBoundsCells, remapCopiedGroups, withElementGroups } from './groups.ts';
 import { clampElementText } from './image-source.ts';
 import { escapedJsonByteLength } from './json.ts';
@@ -53,8 +53,10 @@ import {
   arrowBow,
 } from './schema.ts';
 import { defaultShapeSize } from './shape-paths.ts';
-import { TABLE_LIMITS, exceedsTableCellLimit, mergeTableEdit, parseTsvGrid, pinColumnWidths, tableColumnIds, tableFromGrid, tableRowIds } from './table.ts';
+import { TABLE_LIMITS, exceedsTableCellLimit, mergeTableEdit, parseTsvGrid, pinColumnWidths, tableColumnIds, tableFromGrid, tableRowIds, tableWidth } from './table.ts';
 import type { PastedGrid } from './pasted-grid.ts';
+import type { PastedPiece } from './pasted-pieces.ts';
+import { measureRichTextBlock } from './text/fit.ts';
 import { formattedPastedWords } from './pasted-text.ts';
 import { plainLineAsMarkup } from './text/markup.ts';
 import { truncateAuthorName } from './text-limits.ts';
@@ -900,4 +902,53 @@ export function tableFromPaste(
   }
   const { dx, dy } = pastePlacementOffset([table], existing, center, step, measures);
   return { el: { ...table, x: Math.round(dx), y: Math.round(dy) }, cut };
+}
+
+/** How wide a stack of pasted pieces is: as wide as its widest table, within these. */
+export const PASTED_STACK_WIDTH = { least: 320, most: 960 } as const;
+
+/** The space between pasted pieces stacked one under another. */
+export const PASTED_STACK_GAP = 24;
+
+/**
+ * Pasted pieces as items stacked top to bottom, {@link PASTED_STACK_GAP}
+ * apart, placed together like a paste: each table as a table item, each
+ * run of words as a text item wrapped at the width of the widest table
+ * ({@link PASTED_STACK_WIDTH}) when it is wider. Each item is as tall as
+ * `drawnHeight` says it draws, else as estimated. `'cells'` or `'bytes'`
+ * when a table is over a limit; `cut` when a table cell or the words were
+ * cut.
+ */
+export function stackedPastePieces(
+  pieces: readonly PastedPiece[],
+  existing: readonly BoardElement[],
+  center: Point,
+  step: number,
+  measures?: ElementMeasures,
+  drawnHeight?: (element: TableElement | TextElement) => number | undefined,
+): { els: (TableElement | TextElement)[]; cut: boolean } | 'cells' | 'bytes' {
+  const tables = pieces.map((piece) => ('grid' in piece ? tableFromPaste(piece.source, [], center, step, undefined, piece.grid) : undefined));
+  for (const table of tables) if (typeof table === 'string') return table;
+  const widest = Math.max(PASTED_STACK_WIDTH.least, ...tables.map((table) => (typeof table === 'object' ? tableWidth(table.el) : 0)));
+  const width = Math.min(PASTED_STACK_WIDTH.most, widest);
+  const stacked: (TableElement | TextElement)[] = [];
+  let top = 0;
+  let cut = false;
+  pieces.forEach((piece, at) => {
+    const table = tables[at];
+    let element: TableElement | TextElement;
+    if (typeof table === 'object') {
+      element = { ...table.el, x: 0, y: top };
+      cut ||= table.cut;
+    } else {
+      const words = 'words' in piece ? clampElementText(piece.words) : '';
+      cut ||= 'words' in piece && words !== piece.words;
+      const wraps = measureRichTextBlock(words, 'body').w > width;
+      element = normalizeElementOrKeep<TextElement>({ type: 'text', id: createElementId(), x: 0, y: top, text: words, size: 'body', color: 'ink', ...(wraps && { wrap: width }) });
+    }
+    stacked.push(element);
+    top += Math.ceil(drawnHeight?.(element) ?? elementLayoutBox(element)?.h ?? 0) + PASTED_STACK_GAP;
+  });
+  const { dx, dy } = pastePlacementOffset(stacked, existing, center, step, measures);
+  return { els: stacked.map((element) => ({ ...element, x: Math.round(dx), y: Math.round(element.y + dy) })), cut };
 }

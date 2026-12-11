@@ -4,7 +4,7 @@
  * text that is not Markdown, the lists it lays out line by line.
  */
 
-import { isMarkdownTable } from './pasted-grid.ts';
+import { pastedGrid, type PastedGrid } from './pasted-grid.ts';
 import { pastedHref, marksOfLooks, PASTE_READ_LIMITS, type PastedLine, type PastedLook } from './pasted-lines.ts';
 import { starsEscapedWhereLoose } from './markdown-stars.ts';
 import { escapeInlineMarkdown, tokenizeInlineMarkdown, type InlineToken } from './text/inline-markdown.ts';
@@ -162,14 +162,37 @@ function tidiedLine(line: string): string {
   return plainWords ? `**${escapeInlineMarkdown(tokens.map((token) => token.text).join(''))}**` : words;
 }
 
+/** A part of pasted Markdown: tidied words, or a table read from its rows (`source`). */
+export type MarkdownPart = { words: string } | { grid: PastedGrid; source: string };
+
+/** Most tables a paste is read into. */
+export const MOST_PASTED_TABLES = 10;
+
+/** Longest Markdown read for the tables in it. */
+const MOST_MARKDOWN_PARTS_CHARS = 200_000;
+
 /**
- * Markdown tidied into lines: code blocks as inline code, quotes and rules
- * dropped, `*` and `+` bullets as `-`, loose stars escaped, headings bold,
- * runs of blank lines as one. `undefined` when it holds a table.
+ * Markdown tidied into lines and cut where it holds tables: code blocks
+ * as inline code, quotes and rules dropped, `*` and `+` bullets as `-`,
+ * loose stars escaped, headings bold, runs of blank lines as one; rows
+ * of pipes that read as a table become a table part, other rows of pipes
+ * stay lines. `undefined` when it is too long or holds more than
+ * {@link MOST_PASTED_TABLES} tables.
  */
-function tidiedMarkdown(text: string): string | undefined {
-  const source = text.replaceAll('\t', '  ').split(/\r\n|\r|\n/);
-  const lines: string[] = [];
+export function markdownParts(text: string): MarkdownPart[] | undefined {
+  if (text.length > MOST_MARKDOWN_PARTS_CHARS) return undefined;
+  const source = text.split(/\r\n|\r|\n/);
+  const parts: MarkdownPart[] = [];
+  let lines: string[] = [];
+  let tables = 0;
+  const endWords = (): void => {
+    const words = lines
+      .filter((line, index) => line !== '' || (lines[index - 1] ?? '') !== '')
+      .join('\n')
+      .replace(/\n$/, '');
+    if (words !== '') parts.push({ words });
+    lines = [];
+  };
   let fence: { run: string; quoted: boolean } | undefined;
   for (let at = 0; at < source.length; at++) {
     const line = source[at]!;
@@ -189,15 +212,29 @@ function tidiedMarkdown(text: string): string | undefined {
     }
     let end = at;
     while (end < source.length && isPipeRow(source[end]!.trim())) end++;
-    if (end > at && isMarkdownTable(source.slice(at, end).join('\n'))) return undefined;
+    if (end === at) {
+      lines.push(tidiedLine(line));
+      continue;
+    }
+    const rows = source.slice(at, end).join('\n').trim().replaceAll('\t', ' ');
+    const grid = pastedGrid(rows, '', false);
     // Rows of pipes that are not a table are ordinary lines.
-    for (const row of source.slice(at, Math.max(end, at + 1))) lines.push(tidiedLine(row));
-    at = Math.max(end, at + 1) - 1;
+    if (grid === undefined) lines.push(...source.slice(at, end).map(tidiedLine));
+    else if (++tables > MOST_PASTED_TABLES) return undefined;
+    else {
+      endWords();
+      parts.push({ grid, source: rows });
+    }
+    at = end - 1;
   }
-  return lines
-    .filter((line, index) => line !== '' || (lines[index - 1] ?? '') !== '')
-    .join('\n')
-    .replace(/\n$/, '');
+  endWords();
+  return parts;
+}
+
+/** Markdown tidied into lines (see {@link markdownParts}); `undefined` when it holds a table or nothing. */
+function tidiedMarkdown(text: string): string | undefined {
+  const [first, second] = markdownParts(text.replaceAll('\t', '  ')) ?? [];
+  return first !== undefined && second === undefined && 'words' in first ? first.words : undefined;
 }
 
 /* ------------------------------------------------------------------------ */

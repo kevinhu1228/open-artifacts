@@ -146,7 +146,7 @@ import {
   textAlignOf,
   type TableCellDividers,
 } from './look.ts';
-import { clipToRect, drawRasterTextLines, layoutRasterTextLines, traceRoundedRect, type RasterLine, type TextLook } from './raster-text.ts';
+import { clipToRect, drawRasterTextLines, layoutRasterTextLines, rasterTableRowHeight, traceRoundedRect, type RasterLine, type TextLook } from './raster-text.ts';
 import { canvasFontFor, truncateToWidth } from './text-layout.ts';
 
 /** What a board picture is painted from. */
@@ -262,9 +262,7 @@ export function layoutRasterTableCells(ctx: Ctx, table: TableElement, scheme: Co
       };
     }),
   );
-  const heights = laid.map(
-    (row) => Math.max(1, ...row.map((cell) => cell.lines.length)) * (row[0]?.look.px ?? 16) * TABLE_CELL_PADDING.line + 2 * TABLE_CELL_PADDING.padY + 1,
-  );
+  const heights = laid.map((row) => rasterTableRowHeight(row.map((cell) => cell.lines.length), row[0]?.look.px ?? 16));
   return { laid, heights };
 }
 

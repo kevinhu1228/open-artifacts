@@ -127,6 +127,40 @@ describe('a table pasted from another app', () => {
   });
 });
 
+describe('tables as spreadsheet apps copy them', () => {
+  it('keeps the formatting and fills of a sheet copied with a style block before the table', () => {
+    const cell = (style: string, words: string): string => `<td style="overflow:hidden;padding:2px 3px 2px 3px;vertical-align:bottom;${style}">${words}</td>`;
+    const html =
+      '<meta charset="utf-8"><google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #cccccc;}br {mso-data-placement:same-cell;}--></style>' +
+      '<table xmlns="http://www.w3.org/1999/xhtml" cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;width:0px;border-collapse:collapse;border:none" data-sheets-root="1">' +
+      '<colgroup><col width="100"/><col width="100"/></colgroup><tbody>' +
+      `<tr style="height:21px;">${cell('font-weight:bold;', 'Item')}${cell('font-weight:bold;', 'Cost')}</tr>` +
+      `<tr style="height:21px;">${cell('background-color:#ffff00;', 'Tea')}${cell('font-style:italic;', '3')}</tr>` +
+      '</tbody></table></google-sheets-html-origin>';
+    const grid = pastedGrid('Item\tCost\nTea\t3', html, false);
+    assert.deepEqual(grid?.rows, [
+      ['Item', 'Cost'],
+      ['Tea', '3'],
+    ]);
+    assert.deepEqual(grid?.looks, { '1.0': { fill: '#ffff00' }, '1.1': { marks: [{ italic: true, start: 0, end: 1 }] } });
+  });
+
+  it('keeps the formatting of a workbook copied as a whole page with styles and fragment marks', () => {
+    const html =
+      '<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">\r\n<head>\r\n<meta name=ProgId content=Excel.Sheet>\r\n<style>\r\n<!--table\r\n\t{mso-displayed-decimal-separator:"\\.";}\r\n.xl65\r\n\t{font-weight:700;}\r\n-->\r\n</style>\r\n</head>\r\n\r\n<body link="#467886" vlink="#96607D">\r\n\r\n' +
+      '<table border=0 cellpadding=0 cellspacing=0 width=174 style=\'border-collapse:collapse;width:130pt\'>\r\n<!--StartFragment-->\r\n <col width=87 span=2 style=\'width:65pt\'>\r\n' +
+      ' <tr height=20 style=\'height:15.0pt\'>\r\n  <td height=20 width=87 style=\'height:15.0pt;width:65pt;background:#FFC7CE\'><b>Name</b></td>\r\n  <td width=87 style=\'width:65pt\'>Score</td>\r\n </tr>\r\n' +
+      ' <tr height=20 style=\'height:15.0pt\'>\r\n  <td height=20 style=\'height:15.0pt;background:#C6EFCE\'><b>Ann</b></td>\r\n  <td align=right>9</td>\r\n </tr>\r\n<!--EndFragment-->\r\n</table>\r\n\r\n</body>\r\n\r\n</html>\r\n';
+    const grid = pastedGrid('Name\tScore\r\nAnn\t9\r\n', html, false);
+    assert.deepEqual(grid?.rows, [
+      ['Name', 'Score'],
+      ['Ann', '9'],
+    ]);
+    // The first row is the header: its bold and fill are the header's own.
+    assert.deepEqual(grid?.looks, { '1.0': { marks: [{ bold: true, start: 0, end: 3 }], fill: '#c6efce' } });
+  });
+});
+
 describe('a pasted grid as a table item', () => {
   it('writes the formatting into the cells, the fills by row and column, and the header the grid has', () => {
     const grid = pastedGrid('| a | b |\n|---|---|\n| **c** | d |', '', false);

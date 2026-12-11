@@ -649,9 +649,16 @@ function readHtmlLines(html: string, altAsWords: boolean, root?: Layout, amounts
 /* Checking against the plain text                                          */
 /* ------------------------------------------------------------------------ */
 
+const WORD_CHAR = /[\p{Extended_Pictographic}\p{N}\p{L}]/gu;
+
+/** A text's letters, digits and emoji, in order: what is matched against the plain text when spaces and punctuation may differ. */
+function wordCharsOf(text: string): string[] {
+  return text.match(WORD_CHAR) ?? [];
+}
+
 /** How many letters, digits and emoji a text has, web addresses left out. */
 export function wordCharCount(text: string): number {
-  return text.replace(/(?:https|http):\/\/[^\s]+/gi, '').match(/[\p{Extended_Pictographic}\p{N}\p{L}]/gu)?.length ?? 0;
+  return wordCharsOf(text.replace(/(?:https|http):\/\/[^\s]+/gi, '')).length;
 }
 
 /** A line of plain text with the list label it starts with (`1.`, `a)`, `o`, a fence) taken off. */
@@ -750,4 +757,48 @@ export function linesOfPastedHtml(html: string, text: string, altAsWords: boolea
   const lead = keepEdges && text.startsWith(' ') ? ' ' : '';
   const trail = keepEdges && text.endsWith(' ') ? ' ' : '';
   return placed.map((line) => linePaddedWith(line, lead + (ticks.get(line) ?? ''), trail));
+}
+
+/**
+ * Clipboard HTML in parts (the words around a paste's tables), each part
+ * read into lines and checked with the others against the plain text:
+ * the lines and the tables' cells (`cells`, a list for each table) must
+ * hold every word of it, and the cells' letters and then the lines must
+ * stand in it in order. Each line comes with the part it was read from
+ * (a blank line goes with the line after it; -1 for none).
+ */
+export function linesOfPastedHtmlParts(
+  parts: readonly string[],
+  cells: readonly (readonly string[])[],
+  text: string,
+  altAsWords: boolean,
+): { lines: PastedLine[]; partOf: number[] } | undefined {
+  const reads: ReadHtml[] = [];
+  for (const part of parts) {
+    const read = readHtmlLines(part, altAsWords);
+    if (read === undefined) return undefined;
+    reads.push(read);
+  }
+  const lines = reads.flatMap((read) => read.lines);
+  if (lines.length > PASTE_READ_LIMITS.lines) return undefined;
+  const blankBefore = new Set<number>();
+  const partOfLine = new Map<PastedLine, number>();
+  let offset = 0;
+  reads.forEach((read, part) => {
+    for (const at of read.blankBefore) if (at < read.lines.length) blankBefore.add(offset + at);
+    for (const line of read.lines) partOfLine.set(line, part);
+    offset += read.lines.length;
+  });
+  const words = reads.flatMap((read, part) => [...read.lines.map((line) => line.text), ...(cells[part] ?? [])]).join('\n');
+  if (wordCharCount(withoutListLabels(text)) > wordCharCount(`${words}\n${lines.map(labelWords).join('')}`)) return undefined;
+  const letters = wordCharsOf(words).join('');
+  if (placedInPlainText([{ text: letters, marks: [] }], blankBefore, text) === undefined) return undefined;
+  const placed = placedInPlainText(lines, blankBefore, text);
+  if (placed === undefined) return undefined;
+  const partOf = placed.map((line, at) => {
+    const owner = line.text === '' ? placed[at + 1] : line;
+    return owner === undefined ? -1 : (partOfLine.get(owner) ?? -1);
+  });
+  const ticked = placed.map((line) => linePaddedWith(line, reads[partOfLine.get(line) ?? 0]?.ticks.get(line) ?? ''));
+  return { lines: ticked, partOf };
 }

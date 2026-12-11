@@ -468,11 +468,6 @@ function markdownTableGrid(text: string): ReadGrid | undefined {
   };
 }
 
-/** Whether text is a Markdown table that pastes as a table. */
-export function isMarkdownTable(text: string): boolean {
-  return markdownTableGrid(text) !== undefined;
-}
-
 /* ------------------------------------------------------------------------ */
 /* Choosing the grid                                                        */
 /* ------------------------------------------------------------------------ */
@@ -585,6 +580,12 @@ function withoutFormulaGuards(grid: ReadGrid): ReadGrid {
       }),
     ),
   };
+}
+
+/** One table of clipboard HTML (and nothing around it) as a grid with its looks, read against the plain text. */
+export function pastedHtmlTable(html: string, text: string): PastedGrid | undefined {
+  const grid = htmlTableGrid(html, text);
+  return grid && gridWithLooks(grid, false);
 }
 
 /**

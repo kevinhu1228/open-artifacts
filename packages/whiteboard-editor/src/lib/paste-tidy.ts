@@ -7,7 +7,7 @@
  * tool's private data) refused.
  */
 
-import { clipboardTextIsFileNames, decodeHtmlEntities, htmlPieces, lonePictureHtml, ownClipboardHtml } from '@openartifactsai/whiteboard-core';
+import { clipboardTextIsFileNames, decodeHtmlEntities, htmlPieces, htmlWithTablesAsLines, lonePictureHtml, ownClipboardHtml } from '@openartifactsai/whiteboard-core';
 import { isImageFile } from './media.ts';
 
 /** The flavors of a paste. */
@@ -150,9 +150,10 @@ function sharesNothing(html: string): boolean {
  * A paste tidied: the same flavors when there is nothing to change,
  * `"nothing"` when the clipboard carries nothing usable (the paste is
  * refused), else new flavors. `plain` is a paste as plain text (no
- * pictures are taken out of the HTML then).
+ * pictures are taken out of the HTML then); `inText`, a paste into a text
+ * (tables among the words become lines of tab-separated cells).
  */
-export function tidyPaste(pasted: PastedFlavors, plain: boolean): PastedFlavors | 'nothing' {
+export function tidyPaste(pasted: PastedFlavors, plain: boolean, inText = false): PastedFlavors | 'nothing' {
   if (pasted.html.length > TIDY_HTML_LIMIT || ownClipboardHtml(pasted.html)) return pasted;
   const { html: cleanHtml, emoji } = withoutChatClutter(pasted.html);
   let html = cleanHtml;
@@ -168,7 +169,7 @@ export function tidyPaste(pasted: PastedFlavors, plain: boolean): PastedFlavors 
   const pictures = files.filter(isImageFile);
   const alt = lonePictureAlt(pasted.html);
   if (pictures.length === 1 && pictures[0] !== undefined && alt !== '') pictureWords.set(pictures[0], alt);
-  if (words) return { text, html, files };
+  if (words) return { text, html: inText && !plain ? htmlWithTablesAsLines(text, html) : html, files };
   if (files.length > 0) {
     return { text: '', html: alt === '' ? '<img>' : `<img alt="${alt.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">`, files };
   }
