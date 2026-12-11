@@ -10,6 +10,7 @@
  */
 
 import { CLAIM_FADE_MS, elementBounds, elementLayoutBox, shownTurn, unionBounds, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
+import { useTurn } from '../services/agent-turn.ts';
 import { useAsk } from '../state/ask.ts';
 import { useBoard } from '../state/board.ts';
 import { useMeasures } from '../state/measures.ts';
@@ -21,6 +22,7 @@ import { anchorPlace, isCommentDraft, useCommentDrag, useComments } from './comm
 import { useClaimViews, useFading, useMyColor } from './hooks.ts';
 import { peersOnPage, useCollabPeers } from './peers.ts';
 import { PeerSketches } from './PeerSketches.tsx';
+import { TurnMarks } from '../ui/TurnLayer.tsx';
 
 /** Most elements of one peer's selection drawn. */
 const MAX_PEER_RINGS = 60;
@@ -57,13 +59,19 @@ function boundsOf(ids: readonly string[], byId: ReadonlyMap<string, BoardElement
   return boxes;
 }
 
-/** Claim frames, fading out when the agent lets go. */
+/**
+ * Claim frames, fading out when the agent lets go. The frames of claims asked
+ * from this page stand still while the agent waits on the person, and fade as
+ * soon as its turn ends.
+ */
 function ClaimFrames() {
   const claims = useFading(useClaimViews(), CLAIM_FADE_MS);
+  const waits = useTurn((state) => state.turn.phase === 'waits');
+  const over = useTurn((state) => state.turn.justEnded);
   return (
     <>
       {claims.map((claim) => (
-        <g key={claim.key} className="wb-claim" data-leaving={claim.leaving ? '' : undefined}>
+        <g key={claim.key} className="wb-claim" data-leaving={claim.leaving || (claim.mine && over) ? '' : undefined} data-still={claim.mine && waits ? '' : undefined}>
           <Rect box={claim.frame} className="wb-claim-fill" color={claim.color} radius={12} />
           <Rect box={claim.frame} className="wb-claim-edge" color={claim.color} radius={12} />
         </g>
@@ -166,6 +174,7 @@ export function CollabBoardLayer() {
       <PeerSelections />
       <PeerSketches />
       <ClaimFrames />
+      <TurnMarks />
       <AskAreas />
       <CommentAreas />
     </svg>

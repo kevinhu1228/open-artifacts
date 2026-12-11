@@ -1964,7 +1964,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         { op: 'update', path: 'board/pages', data: { pages: { p9: { name: 'Risks', at: 9 } } } },
         { op: 'set', path: 'elements/r', data: { page: 'p9', type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'pink', text: 'risk', by: 'agent' } },
       ])]);
-      assert.ok(await p.waitFor(`${label} === 'Three, 4 pages'`, 5000), 'the new page joins the list');
+      assert.ok(await p.waitFor(`${label} === 'Three, 4 pages, changed'`, 5000), 'the new page joins the list, marked as changed');
       assert.equal(Object.keys(pages()).length, 4, 'and the update keeps the other pages');
       assert.equal(await p.evaluate(shown('r')), false, 'its element stays on its page');
       await openPage('p9');
@@ -5465,7 +5465,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor(ready, 10000));
         assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="More shapes"]')`), null, 'no caret on a touch screen');
         assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="Section"]')`), null, 'the section moves under Shapes');
-        assert.ok(await p.evaluate(`${dividers} > 0`), 'a 390px window has room for the dividers');
+        assert.ok(await p.waitFor(`${dividers} > 0`, 3000), 'a 390px window has room for the dividers');
         await clickOn(p, `document.querySelector('${tools} button[aria-label="Shapes"]')`);
         assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Shapes"] button[aria-label="Arrow"]') && document.querySelector('.wb-tray[aria-label="Shapes"] button[aria-label="Section"]')`, 3000), 'the tray offers the arrow and the section');
         await p.press('Escape');
@@ -5504,6 +5504,187 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         waiting.child?.kill('SIGTERM');
         await waiting.exited;
       }
+    });
+  });
+
+  describe('whiteboard polish: following and presence', { skip: noBrowser }, () => {
+    const at = selector => `document.querySelector('${selector}')`;
+    const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    /** Keeps every announcement: the next one replaces what the live region says. */
+    const hear = p => p.evaluate(`(() => {
+      window.__heard = [];
+      new MutationObserver(() => { const text = document.querySelector('.wb-announcer')?.textContent; if (text) window.__heard.push(text); })
+        .observe(document.body, { subtree: true, childList: true, characterData: true });
+    })()`);
+    const said = text => `window.__heard.some(each => each.startsWith(${JSON.stringify(text)}))`;
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    /** A board of two pages, "First" and "Second", with `elements` (`page: 'p2'` puts one on the second). */
+    const pagedBoard = (name, elements) => {
+      const board = tmpDir(name);
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Presence', order: Object.keys(elements) }));
+      fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'First', at: 1 }, p2: { name: 'Second', at: 2 } } }));
+      for (const [id, element] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(element));
+      return board;
+    };
+    const shape = (text, x, extra = {}) => ({ type: 'shape', kind: 'rect', x, y: 0, w: 160, h: 100, color: 'yellow', text, ...extra });
+    /** Says `patch` in the room as another tab, `client`. */
+    const presence = (p, client, patch) =>
+      p.evaluate(`fetch(new URL('_api/presence', location.href), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify({ client, patch })}) }).then(r => r.status)`);
+    const openList = async p => {
+      if (!await p.evaluate(`!!${at('[data-wb-pages-list]')}`)) await p.click(...await p.evaluate(center('[data-wb-pages-button]')));
+      assert.ok(await p.waitFor(at('[data-wb-page-row="p2"] [data-wb-page-name]'), 3000), 'the pages list did not open');
+    };
+
+    it('shows who is on each page, follows a face, hangs the follow tab, and stops when they follow back', { timeout: 60000 }, async () => {
+      const board = pagedBoard('whiteboard-presence', { a: shape('first', 0), b: shape('second', 0, { page: 'p2' }) });
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl, { ready });
+      const face = '[data-wb-page-row="p1"] [data-wb-page-faces] [data-wb-face="u-ada"]';
+      const tab = '.wb-follow .wb-follow-tab';
+      try {
+        assert.ok(await p.waitFor(`!!${at('.wb-elements [data-wb-id="a"]')}`, 10000));
+        const peers = `fetch(new URL('_api/peers', location.href)).then(r => r.json()).then(b => b.peers.map(peer => peer.id))`;
+        assert.ok(await p.waitFor(`${peers}.then(ids => ids.length === 1)`, 5000), 'this tab is not in the room');
+        const [self] = await p.evaluate(peers);
+        // Two tabs of one person count once; this tab is not shown.
+        for (const client of ['fake-ada', 'fake-ada-2']) assert.equal(await presence(p, client, { user: 'u-ada', camera: { x: -50, y: -50, zoom: 1 }, viewport: { w: 1000, h: 700 } }), 200);
+        assert.equal(await presence(p, 'fake-bo', { user: 'u-bo', page: 'p2' }), 200);
+
+        await openList(p);
+        assert.ok(await p.waitFor(`${at(face)} && document.querySelectorAll('[data-wb-page-row="p2"] [data-wb-face]').length === 1`, 5000), 'no faces on the pages people are on');
+        assert.equal(await p.evaluate(`document.querySelectorAll('[data-wb-page-row="p1"] [data-wb-face]').length`), 1, 'one person, or this tab, shows twice');
+        assert.match(await p.evaluate(`document.getElementById('wb-page-faces-p1').textContent`), /^On this page: \S/);
+        assert.ok(await p.evaluate(`${at('[data-wb-page-row="p1"] [data-wb-page-name]')}.getAttribute('aria-describedby').split(' ').includes('wb-page-faces-p1')`), 'the row does not say who is there');
+
+        // A click on the face follows them: the tab hangs from the top edge, with an outline round the board.
+        await hear(p);
+        await p.click(...await p.evaluate(center(face)));
+        assert.ok(await p.waitFor(`!!${at(tab)} && !!${at('.wb-follow[data-framed]')}`, 5000), 'no follow tab after a click on the face');
+        assert.match(await p.evaluate(`${at(tab)}.textContent`), /Stop$/);
+        assert.ok(await p.waitFor(said('Following '), 3000), `following was not said: ${await p.evaluate('JSON.stringify(window.__heard)')}`);
+
+        // On a phone-sized touch screen the top bars hide while following a person.
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await p.waitFor(`document.documentElement.hasAttribute('data-wb-bars-hide')`, 3000), 'the bars stay on a small touch screen');
+        await p.cdp('Emulation.clearDeviceMetricsOverride');
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+        assert.ok(await p.waitFor(`!document.documentElement.hasAttribute('data-wb-bars-hide')`, 3000), 'the bars stay hidden on a wide screen');
+
+        // Following each other would go round in circles: once they follow back, this tab stops.
+        await pause(1700);
+        assert.equal(await presence(p, 'fake-ada', { follows: self }), 200);
+        assert.ok(await p.waitFor(`!${at('.wb-follow')}`, 5000), 'still following someone who follows back');
+        assert.ok(await p.waitFor(said('Stopped following '), 3000), 'stopping was not said');
+
+        // They ask everyone to follow: this tab follows; after Escape a note offers to follow again.
+        assert.equal(await presence(p, 'fake-ada', { follows: null, leading: 7 }), 200);
+        assert.ok(await p.waitFor(`!!${at(tab)}`, 5000), 'a new ask to follow is not followed');
+        await p.press('Escape');
+        const asked = '.wb-follow [data-wb-follow-asked]';
+        assert.ok(await p.waitFor(`!${at(tab)} && !!${at(asked)}`, 5000), 'no note when someone asks everyone to follow');
+        assert.equal(await p.evaluate(`${at(asked)}.getAttribute('aria-label')`), 'Asked to follow');
+        assert.match(await p.evaluate(`${at(asked)}.textContent`), / asked everyone to followFollow$/);
+        assert.equal(await p.evaluate(`!!${at('.wb-follow[data-framed]')}`), false, 'the board is framed while not following');
+        await p.click(...await p.evaluate(center(`${asked} button`)));
+        assert.ok(await p.waitFor(`!!${at(tab)} && !${at(asked)}`, 5000), 'Follow on the note does not follow');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('opens a page\'s menu with a right-click and with Shift-F10, keeping the row picked and giving the focus back', { timeout: 60000 }, async () => {
+      const board = pagedBoard('whiteboard-page-menu', { a: shape('first', 0), b: shape('second', 0, { page: 'p2' }) });
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl, { ready });
+      const name = '[data-wb-page-row="p2"] [data-wb-page-name]';
+      const menuOpen = `${at('[data-wb-page-row="p2"] [data-wb-page-menu]')}?.getAttribute('aria-expanded') === 'true'`;
+      try {
+        await openList(p);
+        await p.rightClick(...await p.evaluate(center(name)));
+        assert.ok(await p.waitFor(menuOpen, 3000), 'a right-click on the row did not open its menu');
+        assert.notEqual(await p.evaluate(`getComputedStyle(${at('[data-wb-page-row="p2"]')}).backgroundColor`), 'rgba(0, 0, 0, 0)', 'the row lost its picked look');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${menuOpen})`, 3000));
+
+        await openList(p);
+        await p.evaluate(`${at(name)}.focus()`);
+        await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+        await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+        assert.ok(await p.waitFor(menuOpen, 3000), 'Shift-F10 did not open the row\'s menu');
+        assert.ok(await p.waitFor(`!!document.activeElement?.closest('[role=menu]')`, 3000), 'the menu did not take the focus');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!(${menuOpen}) && document.activeElement === ${at(name)}`, 3000), `the focus went to ${await p.evaluate('document.activeElement?.outerHTML.slice(0, 80)')}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('marks what the agent changes, counts changes out of view, dots the pages it changed and says what it did', { timeout: 90000 }, async () => {
+      const board = pagedBoard('whiteboard-turn', { a: shape('first', 0), far: shape('far', 9000), b: shape('second', 0, { page: 'p2' }) });
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      const write = (...ops) => run.json(['write-db', board, JSON.stringify(ops)]);
+      const text = (id, value) => ({ op: 'update', path: `elements/${id}`, data: { text: value } });
+      const banner = `document.querySelector('[data-wb-follow-agent-banner] [role=group][aria-label="Following the agent"]')`;
+      const pill = `document.querySelector('[role=group][aria-label="Changed while the agent works"]')`;
+      try {
+        assert.ok(await p.waitFor(`!!${at('.wb-elements [data-wb-id="a"]')} && window.__openArtifactsWhiteboard?.state().camera.zoom > 0`, 10000));
+        await p.evaluate('window.__openArtifactsWhiteboard.setCamera({ x: -300, y: -200, zoom: 1 })');
+        // The first outside write makes the agent busy; what it changes next is marked.
+        await write(text('a', 'first again'));
+        await pause(1200);
+        await write(text('a', 'first, third time'));
+        assert.ok(await p.waitFor(`document.querySelectorAll('.wb-turn-mark').length > 0`, 5000), 'what the agent changed is not marked');
+        assert.ok(await p.waitFor(`!!${at('.wb-turn-cursor')}`, 3000), 'no agent cursor while it works');
+
+        // A change out of view is work to follow; once following stops, the next one is counted instead.
+        await write(text('far', 'far, changed'));
+        assert.ok(await p.waitFor(banner, 5000), 'a change out of view is not followed');
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().camera.x > 5000`, 5000), 'the view did not go to the change');
+        // On a phone-sized touch screen the top bars move down under the tab while following the agent.
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 480, height: 800, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await p.waitFor(`document.documentElement.hasAttribute('data-wb-bars-drop') && !!${banner}`, 3000), 'the bars do not move down on a small touch screen');
+        await p.cdp('Emulation.clearDeviceMetricsOverride');
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+        assert.ok(await p.waitFor(`!document.documentElement.hasAttribute('data-wb-bars-drop')`, 3000), 'the bars stay down on a wide screen');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${banner}`, 3000), 'Escape did not stop following');
+        await write(text('a', 'first, fourth time'));
+        assert.ok(await p.waitFor(pill, 5000), 'a change out of view is not counted');
+        assert.match(await p.evaluate(`${pill}.textContent`), /1 to see/);
+
+        // A change on the other page puts a dot on the pages button and the page's row, until the page opens.
+        await write(text('b', 'second, changed'));
+        assert.ok(await p.waitFor(`!!${at('[data-wb-pages-button] [data-wb-changed-dot]')}`, 5000), 'no dot on the pages button');
+        assert.equal(await p.evaluate(`${at('[data-wb-pages-button]')}.getAttribute('aria-label')`), 'First, 2 pages, changed');
+        await openList(p);
+        assert.equal(await p.evaluate(`${at('[data-wb-page-row="p2"] [data-wb-page-name]')}.getAttribute('aria-label')`), 'Second, changed');
+        assert.ok(await p.evaluate(`!!${at('[data-wb-page-row="p2"] [data-wb-changed-dot]')}`), 'no dot on the page\'s row');
+        await p.click(...await p.evaluate(center('[data-wb-page-row="p2"] [data-wb-page-name]')));
+        assert.ok(await p.waitFor(`!${at('[data-wb-pages-button] [data-wb-changed-dot]')}`, 3000), 'opening the page left its dot');
+
+        // Once the agent stops, a line says what it did.
+        assert.ok(await p.waitFor(`/updated \\d+ items?$/.test(${at('.wb-done')}?.textContent ?? '')`, 20000), 'nothing said what the agent did');
+        assert.ok(await p.waitFor(`document.querySelectorAll('.wb-turn-mark').length === 0`, 3000), 'the marks stay after the turn');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
+    it('shows the agent at work on an empty board, and how long it usually takes', { timeout: 60000 }, async () => {
+      const board = tmpDir('whiteboard-empty-wait');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Empty', order: [] }));
+      const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const p = await browser.load(boardUrl, { ready });
+      const label = `${at('.wb-empty-agent .wb-cursor-name')}?.textContent`;
+      try {
+        await run.json(['write-db', board, JSON.stringify([{ op: 'update', path: 'board/meta', data: { title: 'Empty board' } }])]);
+        assert.ok(await p.waitFor(`!!${at('.wb-empty-stage')}`, 5000), 'no agent on the empty board while it works');
+        assert.equal(await p.evaluate(`${at('.wb-empty-busy [role=status]')}.textContent`), 'The agent is working\u2026');
+        assert.ok(await p.waitFor(`${label} === 'Usually a minute or two'`, 6000), `the line stays ${await p.evaluate(label)}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
 });

@@ -3,9 +3,11 @@
  *
  * Following a peer eases this page's camera toward the board area they see
  * (their published `view`, clear of their chrome) on every frame, until the
- * person moves the view themselves, presses Escape or the peer leaves. When
- * they are on another page of the board, that page opens first (not while
- * the person is typing in an item, and at most once a second).
+ * person moves the view themselves, presses Escape, the peer leaves or the
+ * peer starts following this page back. When they are on another page of
+ * the board, that page opens first (not while the person is typing in an
+ * item, and at most once a second). The page publishes whom it follows
+ * (`follows`), so a leader can count followers and a loop can end.
  *
  * "Follow me" publishes a `leading` serial; other pages follow a new serial
  * on their own (a few times a minute at most, so nobody is dragged around
@@ -22,11 +24,11 @@ import { useCamera, zoomRange } from '../state/camera.ts';
 import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
 import { announce } from './announce.ts';
-import { allowAutoFollow, LEADING_REBROADCAST_MS, peerViewArea } from './follow-rules.ts';
+import { allowAutoFollow, FOLLOW_STOP_WORDS, followsBack, LEADING_REBROADCAST_MS, peerViewArea } from './follow-rules.ts';
 import { useCollabPeers } from './peers.ts';
 import { publishPresence } from './presence.ts';
 
-export { allowAutoFollow, AUTO_FOLLOW_WINDOW_MS, LEADING_REBROADCAST_MS, MAX_AUTO_FOLLOWS, peerViewArea } from './follow-rules.ts';
+export { allowAutoFollow, AUTO_FOLLOW_WINDOW_MS, followerCount, LEADING_REBROADCAST_MS, MAX_AUTO_FOLLOWS, peerViewArea } from './follow-rules.ts';
 
 /** True when a camera write came from the follow loop, not the person. */
 let driving = false;
@@ -101,19 +103,40 @@ export function startFollow(): () => void {
     frame = 0;
   });
 
-  // Who is followed changes: announce it and start or stop the loop.
+  // Who is followed changes: publish and announce it, and start or stop the loop.
   let autoFollowed: string | null = null;
+  let followedSince = 0;
+  let followedName: string | undefined;
+  /** What to say when following ends next, when it is not the person stopping it. */
+  let stopWords: string | undefined;
   stops.push(
     usePresence.subscribe((state, previous) => {
       if (state.following === previous.following) return;
       if (state.following !== autoFollowed) autoFollowed = null;
+      publishPresence({ follows: state.following });
       if (state.following !== null) {
-        const name = useCollabPeers.getState().peers.get(state.following)?.name ?? 'someone';
-        announce(`Following ${name}`);
+        followedSince = Date.now();
+        followedName = useCollabPeers.getState().peers.get(state.following)?.name;
+        stopWords = undefined;
+        announce(FOLLOW_STOP_WORDS.began(followedName ?? 'someone'));
         run();
       } else if (previous.following !== null) {
-        announce('Stopped following');
+        const gone = !useCollabPeers.getState().peers.has(previous.following);
+        announce(stopWords ?? (gone ? FOLLOW_STOP_WORDS.left : FOLLOW_STOP_WORDS.stopped(followedName)));
+        stopWords = undefined;
       }
+    }),
+  );
+  // The person followed follows this page back: following ends.
+  stops.push(
+    useCollabPeers.subscribe((state) => {
+      const id = usePresence.getState().following;
+      if (id === null) return;
+      const peer = state.peers.get(id);
+      if (peer !== undefined) followedName = peer.name;
+      if (!followsBack(peer, session.peerId, followedSince, Date.now())) return;
+      stopWords = FOLLOW_STOP_WORDS.stopped(peer?.name);
+      usePresence.getState().follow(null);
     }),
   );
 
@@ -162,6 +185,7 @@ export function startFollow(): () => void {
   stops.push(() => {
     if (rebroadcast !== undefined) clearInterval(rebroadcast);
     if (usePresence.getState().leading) publishPresence({ leading: null });
+    if (usePresence.getState().following !== null) publishPresence({ follows: null });
   });
 
   // ---- others' "Follow me": follow new serials, unfollow when they stop ----
@@ -175,6 +199,7 @@ export function startFollow(): () => void {
           seen.delete(id);
           if (known !== undefined && autoFollowed === id && usePresence.getState().following === id) {
             autoFollowed = null;
+            stopWords = FOLLOW_STOP_WORDS.unasked(peer.name);
             usePresence.getState().follow(null);
           }
           continue;
@@ -192,7 +217,11 @@ export function startFollow(): () => void {
     }),
   );
 
-  if (usePresence.getState().following !== null) run();
+  if (usePresence.getState().following !== null) {
+    followedSince = Date.now();
+    publishPresence({ follows: usePresence.getState().following });
+    run();
+  }
   return () => {
     for (const stop of stops.reverse()) stop();
   };

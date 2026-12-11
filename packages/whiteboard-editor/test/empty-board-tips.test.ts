@@ -1,7 +1,7 @@
 /**
  * Tests of the empty board's tips: which tips apply (keyboard or touch,
  * cursor chat, prototypes), what ends one, which keys leave it up, and
- * the hints that rotate while the agent works.
+ * the working line while the agent works.
  */
 
 import assert from 'node:assert/strict';
@@ -9,14 +9,16 @@ import { describe, it } from 'node:test';
 import {
   TIP_ENDING_EVENTS,
   TIP_SCENE_MS,
-  WORKING_HINTS_BOARD_BASICS,
-  WORKING_HINTS_SHARING,
   agentWho,
   dismissesTip,
   emptyBoardTips,
   pickTip,
   startedLine,
-  workingHintLines,
+  waitingLineAt,
+  WAITING_LABEL_MS,
+  WAITING_LATE,
+  WAITING_LATE_MS,
+  WAITING_USUAL,
   workingLabel,
   type EmptyTipOptions,
 } from '../src/collab/empty-tips.ts';
@@ -94,9 +96,10 @@ describe('what hides a tip', () => {
 });
 
 describe('while the agent works', () => {
-  it('rotates board basics then sharing, and only sharing on touch', () => {
-    assert.deepEqual(workingHintLines(false), [...WORKING_HINTS_BOARD_BASICS, ...WORKING_HINTS_SHARING]);
-    assert.deepEqual(workingHintLines(true), WORKING_HINTS_SHARING);
+  it('says the agent is working, then how long it usually takes, then that it takes longer', () => {
+    assert.deepEqual(waitingLineAt(0, 'Agent'), { text: 'The agent is working\u2026', forMs: WAITING_LABEL_MS });
+    assert.deepEqual(waitingLineAt(WAITING_LABEL_MS, 'Agent'), { text: WAITING_USUAL, forMs: WAITING_LATE_MS - WAITING_LABEL_MS });
+    assert.equal(waitingLineAt(WAITING_LATE_MS, 'Agent').text, WAITING_LATE);
   });
 
   it('says who is working', () => {

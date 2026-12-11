@@ -9,8 +9,11 @@
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '@openartifactsai/ui';
 import { useAgent } from '../services/agent.ts';
+import { avatarInk } from '../lib/avatar.ts';
+import { maybeSession } from '../services/session.ts';
 import { usePresence } from '../state/presence.ts';
 import { Card, ChromeButton, Tip } from '../ui/chrome.tsx';
+import { FollowTab, useBarsShift } from '../ui/FollowTab.tsx';
 import { AskPanel } from './AskPanel.tsx';
 import { askStatusLabel, isAskPending } from './ask-status.ts';
 import { useAsks, type LocalAsk } from './asks.ts';
@@ -18,6 +21,8 @@ import { AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgentBadge } from './CommentPins.tsx';
 import { boardComments } from './comments.ts';
 import { EmptyBoard } from './EmptyBoard.tsx';
+import { askingPeer, followerCount } from './follow-rules.ts';
+import { useMyColor } from './hooks.ts';
 import { useCollabPeers } from './peers.ts';
 
 /** Most characters of a request shown in its status row. */
@@ -63,31 +68,64 @@ function CommentsPanel() {
   return <AllComments comments={boardComments} agent={agent} top={60} hint="Turn on Comments, then click the board or drag across an area." />;
 }
 
-/** "Following …" or "Follow me is on", with a Stop button. */
+/** The words of the follow tab. */
+export const FOLLOW_TAB_WORDS = {
+  following: (name: string): string => `Following ${name.split(/\s+/u)[0] || name}`,
+  asked: 'You asked everyone to follow',
+  followers: (count: number): string => (count === 1 ? '1 person is following you' : `${count} people are following you`),
+  followingLabel: 'Following',
+  leadingLabel: 'Follow me is on',
+  stop: 'Stop',
+  askedBy: (name: string): string => `${name} asked everyone to follow`,
+  askedLabel: 'Asked to follow',
+  follow: 'Follow',
+  followTip: (name: string): string => `See what ${name} sees`,
+} as const;
+
+/**
+ * While following someone or asking everyone to follow: the board framed in
+ * their color, a tab at the top with Stop. When someone else asks everyone
+ * to follow and this page does not: a note with Follow.
+ */
 function FollowBanner() {
   const following = usePresence((state) => state.following);
   const leading = usePresence((state) => state.leading);
   const peer = useCollabPeers((state) => (following ? state.peers.get(following) : undefined));
-  const followers = useCollabPeers((state) => state.peers.size);
-  if (following && peer) {
+  const followers = useCollabPeers((state) => followerCount(state.peers.values(), maybeSession()?.peerId ?? ''));
+  const asker = useCollabPeers((state) => (leading || following !== null ? undefined : askingPeer(state.peers.values(), maybeSession()?.peerId ?? '')));
+  const mine = useMyColor();
+  const shown = leading || (following !== null && peer !== undefined);
+  useBarsShift(following !== null ? 'hide' : 'drop', shown);
+  if (!shown) {
+    if (asker === undefined) return null;
     return (
-      <Card className="wb-follow-banner" style={{ ['--wb-peer' as string]: peer.color }} role="status">
-        <span className="px-2 text-[13px]">Following {peer.name}</span>
-        <Tip label="Stop following. Moving the view yourself stops it too" side="bottom">
-          <ChromeButton onClick={() => usePresence.getState().follow(null)}>Stop</ChromeButton>
-        </Tip>
-      </Card>
+      <div className="wb-follow" style={{ ['--wb-follow' as string]: asker.color }}>
+        <Card role="group" aria-label={FOLLOW_TAB_WORDS.askedLabel} className="wb-follow-asked" data-wb-follow-asked="">
+          <span aria-hidden="true" className="wb-follow-dot" />
+          <span className="min-w-0 truncate">{FOLLOW_TAB_WORDS.askedBy(asker.name)}</span>
+          <Tip label={FOLLOW_TAB_WORDS.followTip(asker.name)} side="bottom">
+            <ChromeButton onClick={() => usePresence.getState().follow(asker.id)}>{FOLLOW_TAB_WORDS.follow}</ChromeButton>
+          </Tip>
+        </Card>
+      </div>
     );
   }
-  if (leading) {
-    return (
-      <Card className="wb-follow-banner" role="status">
-        <span className="px-2 text-[13px]">{followers > 0 ? 'You asked everyone to follow' : 'Follow me is on'}</span>
-        <ChromeButton onClick={() => usePresence.getState().setLeading(false)}>Stop</ChromeButton>
-      </Card>
-    );
-  }
-  return null;
+  const fill = leading || !peer ? mine : peer.color;
+  const ink = avatarInk(fill);
+  const words = leading ? (followers === 0 ? FOLLOW_TAB_WORDS.asked : FOLLOW_TAB_WORDS.followers(followers)) : FOLLOW_TAB_WORDS.following(peer?.name ?? '');
+  return (
+    <div className="wb-follow" data-framed="" data-leading={leading ? '' : undefined} style={{ ['--wb-follow' as string]: fill }}>
+      <FollowTab
+        role="group"
+        aria-label={leading ? FOLLOW_TAB_WORDS.leadingLabel : FOLLOW_TAB_WORDS.followingLabel}
+        words={words}
+        fill={fill}
+        ink={ink}
+        shaded={ink === '#ffffff'}
+        stop={{ word: FOLLOW_TAB_WORDS.stop, onClick: () => (leading ? usePresence.getState().setLeading(false) : usePresence.getState().follow(null)) }}
+      />
+    </div>
+  );
 }
 
 /** Collaboration panels (place above the board, inside the editor root). */

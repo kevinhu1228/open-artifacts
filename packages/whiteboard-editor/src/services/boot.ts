@@ -35,6 +35,8 @@ import { installAim, installAimPointer } from './aim.ts';
 import { installAreaChoice, installAreaChoicePointer, installCommentModeKeys } from './commenting.ts';
 import { installZoomTool } from './zoom-tool.ts';
 import { startAgentPageTurns } from './agent-page.ts';
+import { startAgentTurn } from './agent-turn.ts';
+import { startChangedPages } from './changed-pages.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
@@ -152,6 +154,8 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startTextPush());
   stops.push(startTurnedAnchors());
   stops.push(installBenchHook());
+  stops.push(onceRevealed(startAgentTurn));
+  stops.push(onceRevealed(startChangedPages));
   stops.push(onceRevealed(startFollowAgent));
   stops.push(onceRevealed(startAgentPageTurns));
   const surface = surfaceRef.current;

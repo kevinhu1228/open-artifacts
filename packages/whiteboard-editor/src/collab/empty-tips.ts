@@ -1,15 +1,14 @@
 /**
  * What the empty board says: one tip about asking the agent, picked at
- * random, and the hints that rotate while the agent fills the board.
+ * random, and the working line while the agent fills the board (that it
+ * is working, then how long it usually takes, then that it takes longer).
  *
  * A tip stays until the person scrolls or pinches the board
  * ({@link TIP_ENDING_EVENTS}), or clicks or presses a key, except keys that
  * only move focus or are modifiers ({@link dismissesTip}); one that no
  * longer applies (the screen turned touch) is over at once.
  *
- * On a touch screen the keyboard tips give way to "Tap Ask …", and while
- * the agent works only the sharing hint rotates (the others are about a
- * mouse and keyboard).
+ * On a touch screen the keyboard tips give way to "Tap Ask ...".
  *
  * Pure: unit-tested. `EmptyBoard.tsx` draws it.
  */
@@ -17,25 +16,12 @@
 /** Window events that end a shown tip: a scroll, or a pinch on a trackpad. */
 export const TIP_ENDING_EVENTS = ['wheel', 'gesturestart'] as const;
 
-/** Delay before the first hint while the agent works, ms. */
-export const WORKING_HINT_FIRST_DELAY_MS = 3000;
-/** Time between hints while the agent works, ms. */
-export const WORKING_HINT_INTERVAL_MS = 5000;
-/** How long a hint takes to fade out, ms. */
-export const WORKING_HINT_OUT_MS = 80;
-/** How long a hint takes to fade in, ms. */
-export const WORKING_HINT_IN_MS = 120;
-
-/** Hints about using the board with a mouse and keyboard. */
-export const WORKING_HINTS_BOARD_BASICS: readonly string[] = [
-  'Double-click the board to add text.',
-  'Double-click text to edit it.',
-  'Drag across the board to select several things.',
-  'Hold Space and drag to move around the board.',
-  'Drag in a picture from your computer.',
-];
-/** Hints about sharing (true on every device). */
-export const WORKING_HINTS_SHARING: readonly string[] = ['People you share with see your changes live.'];
+/** The working line first says the agent is working for this long, ms. */
+export const WAITING_LABEL_MS = 3000;
+/** After this long the working line says it takes longer than usual, ms. */
+export const WAITING_LATE_MS = 240_000;
+export const WAITING_USUAL = 'Usually a minute or two';
+export const WAITING_LATE = 'Taking longer than usual';
 
 /** Keys that leave the tip up: focus moves and modifiers. */
 export const NON_DISMISSING_KEY_PATTERN =
@@ -132,13 +118,15 @@ export function startedLine(options: Pick<EmptyTipOptions, 'touch' | 'name' | 'm
   return options.touch ? `To get started: tap ${askButtonName(options.name)}.` : `To get started: press ${options.mac ? '⌘K' : 'Ctrl+K'} to ask ${agentWho(options.name)}.`;
 }
 
-/** The hints that rotate while the agent works. */
-export function workingHintLines(touch: boolean): readonly string[] {
-  return touch ? WORKING_HINTS_SHARING : [...WORKING_HINTS_BOARD_BASICS, ...WORKING_HINTS_SHARING];
-}
-
 /** The working line: "The agent is working…" (or the agent's name). */
 export function workingLabel(name: string): string {
   const who = agentWho(name);
   return `${who.charAt(0).toUpperCase()}${who.slice(1)} is working…`;
+}
+
+/** The working line `elapsed` ms into the agent's work on the empty board, and how long until it changes. */
+export function waitingLineAt(elapsed: number, name: string): { text: string; forMs: number } {
+  if (elapsed < WAITING_LABEL_MS) return { text: workingLabel(name), forMs: WAITING_LABEL_MS - elapsed };
+  if (elapsed < WAITING_LATE_MS) return { text: WAITING_USUAL, forMs: WAITING_LATE_MS - elapsed };
+  return { text: WAITING_LATE, forMs: Number.POSITIVE_INFINITY };
 }

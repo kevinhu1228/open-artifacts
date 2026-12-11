@@ -23,6 +23,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { usePresence } from '../state/presence.ts';
+import { turnActive } from './agent-turn.ts';
 import { contentBounds } from './navigation.ts';
 import { fitTo, setCamera } from './viewport.ts';
 
@@ -44,6 +45,12 @@ function viewChanged(a: ViewShape, b: ViewShape): boolean {
   const [x, y] = [a.insets, b.insets];
   const sameRoom = x === y || (x !== undefined && y !== undefined && x.top === y.top && x.right === y.right && x.bottom === y.bottom && x.left === y.left);
   return a.width !== b.width || a.height !== b.height || !sameRoom;
+}
+
+/** The part of the board the view shows, clear of the chrome. */
+function shownBox(view: { camera: { x: number; y: number; zoom: number }; width: number; height: number; insets: { top: number; bottom: number } }): Box {
+  const { camera, width, height, insets } = view;
+  return { x: camera.x, y: camera.y + insets.top / camera.zoom, w: width / camera.zoom, h: Math.max(1, height - insets.top - insets.bottom) / camera.zoom };
 }
 
 /** The box that holds everything on the board, the agent's claimed areas included. */
@@ -102,6 +109,11 @@ export function startAutoFit({ ownView }: { ownView: boolean }): () => void {
     if (box === undefined) return;
     fittedElements ||= hasElements;
     if (fitted !== undefined && contains(fitted, box) && !viewChanged(camera, fittedView)) return;
+    // While the agent works in a turn, the view stays put as long as everything is still in it (a resized view still refits).
+    if (fitted !== undefined && hasElements && turnActive() && !viewChanged(camera, fittedView) && contains(shownBox(camera), box)) {
+      fitted = box;
+      return;
+    }
     fitted = box;
     fittedView = { width: camera.width, height: camera.height, insets: camera.insets };
     fitting = true;

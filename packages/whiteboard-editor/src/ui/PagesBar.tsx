@@ -13,7 +13,11 @@
 import { ConfirmDialog, cn } from '@openartifactsai/ui';
 import { MAX_PAGES, cleanPageName, dropPlace, pageAncestors, type ListedPage, type PageId, type PagePlace } from '@openartifactsai/whiteboard-core';
 import { ChevronDown, ChevronRight, Ellipsis, FileText, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCollabPeers } from '../collab/peers.ts';
+import { avatarInk, initialsOf } from '../lib/avatar.ts';
+import { changedName } from '../lib/changed-pages.ts';
+import { faceTip, onThisPage, PAGE_FACES_SHOWN, pagePeople, type PagePeople } from '../lib/page-people.ts';
 import { modKey } from '../lib/tools.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { announce } from '../services/announce.ts';
@@ -31,9 +35,11 @@ import {
   pageStays,
   renamePage,
 } from '../services/pages.ts';
+import { useChangedPages } from '../services/changed-pages.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { usePresence } from '../state/presence.ts';
 import { Card, ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, Tip } from './chrome.tsx';
 import { useMediaQuery } from './hooks.ts';
 
@@ -79,6 +85,11 @@ export function PagesBar() {
   const [asking, setAsking] = useState<{ id: PageId; name: string; items: number; subpages: boolean } | null>(null);
   const [folded, setFolded] = useState<ReadonlySet<PageId>>(new Set());
   const [drag, setDrag] = useState<PageDrag | null>(null);
+  const peers = useCollabPeers((state) => state.peers);
+  const onPages = useMemo(() => pagePeople(peers.values()), [peers]);
+  const following = usePresence((state) => state.following);
+  const leading = usePresence((state) => state.leading);
+  const changed = useChangedPages((state) => state.pages);
   const dragged = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -300,8 +311,8 @@ export function PagesBar() {
             ref={button}
             data-wb-pages-button=""
             aria-expanded={shown}
-            aria-label={PAGE_MESSAGES.button(current.name, pages.length)}
-            className="min-w-0 gap-1.5 pl-2 pr-1.5"
+            aria-label={changed.size > 0 ? changedName(PAGE_MESSAGES.button(current.name, pages.length)) : PAGE_MESSAGES.button(current.name, pages.length)}
+            className="relative min-w-0 gap-1.5 pl-2 pr-1.5"
             onClick={(event) => {
               if (shown) return setShown(false);
               setShown(true);
@@ -321,6 +332,7 @@ export function PagesBar() {
               </span>
             ) : null}
             <bdi className="max-w-[clamp(6rem,100cqw-20rem,14rem)] truncate">{current.name}</bdi>
+            {changed.size > 0 ? <ChangedDot className="absolute end-0.5 top-0.5" /> : null}
             <ChevronDown className="!size-3 text-chrome-muted" strokeWidth={2} aria-hidden="true" />
           </ChromeButton>
         </Tip>
@@ -352,6 +364,20 @@ export function PagesBar() {
                   nested={nested}
                   hasSubpages={pages.some((each) => each.under === page.id)}
                   folded={folded.has(page.id)}
+                  changed={changed.has(page.id) || (folded.has(page.id) && pages.some((each) => changed.has(each.id) && pageAncestors(pages, each.id).some((above) => above.id === page.id)))}
+                  people={onPages.get(page.id)}
+                  following={following}
+                  onFollow={
+                    leading
+                      ? undefined
+                      : (peer) => {
+                          usePresence.getState().follow(peer);
+                          if (pops) {
+                            setPopped(false);
+                            setRenaming(null);
+                          }
+                        }
+                  }
                   renaming={renaming === page.id}
                   held={drag !== null && drag.id === page.id}
                   drop={drag?.over !== undefined && drag.over !== 'board' && drag.over.id === page.id ? drag.over.zone : undefined}
@@ -440,6 +466,14 @@ interface PageRowProps {
   nested: boolean;
   hasSubpages: boolean;
   folded: boolean;
+  /** The page (or, folded, a page under it) changed while another was open. */
+  changed: boolean;
+  /** The people on the page. */
+  people: PagePeople | undefined;
+  /** The peer this page follows. */
+  following: string | null;
+  /** Follows a peer (`null`: stops); left out while this page asks everyone to follow it. */
+  onFollow: ((peer: string | null) => void) | undefined;
   renaming: boolean;
   /** Being dragged. */
   held: boolean;
@@ -460,7 +494,28 @@ interface PageRowProps {
 
 /** One page in the list: its name (open it), and its actions. */
 function PageRow(props: PageRowProps) {
-  const { page, pages, parentName, open, readOnly, full, nested, hasSubpages, folded, renaming, held, drop } = props;
+  const { page, pages, parentName, open, readOnly, full, nested, hasSubpages, folded, changed, people, following, renaming, held, drop } = props;
+  const [menuOpen, setMenuOpen] = useState(false);
+  /** What had the focus when the menu opened from the keyboard: it gets it back. */
+  const focusedBefore = useRef<HTMLElement | null>(null);
+  const openMenu = (from: HTMLElement | null): void => {
+    focusedBefore.current = from;
+    setMenuOpen(true);
+  };
+  const onContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (event.shiftKey || renaming || event.target instanceof HTMLInputElement) return;
+    event.preventDefault();
+    openMenu(null);
+  };
+  const onRowKey = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (renaming || event.target instanceof HTMLInputElement) return;
+    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  };
+  const facesId = `wb-page-faces-${page.id}`;
+  const described = [parentName === undefined ? undefined : `wb-page-under-${page.id}`, people === undefined ? undefined : facesId].filter((id) => id !== undefined).join(' ');
   const siblings = pages.filter((each) => each.under === page.under);
   const moves = pageMoves(page.id, pages);
   const stays = readOnly ? undefined : pageStays(page.id);
@@ -478,6 +533,8 @@ function PageRow(props: PageRowProps) {
       data-on={open ? '' : undefined}
       data-held={held ? '' : undefined}
       data-drop={drop}
+      onContextMenu={onContextMenu}
+      onKeyDown={onRowKey}
       className={cn(
         'wb-prow group relative flex items-center gap-0.5 rounded-lg',
         open ? 'bg-chrome-hover text-chrome-fg' : 'text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg',
@@ -515,13 +572,16 @@ function PageRow(props: PageRowProps) {
             aria-current={open ? 'page' : undefined}
             aria-expanded={hasSubpages ? !folded : undefined}
             aria-keyshortcuts={hasSubpages ? 'ArrowLeft ArrowRight' : undefined}
-            aria-describedby={parentName === undefined ? undefined : underId}
-            className="flex h-8 min-w-0 flex-1 items-center rounded-md px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            aria-label={changed ? changedName(page.name) : undefined}
+            aria-describedby={described === '' ? undefined : described}
+            className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent"
             onPointerDown={props.onPress}
             onClick={props.onOpen}
             onDoubleClick={readOnly ? undefined : props.onRename}
           >
             <bdi className="truncate">{page.name}</bdi>
+            {changed ? <ChangedDot /> : null}
+            {people === undefined ? null : <PageFaces id={facesId} people={people} following={following} onFollow={props.onFollow} />}
           </button>
           {parentName === undefined ? null : (
             <span id={underId} hidden>
@@ -550,6 +610,12 @@ function PageRow(props: PageRowProps) {
         <ChromeMenu
           align="start"
           side="right"
+          open={menuOpen}
+          onOpenChange={(next) => {
+            setMenuOpen(next);
+            if (next) focusedBefore.current = null;
+          }}
+          finalFocus={() => focusedBefore.current ?? true}
           tip={{ label: PAGE_MESSAGES.actions(page.name) }}
           trigger={
             <ChromeButton aria-label={PAGE_MESSAGES.actions(page.name)} data-wb-page-menu="" className="wb-prow-act size-7 shrink-0 justify-center p-0">
@@ -587,6 +653,66 @@ function PageRow(props: PageRowProps) {
         </ChromeMenu>
       ) : null}
     </div>
+  );
+}
+
+/** The dot of a page that changed while another was open (what it sits in says so to screen readers). */
+function ChangedDot({ className }: { className?: string }) {
+  return <span data-wb-changed-dot="" aria-hidden="true" className={cn('pointer-events-none size-1.5 shrink-0 rounded-full bg-[var(--wb-agent)]', className)} />;
+}
+
+/**
+ * The faces of the people on a page (the first few, then how many more).
+ * Clicking one with the mouse follows that person, or stops following them;
+ * screen readers hear who is there through the row's description.
+ */
+function PageFaces({ id, people, following, onFollow }: { id: string; people: PagePeople; following: string | null; onFollow: ((peer: string | null) => void) | undefined }) {
+  const shown = people.people.slice(0, PAGE_FACES_SHOWN);
+  const more = people.total - shown.length;
+  /** The press on a face was a plain mouse press (touch and modified clicks do not follow). */
+  const plainMouse = useRef(false);
+  return (
+    <span className="relative flex shrink-0 items-center">
+      <span id={id} aria-hidden="true" className="sr-only">
+        {onThisPage(people)}
+      </span>
+      <span aria-hidden="true" data-wb-page-faces="" className="flex items-center">
+        {shown.map((person) => {
+          const followed = following === person.peer;
+          const face = (
+            <span
+              data-wb-face={person.key}
+              data-followed={followed ? '' : undefined}
+              className={cn(
+                '-ms-1 grid size-5 place-items-center rounded-full text-[9px] font-semibold ring-2 ring-chrome-bg first:ms-0',
+                followed && 'ring-chrome-accent',
+                onFollow !== undefined && 'cursor-pointer',
+              )}
+              style={{ background: person.color, color: avatarInk(person.color) }}
+              onPointerDown={(event) => {
+                plainMouse.current = event.pointerType === 'mouse' && !(event.shiftKey || event.metaKey || event.ctrlKey || event.altKey);
+              }}
+              onClick={(event) => {
+                if (onFollow === undefined || !plainMouse.current) return;
+                event.stopPropagation();
+                onFollow(followed ? null : person.peer);
+              }}
+              onDoubleClick={(event) => {
+                if (onFollow !== undefined && plainMouse.current) event.stopPropagation();
+              }}
+            >
+              {initialsOf(person.name)}
+            </span>
+          );
+          return (
+            <Tip key={person.key} label={onFollow === undefined ? person.name : faceTip(person.name, followed)}>
+              {face}
+            </Tip>
+          );
+        })}
+        {more > 0 ? <span className="ms-1 text-[11px] tabular-nums text-chrome-muted">+{more}</span> : null}
+      </span>
+    </span>
   );
 }
 

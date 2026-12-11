@@ -20,7 +20,7 @@ import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
-import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
+import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import type { ChromeDraw, ShellConnection } from '@openartifactsai/runtime';
 import {
   ariaPressed,
@@ -227,6 +227,7 @@ export function ChromeMenu({
   popupBase = POPUP,
   tabCloses = false,
   onClosed,
+  finalFocus,
 }: {
   trigger: ReactElement<Record<string, unknown>>;
   children: ReactNode;
@@ -247,6 +248,8 @@ export function ChromeMenu({
   tabCloses?: boolean;
   /** Called once the menu has closed and given the focus back: a row that opens something focused waits for it. */
   onClosed?: () => void;
+  /** Where the focus goes once the menu closes (default: the trigger). */
+  finalFocus?: ComponentProps<typeof BaseMenu.Popup>['finalFocus'];
 }): ReactNode {
   const triggerElement = <BaseMenu.Trigger render={trigger} />;
   const { tree, popupProps } = useMenuShortcutPopup();
@@ -272,6 +275,7 @@ export function ChromeMenu({
         <BaseMenu.Positioner side={side} align={align} sideOffset={sideOffset} className="z-[1000]">
           <BaseMenu.Popup
             ref={keepFocus}
+            {...(finalFocus === undefined ? {} : { finalFocus })}
             {...marked(mark)}
             {...popupProps}
             onKeyDown={(event) => {

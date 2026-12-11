@@ -15,6 +15,7 @@
  * - `selection`: selected element ids;
  * - `chat` (cursor chat text) and `chatAsk` (the text is a request to the agent);
  * - `leading`: a serial while the peer asks everyone to follow it;
+ * - `follows`: the peer id of the page it follows, while it follows one;
  * - `asks`: requests to the agent the peer is waiting on;
  * - `color` `{c, t}`: the color the page wears and when it settled on it
  *   (`t` is `null` while it has not; see `peer-colors.ts` in `@openartifactsai/editor-kit`);
@@ -97,6 +98,8 @@ export interface CollabPeer {
   chat?: PeerChat;
   /** Serial of the peer's current "follow me", while it asks. */
   leading?: number;
+  /** The page it follows (a peer id), while it follows one. */
+  follows?: string;
   asks: SharedAsk[];
 }
 
@@ -206,6 +209,7 @@ export function parsePeer(peer: Peer, now: number, previous?: CollabPeer): Colla
   const chatText = cleanPeerText(state.chat, MAX_PEER_CHAT);
   const asking = state.chatAsk === true;
   const leading = finite(state.leading, Number.MAX_SAFE_INTEGER);
+  const follows = typeof state.follows === 'string' && state.follows.length > 0 && state.follows.length <= 128 ? state.follows : undefined;
   const color = parsePeerColor(state.color);
   const asks = (Array.isArray(state.asks) ? state.asks : []).slice(0, MAX_PEER_ASKS).flatMap((item: unknown) => parseSharedAsk(item) ?? []);
   const chat: PeerChat | undefined =
@@ -230,6 +234,7 @@ export function parsePeer(peer: Peer, now: number, previous?: CollabPeer): Colla
     selection: parseIds(state.selection, MAX_PEER_SELECTION),
     ...(chat !== undefined ? { chat } : {}),
     ...(leading !== undefined && leading > 0 ? { leading } : {}),
+    ...(follows !== undefined ? { follows } : {}),
     asks,
   };
 }

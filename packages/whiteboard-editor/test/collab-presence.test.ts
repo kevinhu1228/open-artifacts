@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Peer } from '@openartifactsai/runtime';
-import { allowAutoFollow, AUTO_FOLLOW_WINDOW_MS, MAX_AUTO_FOLLOWS, peerViewArea } from '../src/collab/follow-rules.ts';
+import { allowAutoFollow, askingPeer, AUTO_FOLLOW_WINDOW_MS, FOLLOW_LOOP_GRACE_MS, FOLLOW_STOP_WORDS, followerCount, followsBack, MAX_AUTO_FOLLOWS, peerViewArea } from '../src/collab/follow-rules.ts';
 import { cleanPeerText, MAX_PEER_NAME, parseIds, parsePeer, parsePeers, parseSharedAsk, peersOnPage, toBoardPeer } from '../src/collab/peers.ts';
 import { createPresenceSender, type PresencePatch, type SenderTimers } from '../src/collab/presence-sender.ts';
 
@@ -196,6 +196,40 @@ describe('follow rules', () => {
     }
     assert.equal(allowAutoFollow(times, 2000).allowed, false);
     assert.equal(allowAutoFollow(times, 1000 + AUTO_FOLLOW_WINDOW_MS).allowed, true);
+  });
+
+  const person = (id: string, state: Record<string, unknown>, kind: 'person' | 'agent' = 'person') => parsePeer({ id, name: `Person ${id}`, kind, state } as Peer, 0);
+
+  it('reads whom a peer follows', () => {
+    assert.equal(person('p', { follows: 'me' }).follows, 'me');
+    assert.equal(person('p', { follows: '' }).follows, undefined);
+    assert.equal(person('p', { follows: 7 }).follows, undefined);
+    assert.equal(person('p', { follows: 'x'.repeat(129) }).follows, undefined);
+  });
+
+  it('ends a follow when the person followed follows back, once the grace is over', () => {
+    const back = person('p', { follows: 'me' });
+    assert.equal(followsBack(back, 'me', 1000, 1000 + FOLLOW_LOOP_GRACE_MS), false);
+    assert.equal(followsBack(back, 'me', 1000, 1001 + FOLLOW_LOOP_GRACE_MS), true);
+    assert.equal(followsBack(person('p', { follows: 'other' }), 'me', 0, 1e9), false);
+    assert.equal(followsBack(undefined, 'me', 0, 1e9), false);
+  });
+
+  it('counts the people who follow this page', () => {
+    const peers = [person('a', { follows: 'me' }), person('b', { follows: 'a' }), person('c', { follows: 'me' }), person('d', { follows: 'me' }, 'agent')];
+    assert.equal(followerCount(peers, 'me'), 2);
+  });
+
+  it('finds who asks everyone to follow: the latest ask of another person with a place', () => {
+    const seen = { camera: { x: 0, y: 0, zoom: 1 }, viewport: { w: 800, h: 600 } };
+    const peers = [person('a', { ...seen, leading: 3 }), person('b', { ...seen, leading: 9 }), person('c', { leading: 20 }), person('d', { ...seen, leading: 30 }, 'agent'), person('me', { ...seen, leading: 40 })];
+    assert.equal(askingPeer(peers, 'me')?.id, 'b');
+    assert.equal(askingPeer([person('a', seen)], 'me'), undefined);
+  });
+
+  it('says whom it stopped following', () => {
+    assert.equal(FOLLOW_STOP_WORDS.stopped('Ada'), 'Stopped following Ada.');
+    assert.equal(FOLLOW_STOP_WORDS.stopped(undefined), 'Stopped following them.');
   });
 });
 

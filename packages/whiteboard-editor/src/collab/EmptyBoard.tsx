@@ -2,7 +2,8 @@
  * The empty board's guidance: one tip about asking the agent, with a small
  * scene acting it out, shown once for the scene's length (plus a moment)
  * or until the person starts; and, while the agent fills an empty board,
- * "The agent is working…" with rotating hints about using the board.
+ * its cursor wandering there with the working line (or, while it waits on
+ * the person, "Waiting for you in the chat").
  *
  * What the tips say and how long they show is in `empty-tips.ts`; the
  * scenes are drawn by `tip-scenes.ts`. Viewers and commenters see neither.
@@ -15,19 +16,9 @@ import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useCoarsePointer, useMediaQuery } from '../ui/hooks.ts';
-import {
-  TIP_ENDING_EVENTS,
-  WORKING_HINT_FIRST_DELAY_MS,
-  WORKING_HINT_INTERVAL_MS,
-  WORKING_HINT_OUT_MS,
-  dismissesTip,
-  emptyBoardTips,
-  pickTip,
-  startedLine,
-  workingHintLines,
-  workingLabel,
-  type TipSceneKey,
-} from './empty-tips.ts';
+import { TURN_WORDS } from '../lib/agent-turn.ts';
+import { useTurn } from '../services/agent-turn.ts';
+import { TIP_ENDING_EVENTS, WAITING_LATE, dismissesTip, emptyBoardTips, pickTip, startedLine, waitingLineAt, workingLabel, type TipSceneKey } from './empty-tips.ts';
 import { hasRoom } from './presence.ts';
 import { playTipScene } from './tip-scenes.ts';
 
@@ -135,45 +126,52 @@ function EmptyBoardTip({ touch, name, slash, chance, gone, onUp, onShown }: Empt
   );
 }
 
-/** The hint index while the agent works: -1 at first, then 0, 1, 2… on a timer. */
-function useWorkingHintIndex(): number {
-  const [index, setIndex] = useState(-1);
+/**
+ * The working line on the empty board: it says the agent is working, then
+ * how long it usually takes, then that it takes longer than usual. Its clock
+ * stops while the agent waits on the person.
+ */
+function useWaitingLine(name: string, waits: boolean): string {
+  const spent = useRef(0);
+  const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
-    let count = -1;
-    let timer = setTimeout(function tick() {
-      count += 1;
-      setIndex(count);
-      timer = setTimeout(tick, WORKING_HINT_INTERVAL_MS);
-    }, WORKING_HINT_FIRST_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  return index;
+    if (waits) return;
+    const from = Date.now() - spent.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+      const now = Date.now() - from;
+      spent.current = now;
+      setElapsed(now);
+      const { forMs } = waitingLineAt(now, name);
+      if (Number.isFinite(forMs)) timer = setTimeout(tick, Math.max(50, forMs));
+    };
+    tick();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      spent.current = Date.now() - from;
+    };
+  }, [waits, name]);
+  return waitingLineAt(elapsed, name).text;
 }
 
-/** "The agent is working…", giving way to hints that fade out and in. */
-function EmptyBoardWorking({ touch, name }: { touch: boolean; name: string }) {
-  const index = useWorkingHintIndex();
-  const label = workingLabel(name);
-  const hints = workingHintLines(touch);
-  const wanted = index < 0 ? label : (hints[index % hints.length] ?? label);
-  const [shown, setShown] = useState(wanted);
-  const [out, setOut] = useState(false);
-  useEffect(() => {
-    if (wanted === shown) return;
-    setOut(true);
-    const timer = setTimeout(() => {
-      setShown(wanted);
-      setOut(false);
-    }, WORKING_HINT_OUT_MS);
-    return () => clearTimeout(timer);
-  }, [wanted, shown]);
+/** The agent's cursor wandering the empty board with its working line, or "Waiting for you in the chat". */
+function EmptyBoardWaiting({ name, waits }: { name: string; waits: boolean }) {
+  const line = useWaitingLine(name, waits);
+  const text = waits ? TURN_WORDS.waiting : line;
   return (
     <div className="wb-empty-busy">
-      <p aria-hidden="true" className="wb-shimmer wb-empty-hint" data-out={out ? '' : undefined}>
-        {shown}
-      </p>
+      <div aria-hidden="true" className="wb-empty-stage">
+        <div className="wb-empty-agent" data-waits={waits ? '' : undefined}>
+          <svg className="wb-cursor-arrow" width="18" height="18" viewBox="0 0 18 18">
+            <path d="M2 1.5 L15.5 8.2 L9.3 9.6 L6.4 15.8 Z" fill="var(--wb-agent)" stroke="white" strokeWidth="1.4" strokeLinejoin="round" />
+          </svg>
+          <span className="wb-cursor-name">
+            <span className={waits ? undefined : 'wb-shimmer'}>{text}</span>
+          </span>
+        </div>
+      </div>
       <span className="sr-only" role="status">
-        {label}
+        {waits ? TURN_WORDS.waiting : line === WAITING_LATE ? WAITING_LATE : workingLabel(name)}
       </span>
     </div>
   );
@@ -193,20 +191,21 @@ interface EmptyBoardStateProps {
 /** The tip while the agent can be asked, or the working line while it works. */
 function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown }: EmptyBoardStateProps) {
   const available = useAgent((state) => state.available);
-  const busy = useAgent((state) => state.busy);
+  const phase = useTurn((state) => state.turn.phase);
   const name = useAgent((state) => state.name);
   // The agent claiming ground (a request in hand) ends the tip.
   const claiming = useBoard((state) => (state.board.content.claimed?.length ?? 0) > 0);
   const touch = useCoarsePointer();
   const letterKeys = usePreferences((state) => state.letterKeys);
   const visible = useDocumentHasBeenVisible();
+  const working = phase === 'working' || phase === 'waits';
   useEffect(() => {
-    if (claiming && begun) onShown();
-  }, [claiming, begun, onShown]);
-  if (busy) {
+    if ((claiming || working) && begun) onShown();
+  }, [claiming, working, begun, onShown]);
+  if (working) {
     return (
       <div className="wb-empty">
-        <EmptyBoardWorking touch={touch} name={name} />
+        <EmptyBoardWaiting name={name} waits={phase === 'waits'} />
       </div>
     );
   }

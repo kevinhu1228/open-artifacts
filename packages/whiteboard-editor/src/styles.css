@@ -448,6 +448,12 @@ body {
   pointer-events: none;
 }
 
+/* A row keeps its picked look while its menu is open. */
+.wb-prow:has([data-wb-page-menu]:is([data-popup-open], [aria-expanded='true'])) {
+  background: var(--color-chrome-hover);
+  color: var(--color-chrome-fg);
+}
+
 .wb-pages-panel[data-wb-dragging] .wb-prow:not([data-on]) {
   background: transparent;
 }
@@ -1192,7 +1198,8 @@ html:not([data-frame-capture]) .wb-surface[data-wb-arrives] {
   [data-wb-chrome],
   [data-base-ui-portal],
   [data-toast],
-  .wb-follow-banner,
+  .wb-follow,
+  .wb-done,
   [data-wb-follow-agent-banner],
   .wb-veil {
     display: none !important;

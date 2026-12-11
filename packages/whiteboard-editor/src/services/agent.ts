@@ -15,6 +15,8 @@ export interface AgentState {
   available: boolean;
   /** The agent is changing this artifact right now. */
   busy: boolean;
+  /** While busy: its work waits on the person's answer in the chat. */
+  waitingForPerson?: boolean;
   /** Display name, e.g. `Agent`. */
   name: string;
   /** false: an idle agent is not woken; what is sent waits until the person next talks to it. */
@@ -76,10 +78,10 @@ export function watchAgent(): () => void {
     } catch { /* Storage is optional in embedded boards. */ }
     settleAgent();
   };
-  const unavailable = () => publish({ available: false, busy: false, name: 'Agent', wakesIdle: undefined, requests: undefined, session: undefined });
+  const unavailable = () => publish({ available: false, busy: false, waitingForPerson: undefined, name: 'Agent', wakesIdle: undefined, requests: undefined, session: undefined });
   if (!agent) unavailable();
   const off = watchAgentStatus(agent, status => publish({
-    available: status.available, busy: status.busy, name: status.name || 'Agent', wakesIdle: status.wakesIdle, requests: status.requests, session: status.session,
+    available: status.available, busy: status.busy, waitingForPerson: status.busy ? status.waitingForPerson : undefined, name: status.name || 'Agent', wakesIdle: status.wakesIdle, requests: status.requests, session: status.session,
   }), unavailable);
   return () => {
     off();

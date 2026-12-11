@@ -10,20 +10,27 @@
 
 import { CLAIM_FADE_MS } from '@openartifactsai/whiteboard-core';
 import { boardToScreen } from '../lib/camera.ts';
+import { useTurn } from '../services/agent-turn.ts';
 import { useCamera } from '../state/camera.ts';
 import { AreaGrips } from './AreaGrip.tsx';
 import { CommentPins } from './CommentPins.tsx';
 import { CursorChatBox } from './CursorChatBox.tsx';
 import { useClaimViews, useFading } from './hooks.ts';
 import { PeerCursors } from './PeerCursors.tsx';
+import { TurnCursor } from '../ui/TurnLayer.tsx';
 
-/** The labels of the agent's claims: what it is doing there, and for whom. */
+/**
+ * The labels of the agent's claims: what it is doing there, and for whom.
+ * While the agent's turn is on (and just after), the agent's cursor says it
+ * for the claims asked from this page.
+ */
 function ClaimLabels() {
   const claims = useFading(useClaimViews(), CLAIM_FADE_MS);
   const camera = useCamera((state) => state.camera);
+  const turnOn = useTurn((state) => state.turn.phase === 'working' || state.turn.phase === 'waits' || state.turn.justEnded);
   return (
     <>
-      {claims.map((claim) => {
+      {claims.filter((claim) => !(turnOn && claim.mine)).map((claim) => {
         const at = boardToScreen(camera, { x: claim.frame.x, y: claim.frame.y });
         return (
           <div
@@ -47,6 +54,7 @@ export function CollabOverlay() {
   return (
     <div className="wb-collab-overlay">
       <ClaimLabels />
+      <TurnCursor />
       <PeerCursors />
       <AreaGrips />
       <CommentPins />

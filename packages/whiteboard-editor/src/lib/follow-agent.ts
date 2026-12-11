@@ -1,8 +1,9 @@
 /**
  * The board's side of following the agent (the follower itself is
  * `createFollower` in `@openartifactsai/editor-kit`): which elements can be
- * followed and their boxes, the camera in the follower's terms, and the
- * words of the banner and of the announcements.
+ * followed and their boxes (the agent's changes to existing items too), the
+ * camera in the follower's terms, and the words of the banner and of the
+ * announcements.
  */
 
 import { arrowBoundsBox, elementBounds, isPageMintedElementId, type BoardElement, type ElementMeasures, type ElementsById } from '@openartifactsai/whiteboard-core';
@@ -87,3 +88,42 @@ export const FOLLOW_AGENT_ANNOUNCEMENTS = {
     return first === '' ? line : `${first} ${line}`;
   },
 } as const;
+
+/** The key of the `times`-th change the agent made to an existing item: each change is new work to follow. */
+export const changedKey = (id: string, times: number): string => `${id}\r${times}`;
+
+/** True for a changed item's key (not an item the agent added). */
+export const isChangedKey = (key: string): boolean => key.includes('\r');
+
+/**
+ * Adds the items the agent changed this turn (`changes`: how often each) to
+ * `boxes`, each change under its own key; a change already in view when
+ * first seen (`shown`) is left out.
+ */
+export function withChangedBoxes(boxes: Map<string, FollowRect>, changes: ReadonlyMap<string, number>, byId: ElementsById, measures: ElementMeasures | undefined, shown: (key: string, box: FollowRect) => boolean): Map<string, FollowRect> {
+  for (const [id, times] of changes) {
+    const element = byId.get(id);
+    const box = element === undefined ? undefined : element.type === 'arrow' ? arrowBoundsBox(element, byId, measures) : elementBounds(element, measures);
+    const key = changedKey(id, times);
+    if (box !== undefined && !shown(key, box)) boxes.set(key, box);
+  }
+  return boxes;
+}
+
+/** The least zoom the end of a turn frames its work at: closer on small or touch screens. */
+export function followEndZoom(width: number, coarse: boolean): number {
+  return width < 600 || coarse ? 0.4 : 0.25;
+}
+
+/** The banner's words while the agent changes existing items. */
+export const FOLLOW_AGENT_CHANGED_LABELS = {
+  chip: 'Changed while the agent works',
+  count: (count: number): string => `${count} to see`,
+  go: (): string => 'Go to what changed',
+} as const;
+
+/** "2 changed items out of view.", after `first` when given. */
+export function changedOutOfView(count: number, first = ''): string {
+  const line = `${count} changed ${count === 1 ? 'item' : 'items'} out of view.`;
+  return first === '' ? line : `${first} ${line}`;
+}

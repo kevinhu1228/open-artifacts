@@ -9,8 +9,8 @@
  *   itself do not.
  * - Escape stops following while it is on (outside a text field, with no
  *   dialog or menu open) and does nothing else then.
- * - Nothing is framed or counted while the person follows someone or asks
- *   everyone to follow them; writing a comment stops following.
+ * - Nothing is framed or counted while the person follows someone; writing
+ *   a comment stops following.
  * - Screen readers hear when following starts and stops, and what new work
  *   lies out of view (at most every few seconds).
  */
@@ -18,13 +18,14 @@
 import { useSyncExternalStore } from 'react';
 import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
 import { useComments } from '../collab/comments.ts';
-import { followBoxes, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, toFollowCamera } from '../lib/follow-agent.ts';
-import { MIN_ZOOM } from '../lib/camera.ts';
+import { changedOutOfView, followBoxes, followEndZoom, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, isChangedKey, toFollowCamera, withChangedBoxes } from '../lib/follow-agent.ts';
+import { MIN_ZOOM, screenToBoard } from '../lib/camera.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { usePresence } from '../state/presence.ts';
 import { useAgent } from './agent.ts';
+import { turnActive, turnChanges, turnTracked, useTurn } from './agent-turn.ts';
 import { announce } from './announce.ts';
 import { isTypingTarget } from './keyboard.ts';
 import { glideCamera, stopCameraGlide } from './viewport.ts';
@@ -34,6 +35,9 @@ export const FOLLOW_AGENT_ATTRIBUTE = 'data-wb-follow-agent';
 
 /** Out-of-view counts are said at most this often, ms. */
 const SAY_UNSEEN_EVERY_MS = 3000;
+
+/** While the agent works in a turn, an edit is looked at this long after it arrives, ms. */
+const TURN_EDIT_DELAY_MS = 60;
 
 /** Input that is the person taking over. */
 const INTERRUPTS = ['pointerdown', 'wheel', 'gesturestart', 'drop'] as const;
@@ -49,16 +53,27 @@ const onBanner = (target: EventTarget | null): boolean => target instanceof Elem
 const hasOpenOverlay = (): boolean =>
   document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [role="listbox"][data-open]') !== null;
 
-/** Somebody else drives the camera: the person follows someone, or asks everyone to follow them. */
-const withPerson = (): boolean => {
-  const presence = usePresence.getState();
-  return presence.following !== null || presence.leading;
-};
+/** Somebody else drives the camera: the person follows someone. */
+const withPerson = (): boolean => usePresence.getState().following !== null;
 
 /** Starts following the agent's work; returns a function that stops. */
 export function startFollowAgent(): () => void {
   if (follower) return () => undefined;
   const insets = () => useCamera.getState().insets;
+  /** Whether each changed item was in view when first seen (such a change is not new work). */
+  const shownAtFirst = new Map<string, boolean>();
+  const shown = (key: string, box: { x: number; y: number; w: number; h: number }): boolean => {
+    let inView = shownAtFirst.get(key);
+    if (inView === undefined) {
+      const { camera, width, height } = useCamera.getState();
+      const { top, bottom } = insets();
+      const from = screenToBoard(camera, { x: 0, y: top });
+      const to = screenToBoard(camera, { x: width, y: height - bottom });
+      inView = box.x >= from.x && box.y >= from.y && box.x + box.w <= to.x && box.y + box.h <= to.y;
+      shownAtFirst.set(key, inView);
+    }
+    return inView;
+  };
   const instance = createFollower({
     now: () => performance.now(),
     after(ms, run) {
@@ -67,7 +82,10 @@ export function startFollowAgent(): () => void {
     },
     boxes: () => {
       const { board, byId } = useBoard.getState();
-      return followBoxes(board.content.elements, byId, currentMeasures());
+      const measures = currentMeasures();
+      const changes = turnChanges();
+      const boxes = followBoxes(board.content.elements, byId, measures);
+      return changes.size === 0 ? boxes : withChangedBoxes(boxes, changes, byId, measures, shown);
     },
     minor: isArrowKey,
     held: withPerson,
@@ -79,6 +97,7 @@ export function startFollowAgent(): () => void {
     go: (camera) => glideCamera(fromFollowCamera(camera, insets())),
     halt: stopCameraGlide,
     minZoom: MIN_ZOOM,
+    keepsColumn: turnTracked,
   });
   follower = instance;
 
@@ -95,7 +114,7 @@ export function startFollowAgent(): () => void {
       return;
     }
     lastUnseenAt = performance.now();
-    announce(FOLLOW_AGENT_ANNOUNCEMENTS.outOfView(unseen, heading, first));
+    announce(turnChanges().size > 0 ? changedOutOfView(unseen, first) : FOLLOW_AGENT_ANNOUNCEMENTS.outOfView(unseen, heading, first));
   };
   const offState = instance.subscribe(() => {
     const state = instance.state();
@@ -120,12 +139,25 @@ export function startFollowAgent(): () => void {
     if (state.busy) beganThisRun = false;
     instance.working(state.busy);
   });
-  const offRemote = onRemoteChange(() => queueMicrotask(() => follower === instance && instance.remoteChanged()));
+  const remoteChanged = (): void => {
+    if (follower === instance) instance.remoteChanged();
+  };
+  const offRemote = onRemoteChange(() => (turnActive() ? setTimeout(remoteChanged, TURN_EDIT_DELAY_MS) : queueMicrotask(remoteChanged)));
+  // A turn starts afresh; once it ends, its new items are framed when they are not all in view.
+  const offTurn = useTurn.subscribe((state, previous) => {
+    const [now, was] = [state.turn.phase, previous.turn.phase];
+    const active = (phase: string): boolean => phase === 'working' || phase === 'waits';
+    if (active(now) && !active(was)) shownAtFirst.clear();
+    if (!active(now) && active(was)) {
+      const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+      instance.end({ only: (key) => !isChangedKey(key), minZoom: followEndZoom(useCamera.getState().width, coarse) });
+    }
+  });
   const offCamera = useCamera.subscribe((state, previous) => {
     if (state.camera !== previous.camera || state.width !== previous.width || state.height !== previous.height) instance.viewChanged();
   });
   const offPresence = usePresence.subscribe((state, previous) => {
-    if (state.following === previous.following && state.leading === previous.leading) return;
+    if (state.following === previous.following) return;
     if (withPerson()) instance.stop();
     instance.heldChanged();
   });
@@ -158,6 +190,7 @@ export function startFollowAgent(): () => void {
     offState();
     offAgent();
     offRemote();
+    offTurn();
     offCamera();
     offPresence();
     offComments();

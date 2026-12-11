@@ -36,6 +36,7 @@ import { BoardPill } from './ui/BoardPill.tsx';
 import { PagesBar } from './ui/PagesBar.tsx';
 import { PageLinkTools } from './ui/PageMentions.tsx';
 import { FollowAgentBanner } from './ui/FollowAgentBanner.tsx';
+import { TurnDone } from './ui/TurnLayer.tsx';
 import { AimBar } from './ui/AimBar.tsx';
 import { AreaChoiceBar } from './ui/AreaChoiceBar.tsx';
 import { SizeFields } from './ui/SizeFields.tsx';
@@ -152,6 +153,7 @@ export function App() {
             <SelectionBar />
             <LinkCard />
             <CollabChrome />
+            <TurnDone />
             <FollowAgentBanner />
             <AimBar />
             <AreaChoiceBar />
