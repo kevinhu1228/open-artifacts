@@ -76,6 +76,55 @@ test('an agent can add a number after words and its note as two inserts, and a b
   );
 });
 
+test('a second number with a key the tab already has is refused; a number written without its note gets an empty one', () => {
+  const session: Session = { sess: 'f6', next: 1 };
+  const doc: DocState = { rev: 1, blocks: parseMarkdown('One.[^5] Two.\n\n[^5]: Five.', idsFor(session)) };
+  const last = doc.blocks[0]!.inline!.at(-1)!;
+  const number = (key: number) => ({ op: 'insert', target: { kind: 'chars', range: [last.id, last.id] }, side: 'after', source: { as: 'inline', from: { kind: 'inline', content: [{ type: 'footnote', footnote: key }] } } });
+  assert.throws(() => applyOps(doc, [number(5)], session, { guards: true }), (error: unknown) => error instanceof Refusal && error.code === 'bad_attr');
+  const { doc: after } = applyOps(doc, [number(9)], session, { guards: true });
+  assert.deepEqual(after.blocks.map(block => [text(block), noteKeyOf(block)]), [['One.[5] Two.[9]', null], ['Five.', 5], ['', 9]]);
+});
+
+test('striking a number while suggesting strikes its note with it: taken, both go; turned down, both stay', () => {
+  const session: Session = { sess: 'f7', next: 1 };
+  const doc: DocState = { rev: 1, blocks: parseMarkdown('One.[^5] Two.[^6]\n\n[^5]: Five.\n\n[^6]: Six.', idsFor(session)) };
+  const five = doc.blocks[0]!.inline!.find(item => isAtom(item) && item.attrs?.footnote === 5)!;
+  const { doc: struck } = applyOps(doc, [{ op: 'delete', target: { kind: 'chars', range: [five.id, five.id] }, suggest: 'sg_f' }], session, { author: 'u1' });
+  assert.deepEqual(struck.blocks.map(block => block.suggest?.op ?? null), [null, 'del', null]);
+  const decide = (verdict: string) => applyOps(struck, [{ op: 'decide', suggestId: 'sg_f', verdict }], session, { author: 'u1' }).doc;
+  assert.deepEqual(decide('accept').blocks.map(block => [text(block), noteKeyOf(block)]), [['One. Two.[6]', null], ['Six.', 6]]);
+  assert.deepEqual(decide('reject').blocks.map(block => [text(block), noteKeyOf(block), block.suggest ?? null]), [['One.[5] Two.[6]', null, null], ['Five.', 5, null], ['Six.', 6, null]]);
+});
+
+test('a proposed footnote whose number the person takes back before anyone decides loses its note too', () => {
+  const session: Session = { sess: 'f9', next: 1 };
+  const doc: DocState = { rev: 1, blocks: parseMarkdown('One.', idsFor(session)) };
+  const last = doc.blocks[0]!.inline!.at(-1)!;
+  const { doc: proposed } = applyOps(
+    doc,
+    [
+      { op: 'insert', target: { kind: 'chars', range: [last.id, last.id] }, side: 'after', with: { as: 'inline', from: { kind: 'inline', content: [{ type: 'footnote', footnote: 7 }] } }, suggest: 'sg_x' },
+      { op: 'insert', target: { kind: 'blocks', ids: [doc.blocks[0]!.id] }, side: 'after', with: { as: 'blocks', from: { kind: 'blocks', content: [{ type: 'paragraph', footnote: 7 }] } }, suggest: 'sg_x' },
+    ],
+    session,
+    { author: 'u1' },
+  );
+  const seven = proposed.blocks[0]!.inline!.find(item => isAtom(item))!;
+  const { doc: after } = applyOps(proposed, [{ op: 'delete', target: { kind: 'chars', range: [seven.id, seven.id] }, suggest: 'sg_x' }], session, { author: 'u1' });
+  assert.deepEqual(after.blocks.map(block => [text(block), noteKeyOf(block)]), [['One.', null]]);
+  assert.deepEqual(Object.keys(after.suggestions ?? {}), []);
+});
+
+test('an agent striking a number in a suggestion strikes its note in the same one', () => {
+  const session: Session = { sess: 'f8', next: 1 };
+  const doc: DocState = { rev: 1, blocks: parseMarkdown('One.[^5]\n\n[^5]: Five.', idsFor(session)) };
+  const five = doc.blocks[0]!.inline!.find(item => isAtom(item) && item.attrs?.footnote === 5)!;
+  const info = { by: 'u1', at: '2026-01-01T00:00:00Z', via: 'agent' };
+  const { doc: struck } = applyOps(doc, [{ op: 'delete', target: { kind: 'chars', range: [five.id, five.id] } }], session, { guards: true, suggest: { id: 'sg_ag', info } });
+  assert.deepEqual(struck.blocks.map(block => [block.suggest?.id ?? null, block.suggest?.op ?? null]), [[null, null], ['sg_ag', 'del']]);
+});
+
 test('a printed file shows raised numbers and notes that open with theirs; a note no number points to is left out', () => {
   const blocks = parseMarkdown('A.[^x] B.[^y]\n\n[^y]: Why.\n\n[^x]: Ex.\n\n[^z]: Orphan.', idsFor({ sess: 'f5', next: 1 }));
   const printed = footnotesForPrint(blocks);

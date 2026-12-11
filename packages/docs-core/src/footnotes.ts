@@ -32,6 +32,17 @@ export function footnoteNumbers(blocks: Block[]): Map<number, number> {
   return numbers;
 }
 
+/** How many numbers in the text carry each key. */
+export function footnoteNumberCounts(blocks: Block[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const { block } of walk(blocks))
+    for (const item of block.inline ?? []) {
+      const key = isAtom(item) && item.atom === 'footnote' ? footnoteAtomKey(item) : null;
+      if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  return counts;
+}
+
 /** Every key the tab uses, in numbers or notes. */
 export function footnoteKeysIn(blocks: Block[]): Set<number> {
   const keys = new Set<number>();
@@ -53,12 +64,60 @@ export function footnoteKeyFrom(seed: string, taken: ReadonlySet<number>): numbe
 }
 
 /**
+ * Keeps a suggested footnote's two parts together after a write made while suggesting. A note whose every number is
+ * proposed for removal is proposed for removal with them, in the same suggestion: taking it takes both, turning it down
+ * keeps both. A note proposed as an addition goes when this write took away the last number with its key (the
+ * person's own added number goes outright). Returns whether a note changed.
+ */
+export function settleProposedNotes(before: Block[], blocks: Block[]): boolean {
+  const standing = new Set<number>();
+  const proposals = new Map<number, NonNullable<Block['suggest']>>();
+  for (const { key, item } of footnoteAtoms(blocks)) {
+    if (item.suggest?.op !== 'del') standing.add(key);
+    else if (!proposals.has(key)) proposals.set(key, item.suggest);
+  }
+  const had = new Set([...footnoteAtoms(before)].map(found => found.key));
+  let changed = false;
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]!;
+    const key = noteKeyOf(block);
+    if (key === null || standing.has(key)) continue;
+    const proposal = proposals.get(key);
+    if (proposal && !block.suggest) {
+      block.suggest = structuredClone(proposal);
+      changed = true;
+    } else if (!proposal && block.suggest?.op === 'ins' && had.has(key)) {
+      blocks.splice(index, 1);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
  * After an agent's write: the notes stand at the root's end, in the order they were in, and are plain paragraphs (no
  * heading). A note paragraph anywhere but the root, and a number inside a note, is not one: it is plain text, and
  * the number goes. Returns whether anything moved.
  */
-export function settleFootnotes(blocks: Block[]): boolean {
+export function settleFootnotes(blocks: Block[], newId?: () => string): boolean {
   let changed = false;
+  // A number with no note gets an empty one, proposed with the number when the number is a proposal.
+  if (newId) {
+    const noted = new Set<number>();
+    for (const block of blocks) if (noteKeyOf(block) !== null) noted.add(noteKeyOf(block)!);
+    for (const { block } of walk(blocks)) {
+      if (noteKeyOf(block) !== null) continue;
+      for (const item of block.inline ?? []) {
+        const key = isAtom(item) && item.atom === 'footnote' ? footnoteAtomKey(item) : null;
+        if (key === null || noted.has(key)) continue;
+        noted.add(key);
+        const note: Block = { id: newId(), type: 'paragraph', attrs: { footnote: key }, inline: [] };
+        if (isAtom(item) && item.suggest) note.suggest = structuredClone(item.suggest);
+        blocks.push(note);
+        changed = true;
+      }
+    }
+  }
   for (const { block, depth } of walk(blocks)) {
     if (depth > 0 && block.attrs?.footnote !== undefined) {
       delete block.attrs.footnote;

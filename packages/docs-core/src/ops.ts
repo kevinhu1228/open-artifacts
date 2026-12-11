@@ -12,7 +12,7 @@
  * then its inline items, then its children; typed text one id per code point.
  */
 import { applyMark, atomTypeOf, blocksFromJson, inlineFromJson, type IdSource, textToInline, colorAskedOf, unknownTextColor } from './content.ts';
-import { footnoteAtomKey, footnoteKeysIn, settleFootnotes } from './footnotes.ts';
+import { footnoteAtomKey, footnoteKeysIn, footnoteNumberCounts, settleFootnotes, settleProposedNotes } from './footnotes.ts';
 import { MarkdownError, type MarkdownContext, parseMarkdown, parseMarkdownInline, type Chips } from './markdown.ts';
 import { blockStyleValue, isParagraphStyle, isTableStyle, PARAGRAPH_STYLES, StyleError } from './styles.ts';
 import { afterDecide, beforeDecide, type Decision, type Undecided, undoDecision } from './decisions.ts';
@@ -270,12 +270,21 @@ export function applyOps(source: DocState, ops: unknown[], session: Session, opt
     });
     if (doc.blocks.length === 0) throw new Refusal('last_block', 'a tab keeps at least one block; replace the last block instead of deleting it');
     if (options.guards && results.some(result => result.changed)) {
+      const badKey = 'a footnote takes "footnote": a whole number from 1 to 4294967295 that no other footnote in the tab has';
       for (const { block } of walk(doc.blocks))
         for (const item of block.inline ?? [])
-          if (isAtom(item) && item.atom === 'footnote' && footnoteAtomKey(item) === null)
-            throw new Refusal('bad_attr', 'a footnote takes "footnote": a whole number from 1 to 4294967295 that no other footnote in the tab has');
-      settleFootnotes(doc.blocks);
+          if (isAtom(item) && item.atom === 'footnote' && footnoteAtomKey(item) === null) throw new Refusal('bad_attr', badKey);
+      const before = footnoteNumberCounts(source.blocks);
+      for (const [key, count] of footnoteNumberCounts(doc.blocks)) if (count > 1 && count > (before.get(key) ?? 0)) throw new Refusal('bad_attr', badKey);
+      settleFootnotes(doc.blocks, () => {
+        let id: string;
+        do id = `${session.sess}.${session.next++}`;
+        while (used.has(id));
+        used.add(id);
+        return id;
+      });
     }
+    if (proposed.size || options.suggest) settleProposedNotes(source.blocks, doc.blocks);
     syncSuggestions(doc, options.suggest, proposed, options.author);
     // An agent's call is judged by what it leaves, not its steps. The page's own writes come from a document its schema
     // already holds to. A misfit that was there before this call doesn't stop the call (one may be mending it).
