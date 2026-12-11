@@ -21,6 +21,7 @@ import { defaultPaper } from '../topbar/words.ts';
 import { editorActions } from './actions.ts';
 import { maybeSession } from './session.ts';
 import { getDocs, setDocs, useDocs } from './store.ts';
+import { useVersionHistory } from '../history/store.ts';
 
 const bridge = createShellBridge(() => maybeSession()?.shell);
 export const useDocShell = bridge.useShellDraws;
@@ -55,7 +56,7 @@ export function startDocShell(): void {
     const presence = usePresence.getState();
     bridge.setShellReport({
       title: project?.name,
-      comments: { available, on: comments !== 'hidden', open: comments === 'all', count: openCount(threads), pageButton: false, unread: comments !== 'all' && tabNews(activeTab), listOnly: true },
+      comments: { available, on: comments !== 'hidden', open: comments === 'all', count: openCount(threads), pageButton: false, unread: comments !== 'all' && tabNews(activeTab), listOnly: true, ...(useVersionHistory.getState().preview ? { blocked: 'older_version' as const } : {}) },
       share: true, history: true, exports: !!maybeSession() && mayExportDoc(), formats: formats(), hasContent: !!project?.files.length,
       saved: dirty ? 'unsaved' : states.includes('reconnecting') ? 'reconnecting' : states.includes('saving') || states.includes('syncing') ? 'saving' : !writable ? 'readonly' : 'saved',
       leaveLosesWork: dirty || states.includes('saving'),
@@ -123,4 +124,5 @@ export function startDocShell(): void {
   useEditor.subscribe(report);
   useTopBar.subscribe(report);
   usePresence.subscribe(report);
+  useVersionHistory.subscribe(report);
 }

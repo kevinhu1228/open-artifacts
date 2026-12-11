@@ -10,6 +10,7 @@ import { getDocs, setDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { unfoldSuggestion } from './folded.ts';
 import { refreshOpenSuggestions, useOpenSuggestions } from './model.ts';
+import { markDecidedHere } from './focused-card.ts';
 import { firstPosOf } from './positions.ts';
 import { editSerialOf } from './plugin.ts';
 import { getSuggest, setSuggest, showNotice, type Verdict } from './store.ts';
@@ -62,6 +63,7 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     const view = currentView();
     const editSerial = view && useEditor.getState().tab === tab ? editSerialOf(view.state) : -1;
     const next = focused && taken.includes(focused) ? neighbourOf(taken) : focused;
+    markDecidedHere(taken);
     open.sync.write(taken.map(id => ({ op: 'decide', suggestId: id, verdict, asOf: suggestionAsOf(shadow.blocks, id) })));
     setSuggest({ last: { tab, ids: taken, verdict, editSerial }, hoveredCard: null, hoveredText: null });
     setDocs({ focusedSuggestion: next });

@@ -10,6 +10,7 @@ import { useDocs } from '../app/store.ts';
 import { currentView } from '../editor/format.ts';
 import { decide, decideAll, revealSuggestion, stepSuggestion } from './decide.ts';
 import type { SuggestionCard as CardModel } from './model.ts';
+import { FOCUSED_CARD_WORDS, useChangedCard } from './focused-card.ts';
 import { useSuggestionReply } from './reply.ts';
 import { setSuggest, useSuggest, type Verdict } from './store.ts';
 import { sentenceText, type Sentence } from './summary.ts';
@@ -98,6 +99,7 @@ export const SuggestionCardView = forwardRef<HTMLDivElement, SuggestionCardProps
   const text = sentenceText(card.sentence);
   const withdraws = card.mine && !card.agent;
   const shown = selected || floating;
+  const changed = useChangedCard(state => state.id === card.id);
 
   const run = (verdict: Verdict) => (event: MouseEvent) => {
     event.stopPropagation();
@@ -186,6 +188,11 @@ export const SuggestionCardView = forwardRef<HTMLDivElement, SuggestionCardProps
         ) : null}
       </div>
       <SentenceView sentence={card.sentence} />
+      {changed ? (
+        <div className="text-[13px] text-chrome-muted" data-testid="suggestion-changed-line">
+          {FOCUSED_CARD_WORDS.changed}
+        </div>
+      ) : null}
       {shown && (total > 1 || (reply && commentable)) ? (
         <div className="-mb-1 -ml-1 flex items-center gap-0.5">
           {total > 1 ? (

@@ -26,6 +26,7 @@ import { type MarkedRange, liveRanges, rangesOf } from './plugin.ts';
 import { ASIDE, type AsideDraft, type Hold, NEW_THREAD, docComments, reopenAside, setActive, useCommentUi, useThreads } from './store.ts';
 import { ReactionChip, ThreadCard } from './ThreadCard.tsx';
 import { isReactionThread } from './threads.ts';
+import { markerSaid } from '../suggest/line-markers.ts';
 
 const COLUMN_WIDTH = 320;
 const MARKER_HEIGHT = 26;
@@ -363,7 +364,8 @@ function Marker({ row, items, open, onChoose }: { row: MarkerRow; items: Readonl
   const own = ids.length === 1 ? items.get(ids[0]!)?.card?.label?.() : undefined;
   const news = useAnyUnread(ids);
   const unsaved = useCommentUi(state => !!state.editing && ids.includes(state.editing.thread));
-  const name = `${own ?? `${label} on this line`}${news ? ', new activity' : ''}${unsaved ? ', unsaved edit' : ''}`;
+  const lineSaid = comments === 0 ? markerSaid(others) : `${label} on this line`;
+  const name = `${own ?? lineSaid}${news ? ', new activity' : ''}${unsaved ? ', unsaved edit' : ''}`;
   return (
     <div className="absolute right-3 flex items-center gap-1" style={{ top: row.top, height: MARKER_HEIGHT }} data-margin-marker={row.ids.join(' ')}>
       {reactions.map(thread => (

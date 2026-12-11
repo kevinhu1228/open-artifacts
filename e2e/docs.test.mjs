@@ -1176,6 +1176,95 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('the card the keyboard is on says when the agent changes its suggestion, and when the agent takes it back', T, async () => {
+    const root = path.join(tmpDir('docs-focused-card'), 'focused');
+    const source = path.join(tmpDir('docs-focused-card-src'), 'focused.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const made = await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const id = made.suggestId;
+    assert.ok(id, 'no suggestion was made');
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+    let page;
+    try {
+      page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
+      await page.evaluateAll(`document.querySelector('[data-suggest-card]')?.focus()`);
+      assert.ok(await page.waitFor(`document.activeElement?.matches?.('[data-suggest-card]')`, 5000), 'the card did not take the keyboard');
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: id, ops: [{ op: 'insert', target: { kind: 'find', text: 'We meet' }, side: 'before', source: { text: 'Then ' } }] })]);
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="suggestion-changed-line"]')?.textContent === 'This suggestion has changed'`, 10000), 'the card does not say its suggestion changed');
+      assert.ok(await until(() => said('This suggestion has changed'), 5000), 'the change was not announced');
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      const asOf = (Array.isArray(listed) ? listed : listed.suggestions ?? []).find(one => one.id === id || one.suggestId === id)?.asOf;
+      assert.ok(asOf, 'the suggestion has no asOf');
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'decide', suggestId: id, verdict: 'withdraw', asOf }] })]);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]')`, 10000), 'the card stays after the agent took it back');
+      assert.ok(await until(() => said('The suggestion you were on is no longer pending'), 5000), 'losing the suggestion was not announced');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('with no room beside the text, a mark at each line with suggestions says how many and opens their card', T, async () => {
+    const root = path.join(tmpDir('docs-line-marks'), 'marks');
+    const source = path.join(tmpDir('docs-line-marks-src'), 'marks.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday at noon.\n\nBring the notes.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    for (const [from, to] of [['Monday', 'Tuesday'], ['noon', 'one'], ['notes', 'slides']])
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: from }, source: { text: to } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ width: 640, height: 800 });
+    const railMark = label => `[...document.querySelectorAll('[data-margin-marker] button')].find(button => button.getAttribute('aria-label') === ${JSON.stringify(label)})`;
+    const mark = label => `[...document.querySelectorAll('[data-suggest-marker]')].find(button => button.getAttribute('aria-label') === ${JSON.stringify(label)})`;
+    try {
+      const page = await browser.load(url, { ready: textIn('Bring the'), ignore: [/\/favicon\.ico$/] });
+      // Beside the comments' markers, a line of suggestions alone says how many.
+      assert.ok(await page.waitFor(`${railMark('2 suggestions here')} && ${railMark('1 suggestion on this line')}`, 10000), 'the margin markers do not count the suggestions of their line');
+      // With the comments hidden there is no margin: the lines get marks of their own.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('Bring'))`);
+      await page.press('c', { alt: true, shift: true });
+      assert.ok(await page.waitFor(`${mark('2 suggestions here')} && ${mark('1 suggestion on this line')}`, 10000), 'the lines are not marked with their counts');
+      await clickInEditor(page, mark('2 suggestions here'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-float] [data-suggest-card]')?.textContent.includes('Tuesday')`, 5000), 'the first suggestion of the line did not open');
+      await clickInEditor(page, mark('2 suggestions here'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-float] [data-suggest-card]')?.textContent.includes('one')`, 5000), 'a second press did not open the next one on the line');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a decision’s Undo goes once the person writes something else, and that is said', T, async () => {
+    const root = path.join(tmpDir('docs-undo-gone'), 'undo');
+    const source = path.join(tmpDir('docs-undo-gone-src'), 'undo.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\nBring the notes.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const undoButton = `[...document.querySelectorAll('[data-suggest-notice] button')].find(button => button.textContent.trim() === 'Undo')`;
+    let page;
+    const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+    try {
+      page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
+      assert.ok(await page.waitFor(undoButton, 5000), 'the notice offers no Undo');
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('Bring'))`);
+      await page.press('End');
+      await page.type('!');
+      assert.ok(await page.waitFor(`!(${undoButton})`, 5000), 'Undo stays after the person wrote something else');
+      assert.ok(await until(() => said('Undo button gone for the accepted suggestions.'), 5000), 'the Undo going was not said');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('with suggestions of different people, Accept suggestions asks whose: yours, or everyone’s', T, async () => {
     const root = path.join(tmpDir('docs-whose'), 'whose');
     const source = path.join(tmpDir('docs-whose-src'), 'whose.md');
@@ -2738,6 +2827,8 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
       assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-compare-menu"]')?.textContent.includes('vs first saved version')`, 3000), 'the compare menu does not say first saved');
       assert.ok(await page.waitFor(`/in this version/.test(document.querySelector('[data-testid="version-changes"]')?.textContent ?? '')`, 3000), 'no changes counted');
       assert.ok(await page.waitFor(`document.querySelector('[data-testid="version-preview"]')?.textContent.includes('First words from the agent.')`, 3000));
+      // Nothing is commented on in an earlier version: the comments button says so.
+      assert.ok(await page.waitFor(`(b => b?.disabled && b.getAttribute('aria-description') === 'You can’t comment on an earlier version')(document.querySelector('[data-comments-button] button[aria-label="Comments"]'))`, 5000), 'the comments button does not say why it is off');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

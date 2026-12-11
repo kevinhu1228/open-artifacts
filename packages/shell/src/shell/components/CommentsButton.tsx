@@ -3,6 +3,8 @@ import type { ChromeCommand, ChromeReport } from '@openartifactsai/protocol';
 import { Menu, MenuItem, Tooltip, cn } from '@openartifactsai/ui';
 import { t } from '../../lib/i18n.ts';
 import { useShell } from '../store.ts';
+import { useAgentName } from '../hooks.ts';
+import { whyText } from '../labels.ts';
 import { actionOf, commentsButtonOf, countText, showsComments } from '../model.ts';
 
 /**
@@ -21,6 +23,7 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
   disabled?: boolean;
 }) {
   const selection = useShell(state => actionOf(state.report, 'comment_selection'));
+  const agent = useAgentName();
   if (!comments || !showsComments({ comments })) return null;
   const listOnly = comments.listOnly === true;
   const { pressed, press, menu } = commentsButtonOf(comments, readOnly);
@@ -30,15 +33,16 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
   const waiting = !listOnly && !on && count > 0;
   const unread = comments.unread === true;
   const said = listOnly ? t('comments') : on ? t('doneCommenting') : count === 1 ? t('openComment') : count > 0 ? t('openComments', { count: countText(count) }) : t('comments');
-  const tip = unread ? t('newActivity', { label: said }) : said;
+  const blocked = comments.blocked ? (comments.blocked === 'older_version' ? t('cantCommentOlderVersion') : whyText(comments.blocked, agent) ?? null) : null;
+  const tip = blocked ?? (unread ? t('newActivity', { label: said }) : said);
   return (
     <span data-comments-button="" className="inline-flex items-center">
       <Tooltip label={tip}>
         <button
           type="button"
           aria-label={t('comments')}
-          aria-description={unread ? t('hasUnreadComments') : undefined}
-          disabled={disabled}
+          aria-description={blocked ?? (unread ? t('hasUnreadComments') : undefined)}
+          disabled={disabled || !!blocked}
           aria-pressed={pressed}
           data-comments-list-only={listOnly ? '' : undefined}
           className={cn(

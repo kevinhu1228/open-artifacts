@@ -13,6 +13,7 @@ import { DecisionNotice } from './DecisionNotice.tsx';
 import { suggestingPlugin } from './in-doc.ts';
 import { SuggestModeControl } from './ModeControl.tsx';
 import { unfoldSuggestion } from './folded.ts';
+import { watchFocusedCard } from './focused-card.ts';
 import { refreshOpenSuggestions, useOpenSuggestions } from './model.ts';
 import { showUi, suggestPlugins } from './plugin.ts';
 import { getSuggest, useSuggest } from './store.ts';
@@ -32,6 +33,8 @@ fillSlot('layer', 'suggestion-column', SuggestionColumnFeed, 21);
 fillSlot('float', 'suggestion-float', SuggestionFloat, 20);
 fillSlot('float', 'decision-notice', DecisionNotice, 30);
 fillSlot('pageBar', 'suggest-mode', SuggestModeControl, 90);
+
+if (typeof document !== 'undefined') watchFocusedCard();
 
 // The suggestion the text outlines: the card under the pointer, else the words under it, else the looked-at one.
 let drawing = false;

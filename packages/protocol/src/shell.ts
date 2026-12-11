@@ -237,8 +237,11 @@ export interface ChromeReport {
    *
    * `listOnly`: the comments button only shows and hides the comments list (pressed while it is open), with no menu
    * beside it: the page has no comment mode for the bar to turn on.
+   *
+   * `blocked`: why nothing can be commented on just now (`older_version`: an earlier version is shown); the Shell
+   * disables its comments button and says why.
    */
-  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean };
+  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean; blocked?: ChromeWhy };
   agent?: { available: boolean; listening: boolean; busy: boolean };
   /** The page has a version history panel. */
   history?: boolean;
