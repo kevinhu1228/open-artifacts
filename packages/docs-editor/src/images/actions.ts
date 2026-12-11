@@ -196,12 +196,12 @@ export function pictureTarget(view: EditorView, tab: string, element: HTMLElemen
   return null;
 }
 
-/** Selects a picture and asks its bar to open the picture's menu (a right-click on it). */
-export function openPictureMenu(view: EditorView, target: ImageTarget): void {
+/** Selects a picture and asks its bar to open the picture's menu at `at`, a point of the page (a right-click on it). */
+export function openPictureMenu(view: EditorView, target: ImageTarget, at: { left: number; top: number }): void {
   const selection = NodeSelection.create(view.state.doc, target.pos);
   view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true));
   view.focus();
-  setImages({ menuFor: target });
+  setImages({ menuFor: { ...target, ...at } });
 }
 
 /* -------------------------------- view larger -------------------------------- */

@@ -7,7 +7,7 @@ import { pictureTarget, selectedTarget } from './actions.ts';
 import { CropOverlay } from './CropOverlay.tsx';
 import { ImageToolbar } from './ImageToolbar.tsx';
 import { ResizeHandles } from './ResizeHandles.tsx';
-import { useImages } from './store.ts';
+import { getImages, setImages, useImages } from './store.ts';
 import { useMediaBox } from './useMediaBox.ts';
 
 /** True on a mouse or pen, where side handles can be aimed at. */
@@ -65,7 +65,9 @@ export function ImageLayer(): ReactNode {
   const { box, element } = useMediaBox(view, target?.pos ?? null);
 
   useEffect(() => {
-    if (!selected) setBarActive(false);
+    if (selected) return;
+    setBarActive(false);
+    if (getImages().menuFor) setImages({ menuFor: null });
   }, [selected]);
 
   if (crop) return <CropOverlay session={crop} />;

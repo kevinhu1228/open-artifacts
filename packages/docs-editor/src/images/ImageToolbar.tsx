@@ -10,6 +10,7 @@ import { editorActions } from '../app/actions.ts';
 import { type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
 import { formatChord } from '../selbar/chords.ts';
 import { useEditor } from '../editor/format.ts';
+import { AnchoredMenu } from '../tables/AnchoredMenu.tsx';
 import { session } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';
 import { mayExportDoc } from '../topbar/export.ts';
@@ -48,11 +49,11 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
   const [menuOpen, setMenuOpen] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const [alignOpen, setAlignOpen] = useState(false);
+  const [pointer, setPointer] = useState<{ left: number; top: number } | null>(null);
   useEditor(each => each.state);
   const actions = useSelectionActions(each => each.actions);
   const found = findTarget(target);
   const node = found?.node ?? null;
-  const size = sizeOf(node?.attrs.width);
   const align = imageAlignOf(node);
   const AlignIcon = ALIGN_ICONS[align];
   const caption = writable && found ? captionAction(found.view.state, found.pos) : null;
@@ -68,15 +69,15 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
   };
   // The bar stays up while its menu is open or a part of it has the keyboard, as the editor then doesn't.
   useEffect(() => {
-    onMenu(menuOpen || alignOpen || focusWithin);
+    onMenu(menuOpen || alignOpen || focusWithin || !!pointer);
     return () => onMenu(false);
-  }, [menuOpen, alignOpen, focusWithin, onMenu]);
+  }, [menuOpen, alignOpen, focusWithin, pointer, onMenu]);
   // A right-click on the picture asks for this menu.
   const menuFor = useImages(state => state.menuFor);
   useEffect(() => {
     if (!menuFor || menuFor.tab !== target.tab || menuFor.pos !== target.pos || menuFor.blob !== target.blob) return;
     setImages({ menuFor: null });
-    setMenuOpen(true);
+    setPointer({ left: menuFor.left, top: menuFor.top });
   }, [menuFor, target]);
   const openMenu = (open: boolean) => {
     setMenuOpen(open);
@@ -92,121 +93,151 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
   };
 
   return (
-    <Card className="doc-image-bar absolute z-30 p-1" style={style} role="toolbar" aria-label="Image actions" onMouseDown={keepSelection} onFocus={() => {
-        setFocusWithin(true);
-        onMenu(true);
-      }} onBlur={leave} data-image-bar="">
-      {writable ? (
-        <>
-          {canAddImages() ? (
-            <TipButton tip="Replace image" aria-label="Replace image" square onClick={() => void replaceImage(found?.pos ?? target.pos)}>
-              <ImageUp className="size-4" strokeWidth={1.75} />
-            </TipButton>
-          ) : null}
-          <TipButton tip="Crop" aria-label="Crop image" square onClick={() => startCrop(target)}>
-            <Crop className="size-4" strokeWidth={1.75} />
-          </TipButton>
-          <ChromeMenu
-            open={alignOpen}
-            onOpenChange={setAlignOpen}
-            mark="data-image-bar"
-            tip={{ label: 'Align' }}
-            trigger={
-              <ChromeButton aria-label="Align" className="gap-0 pl-1.5 pr-0.5" pressed={alignOpen} data-testid="image-align">
-                <AlignIcon className="size-4" strokeWidth={1.75} />
-                <ChevronDown className="size-3" strokeWidth={1.75} />
-              </ChromeButton>
-            }
-          >
-            {IMAGE_ALIGNS.map(each => {
-              const Icon = ALIGN_ICONS[each.value];
-              return (
-                <ChromeMenuItem key={each.value} icon={<Icon className="size-4" />} checked={align === each.value} checkAt="end" onSelect={() => setImageAlign(target, each.value)}>
-                  {each.label}
-                </ChromeMenuItem>
-              );
-            })}
-          </ChromeMenu>
-          {caption ? (
-            <TipButton
-              tip={caption === 'add' ? CAPTION_WORDS.add : CAPTION_WORDS.edit}
-              aria-label={caption === 'add' ? CAPTION_WORDS.add : CAPTION_WORDS.edit}
-              square
-              data-testid="image-caption"
-              onClick={() => {
-                if (onPicture(target, caption === 'add' ? addCaption : editCaption) && caption === 'add') announce(CAPTION_WORDS.placeholder);
-              }}
-            >
-              <Captions className="size-4" strokeWidth={1.75} />
-            </TipButton>
-          ) : null}
-          <ChromeDivider />
-        </>
-      ) : null}
-      {offered.length ? (
-        <>
-          {offered.map(({ key, action }) => {
-            const Icon = action.icon;
-            return (
-              <TipButton key={key} tip={action.label} shortcut={action.shortcut} aria-label={action.label} square onClick={event => action.run(event.currentTarget)}>
-                <Icon className="size-4" />
-              </TipButton>
-            );
-          })}
-          <ChromeDivider />
-        </>
-      ) : null}
-      <ChromeMenu
-        open={menuOpen}
-        onOpenChange={openMenu}
-        align="end"
-        mark="data-image-bar"
-        trigger={
-          <TipButton tip="More actions" aria-label="More actions" square pressed={menuOpen}>
-            <Ellipsis className="size-4" strokeWidth={1.75} />
-          </TipButton>
-        }
-      >
-        {canViewLarger(node) ? (
-          <ChromeMenuItem icon={<Expand className="size-4" />} onSelect={() => viewLarger(target)}>
-            View larger
-          </ChromeMenuItem>
-        ) : null}
-        <ChromeMenuItem icon={<Copy className="size-4" />} onSelect={() => copyImage(target)}>
-          Copy image
-        </ChromeMenuItem>
-        {mayExportDoc() ? (
-          <ChromeMenuItem icon={<Download className="size-4" />} onSelect={() => downloadSelected(target)}>
-            Download image
-          </ChromeMenuItem>
-        ) : null}
-        <ChromeMenuItem icon={<Link className="size-4" />} shortcut={formatChord('Mod-Alt-l')} onSelect={() => editorActions.copyPlaceLink()}>
-          Copy link to selection
-        </ChromeMenuItem>
+    <>
+      <Card className="doc-image-bar absolute z-30 p-1" style={style} role="toolbar" aria-label="Image actions" onMouseDown={keepSelection} onFocus={() => {
+          setFocusWithin(true);
+          onMenu(true);
+        }} onBlur={leave} data-image-bar="">
         {writable ? (
           <>
-            <ChromeMenuItem icon={<Type className="size-4" />} onSelect={() => openAltText(target)}>
-              Edit alt text
-            </ChromeMenuItem>
-            {caption === 'edit' ? (
-              <ChromeMenuItem icon={<Captions className="size-4" />} onSelect={() => onPicture(target, removeCaption) && announce(CAPTION_WORDS.removed)}>
-                {CAPTION_WORDS.remove}
-              </ChromeMenuItem>
+            {canAddImages() ? (
+              <TipButton tip="Replace image" aria-label="Replace image" square onClick={() => void replaceImage(found?.pos ?? target.pos)}>
+                <ImageUp className="size-4" strokeWidth={1.75} />
+              </TipButton>
             ) : null}
-            <ChromeSubmenu label="Set image size" icon={<Maximize2 className="size-4" />} mark="data-image-bar">
-              {IMAGE_SIZES.map(item => (
-                <ChromeMenuItem key={item.width} checked={size === item.width} onSelect={() => setImageSize(target, item.width)}>
-                  {item.label}
-                </ChromeMenuItem>
-              ))}
-            </ChromeSubmenu>
-            <ChromeMenuSeparator />
-            <ChromeMenuItem danger icon={<Trash2 className="size-4" />} onSelect={() => deleteImage(target)}>
-              Remove image
-            </ChromeMenuItem>
+            <TipButton tip="Crop" aria-label="Crop image" square onClick={() => startCrop(target)}>
+              <Crop className="size-4" strokeWidth={1.75} />
+            </TipButton>
+            <ChromeMenu
+              open={alignOpen}
+              onOpenChange={setAlignOpen}
+              mark="data-image-bar"
+              tip={{ label: 'Align' }}
+              trigger={
+                <ChromeButton aria-label="Align" className="gap-0 pl-1.5 pr-0.5" pressed={alignOpen} data-testid="image-align">
+                  <AlignIcon className="size-4" strokeWidth={1.75} />
+                  <ChevronDown className="size-3" strokeWidth={1.75} />
+                </ChromeButton>
+              }
+            >
+              {IMAGE_ALIGNS.map(each => {
+                const Icon = ALIGN_ICONS[each.value];
+                return (
+                  <ChromeMenuItem key={each.value} icon={<Icon className="size-4" />} checked={align === each.value} checkAt="end" onSelect={() => setImageAlign(target, each.value)}>
+                    {each.label}
+                  </ChromeMenuItem>
+                );
+              })}
+            </ChromeMenu>
+            {caption ? (
+              <TipButton
+                tip={caption === 'add' ? CAPTION_WORDS.add : CAPTION_WORDS.edit}
+                aria-label={caption === 'add' ? CAPTION_WORDS.add : CAPTION_WORDS.edit}
+                square
+                data-testid="image-caption"
+                onClick={() => {
+                  if (onPicture(target, caption === 'add' ? addCaption : editCaption) && caption === 'add') announce(CAPTION_WORDS.placeholder);
+                }}
+              >
+                <Captions className="size-4" strokeWidth={1.75} />
+              </TipButton>
+            ) : null}
+            <ChromeDivider />
           </>
         ) : null}
-      </ChromeMenu>
-    </Card>
+        {offered.length ? (
+          <>
+            {offered.map(({ key, action }) => {
+              const Icon = action.icon;
+              return (
+                <TipButton key={key} tip={action.label} shortcut={action.shortcut} aria-label={action.label} square onClick={event => action.run(event.currentTarget)}>
+                  <Icon className="size-4" />
+                </TipButton>
+              );
+            })}
+            <ChromeDivider />
+          </>
+        ) : null}
+        <ChromeMenu
+          open={menuOpen}
+          onOpenChange={openMenu}
+          align="end"
+          mark="data-image-bar"
+          trigger={
+            <TipButton tip="More actions" aria-label="More actions" square pressed={menuOpen}>
+              <Ellipsis className="size-4" strokeWidth={1.75} />
+            </TipButton>
+          }
+        >
+          <PictureMenuItems target={target} writable={writable} />
+        </ChromeMenu>
+      </Card>
+      {pointer ? (
+        <AnchoredMenu
+          left={pointer.left}
+          top={pointer.top}
+          open
+          mark="data-image-bar"
+          onClose={() => {
+            setPointer(null);
+            openMenu(false);
+          }}
+        >
+          <PictureMenuItems target={target} writable={writable} />
+        </AnchoredMenu>
+      ) : null}
+    </>
+  );
+}
+
+/** What a picture's menu holds, from the bar's More button or a right-click on the picture. */
+function PictureMenuItems({ target, writable }: { target: ImageTarget; writable: boolean }): ReactNode {
+  useEditor(each => each.state);
+  const found = findTarget(target);
+  const node = found?.node ?? null;
+  const size = sizeOf(node?.attrs.width);
+  const caption = writable && found ? captionAction(found.view.state, found.pos) : null;
+  return (
+    <>
+      {canViewLarger(node) ? (
+        <ChromeMenuItem icon={<Expand className="size-4" />} onSelect={() => viewLarger(target)}>
+          View larger
+        </ChromeMenuItem>
+      ) : null}
+      <ChromeMenuItem icon={<Copy className="size-4" />} onSelect={() => copyImage(target)}>
+        Copy image
+      </ChromeMenuItem>
+      {mayExportDoc() ? (
+        <ChromeMenuItem icon={<Download className="size-4" />} onSelect={() => downloadSelected(target)}>
+          Download image
+        </ChromeMenuItem>
+      ) : null}
+      <ChromeMenuItem icon={<Link className="size-4" />} shortcut={formatChord('Mod-Alt-l')} onSelect={() => editorActions.copyPlaceLink()}>
+        Copy link to selection
+      </ChromeMenuItem>
+      {writable ? (
+        <>
+          <ChromeMenuItem icon={<Type className="size-4" />} onSelect={() => openAltText(target)}>
+            Edit alt text
+          </ChromeMenuItem>
+          {caption === 'edit' ? (
+            <ChromeMenuItem icon={<Captions className="size-4" />} onSelect={() => onPicture(target, removeCaption) && announce(CAPTION_WORDS.removed)}>
+              {CAPTION_WORDS.remove}
+            </ChromeMenuItem>
+          ) : null}
+          <ChromeSubmenu label="Set image size" icon={<Maximize2 className="size-4" />} mark="data-image-bar">
+            {IMAGE_SIZES.map(item => (
+              <ChromeMenuItem key={item.width} checked={size === item.width} onSelect={() => setImageSize(target, item.width)}>
+                {item.label}
+              </ChromeMenuItem>
+            ))}
+          </ChromeSubmenu>
+          <ChromeMenuSeparator />
+          <ChromeMenuItem danger icon={<Trash2 className="size-4" />} onSelect={() => deleteImage(target)}>
+            Remove image
+          </ChromeMenuItem>
+        </>
+      ) : null}
+    </>
   );
 }

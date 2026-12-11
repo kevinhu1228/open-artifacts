@@ -6,6 +6,7 @@ import { NodeSelection, Plugin } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { useEditor } from '../editor/format.ts';
 import { canViewLarger, openPictureMenu, pictureTarget, viewLarger } from './actions.ts';
+import { pagePoint } from '../tables/store.ts';
 import type { ImageTarget } from './store.ts';
 import { IMAGE_TYPES } from './geometry.ts';
 import { pendingPlugin } from './pending.ts';
@@ -67,7 +68,7 @@ function pointedPicture(view: EditorView, event: Event): ImageTarget | null {
   return tab && element && view.dom.contains(element) ? pictureTarget(view, tab, element) : null;
 }
 
-/** A double-click shows the picture larger; a right-click on one in editable text selects it and opens its menu. */
+/** A double-click shows the picture larger; a right-click on one in editable text selects it and opens its menu there. */
 function pictureClicksPlugin(): Plugin {
   return new Plugin({
     props: {
@@ -82,9 +83,10 @@ function pictureClicksPlugin(): Plugin {
         },
         contextmenu(view, event) {
           const picture = view.editable ? pointedPicture(view, event) : null;
-          if (!picture) return false;
+          const at = picture ? pagePoint(view.dom, event.clientX, event.clientY) : null;
+          if (!picture || !at) return false;
           event.preventDefault();
-          openPictureMenu(view, picture);
+          openPictureMenu(view, picture, at);
           return true;
         },
       },

@@ -34,8 +34,8 @@ interface ImagesState {
   crop: CropSession | null;
   alt: (ImageTarget & { text: string }) | null;
   view: PictureView | null;
-  /** A right-click asked for this picture's menu; the bar over it opens the menu and clears this. */
-  menuFor: ImageTarget | null;
+  /** A right-click asked for this picture's menu at a point of the page; the bar over it opens the menu there and clears this. */
+  menuFor: (ImageTarget & { left: number; top: number }) | null;
 }
 
 export const useImages = create<ImagesState>(() => ({ crop: null, alt: null, view: null, menuFor: null }));
