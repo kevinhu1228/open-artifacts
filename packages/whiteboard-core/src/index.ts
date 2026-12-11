@@ -100,5 +100,6 @@ export * from './html-tags.ts';
 export { pastedFormattedText, plainPastedText } from './pasted-text.ts';
 export { PASTED_GRID_LIMITS, pastedGrid, type PastedCellLook, type PastedGrid } from './pasted-grid.ts';
 export { htmlWithTablesAsLines, pastedPieces, type PastedPiece } from './pasted-pieces.ts';
+export { PASTED_STICKY_GAP, pastedStickyLines, stickyNotesFromPaste } from './pasted-stickies.ts';
 export * from './board-file.ts';
 export * from './check.ts';

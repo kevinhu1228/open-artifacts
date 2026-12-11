@@ -3741,6 +3741,36 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it('pastes stickies copied from another whiteboard app as a grid of yellow notes, unless pasted as plain text', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const known = new Set(Object.keys(saved()));
+        const added = () => Object.entries(saved()).filter(([id]) => !known.has(id)).map(([, e]) => e).sort((a, b) => a.x - b.x);
+        const description = Buffer.from(JSON.stringify({ fileKey: 'k', pasteID: 7, dataType: 'scene', editorType: 'figjam', selectedNodeData: '1:2|7,1:3|7,1:4|7' })).toString('base64');
+        const html = `<meta charset="utf-8"><span data-metadata="<!--(figmeta)${description}(/figmeta)-->"></span><span data-buffer="<!--(figma)ZmlnLWtpd2k=(/figma)-->"></span>`;
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: 'Ideas\nRisks\nAsks', html });
+        assert.ok(await until(() => added().length === 3, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        const notes = added();
+        assert.deepEqual(notes.map(e => [e.type, e.text, e.color, e.size, e.tilt, e.w, e.h]), [
+          ['note', 'Ideas', 'yellow', 'body', 0, 180, 180],
+          ['note', 'Risks', 'yellow', 'body', 0, 180, 180],
+          ['note', 'Asks', 'yellow', 'body', 0, 180, 180],
+        ]);
+        assert.deepEqual(notes.map(e => e.x - notes[0].x), [0, 204, 408]);
+        assert.equal(new Set(notes.map(e => e.y)).size, 1, 'the stickies share a row');
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().selection.length === 3`, 2000), 'the stickies are selected');
+        // Pasted as plain text, the same clipboard is a text.
+        for (const id of Object.keys(saved())) known.add(id);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await p.press('v', { ...(process.platform === 'darwin' ? { meta: true } : { ctrl: true }), shift: true });
+        await pasteFlavors(p, { text: 'Ideas\nRisks\nAsks', html });
+        assert.ok(await until(() => added().length === 1, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        assert.equal(added()[0].type, 'text');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
     it('keeps the description of a picture copied from a page', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {

@@ -39,6 +39,7 @@ import {
   pastedFormattedText,
   pastedGrid,
   pastedPieces,
+  pastedStickyLines,
   plainPastedText,
   findFreePasteOffset,
   isElementLocked,
@@ -57,6 +58,7 @@ import {
   stickersForPaste,
   tableFromPaste,
   stackedPastePieces,
+  stickyNotesFromPaste,
   topLevelSelectedIds,
   wouldExceedElementLimit,
   type BoardClipboardCopy,
@@ -87,6 +89,7 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
+import { NOTE_TEMPLATE_SIZE } from '../tools/place.ts';
 import { drawnHeight } from '../lib/drawn-height.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
@@ -466,6 +469,16 @@ export function pasteText(text: string, html = '', own = '', fromThisApp = false
   const table = grid === undefined && html.includes('mso-list:') ? undefined : tableFromPaste(read, content.elements, at, step, measures, grid);
   if (typeof table === 'string') return refuse(TABLE_PASTE_MESSAGES[table]);
   const plain = pastingPlainText();
+  // Stickies copied from another whiteboard app: a grid of notes, one for each.
+  const stickies = !fromHere && !plain ? pastedStickyLines(read, html) : undefined;
+  if (stickies !== undefined) {
+    const notes = stickyNotesFromPaste(stickies, content.elements, at, step, NOTE_TEMPLATE_SIZE, measures);
+    if (wouldExceedElementLimit(useBoard.getState().whole.content, notes.els.length)) return refuse(BOARD_FULL_MESSAGE);
+    if (!addElements(notes.els, 'Paste')) return false;
+    announce(pastedMessage(notes.els.length));
+    if (notes.cut) notify(TEXT_CUT_NOTICE);
+    return true;
+  }
   // Words with tables among them: the words and tables stacked as separate items.
   const pieces = table === undefined && !fromHere ? pastedPieces(read, html, !plain) : undefined;
   const stack = pieces && stackedPastePieces(pieces, content.elements, at, step, measures, drawnHeight);
