@@ -1143,7 +1143,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
-  it('Viewing shows the text without its suggestions or comments, read-only, and Editing brings the editor back', T, async () => {
+  it('Show suggestion cards hides the cards; Viewing shows the text without its suggestions or comments, read-only, and Editing brings the editor back', T, async () => {
     const root = path.join(tmpDir('docs-viewing'), 'viewing');
     const source = path.join(tmpDir('docs-viewing-src'), 'viewing.md');
     fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n\nWe meet on Monday.\n');
@@ -1156,6 +1156,25 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     try {
       const page = await browser.load(url, { ready: textIn('We meet on'), ignore: [/\/favicon\.ico$/] });
       assert.ok(await page.waitFor(`document.querySelector('.doc-text')?.textContent.includes('Tuesday')`, 5000), 'the suggestion shows while editing');
+      // Show suggestion cards, in the comment list's filter menu, takes the cards away and brings them back.
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-card]')`, 5000), 'no suggestion card beside the text');
+      const toggle = `[...document.querySelectorAll('[role="menuitemcheckbox"]')].find(item => item.textContent.trim() === 'Show suggestion cards')`;
+      const flip = async on => {
+        await clickOn(page, COMMENTS_BUTTON);
+        assert.ok(await page.waitFor(`document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the list did not open');
+        await clickInEditor(page, `document.querySelector('[data-testid="comments-filter"]')`);
+        assert.ok(await page.waitFor(`${toggle}?.getAttribute('aria-checked') === ${JSON.stringify(String(!on))}`, 5000), 'the filter menu has no Show suggestion cards');
+        await clickInEditor(page, toggle);
+        assert.ok(await page.waitFor(`${toggle}?.getAttribute('aria-checked') === ${JSON.stringify(String(on))}`, 5000), 'the toggle did not change');
+        await page.press('Escape');
+        await clickOn(page, COMMENTS_BUTTON);
+        assert.ok(await page.waitFor(`!document.querySelector('aside[aria-label="Comments"]')`, 5000), 'the list did not close');
+      };
+      await flip(false);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]') && document.querySelector('.doc-text')?.textContent.includes('Tuesday')`, 5000), 'the cards stay, or the suggested words went');
+      await flip(true);
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-card]')`, 5000), 'the cards did not come back');
       await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
       await clickInEditor(page, pick('Viewing'));
       assert.ok(await page.waitFor(`${pane}?.textContent.includes('We meet on Monday.')`, 5000), 'Viewing does not show the text');

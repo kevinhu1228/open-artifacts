@@ -46,7 +46,8 @@ export function useStackFocus(): string | null {
 
 export function SuggestionMargin(): ReactNode {
   const column = useMarginColumn(state => state.mode !== 'off');
-  return column ? null : <BesideText />;
+  const shown = useSuggest(state => state.cardsShown);
+  return column || !shown ? null : <BesideText />;
 }
 
 function BesideText(): ReactNode {

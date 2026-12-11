@@ -31,6 +31,8 @@ export interface SuggestState {
   notice: DecisionNotice | null;
   /** The cards fit beside the text; otherwise the looked-at one floats over the page. */
   margin: boolean;
+  /** Suggestion cards are drawn beside the text (Show suggestion cards); the suggested words show either way. */
+  cardsShown: boolean;
 }
 
 export const useSuggest = create<SuggestState>(() => ({
@@ -40,6 +42,7 @@ export const useSuggest = create<SuggestState>(() => ({
   busy: false,
   notice: null,
   margin: true,
+  cardsShown: true,
 }));
 
 export const setSuggest = useSuggest.setState;
