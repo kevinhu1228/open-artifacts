@@ -70,7 +70,10 @@ export function fontCss(font: DocFont): string {
   return isDeviceFont(font) ? DEVICE_FONTS[font].stack : `var(--doc-${font})`;
 }
 
-export const TEXT_COLORS = ['red', 'yellow', 'green', 'teal', 'purple'] as const;
+export const TEXT_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'teal', 'purple', 'pink'] as const;
+/** Highlight colours the menu offers, in its order; yellow is the mark with no colour of its own. */
+export const HIGHLIGHT_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
+export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number];
 export type TextColor = (typeof TEXT_COLORS)[number];
 
 const nodes: Record<string, NodeSpec> = {

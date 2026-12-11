@@ -5,7 +5,7 @@ import { type Attrs, Fragment, type MarkType, type Node as PMNode, type NodeType
 import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list';
 import { type Command, type EditorState, NodeSelection, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, selectedRect } from 'prosemirror-tables';
-import { schema, type TextColor } from './schema.ts';
+import { type HighlightColor, schema, type TextColor } from './schema.ts';
 
 const { nodes, marks } = schema;
 
@@ -97,7 +97,8 @@ export function setValueMark(type: MarkType, attrs: Attrs | null): Command {
 }
 
 export const setTextColor = (color: TextColor | null) => setValueMark(marks.textColor!, color ? { color } : null);
-export const setHighlight = (on: boolean) => setValueMark(marks.highlight!, on ? { color: null } : null);
+/** A highlight in `color` (yellow is the mark with no colour); null takes it off. */
+export const setHighlight = (color: HighlightColor | null) => setValueMark(marks.highlight!, color ? { color: color === 'yellow' ? null : color } : null);
 
 export function blockStyle(state: EditorState): BlockStyle | null {
   const parent = state.selection.$from.parent;

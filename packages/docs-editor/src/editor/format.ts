@@ -3,7 +3,7 @@ import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { create } from 'zustand';
 import { type BlockStyle, type ListKind, blockStyle, inTable, linkAt, listKind, markActive, markAttr, selectedMedia } from './commands.ts';
-import { schema, type TextColor } from './schema.ts';
+import { type HighlightColor, schema, type TextColor } from './schema.ts';
 
 export interface FormatState {
   bold: boolean;
@@ -12,6 +12,8 @@ export interface FormatState {
   strike: boolean;
   code: boolean;
   highlight: boolean;
+  /** The highlight's colour at the selection's start; null without one. */
+  highlightColor: HighlightColor | null;
   textColor: TextColor | null;
   /** The font set on the text at the selection's start; null when it has the doc's font. */
   font: string | null;
@@ -33,6 +35,7 @@ export function readFormat(state: EditorState): FormatState {
     strike: markActive(state, marks.strike!),
     code: markActive(state, marks.code!),
     highlight: markActive(state, marks.highlight!),
+    highlightColor: markActive(state, marks.highlight!) ? (((markAttr(state, marks.highlight!, 'color') as HighlightColor | null) ?? 'yellow')) : null,
     textColor: (markAttr(state, marks.textColor!, 'color') as TextColor | null) ?? null,
     font: (markAttr(state, marks.fontFamily!, 'font') as string | null) ?? null,
     block: blockStyle(state),

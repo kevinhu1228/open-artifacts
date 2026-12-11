@@ -33,6 +33,8 @@ import {
   findBlock,
   findChar,
   highlightColorOf,
+  PAGE_ONLY_COLORS,
+  textColorOf,
   isAtom,
   isBreak,
   isFormatProposal,
@@ -1597,7 +1599,7 @@ class Writer {
     const { add, remove } = this.op;
     const adding: unknown[] = Array.isArray(add) ? add : [];
     const removing: unknown[] = Array.isArray(remove) ? remove : [];
-    adding.forEach(refuseUnknownMark);
+    for (const spec of adding) refuseUnknownMark(spec, !!this.options.guards);
     const blocks = this.textBlocks();
     const span = from.block === to.block ? [from.block] : blocks.slice(blocks.indexOf(from.block), blocks.indexOf(to.block) + 1);
     const words = span.flatMap((block, n) => block.inline!.slice(n === 0 ? from.index : 0, n === span.length - 1 ? to.index + 1 : undefined));
@@ -1676,7 +1678,7 @@ class Writer {
     const named = new Set<string>(FORMAT_CHANGE_MARKS);
     if (![...adding, ...removing].every(spec => isRecord(spec) && named.has(String(spec.type))))
       throw new Refusal('op_not_proposable', 'a suggested format change is bold, italic, underline, strike, code, a link, a highlight or a text colour');
-    adding.forEach(refuseUnknownMark);
+    for (const spec of adding) refuseUnknownMark(spec, !!this.options.guards);
     const restyle = (marks: Marks | undefined) =>
       adding.reduce<Marks | undefined>((m, spec) => applyMark(m, spec, true), removing.reduce<Marks | undefined>((m, spec) => applyMark(m, spec, false), marks));
     const texts = this.textBlocks();
@@ -1823,12 +1825,19 @@ function restyle(word: Inline, marks: Marks | undefined): void {
   if (!marks) delete word.marks;
 }
 
+/** The colour a mark spec asks for when only the page's colour menu sets it. */
+function pageOnlyColor(spec: unknown, mark: keyof typeof PAGE_ONLY_COLORS): string | undefined {
+  const asked = colorAskedOf(spec, mark);
+  const name = asked === null ? undefined : mark === 'textColor' ? textColorOf(asked.color) : highlightColorOf(asked.color);
+  return name !== undefined && (PAGE_ONLY_COLORS[mark] as readonly string[]).includes(name) ? String(asked!.color) : undefined;
+}
+
 /** A mark the page could not show is refused before any word changes: a colour it lacks, or a spec it cannot read. */
-function refuseUnknownMark(spec: unknown): void {
-  const text = unknownTextColor(spec);
+function refuseUnknownMark(spec: unknown, byAgent: boolean): void {
+  const text = unknownTextColor(spec) ?? (byAgent ? pageOnlyColor(spec, 'textColor') : undefined);
   if (text !== undefined) throw new Refusal('bad_op', `textColor takes "color": red, yellow, green, teal or purple (got ${JSON.stringify(text)}); remove [{"type": "textColor"}] takes it off`);
   const asked = colorAskedOf(spec, 'highlight');
-  if (asked !== null && highlightColorOf(asked.color) === undefined) {
+  if (asked !== null && (highlightColorOf(asked.color) === undefined || (byAgent && pageOnlyColor(spec, 'highlight') !== undefined))) {
     throw new Refusal('bad_op', `highlight takes "color": yellow (the default), green, blue, pink, purple or grey (got ${JSON.stringify(String(asked.color))})`);
   }
   applyMark(undefined, spec, true);

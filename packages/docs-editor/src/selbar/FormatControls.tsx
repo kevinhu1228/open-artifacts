@@ -16,6 +16,7 @@ import {
   Underline,
 } from 'lucide-react';
 import type { Command } from 'prosemirror-state';
+import { announce } from '@openartifactsai/editor-kit';
 import type { ReactNode } from 'react';
 import {
   type BlockStyle,
@@ -32,8 +33,11 @@ import {
   toggleStrike,
   toggleUnderline,
 } from '../editor/commands.ts';
-import { type FormatState, runOnEditor } from '../editor/format.ts';
-import { TEXT_COLORS, type TextColor } from '../editor/schema.ts';
+import { type FormatState, currentView, runOnEditor, useEditor } from '../editor/format.ts';
+import type { HighlightColor, TextColor } from '../editor/schema.ts';
+import { ColorItems } from '../tables/CellMenu.tsx';
+import { cellMenu } from '../tables/table-menu.ts';
+import { colorMenuLabel, DEFAULT_TEXT_ROW, HIGHLIGHT_ROWS, TEXT_COLOR_ROWS } from './colors.ts';
 import { formatChord } from './chords.ts';
 import { startLinkEdit } from './links.ts';
 import { AlignMenu, SpacingMenu, StyleMenu, UnderlineControls } from './StyleControls.tsx';
@@ -47,8 +51,6 @@ const MARKS: ReadonlyArray<{ key: 'bold' | 'italic' | 'underline' | 'strike' | '
   { key: 'strike', label: 'Strikethrough', chord: 'Mod-Shift-s', icon: <Strikethrough {...ICON} />, command: toggleStrike },
   { key: 'code', label: 'Code', chord: 'Mod-e', icon: <Code {...ICON} />, command: toggleCode },
 ];
-
-const COLOR_NAMES: Record<TextColor, string> = { red: 'Red', yellow: 'Yellow', green: 'Green', teal: 'Teal', purple: 'Purple' };
 
 const LISTS: ReadonlyArray<{ kind: ListKind; label: string; chord: string; Icon: typeof List }> = [
   { kind: 'bullet', label: 'Bulleted list', chord: 'Mod-Shift-8', Icon: List },
@@ -72,40 +74,80 @@ function ColorSwatch({ color }: { color: TextColor | null }): ReactNode {
   );
 }
 
-function HighlightSwatch({ on }: { on: boolean }): ReactNode {
-  return <span aria-hidden="true" className="block size-3.5 rounded-[3px] ring-1 ring-inset ring-chrome-line" style={{ background: on ? 'var(--doc-mark)' : 'transparent' }} />;
+function HighlightSwatch({ color }: { color: HighlightColor | null }): ReactNode {
+  const fill = color === null ? 'transparent' : color === 'yellow' ? 'var(--doc-mark)' : `var(--doc-mark-${color})`;
+  return <span aria-hidden="true" className="block size-3.5 rounded-[3px] ring-1 ring-inset ring-chrome-line" style={{ background: fill }} />;
+}
+
+/** Runs a colour choice, then says what it set. */
+const choose = (command: Command, said: string | null) => () => {
+  if (runOnEditor(command) && said) announce(said);
+};
+
+/** The cell colours, first in the menu while the selection is in a table. */
+function CellColors(): ReactNode {
+  const state = useEditor(hold => hold.state);
+  const model = state ? cellMenu(state, announce) : null;
+  if (!model) return null;
+  return (
+    <>
+      <ChromeMenuLabel>Cell</ChromeMenuLabel>
+      <ColorItems
+        current={model.color.current}
+        onPick={value => {
+          const view = currentView();
+          if (view) model.color.pick(view, value);
+        }}
+      />
+      <ChromeMenuSeparator />
+    </>
+  );
 }
 
 function ColorMenu({ format, hold }: { format: FormatState; hold: MenuHold }): ReactNode {
   const on = format.highlight || format.textColor !== null;
+  const label = colorMenuLabel(format.inTable);
   return (
     <ChromeMenu
-      tip={{ label: 'Highlight', side: hold.side }}
+      tip={{ label, side: hold.side }}
       onOpenChange={open => hold.onMenu('color', open)}
       trigger={
-        <ChromeButton aria-label="Highlight" pressed={on} className="gap-0 pl-1.5 pr-0.5">
+        <ChromeButton aria-label={label} pressed={on} className="gap-0 pl-1.5 pr-0.5">
           <Highlighter {...ICON} />
           <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={1.5} />
         </ChromeButton>
       }
     >
-      <ChromeMenuLabel>Text color</ChromeMenuLabel>
-      <ChromeMenuItem icon={<ColorSwatch color={null} />} checked={format.textColor === null} onSelect={run(setTextColor(null))}>
-        Default
+      {format.inTable ? <CellColors /> : null}
+      <ChromeMenuLabel>Text</ChromeMenuLabel>
+      <ChromeMenuItem
+        icon={<ColorSwatch color={null} />}
+        checked={format.textColor === null}
+        onSelect={choose(setTextColor(null), format.textColor === null ? null : DEFAULT_TEXT_ROW.said)}
+      >
+        {DEFAULT_TEXT_ROW.label}
       </ChromeMenuItem>
-      {TEXT_COLORS.map(color => (
-        <ChromeMenuItem key={color} icon={<ColorSwatch color={color} />} checked={format.textColor === color} onSelect={run(setTextColor(color))}>
-          {COLOR_NAMES[color]}
+      {TEXT_COLOR_ROWS.map(row => (
+        <ChromeMenuItem key={row.key} icon={<ColorSwatch color={row.key} />} checked={format.textColor === row.key} onSelect={choose(setTextColor(row.key), row.said)}>
+          {row.label}
         </ChromeMenuItem>
       ))}
       <ChromeMenuSeparator />
       <ChromeMenuLabel>Highlight</ChromeMenuLabel>
-      <ChromeMenuItem icon={<HighlightSwatch on={false} />} checked={!format.highlight} onSelect={run(setHighlight(false))}>
+      <ChromeMenuItem icon={<HighlightSwatch color={null} />} checked={!format.highlight} onSelect={choose(setHighlight(null), null)}>
         No highlight
       </ChromeMenuItem>
-      <ChromeMenuItem icon={<HighlightSwatch on />} checked={format.highlight} onSelect={run(setHighlight(true))}>
-        Yellow
-      </ChromeMenuItem>
+      {HIGHLIGHT_ROWS.map(row => (
+        <ChromeMenuItem
+          key={row.key}
+          icon={<HighlightSwatch color={row.key} />}
+          checked={format.highlightColor === row.key}
+         
+          onSelect={choose(setHighlight(row.key), row.said)}
+        >
+          {row.label}
+        </ChromeMenuItem>
+      ))}
     </ChromeMenu>
   );
 }

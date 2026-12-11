@@ -233,3 +233,17 @@ test('words turn light on a dark cell fill and stay dark on every colour of the 
   assert.equal(lightTextOn('#666666'), true);
   assert.equal(lightTextOn('navy'), false);
 });
+
+test('the colours only the page offers are kept from the page and refused from the agent', () => {
+  const { doc, session } = docOf('Hello world');
+  const chars = charsOf(doc.blocks[0]!);
+  const range = { kind: 'chars', range: [chars[0], chars[4]] };
+  const page = applyOps(doc, [{ op: 'format', target: range, add: [{ type: 'textColor', color: 'grey' }, { type: 'highlight', color: 'teal' }] }], session);
+  const marks = page.doc.blocks[0]!.inline![0]!.marks;
+  assert.equal(marks?.textColor, 'grey');
+  assert.equal(marks?.highlight, 'teal');
+  const text = refusal(() => applyOps(doc, [{ op: 'format', target: range, add: [{ type: 'textColor', color: 'orange' }] }], session, { guards: true }));
+  assert.equal(text.code, 'bad_op');
+  assert.match(text.message, /red, yellow, green, teal or purple \(got "orange"\)/);
+  assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: range, add: [{ type: 'highlight', color: 'red' }] }], session, { guards: true })).code, 'bad_op');
+});

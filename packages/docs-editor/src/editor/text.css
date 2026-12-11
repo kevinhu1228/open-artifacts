@@ -158,6 +158,15 @@
 .doc-text mark[data-color="grey"] {
   background: var(--doc-mark-grey);
 }
+.doc-text mark[data-color="red"] {
+  background: var(--doc-mark-red);
+}
+.doc-text mark[data-color="orange"] {
+  background: var(--doc-mark-orange);
+}
+.doc-text mark[data-color="teal"] {
+  background: var(--doc-mark-teal);
+}
 
 .doc-text [data-text-color="red"] {
   color: var(--doc-text-red);
@@ -173,6 +182,15 @@
 }
 .doc-text [data-text-color="purple"] {
   color: var(--doc-text-purple);
+}
+.doc-text [data-text-color="grey"] {
+  color: var(--doc-text-grey);
+}
+.doc-text [data-text-color="orange"] {
+  color: var(--doc-text-orange);
+}
+.doc-text [data-text-color="pink"] {
+  color: var(--doc-text-pink);
 }
 
 .doc-text ul,
@@ -888,6 +906,15 @@
 }
 .doc-text .doc-suggest-fmt[data-fmt-highlight="grey"] {
   background: var(--doc-mark-grey);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="red"] {
+  background: var(--doc-mark-red);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="orange"] {
+  background: var(--doc-mark-orange);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="teal"] {
+  background: var(--doc-mark-teal);
 }
 
 .doc-text [data-suggest-id].doc-suggest-focused,

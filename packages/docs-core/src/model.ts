@@ -21,7 +21,7 @@ export interface Marks {
   highlight?: string;
   /** A link: its href. */
   link?: string;
-  /** A text colour: one of TEXT_COLORS, the five the page's colour menu offers. */
+  /** A text colour: one of TEXT_COLORS, the ones the page's colour menu offers. */
   textColor?: string;
   /** A point size, as text ("11", "10.5"). */
   fontSize?: string;
@@ -37,9 +37,30 @@ export type MarkName = (typeof MARK_ORDER)[number];
  * The text colours, by name, with the colour the page draws each in on a light page. Printing and
  * Word take these; the page keeps only the name, and drops a colour it doesn't know.
  */
-export const TEXT_COLORS: Record<string, string> = { red: '8e2626', yellow: '734500', green: '006300', teal: '065f49', purple: '4a3aa7' };
+export const TEXT_COLORS: Record<string, string> = {
+  red: '8e2626',
+  yellow: '734500',
+  green: '006300',
+  teal: '065f49',
+  purple: '4a3aa7',
+  grey: '5e5e5e',
+  orange: '90370f',
+  pink: '902552',
+};
 /** The highlight colours, by name, with the fill printing and Word use. No name (`''`) is yellow. */
-export const HIGHLIGHT_COLORS: Record<string, string> = { yellow: 'fff2a8', green: 'd3f0d0', blue: 'd4e6fa', pink: 'fadbe8', purple: 'e4ddfb', grey: 'e6e4df' };
+export const HIGHLIGHT_COLORS: Record<string, string> = {
+  yellow: 'fff2a8',
+  green: 'd3f0d0',
+  blue: 'd4e6fa',
+  pink: 'fadbe8',
+  purple: 'e4ddfb',
+  grey: 'e6e4df',
+  red: 'f9dcdc',
+  orange: 'fbe2d5',
+  teal: 'cff1e8',
+};
+/** Colours only the page's colour menu sets: an agent asking for one is refused like any colour the page lacks. */
+export const PAGE_ONLY_COLORS = { textColor: ['grey', 'orange', 'pink'], highlight: ['red', 'orange', 'teal'] } as const;
 /** `''` or a highlight colour's name as the page spells it (yellow is `''`); undefined for anything else. */
 export const highlightColorOf = (value: unknown): string | undefined => {
   const name = value === undefined || value === null ? '' : typeof value === 'string' ? value.trim().toLowerCase() : undefined;

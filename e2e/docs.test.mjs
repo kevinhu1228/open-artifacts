@@ -3276,6 +3276,87 @@ describe('docs in Chrome: footnotes', { skip: skip() || chromeSkip() }, () => {
     removeTmp();
   });
 
+  it('the colour menu sets a text colour and a highlight from its two groups, says each, and saves them', T, async () => {
+    const root = path.join(tmpDir('docs-colors'), 'colors');
+    const source = path.join(tmpDir('docs-colors-src'), 'colors.md');
+    fs.writeFileSync(source, ['# Colors', '', 'Warm words here.', '', '| a | b |', '| --- | --- |', '| one | two |', ''].join('\n'));
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Colors']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const tab = (await ctx.cli.json(['read', root])).files[0].id;
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('Warm words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const select = (block, words) =>
+        page.evaluateAll(`(() => {
+          const p = [...document.querySelectorAll(${JSON.stringify(block)})].find(el => el.textContent.includes(${JSON.stringify(words)}));
+          const node = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+          const at = node ? node.data.indexOf(${JSON.stringify(words)}) : -1;
+          if (at < 0) return null;
+          p.closest('[contenteditable]')?.focus();
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + ${JSON.stringify(words)}.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return true;
+        })()`);
+      // The rows under a heading of the open menu, by their words.
+      const under = heading => `(() => {
+        const menu = [...document.querySelectorAll('[role=menu]')].find(m => m.textContent.includes('No highlight'));
+        if (!menu) return null;
+        const all = [...menu.querySelectorAll('*')];
+        const at = all.findIndex(el => !el.children.length && el.textContent.trim() === ${JSON.stringify(heading)} && !el.closest('[role^=menuitem]'));
+        if (at < 0) return null;
+        const rows = [];
+        for (const el of all.slice(at + 1)) {
+          if (el.getAttribute('role') === 'separator') break;
+          if (el.getAttribute('role')?.startsWith('menuitem')) rows.push(el);
+        }
+        return rows;
+      })()`;
+      // A row's words without its swatch, which is hidden from readers.
+      const plain = `(el => { const copy = el.cloneNode(true); copy.querySelectorAll('[aria-hidden="true"]').forEach(n => n.remove()); return copy.textContent.trim(); })`;
+      const row = (heading, words) => `(${under(heading)})?.find(el => ${plain}(el) === ${JSON.stringify(words)})`;
+      const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+      const trigger = label => `document.querySelector('[aria-label=${JSON.stringify(label)}]')`;
+
+      assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words');
+      assert.ok(await page.waitFor(trigger('Text and highlight color'), 5000), 'no colour menu on the selection toolbar');
+      await clickInEditor(page, trigger('Text and highlight color'));
+      assert.ok(await page.waitFor(`(${under('Text')})?.length === 9`, 5000), 'the Text group is not Default and eight colours');
+      const words = async heading => (await page.evaluateAll(`(${under(heading)})?.map(${plain}) ?? null`)).find(Array.isArray);
+      assert.deepEqual(await words('Text'), ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Purple', 'Pink']);
+      assert.deepEqual(await words('Highlight'), ['No highlight', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+      await clickInEditor(page, row('Text', 'Orange'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text [data-text-color="orange"]')?.textContent === 'Warm'`, 5000), 'the text colour was not set');
+      assert.ok(await until(() => said('Text color orange'), 5000), 'the text colour was not said');
+
+      assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words again');
+      await clickInEditor(page, trigger('Text and highlight color'));
+      assert.ok(await page.waitFor(row('Highlight', 'Teal'), 5000), 'the Highlight group has no teal');
+      await clickInEditor(page, row('Highlight', 'Teal'));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text mark[data-color="teal"]')?.textContent === 'Warm'`, 5000), 'the highlight was not set');
+      assert.ok(await until(() => said('Highlight teal'), 5000), 'the highlight was not said');
+      assert.ok(
+        await until(async () => {
+          const markdown = (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+          const files = fs.readdirSync(root, { recursive: true }).filter(name => String(name).endsWith('.json')).map(name => fs.readFileSync(path.join(root, String(name)), 'utf8'));
+          return /==<span data-text-color="orange">Warm<\/span>==/.test(markdown) && files.some(text => /"(highlight|color)":\s*"teal"/.test(text));
+        }, 8000),
+        'the colours were not saved',
+      );
+
+      // In a table cell the menu also colours cells, first.
+      assert.ok(await until(() => select('.doc-text td', 'one'), 5000), 'could not select words in the cell');
+      assert.ok(await page.waitFor(trigger('Text, highlight, and cell color'), 5000), 'the menu is not named for cells in a table');
+      await clickInEditor(page, trigger('Text, highlight, and cell color'));
+      assert.ok(await page.waitFor(`(${under('Cell')})?.length > 1`, 5000), 'the menu has no Cell group in a table');
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('[^1] opens as a numbered footnote with its note; ⌘⌥F adds one before it, numbered first; Enter on a number goes to its note', T, async () => {
     const root = path.join(tmpDir('docs-footnote'), 'notes');
     const source = path.join(tmpDir('docs-footnote-src'), 'notes.md');
