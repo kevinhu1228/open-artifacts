@@ -1,7 +1,7 @@
 /** The mode menu in the page's top right card: Editing or Suggesting, and every open suggestion accepted or rejected at once. */
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu } from '@openartifactsai/editor-kit/react';
 import { Check, ChevronDown, Eye, Pencil, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { useDocs } from '../app/store.ts';
 import { useCommentUi } from '../comments/store.ts';
 import { useEditor } from '../editor/format.ts';
@@ -95,6 +95,7 @@ function DecideMany({ verdict, count, choices, busy, held, onPick }: { verdict: 
     );
   return (
     <ChromeSubmenu label={allLabel(verdict, null)} icon={glyph} disabled={busy}>
+      <LightsOutOnClose />
       {choices.map((choice, index) => [
         choice.whose === 'everyone' && index > 0 ? <ChromeMenuSeparator key={`${choice.whose}-line`} /> : null,
         <ChromeMenuItem key={choice.whose} onSelect={() => onPick(choice.ids)} onHighlight={on => lightUp(on ? choice.ids : null)}>
@@ -106,4 +107,10 @@ function DecideMany({ verdict, count, choices, busy, held, onPick }: { verdict: 
       ])}
     </ChromeSubmenu>
   );
+}
+
+/** A menu closing with a choice still under the keyboard leaves no blur behind: the text it lit goes back here. */
+function LightsOutOnClose(): null {
+  useEffect(() => () => lightUp(null), []);
+  return null;
 }

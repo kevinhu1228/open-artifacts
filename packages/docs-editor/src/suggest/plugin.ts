@@ -90,15 +90,15 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
   for (const [from, to] of merged) tr.delete(from, to);
   // A quote, list or caption a gone suggestion put round its blocks goes again; the blocks stay.
   for (const pos of shaped.reverse()) {
-    const at = tr.mapping.mapResult(pos, 1);
-    const node = at.deleted ? null : tr.doc.nodeAt(at.pos);
-    if (!node || node.attrs.suggestOp) continue;
+    const at = tr.mapping.map(pos, -1);
+    const node = tr.doc.nodeAt(at);
+    if (!node || node.attrs.suggestOp || !node.type.spec.content) continue;
     const inner: PMNode[] = [];
     node.forEach(child => {
       if (child.type.name === 'listItem') child.forEach(grand => void inner.push(grand));
       else inner.push(child);
     });
-    tr.replaceWith(at.pos, at.pos + node.nodeSize, inner);
+    tr.replaceWith(at, at + node.nodeSize, inner);
   }
   return tr.docChanged ? tr : null;
 }

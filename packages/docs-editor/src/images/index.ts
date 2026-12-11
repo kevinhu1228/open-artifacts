@@ -18,5 +18,5 @@ fillSlot('layer', 'images', ImageLayer, 30);
 fillSlot('overlay', 'images-alt-text', AltTextDialog, 30);
 fillSlot('overlay', 'images-view', PictureView, 31);
 setImagePicker((files, view) => {
-  addImageFiles(view, files);
+  addImageFiles(view, files, undefined, true);
 });

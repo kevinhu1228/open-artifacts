@@ -189,9 +189,11 @@ export function addImageFiles(view: EditorView, files: readonly File[], at?: num
           continue;
         }
         if (!live || place === null) continue;
-        const done = removePending(live.state.tr, [id]);
-        insertMediaAt(done, place, nodes.media!.create(mediaAttrs(record, file, dims)));
-        if (suggesting) done.setMeta(UPLOADED, true);
+        const picture = nodes.media!.create(mediaAttrs(record, file, dims));
+        // In Suggesting the picture is written as the person's suggestion apart from this transaction: the box goes first.
+        if (suggesting) live.dispatch(removePending(live.state.tr, [id]));
+        const done = suggesting ? live.state.tr.setMeta(UPLOADED, true) : removePending(live.state.tr, [id]);
+        insertMediaAt(done, place, picture);
         live.dispatch(done);
         added.push(file);
       } catch {

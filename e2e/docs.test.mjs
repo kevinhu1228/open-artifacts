@@ -1458,6 +1458,14 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       // The choice the menu is on lights up its suggestions in the text.
       await page.evaluateAll(`${item('Yours')}?.focus()`);
       assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text .doc-suggest-focused')].map(node => node.textContent).join('').includes('Firm') && ![...document.querySelectorAll('.doc-text .doc-suggest-focused')].some(node => node.textContent.includes('Tuesday'))`, 5000), 'Yours does not light up only your suggestion');
+      // Closed with the choice still under the keyboard, the menu leaves nothing lit.
+      await page.press('Escape');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`![...document.querySelectorAll('.doc-text .doc-suggest-focused')].some(node => node.textContent.includes('Firm'))`, 5000), 'closing the menu leaves your suggestion lit');
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
+      assert.ok(await page.waitFor(item('Accept suggestions'), 5000), 'the menu does not ask whose');
+      await clickInEditor(page, item('Accept suggestions'));
+      assert.ok(await page.waitFor(item('Yours'), 5000), 'the choices are not offered again');
       await clickInEditor(page, item('Yours'));
       assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 1 && document.querySelector('.doc-text')?.textContent.includes('Firm.')`, 10000), 'your suggestion was not accepted alone');
       assert.deepEqual(page.problems, []);
@@ -1498,6 +1506,56 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
       assert.ok(await until(async () => /> The budget is firm\./.test(await onDisk()), 8000), `the accepted quote is not on disk: ${await onDisk()}`);
       assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]') && !!document.querySelector('.doc-text blockquote') && !document.querySelector('.doc-text [data-suggest-op]')`, 5000), 'the page does not show a plain quote');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('in Suggesting, a picture chosen from Media goes in as your suggestion, with no upload box left behind', T, async () => {
+    const root = path.join(tmpDir('docs-upload-suggest'), 'upload');
+    const source = path.join(tmpDir('docs-upload-suggest-src'), 'upload.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    const bytes = png([30, 30, 200], { width: 40, height: 20 }).toString('base64');
+    try {
+      const page = await browser.load(url, { ready: textIn('The budget'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'));
+        const text = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().collapse(text, text.length);
+        return true;
+      })()`)).includes(true), 'no caret after The budget');
+      // The system's file picker answers with one picture.
+      await page.evaluateAll(`(() => {
+        HTMLInputElement.prototype.click = function () {
+          if (this.type !== 'file') return;
+          const files = new DataTransfer();
+          files.items.add(new File([Uint8Array.from(atob(${JSON.stringify(bytes)}), c => c.charCodeAt(0))], 'blue.png', { type: 'image/png' }));
+          this.files = files.files;
+          this.dispatchEvent(new Event('change'));
+        };
+        return true;
+      })()`);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-media"]')`);
+      assert.ok(await page.waitFor(item('Image'), 5000), 'Media offers no Image row');
+      await clickInEditor(page, item('Image'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-card]')?.textContent.includes('Add an image')`, 15000), `the picture did not become a suggestion: ${await page.evaluateAll(`document.querySelector('[data-suggest-card]')?.textContent ?? document.querySelector('[role="status"]')?.textContent`)}`);
+      assert.ok(await page.waitFor(`!document.querySelector('.doc-image-pending') && !!document.querySelector('.doc-text .doc-media')`, 5000), 'the upload box stays on the page');
+      // Until it is accepted, the export has no picture.
+      assert.doesNotMatch(await onDisk(), /!\[/);
+      await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => /!\[[^\]]*\]\(/.test(await onDisk()), 8000), `the accepted picture is not on disk: ${await onDisk()}`);
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
