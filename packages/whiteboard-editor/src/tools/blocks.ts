@@ -213,3 +213,23 @@ export function shapePress(sample: PointerSample): Gesture | null {
 export function containerPress(sample: PointerSample): Gesture | null {
   return drawBoxGesture(sample, 'container');
 }
+
+/** Tools whose tool bar button drags one onto the board. */
+export type DraggedTool = 'note' | 'text' | 'shape' | 'container' | 'table';
+
+/** Places what a click of `tool` at `at` places (a tool dropped from the tool bar). */
+export function placeToolItemAt(tool: DraggedTool, at: Point): boolean {
+  if (!ensureRoom()) return false;
+  switch (tool) {
+    case 'note':
+      return placeElement(createNoteAt(snappedNoteCenter(at, boardSnaps(), hitContext())), { label: 'Add note' });
+    case 'text':
+      return placeElement(createTextAt(at), { label: 'Add text' });
+    case 'table':
+      return placeElement(createTableAt(at), { label: 'Add table' });
+    case 'container':
+      return placeElement(createContainer({ x: at.x, y: at.y, w: DEFAULT_PLACE_SIZE.w, h: DEFAULT_PLACE_SIZE.h }), { label: 'Add section' });
+    case 'shape':
+      return placeElement(createShapeAt(useTool.getState().shapeKind, at), { label: 'Add shape' });
+  }
+}

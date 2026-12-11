@@ -37,7 +37,7 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { cancelBoardGesture, surfaceRef } from '../canvas/surface.ts';
 import { screenToBoard } from '../lib/camera.ts';
-import { isApplePlatform } from '../lib/tools.ts';
+import { isApplePlatform, shownShapeKind } from '../lib/tools.ts';
 import { canEditBoard, editContent, viewerAuthor } from '../services/actions.ts';
 import { addedMessage, announce, freeEndAddHint } from '../services/announce.ts';
 import { isChromePopupTarget, isChromeTarget, isTypingTarget } from '../services/keyboard.ts';
@@ -74,10 +74,13 @@ export function coarsePointer(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 }
 
-/** The item to offer after an arrow from `source`: one like it, or a shape of the Shape tool's kind. */
+/** The item to offer after an arrow from `source`: one like it (a rounded rectangle gives a rectangle), or a shape of the Shape tool's kind. */
 function nextItemFor(source: BoardElement): NextItem {
   if (source.type === 'note') return nextNoteBeside(source, viewerAuthor(), newNoteTilt());
-  if (source.type === 'shape') return nextShapeBeside(source);
+  if (source.type === 'shape') {
+    const kind = shownShapeKind(source.kind);
+    return { ...nextShapeBeside(source), kind, ...defaultShapeSize(kind) };
+  }
   const kind = useTool.getState().shapeKind;
   return createShape(kind, { x: 0, y: 0, ...defaultShapeSize(kind) });
 }

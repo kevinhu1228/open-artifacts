@@ -5,6 +5,7 @@
 
 import type { CSSProperties } from 'react';
 import { formatColor, mixedPair, parseColor } from '@openartifactsai/ui/color';
+import { capitalizeFirstLetter, inkColorHex, inkPalette, inkSwatchName, type BoardInk } from '@openartifactsai/whiteboard-core';
 import { colorName } from './color-names.ts';
 
 /** One color of a color popover: a swatch, with `code` when its label is only the color's code. */
@@ -68,4 +69,29 @@ export function chipStyle(paint: string | undefined, mixed: readonly (string | n
   if (pair === null) return { style: {}, dashed: true };
   const [a, b] = pair;
   return { style: { background: `linear-gradient(90deg, ${a} 50%, ${b} 50%), ${CLEAR_PAINT}` }, dashed: false };
+}
+
+/** The label of the plain-ink row. */
+export const DEFAULT_INK_LABEL = 'Default';
+
+/** The plain ink and the nine tones, then the board's own inks; a row's name is the ink it stands for, painted by `drawn`. */
+export function inkSwatches(current: string | undefined, added: readonly BoardInk[] | undefined, drawn: (ink: string) => string): ColorRow[] {
+  const palette = inkPalette(current);
+  const shown = new Set(palette.map((entry) => entry.ink.toLowerCase()));
+  return [
+    ...palette.map(({ ink, tone }) => ({ name: ink, value: drawn(ink), label: tone === undefined ? DEFAULT_INK_LABEL : capitalizeFirstLetter(tone) })),
+    ...(added ?? [])
+      .filter((entry) => !shown.has(inkSwatchName(entry.color)))
+      .map((entry) => ({ name: entry.color, value: drawn(entry.color), label: entry.color.toUpperCase(), code: inkColorHex(entry.color) })),
+  ];
+}
+
+/** The row a stored ink picks out. */
+export function currentInkSwatch(stored: string | undefined): string | undefined {
+  return stored === undefined ? undefined : inkSwatchName(stored);
+}
+
+/** A stored ink as `#rrggbb` (lower case). */
+export function inkCode(ink: string): string {
+  return inkColorHex(ink).toLowerCase();
 }

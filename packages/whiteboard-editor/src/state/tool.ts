@@ -1,11 +1,13 @@
 /**
  * The tool store: the active tool and the options new content gets (ink
- * color, shape kind, note color). Tools are per tab.
+ * color, pen width, arrow weight, shape kind, note color). Tools are per
+ * tab; the pen (ink, width, arrow weight) is kept in this browser.
  */
 
 import { create } from 'zustand';
-import type { FillColor, InkColor, NoteColor, ShapeKind, StickerDrawing } from '@openartifactsai/whiteboard-core';
-import { NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
+import type { FillColor, ImageElement, InkColor, NoteColor, ShapeKind, StickerDrawing } from '@openartifactsai/whiteboard-core';
+import { ARROW_STROKE, NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
+import { loadPenPrefs, savePenPrefs } from '../lib/pen-prefs.ts';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
 /** A random tilt for a new note, never exactly 0. */
@@ -13,23 +15,26 @@ export function randomNoteTilt(random: () => number = Math.random): number {
   return Math.round((random() * 2 - 1) * NEW_NOTE_TILT_RANGE * 10) / 10 || 0.5;
 }
 
-/** A sticker to place: a catalog key or the face art, a bare emoji, or a picture of its own. */
+/** A sticker to place: a catalog key or the face art, a bare emoji, or a picture of its own; or a picture on the board to place a copy of. */
 export interface StickerChoice {
   art?: string;
   glyph?: string;
   drawing?: StickerDrawing;
+  picture?: ImageElement;
 }
 
 export interface ToolState {
   tool: ToolName;
   /** Kind the shape tool places. */
   shapeKind: ShapeKind;
-  /** The Shapes button's last pick (shape kind, table or section). */
+  /** The Shapes button's last pick (shape kind, arrow, table or section). */
   shapesPick: ToolPick;
-  /** The Draw button's last pick. */
-  drawPick: 'pen' | 'arrow';
-  /** Pen color: a named ink or a custom `#rrggbb`. */
+  /** Pen and arrow color: a named ink or a custom `#rrggbb`. */
   ink: InkColor;
+  /** Width of new strokes, px. */
+  penWidth: number;
+  /** Weight of new arrows, px (`undefined`: the arrows' default). */
+  arrowWeight: number | undefined;
   /** Color of new notes. */
   noteColor: NoteColor;
   /** Fill of new shapes. */
@@ -48,6 +53,9 @@ export interface ToolState {
   takeNoteTilt(): number;
   pick(pick: ToolPick, options?: { sticky?: boolean }): void;
   setInk(ink: ToolState['ink']): void;
+  setPenWidth(width: number): void;
+  /** Sets the weight of new arrows (the default weight is stored as none). */
+  setArrowWeight(weight: number): void;
   setNoteColor(color: NoteColor): void;
   setShapeColor(color: FillColor): void;
   setHandOverride(on: boolean): void;
@@ -58,12 +66,15 @@ export interface ToolState {
   placed(): void;
 }
 
+const pen = loadPenPrefs();
+
 export const useTool = create<ToolState>()((set, get) => ({
   tool: 'select',
-  shapeKind: 'rounded',
-  shapesPick: { tool: 'shape', kind: 'rounded' },
-  drawPick: 'pen',
-  ink: 'ink',
+  shapeKind: 'rect',
+  shapesPick: { tool: 'shape', kind: 'rect' },
+  ink: pen.ink,
+  penWidth: pen.penWidth,
+  arrowWeight: pen.arrowWeight,
   noteColor: 'yellow',
   shapeColor: 'white',
   sticky: false,
@@ -81,12 +92,20 @@ export const useTool = create<ToolState>()((set, get) => ({
     if (pick.tool === 'shape' && pick.kind) {
       next.shapeKind = pick.kind;
       next.shapesPick = pick;
-    } else if (pick.tool === 'table' || pick.tool === 'container') next.shapesPick = pick;
-    if (pick.tool === 'pen' || pick.tool === 'arrow') next.drawPick = pick.tool;
+    } else if (pick.tool === 'table' || pick.tool === 'container' || pick.tool === 'arrow') next.shapesPick = { tool: pick.tool };
     set(next);
   },
   setInk(ink) {
     set({ ink });
+    keepPen();
+  },
+  setPenWidth(width) {
+    set({ penWidth: width });
+    keepPen();
+  },
+  setArrowWeight(weight) {
+    set({ arrowWeight: weight === ARROW_STROKE.width ? undefined : weight });
+    keepPen();
   },
   setNoteColor(color) {
     set({ noteColor: color });
@@ -107,6 +126,18 @@ export const useTool = create<ToolState>()((set, get) => ({
     if (!get().sticky && get().tool !== 'pen') set({ tool: 'select' });
   },
 }));
+
+/** Keeps the pen (ink, width, arrow weight) in this browser. */
+function keepPen(): void {
+  const { ink, penWidth, arrowWeight } = useTool.getState();
+  savePenPrefs({ ink, penWidth, arrowWeight });
+}
+
+/** The weight field of a new arrow (none for the default weight). */
+export function newArrowWeight(): { weight?: number } {
+  const weight = useTool.getState().arrowWeight;
+  return weight === undefined ? {} : { weight };
+}
 
 /** The tool a press acts with right now (the hand while Space is held). */
 export function effectiveTool(state: Pick<ToolState, 'tool' | 'handOverride'> = useTool.getState()): ToolName {

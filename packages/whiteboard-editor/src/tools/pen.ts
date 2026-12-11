@@ -10,7 +10,6 @@
  */
 
 import {
-  DEFAULT_STROKE_WIDTH,
   MAX_STROKE_POINTS,
   appendPenPoint,
   createElementId,
@@ -95,8 +94,7 @@ export function strokeFromSamples(samples: readonly number[], color: StrokeEleme
 export function penPress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
-  const color = useTool.getState().ink;
-  const width = DEFAULT_STROKE_WIDTH;
+  const { ink: color, penWidth: width } = useTool.getState();
   const pressure = sample.event.pointerType === 'pen';
   const samples: number[] = [sample.board.x, sample.board.y];
   /** One width factor per sample, with a stylus. */

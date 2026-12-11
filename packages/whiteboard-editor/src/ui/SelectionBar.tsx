@@ -41,7 +41,6 @@ import {
   MAX_ARROW_WEIGHT,
   MAX_PEN_WIDTH,
   blockColorHex,
-  inkColorHex,
   DEFAULT_TEXT_STYLE,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_PIXEL_RANGE,
@@ -68,8 +67,6 @@ import {
   tableCellFill,
   tableFillPaint,
   themedInkColor,
-  inkPalette,
-  inkSwatchName,
   toneInkFor,
   unionBounds,
   withoutLockedIds,
@@ -77,7 +74,6 @@ import {
   type ArrowHeadKind,
   type ArrowLineStyle,
   type BoardElement,
-  type BoardInk,
   type BoardTextSize,
   type Box,
   type ColorScheme,
@@ -107,7 +103,7 @@ import { boardToScreen } from '../lib/camera.ts';
 import { tableHeadColors, textInkColor } from '../export/look.ts';
 import { useElementView } from '../elements/view-state.ts';
 import { TABLE_HEAT_LABELS, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
-import { ALIGN_SHORTCUT_LETTERS, BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, isApplePlatform, type AlignEdge } from '../lib/tools.ts';
+import { ALIGN_SHORTCUT_LETTERS, SHAPE_MENU_KINDS, gridStep, isApplePlatform, shownShapeKind, type AlignEdge } from '../lib/tools.ts';
 import { blockKindOf, isKindChangeable, type BlockKind } from '../selection/kind-change.ts';
 import { useContextMenu } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -136,7 +132,8 @@ import {
   LINE_THICKNESS_LABEL,
   toggleLockSelection,
 } from '../services/actions.ts';
-import { ColorPopover, TextColorChip, hexOf, type ColorRow } from './ColorPopover.tsx';
+import { ColorPopover, TextColorChip, hexOf, useInkSwatches } from './ColorPopover.tsx';
+import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
 import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
 import { pickTableHeatColor, setTableCellFill, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
@@ -157,8 +154,9 @@ import { StyleMenuButton } from './StyleMenu.tsx';
 import { isUnreadableDrawing } from '../export/drawn-svg.ts';
 import { sharedDrawingStyle, styleMenuDrawings } from '../lib/style-menu.ts';
 import { FormatBar } from './FormatBar.tsx';
+import { textSizeName, textStyleChip, textStyleChipText, type TextStyleChip } from '../lib/text-style-chip.ts';
 import { useCoarsePointer } from './hooks.ts';
-import { ShapeKindIcon } from './icons.tsx';
+import { LineWeightIcon, ShapeKindIcon } from './icons.tsx';
 import { LineMarksControl } from './LineMarks.tsx';
 import { linkAction, selectionLinks } from './selection-links.ts';
 import { VideoControls } from './VideoControls.tsx';
@@ -333,7 +331,7 @@ interface BarModel {
     size: BoardTextSize | undefined;
     /** The font size every item shows, px (`undefined`: mixed). */
     px: number | undefined;
-    chip: string;
+    chip: TextStyleChip;
     align: TextAlign | undefined;
   } | undefined;
   /** The free texts and tables (their ink) the text color works on, the color they share, and whether other kinds are selected too. */
@@ -397,14 +395,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
   const sizes = richTargets.map(storedTextSize);
   const size = sameValue(sizes);
   const px = sameValue(sizes.map((value) => (value === undefined ? DEFAULT_TEXT_STYLE.px : textStyleForSize(value).px)));
-  const chip =
-    typeof size === 'number'
-      ? `${size.toLocaleString()}px`
-      : size !== undefined
-        ? TEXT_SIZE_STYLES[size].label
-        : sizes.every((value) => (value ?? 'small') === 'small')
-          ? TEXT_SIZE_STYLES.small.label
-          : 'Mixed';
+  const chip = textStyleChip(sizes, px);
 
   const filledShapes = filled.filter((element) => element.type === 'shape');
   const filledTables = filled.filter((element) => element.type === 'table');
@@ -437,7 +428,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
     allLocked,
     textItem: only !== undefined && isRichTextItem(only) ? only : undefined,
     // Shapes and texts change kind while nothing with text of its own (a note, a table) is selected.
-    kind: kindable.length > 0 && selected.every((element) => isKindChangeable(element) || (!isRichTextItem(element) && element.type !== 'table')) ? { current: sameValue(kindable.map(blockKindOf)) } : undefined,
+    kind: kindable.length > 0 && selected.every((element) => isKindChangeable(element) || (!isRichTextItem(element) && element.type !== 'table')) ? { current: sameValue(kindable.map((element) => shownBlockKind(blockKindOf(element)))) } : undefined,
     text: textShown ? { size, px, chip, align: sameValue(richTargets.map(textAlignOf)) } : undefined,
     textColor:
       texts.length + tables.length > 0
@@ -626,8 +617,27 @@ function blockKindLabel(kind: BlockKind): string {
   return kind === 'text' ? 'Text' : SHAPE_KIND_LABELS[kind];
 }
 
-/** Every kind a shape or text can turn into, in tray order. */
-const BLOCK_KINDS: readonly BlockKind[] = [...BASIC_SHAPE_KINDS, ...MORE_SHAPE_KINDS, 'text'];
+/** The kind a block shows as (a rounded rectangle as a rectangle). */
+function shownBlockKind(kind: BlockKind): BlockKind {
+  return kind === 'text' ? kind : shownShapeKind(kind);
+}
+
+/** Every kind a shape or text can turn into, in menu order. */
+const BLOCK_KINDS: readonly BlockKind[] = [...SHAPE_MENU_KINDS, 'text'];
+
+/** Columns of the kind grid. */
+const KIND_COLUMNS = 5;
+
+/** Arrow keys move between the buttons of a grid laid `across` to a row. */
+function moveInGrid(event: KeyboardEvent<HTMLElement>, across: number): void {
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
+  const at = items.findIndex((item) => item === event.target);
+  const next = gridStep(at, items.length, across, event.key, getComputedStyle(event.currentTarget).direction === 'rtl');
+  if (next === undefined) return;
+  event.preventDefault();
+  items[next]?.focus();
+}
 
 /** Arrow end styles as named in the menu. */
 const ARROW_HEAD_LABELS: Readonly<Record<ArrowHeadKind, string>> = {
@@ -660,17 +670,6 @@ const TEXT_ALIGN_ICONS: Readonly<Record<TextAlign, ReactNode>> = {
   right: <AlignRight aria-hidden="true" />,
 };
 
-/** Three lines of growing weight: the border and line control. */
-function LineWeightIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden="true">
-      <path d="M3.2 3H12.8" strokeWidth={1} />
-      <path d="M3.2 8H12.8" strokeWidth={1.5} />
-      <path d="M3.2 13H12.8" strokeWidth={2} />
-    </svg>
-  );
-}
-
 /** A solid, dashed, flowing or missing line, drawn like a lucide icon. */
 function LineStyleIcon({ style }: { style: LineStyle }) {
   if (style === 'none') return <Minus aria-hidden="true" className="opacity-40" />;
@@ -701,33 +700,6 @@ function ArrowHeadIcon({ kind, end }: { kind: ArrowHeadKind | undefined; end: 's
 /** The icon of a block kind. */
 function BlockKindIcon({ kind }: { kind: BlockKind }) {
   return kind === 'text' ? <Type aria-hidden="true" /> : <ShapeKindIcon kind={kind} />;
-}
-
-/** The ink swatches around the current ink, each painted by `drawn` (themed when left out). */
-function useInkSwatches(current: string | undefined, drawn?: (ink: string) => string): ColorRow[] {
-  const scheme = useColorScheme();
-  const added = useBoard((state) => state.board.content.inks);
-  return useMemo(() => inkSwatches(current, added, drawn ?? ((ink) => themedInkColor(ink, scheme))), [current, added, drawn, scheme]);
-}
-
-/** The plain ink and the nine tones, then the board's own inks; a swatch's name is the ink it stands for. */
-function inkSwatches(current: string | undefined, added: readonly BoardInk[] | undefined, drawn: (ink: string) => string): ColorRow[] {
-  const palette = inkPalette(current);
-  const shown = new Set(palette.map((entry) => entry.ink.toLowerCase()));
-  return [
-    ...palette.map(({ ink, tone }) => ({ name: ink, value: drawn(ink), label: tone === undefined ? DEFAULT_INK_LABEL : capitalizeFirstLetter(tone) })),
-    ...(added ?? [])
-      .filter((entry) => !shown.has(inkSwatchName(entry.color)))
-      .map((entry) => ({ name: entry.color, value: drawn(entry.color), label: entry.color.toUpperCase(), code: inkColorHex(entry.color) })),
-  ];
-}
-
-/** The label of the plain-ink swatch. */
-const DEFAULT_INK_LABEL = 'Default';
-
-/** The swatch a stored ink picks out. */
-function currentInkSwatch(stored: string | undefined): string | undefined {
-  return stored === undefined ? undefined : inkSwatchName(stored);
 }
 
 /** One backdrop the texts all share (the first one's, when they sit on the same kind), else none. */
@@ -774,22 +746,27 @@ function ownFill(hex: string, drawn: (stored: string) => string): string {
   return hex.slice(0, -1) + (last ^ 1).toString(16);
 }
 
-/** A stored ink as `#rrggbb` (lower case). */
-function inkCode(ink: string): string {
-  return inkColorHex(ink).toLowerCase();
-}
-
 /** The kind picker: every shape outline and Text. */
 function KindPicker({ current, side }: SideProps & { current: BlockKind | undefined }) {
+  const [open, setOpen] = useState(false);
   const label = current === undefined ? 'Mixed' : blockKindLabel(current);
   return (
     <ChromePopover
+      open={open}
+      onOpenChange={setOpen}
       side={side}
       label="Kind"
       className="p-1.5"
-      trigger={<ToolButton label={`Kind: ${label}`} tipSide={side} icon={current === undefined ? <Shapes aria-hidden="true" /> : <BlockKindIcon kind={current} />} />}
+      trigger={
+        <ToolButton
+          label={`Kind: ${label}`}
+          tipSide={side}
+          className="w-auto px-1.5"
+          icon={<CaretFace>{current === undefined ? <Shapes aria-hidden="true" /> : <BlockKindIcon kind={current} />}</CaretFace>}
+        />
+      }
     >
-      <div role="group" aria-label="Kind" className="grid grid-cols-7 gap-0.5 max-[420px]:grid-cols-5">
+      <div role="group" aria-label="Kind" className="grid grid-cols-5 gap-0.5" onKeyDown={(event) => moveInGrid(event, KIND_COLUMNS)}>
         {BLOCK_KINDS.map((kind) => (
           <ToolButton
             key={kind}
@@ -798,7 +775,10 @@ function KindPicker({ current, side }: SideProps & { current: BlockKind | undefi
             tipSide={side}
             icon={<BlockKindIcon kind={kind} />}
             pressed={current === kind}
-            onClick={() => setBlockKind(kind, blockKindLabel(kind))}
+            onClick={() => {
+              setOpen(false);
+              if (kind !== current) setBlockKind(kind, blockKindLabel(kind));
+            }}
           />
         ))}
       </div>
@@ -836,20 +816,25 @@ function moveBetweenSizes(event: KeyboardEvent<HTMLDivElement>): void {
   next.focus();
 }
 
-/** The text size panel's button: the size as text, with the control's name as its tooltip. */
-const TextSizeButton = forwardRef<HTMLButtonElement, ChromeButtonProps & { tipSide: ChromeSide }>(function TextSizeButton({ tipSide, ...rest }, ref) {
+/** The text style button: the size's name and its pixels, with the control's name as its tooltip. */
+const TextSizeButton = forwardRef<HTMLButtonElement, ChromeButtonProps & { tipSide: ChromeSide; chip: TextStyleChip }>(function TextSizeButton({ tipSide, chip, ...rest }, ref) {
   return (
-    <Tip label="Text size" side={tipSide}>
-      <ChromeButton ref={ref} size="xl" className="px-2" {...rest} />
+    <Tip label="Text style" side={tipSide}>
+      <ChromeButton ref={ref} size="xl" className="gap-1 ps-2 pe-1.5" {...rest}>
+        <span className="max-w-24 truncate">{chip.name}</span>
+        {chip.size === undefined ? null : <span className="text-chrome-muted tabular-nums max-sm:hidden">{chip.size}</span>}
+        <ChevronDown aria-hidden="true" data-caret="" className="!size-3 opacity-70" />
+      </ChromeButton>
     </Tip>
   );
 });
 
 /**
- * The text size panel: its button shows the size (`31px` for a pixel size);
- * each named size is set in its own size, and Custom takes a pixel size.
+ * The text size panel: its button shows the style (`Large 28`, `Sans 31`
+ * for a pixel size); each named size is set in its own size with its
+ * pixels beside it, and Custom takes a pixel size.
  */
-function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardTextSize | undefined; px: number | undefined; chip: string }) {
+function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardTextSize | undefined; px: number | undefined; chip: TextStyleChip }) {
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const commit = (size: BoardTextSize | undefined) => {
@@ -873,7 +858,8 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
       trigger={
         <TextSizeButton
           tipSide={side}
-          aria-label={`Text size: ${chip}`}
+          chip={chip}
+          aria-label={`Text style: ${textStyleChipText(chip)}`}
           aria-haspopup="dialog"
           onKeyDown={(event) => {
             if (!open && isPlainArrowUpOrDown(event)) {
@@ -881,15 +867,14 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
               setOpen(true);
             }
           }}
-        >
-          {chip}
-        </TextSizeButton>
+        />
       }
     >
       <div ref={panelRef}>
         <div role="group" aria-label="Text size" onKeyDown={moveBetweenSizes}>
           {TEXT_SIZES.map((size) => {
-            const { px: sizePx, weight, label } = TEXT_SIZE_STYLES[size];
+            const { px: sizePx, weight } = TEXT_SIZE_STYLES[size];
+            const label = textSizeName(size);
             const on = current === size;
             return (
               <button
@@ -905,6 +890,7 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
               >
                 <span className="flex size-4 shrink-0 items-center justify-center">{on ? <Check className="size-4 text-chrome-accent" strokeWidth={2.25} /> : null}</span>
                 <span style={{ fontSize: Math.min(16, 12 * (sizePx / 14) ** 0.15), fontWeight: weight }}>{label}</span>
+                <span className="ms-auto ps-3 text-chrome-muted tabular-nums">{sizePx.toLocaleString()}</span>
               </button>
             );
           })}

@@ -6,6 +6,9 @@
  * and open popups go with it. On a narrow touch screen the strip does not
  * fold; its row scrolls.
  *
+ * With `shortens` on, a strip too wide first gets `data-fold-short` (its
+ * controls with a short form show it) and folds only if it is still too wide.
+ *
  * Build the strip from {@link FoldGroup}s and {@link FoldDivider}s. Mark the
  * properties / more button `data-fold-more`, a control that must stay on the
  * strip `data-fold-keep`, and the last group `tail`.
@@ -154,7 +157,7 @@ const contentKey = (strip: Element): string => `${strip.getElementsByTagName('*'
  * Puts every item back, measures the strip at its natural width and, when it
  * is wider than its limit, folds. True when it folded.
  */
-function refoldStrip(strip: HTMLElement, row: HTMLElement, cardRow: HTMLElement): boolean {
+function refoldStrip(strip: HTMLElement, row: HTMLElement, cardRow: HTMLElement, shortens: boolean): boolean {
   const slots = [...row.querySelectorAll('[data-fold-slot]')];
   for (const slot of slots) {
     const host = hostOf.get(slot);
@@ -168,7 +171,13 @@ function refoldStrip(strip: HTMLElement, row: HTMLElement, cardRow: HTMLElement)
   strip.style.flexShrink = '0';
   const stripWidth = (): number => strip.getBoundingClientRect().width;
   let folded = false;
+  let short = false;
+  strip.removeAttribute('data-fold-short');
   tidyRuns(row, false);
+  if (shortens && limit > 0 && stripWidth() > limit) {
+    strip.setAttribute('data-fold-short', '');
+    short = true;
+  }
   if (limit > 0 && stripWidth() > 0 && stripWidth() > limit) {
     tidyRuns(row, true);
     const card = foldItems(slots, roleOf, () => stripWidth() > limit, (slot, to) => {
@@ -185,6 +194,7 @@ function refoldStrip(strip: HTMLElement, row: HTMLElement, cardRow: HTMLElement)
   strip.style.width = width;
   strip.style.flexShrink = flexShrink;
   strip.toggleAttribute('data-folded', folded);
+  strip.toggleAttribute('data-fold-short', short);
   return folded;
 }
 
@@ -266,11 +276,13 @@ export interface FoldToolbarProps extends HTMLAttributes<HTMLDivElement> {
   arrowKeys?: boolean;
   /** Tab inside the strip: return true when it took the focus elsewhere itself. */
   onTabOut?: () => boolean;
+  /** Before folding, give controls with a short form the room they free (`data-fold-short` on the strip). */
+  shortens?: boolean;
 }
 
 /** A floating toolbar strip that folds what does not fit into a "More tools" card. */
 export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function FoldToolbar(
-  { fold = false, foldKey, band, placed = 'above', limit, rowClassName, size = 'md', arrowKeys = true, onTabOut, className, style, children, onKeyDown, onKeyDownCapture, onKeyUpCapture, onBlurCapture, ...rest },
+  { fold = false, foldKey, band, placed = 'above', limit, rowClassName, size = 'md', arrowKeys = true, onTabOut, shortens = false, className, style, children, onKeyDown, onKeyDownCapture, onKeyUpCapture, onBlurCapture, ...rest },
   ref,
 ) {
   const narrowTouch = useSyncExternalStore(subscribeNarrowTouch, isNarrowTouch, () => false);
@@ -312,6 +324,7 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
     const card = cardRef.current;
     const cardRow = cardRowRef.current;
     if (!foldable || !strip || !row || !card || !cardRow) {
+      strip?.removeAttribute('data-fold-short');
       remeasure.current = () => undefined;
       setFolded(false);
       setOpen(false);
@@ -327,7 +340,7 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
     };
     const busy = (): boolean => popupOpenIn(strip) || mayMove(document.activeElement);
     const measure = (): void => {
-      const isFolded = refoldStrip(strip, row, cardRow);
+      const isFolded = refoldStrip(strip, row, cardRow, shortens);
       width = row.getBoundingClientRect().width;
       measuredKey.current = contentKey(strip);
       observer.takeRecords();
@@ -365,7 +378,7 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
       window.removeEventListener('resize', run);
       remeasure.current = () => undefined;
     };
-  }, [foldable]);
+  }, [foldable, shortens]);
 
   useLayoutEffect(() => remeasure.current(), [limit]);
 

@@ -381,12 +381,7 @@ body {
   gap: 4px;
 }
 
-.wb-fbar {
-  padding: 4px;
-  max-width: 100%;
-  flex-wrap: wrap;
-  justify-content: center;
-}
+/* The tool bar (a FoldToolbar) keeps its own widest; its row carries the padding and, on a narrow touch screen, scrolls. */
 
 .wb-tray {
   padding: 4px;
@@ -458,10 +453,43 @@ body {
 }
 
 @media (pointer: coarse) {
-  .wb-fbar,
+  .wb-fbar > [data-fold-row],
   .wb-pill,
   .wb-tray {
     padding: 5px;
+  }
+}
+
+/*
+ * On a narrow touch screen the editor's tool bar drops its dividers unless
+ * the window has room for them (less with Ask at the end), and with Ask
+ * on a very narrow one its buttons close up.
+ */
+@media (pointer: coarse) and (max-width: 599px) {
+  .wb-fbar > [data-fold-row],
+  .wb-tray {
+    padding: 4px;
+  }
+  .wb-fbar .wb-divider {
+    margin-inline: 0;
+  }
+  .wb-fbar[data-wb-editor] .wb-divider {
+    display: none;
+  }
+  @container wb (max-width: 21.44rem) {
+    .wb-fbar[data-wb-editor]:has([data-wb-ask]) > [data-fold-row] {
+      gap: 0;
+    }
+  }
+  @container wb (min-width: 19.5625rem) {
+    .wb-fbar[data-wb-editor]:not(:has([data-wb-ask])) .wb-divider {
+      display: block;
+    }
+  }
+  @container wb (min-width: 22.125rem) {
+    .wb-fbar[data-wb-editor] .wb-divider {
+      display: block;
+    }
   }
 }
 

@@ -1,8 +1,8 @@
 /**
  * The place ghost: what a placing tool would drop, drawn faintly under the
  * pointer. The Note, Shape and Text tools show the new item
- * at its real size and zoom; the Sticker tool shows its sticker in place of
- * the pointer. The Note and Sticker tools hide the system cursor while the
+ * at its real size and zoom; the Sticker tool shows its sticker (or the
+ * copy of a picture it places) in place of the pointer. The Note and Sticker tools hide the system cursor while the
  * ghost shows, so the pointer becomes the note or sticker; the others keep
  * their crosshair (or text caret) in the ghost's middle.
  *
@@ -21,10 +21,13 @@ import {
   defaultShapeSize,
   inkTextColor,
   noteColorForAuthor,
+  type ImageElement,
   type ShapeElement,
   type ShapeKind,
 } from '@openartifactsai/whiteboard-core';
 import { FACE_STICKER_SIZE } from '../lib/votes.ts';
+import { pictureCopySize, pictureShownSrc } from '../lib/sticker-pictures.ts';
+import { resolveAssetUrl } from '../elements/links.ts';
 import { canEditBoard, viewerAuthor } from '../services/actions.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -164,8 +167,17 @@ function BlockGhost({ ghost }: { ghost: Exclude<Ghost, { kind: 'sticker' }> }): 
   );
 }
 
+/** The copy of a picture the Sticker tool places, centered on the pointer, as it shows on the board. */
+function PictureGhost({ picture, zoom }: { picture: ImageElement; zoom: number }): ReactNode {
+  const scheme = useColorScheme();
+  const shown = useBoard((state) => pictureShownSrc(picture, state.board.content.elements, scheme));
+  const { w, h } = pictureCopySize(picture);
+  return <img src={resolveAssetUrl(shown)} alt="" draggable={false} style={{ position: 'absolute', left: (-w * zoom) / 2, top: (-h * zoom) / 2, width: w * zoom, height: h * zoom }} />;
+}
+
 /** The armed sticker centered on the pointer, at the size it lands at. */
 function StickerGhost({ choice, zoom }: { choice: StickerChoice; zoom: number }): ReactNode {
+  if (choice.picture !== undefined) return <PictureGhost picture={choice.picture} zoom={zoom} />;
   const face = choice.art === FACE_STICKER_ART;
   const side = (face ? FACE_STICKER_SIZE : DEFAULT_STICKER_SIZE) * zoom;
   const viewer = viewerAuthor();

@@ -180,6 +180,30 @@ export const ToolButton = forwardRef<HTMLButtonElement, ToolButtonProps>(functio
   );
 });
 
+/** Props of {@link SplitToolButton}. */
+export interface SplitToolButtonProps extends ToolButtonProps {
+  /** Name and tooltip of the caret part. */
+  caretLabel: string;
+  /** The menu or popover the caret opens, given the caret to use as its trigger. */
+  menu: (caret: ReactElement<Record<string, unknown>>) => ReactNode;
+  /** `data-*` marks of the wrapper around both parts. */
+  seat?: Record<`data-${string}`, string>;
+}
+
+/**
+ * A tool button split in two: the main part does what it shows (the last
+ * choice), and a narrow caret beside it opens the other choices.
+ */
+export const SplitToolButton = forwardRef<HTMLButtonElement, SplitToolButtonProps>(function SplitToolButton({ caretLabel, menu, seat, size = 'xl', ...main }, ref) {
+  const caret = <ToolButton size={size} label={caretLabel} tipSide={main.tipSide} className="!w-4" icon={<ChevronDown aria-hidden="true" className="!size-3 opacity-70" />} />;
+  return (
+    <span data-split-tool="" {...seat} className="me-0.5 inline-flex shrink-0 items-center gap-px">
+      <ToolButton ref={ref} size={size} {...main} />
+      {menu(caret)}
+    </span>
+  );
+});
+
 /* ---------------------------------- menus --------------------------------- */
 
 /** Classes of a chrome menu's popup. */

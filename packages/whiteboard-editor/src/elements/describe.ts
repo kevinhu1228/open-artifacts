@@ -7,11 +7,12 @@
 
 import { sketchNotDrawnName, sketchNotDrawnWhy, sketchWordsText } from '../lib/screen-sketch.ts';
 import { colorName } from '../lib/color-names.ts';
+import { textSizeName } from '../lib/text-style-chip.ts';
+import { shownShapeKind } from '../lib/tools.ts';
 import {
   DEFAULT_TEXT_PROFILE,
   LINE_MARKS,
   SHAPE_KIND_LABELS,
-  TEXT_SIZE_STYLES,
   arrowDirectedEnds,
   arrowEndIds,
   arrowHeads,
@@ -154,11 +155,11 @@ export function describeElementKind(element: BoardElement): string {
     case 'note':
       return `${color}sticky note`;
     case 'shape':
-      return `${color}${SHAPE_KIND_LABELS[element.kind].toLowerCase()}`;
+      return `${color}${SHAPE_KIND_LABELS[shownShapeKind(element.kind)].toLowerCase()}`;
     case 'container':
       return 'section';
     case 'text':
-      return element.size === 'body' || typeof element.size === 'number' ? 'text' : `${TEXT_SIZE_STYLES[element.size].label.toLowerCase()} text`;
+      return element.size === 'body' || typeof element.size === 'number' ? 'text' : `${textSizeName(element.size).toLowerCase()} text`;
     case 'sticker':
       return element.art === 'face' ? 'face sticker' : `sticker ${stickerLabel(element)}`;
     case 'image':

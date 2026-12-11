@@ -2802,30 +2802,21 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
-    it('keeps a picture panel open on a touch screen until a file is chosen', async () => {
+    it('adds a picture chosen from Media in the tool bar', async () => {
       const p = await fresh();
       const picture = path.join(tmpDir('whiteboard-pick'), 'dot.png');
       fs.writeFileSync(picture, bytes);
-      const panel = `document.querySelector('[aria-label="Search stickers"]')`;
-      const openPanel = async () => {
-        await clickOn(p, `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')`);
-        assert.ok(await p.waitFor(`${panel} && document.querySelector('[aria-label="Upload a picture"]')`, 5000), 'the sticker panel is open');
-      };
+      const imageItem = `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Image')`;
       try {
         await p.cdp('Page.setInterceptFileChooserDialog', { enabled: true });
-        await openPanel();
-        await clickOn(p, `document.querySelector('[aria-label="Upload a picture"]')`);
-        assert.ok(await p.waitFor(`!${panel}`, 5000), 'with a mouse the panel closes at once');
-        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-        assert.ok(await p.waitFor(`matchMedia('(any-pointer: coarse)').matches`, 5000));
-        await openPanel();
-        await clickOn(p, `document.querySelector('[aria-label="Upload a picture"]')`);
-        await new Promise(resolve => setTimeout(resolve, 400));
-        assert.ok(await p.evaluate(`${panel} !== null`), 'on touch the panel waits for the picker');
+        await clickOn(p, `document.querySelector('[aria-label="Board tools"] [data-testid="wb-media"]')`);
+        assert.ok(await p.waitFor(imageItem, 5000), 'with a mouse Media asks for a picture or a video');
+        await clickOn(p, imageItem);
+        assert.ok(await p.waitFor(`!(${imageItem})`, 5000), 'the menu closes');
         const before = (await p.evaluate('window.__openArtifactsWhiteboard.state()')).elements;
         const { result } = await p.cdp('Runtime.evaluate', { expression: `document.querySelector('input[type="file"]')` });
         await p.cdp('DOM.setFileInputFiles', { files: [picture], objectId: result.objectId });
-        assert.ok(await p.waitFor(`!${panel} && window.__openArtifactsWhiteboard.state().elements === ${before + 1}`, 10000), 'a chosen file closes it and lands on the board');
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().elements === ${before + 1}`, 10000), 'the chosen file lands on the board');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
@@ -2956,7 +2947,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
     it('sets a pixel text size from Custom in the text size panel and shows it on the button', async () => {
       const p = await fresh();
-      const sizeButton = `document.querySelector('button[aria-label^="Text size: "]')`;
+      const sizeButton = `document.querySelector('button[aria-label^="Text style: "]')`;
       const custom = `document.querySelector('input[aria-label="Custom text size"]')`;
       const stored = () => JSON.parse(fs.readFileSync(path.join(board, 'db/elements/under.json'), 'utf8')).size;
       try {
@@ -2969,7 +2960,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.type('31');
         await p.press('Enter');
         assert.ok(await p.waitFor(`!${custom}`, 3000), 'Enter closes the panel');
-        assert.ok(await p.waitFor(`${sizeButton}?.textContent.trim() === '31px'`, 3000), await p.evaluate(`${sizeButton}?.textContent ?? ''`));
+        assert.ok(await p.waitFor(`${sizeButton}?.getAttribute('aria-label') === 'Text style: Sans 31'`, 3000), await p.evaluate(`${sizeButton}?.getAttribute('aria-label') ?? ''`));
         assert.ok(await p.waitFor("document.querySelector('.wb-announcer')?.textContent === 'Text size 31 pixels'", 3000),
           await p.evaluate("document.querySelector('.wb-announcer')?.textContent ?? ''"));
         assert.equal(await p.evaluate(`getComputedStyle(${byId('under')}.querySelector('.wb-shape-label')).fontSize`), '31px');
@@ -2983,7 +2974,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.evaluate(`${custom}.select()`);
         await p.type('500');
         await p.press('Enter');
-        assert.ok(await p.waitFor(`${sizeButton}?.textContent.trim() === '400px'`, 3000), await p.evaluate(`${sizeButton}?.textContent ?? ''`));
+        assert.ok(await p.waitFor(`${sizeButton}?.getAttribute('aria-label') === 'Text style: Sans 400'`, 3000), await p.evaluate(`${sizeButton}?.getAttribute('aria-label') ?? ''`));
         for (let i = 0; i < 50 && stored() !== 400; i++) await new Promise(resolve => setTimeout(resolve, 100));
         assert.equal(stored(), 400);
 
@@ -2994,12 +2985,12 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.evaluate(`${custom}.select()`);
         await p.type('16');
         await p.press('Enter');
-        assert.ok(await p.waitFor(`${sizeButton}?.textContent.trim() === 'Body'`, 3000));
+        assert.ok(await p.waitFor(`${sizeButton}?.getAttribute('aria-label') === 'Text style: Body 16'`, 3000));
         for (let i = 0; i < 50 && stored() !== 'body'; i++) await new Promise(resolve => setTimeout(resolve, 100));
         assert.equal(stored(), 'body');
         await p.evaluate(`${sizeButton}.focus()`);
         await p.press('ArrowDown');
-        assert.ok(await p.waitFor(`document.activeElement?.matches('[data-size-item][aria-pressed="true"]') && document.activeElement.textContent === 'Body'`, 3000), 'focus starts on the checked size');
+        assert.ok(await p.waitFor(`document.activeElement?.matches('[data-size-item][aria-pressed="true"]') && document.activeElement.textContent.startsWith('Body')`, 3000), 'focus starts on the checked size');
         await p.press('Escape');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
@@ -5338,6 +5329,181 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(counts.pink > 2000, `the page's canvas is not in the picture: ${JSON.stringify(counts)}`);
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); await stop(); }
+    });
+  });
+
+  // Shapes holds the arrow and opens every shape from its caret; Draw is the pen, with a tray of inks and widths kept
+  // in this browser (opened from the keyboard, the tray takes the focus); a tool dragged off the bar lands where it is
+  // dropped; the agent's pictures are stickers; a narrow window folds the bar.
+  describe('whiteboard polish: toolbar and pens', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const tools = '[aria-label="Board tools"]';
+    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')));
+    const centre = (p, expression) => p.evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1 });
+    const fresh = async () => {
+      const p = await browser.load(boardUrl, { ready });
+      assert.ok(await p.waitFor(`document.querySelector('#wb-pic')`, 10000));
+      return p;
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-polish-toolbar');
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+      fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'dot.png', contentType: 'image/png', bytes: bytes.length }));
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Toolbar', order: ['pic'] }));
+      fs.writeFileSync(path.join(board, 'db/elements/pic.json'), JSON.stringify({ type: 'image', x: 0, y: 0, w: 120, h: 100, src: '_blob/' + pictureId, alt: 'A green dot', by: 'agent' }));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+
+    it('puts the arrow under Shapes, opens every shape from its caret and hands focus back from the tray', async () => {
+      const p = await fresh();
+      const item = name => `document.querySelector('[role="dialog"] button[aria-label="${name}"]')`;
+      try {
+        assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="Arrow"]')`), null, 'no Arrow button of its own');
+        assert.ok(await p.evaluate(`document.querySelector('${tools} [data-testid="wb-media"]') !== null`), 'Media has its button');
+        await clickOn(p, `document.querySelector('${tools} button[aria-label="More shapes"]')`);
+        assert.ok(await p.waitFor(item('Rectangle'), 3000), 'the caret opens the shapes');
+        assert.equal(await p.evaluate(`document.querySelector('[role="dialog"] button')?.getAttribute('aria-label')`), 'Rectangle', 'Rectangle comes first');
+        assert.equal(await p.evaluate(item('Rounded rectangle')), null, 'no rounded rectangle');
+        await clickOn(p, item('Arrow'));
+        assert.ok(await p.waitFor(`document.querySelector('.wb-surface')?.classList.contains('wb-tool-arrow')`, 3000), 'the arrow is in hand');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Arrow"] [data-testid="wb-ink"]')`, 3000), 'the arrow tray offers its ink');
+        assert.ok(await p.evaluate(`document.querySelector('${tools} button[aria-label="Shapes"]').getAttribute('aria-pressed') === 'true'`), 'Shapes is on for the arrow');
+        await p.evaluate(`document.querySelector('.wb-tray button').focus()`);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`document.activeElement?.closest('[data-wb-opener="shapes"]') !== null`, 3000), 'Escape in the tray goes back to Shapes');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('draws with the pen width picked in the tray and keeps it for the next visit', async () => {
+      let p = await fresh();
+      try {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        await p.evaluate(`document.querySelector('${tools} button[aria-label="Draw"]').focus()`);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Pen"] [role="radio"]')`, 3000), 'the pen tray offers widths');
+        assert.ok(await p.waitFor(`document.activeElement?.closest('.wb-tray[aria-label="Pen"]') !== null`, 3000), 'Draw from the keyboard puts the focus in its tray');
+        await clickOn(p, `[...document.querySelectorAll('.wb-tray [role="radio"]')].at(-1)`);
+        assert.ok(await p.waitFor(`JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}').penPx === 8`, 3000), 'the width is kept');
+        const before = stored().filter(el => el.type === 'stroke').length;
+        const [x, y] = await centre(p, `document.querySelector('[data-testid="board-surface"]')`);
+        await mouse(p, 'mousePressed', x - 200, y + 120, 1);
+        for (let i = 1; i <= 8; i++) await mouse(p, 'mouseMoved', x - 200 + i * 12, y + 120 + (i % 2) * 6, 1);
+        await mouse(p, 'mouseReleased', x - 104, y + 120, 0);
+        assert.ok(await until(() => stored().filter(el => el.type === 'stroke').length === before + 1), 'the stroke was saved');
+        assert.equal(stored().find(el => el.type === 'stroke' && el.width === 8)?.width, 8, 'the stroke has the picked width');
+        await p.close();
+        p = await fresh();
+        await clickOn(p, `document.querySelector('${tools} button[aria-label="Draw"]')`);
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('.wb-tray [role="radio"]')].at(-1)?.getAttribute('aria-checked') === 'true'`, 3000), 'the width is picked again');
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('places a note where one is dragged off the tool bar', async () => {
+      const p = await fresh();
+      try {
+        const noteIds = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')).type === 'note').map(name => name.replace(/\.json$/, ''));
+        const before = noteIds();
+        const [bx, by] = await centre(p, `document.querySelector('${tools} button[aria-label="Note"]')`);
+        const [x, y] = await centre(p, `document.querySelector('[data-testid="board-surface"]')`);
+        await mouse(p, 'mouseMoved', bx, by, 0);
+        await mouse(p, 'mousePressed', bx, by, 1);
+        for (let i = 1; i <= 10; i++) await mouse(p, 'mouseMoved', bx + ((x + 150) - bx) * i / 10, by + ((y - 120) - by) * i / 10, 1);
+        assert.ok(await p.waitFor(`document.querySelector('.wb-surface')?.classList.contains('wb-tool-note')`, 3000), 'the dragged tool is in hand');
+        await mouse(p, 'mouseReleased', x + 150, y - 120, 0);
+        assert.ok(await until(() => noteIds().length === before.length + 1), 'a note was placed');
+        const id = noteIds().find(each => !before.includes(each));
+        const dropped = await centre(p, `document.querySelector('#wb-${id}')`);
+        assert.ok(Math.abs(dropped[0] - (x + 150)) < 40 && Math.abs(dropped[1] - (y - 120)) < 40, `the note sits at the drop, not at ${dropped}`);
+        assert.ok(await p.waitFor(`document.querySelector('.wb-surface')?.classList.contains('wb-tool-select')`, 3000), 'the tool goes back to Select');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('offers the agent pictures as stickers and places a copy where the board is clicked', async () => {
+      const p = await fresh();
+      const cell = `document.querySelector('[role="group"][aria-label="On this board"] [data-sticker-picture="pic"]')`;
+      try {
+        await clickOn(p, `document.querySelector('${tools} button[aria-label="Stickers"]')`);
+        assert.ok(await p.waitFor(cell, 5000), 'the picture is in the panel');
+        assert.equal(await p.evaluate(`document.querySelector('[aria-label="Upload a picture"]')`), null, 'no upload cell in the panel');
+        assert.equal(await p.evaluate(`${cell}.getAttribute('aria-label')`), 'Pick sticker: A green dot');
+        await clickOn(p, cell);
+        const before = stored().filter(el => el.type === 'image').length;
+        const [x, y] = await centre(p, `document.querySelector('[data-testid="board-surface"]')`);
+        await p.click(x + 180, y + 140);
+        assert.ok(await until(() => stored().filter(el => el.type === 'image').length === before + 1), 'a copy was placed');
+        const copy = stored().find(el => el.type === 'image' && el.w !== 120);
+        assert.equal(copy?.src, stored().find(el => el.type === 'image' && el.w === 120)?.src, 'the copy shows the same picture');
+        assert.equal(Math.max(copy.w, copy.h), 96, 'the copy is twice a sticker');
+
+        // Dragged out of the panel, a copy lands where it is let go.
+        await clickOn(p, `document.querySelector('${tools} button[aria-label="Stickers"]')`);
+        assert.ok(await p.waitFor(cell, 5000));
+        const from = await centre(p, cell);
+        await p.dragMouse(from, [x - 220, y - 160], { steps: 12 });
+        assert.ok(await until(() => stored().filter(el => el.type === 'image').length === before + 2), 'a dragged copy was placed');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('on a touch screen offers Shapes in a tray, adds a picture from Media at once and drops dividers on a narrow one', async () => {
+      const p = await fresh();
+      const picture = path.join(tmpDir('whiteboard-touch-pick'), 'dot.png');
+      fs.writeFileSync(picture, bytes);
+      const dividers = `[...document.querySelectorAll('${tools} .wb-divider')].filter(d => getComputedStyle(d).display !== 'none').length`;
+      try {
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 740, deviceScaleFactor: 2, mobile: true });
+        await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        assert.ok(await p.waitFor("matchMedia('(pointer: coarse) and (max-width:599px)').matches", 5000));
+        await p.cdp('Page.reload', {});
+        assert.ok(await p.waitFor(ready, 10000));
+        assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="More shapes"]')`), null, 'no caret on a touch screen');
+        assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="Section"]')`), null, 'the section moves under Shapes');
+        assert.ok(await p.evaluate(`${dividers} > 0`), 'a 390px window has room for the dividers');
+        await clickOn(p, `document.querySelector('${tools} button[aria-label="Shapes"]')`);
+        assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Shapes"] button[aria-label="Arrow"]') && document.querySelector('.wb-tray[aria-label="Shapes"] button[aria-label="Section"]')`, 3000), 'the tray offers the arrow and the section');
+        await p.press('Escape');
+        await p.cdp('Page.setInterceptFileChooserDialog', { enabled: true });
+        const before = stored().filter(el => el.type === 'image').length;
+        await clickOn(p, `document.querySelector('${tools} [data-testid="wb-media"]')`);
+        assert.equal(await p.evaluate(`document.querySelector('[role="menu"]')`), null, 'no menu: the picker opens at once');
+        const { result } = await p.cdp('Runtime.evaluate', { expression: `document.querySelector('input[type="file"]')` });
+        await p.cdp('DOM.setFileInputFiles', { files: [picture], objectId: result.objectId });
+        assert.ok(await until(() => stored().filter(el => el.type === 'image').length === before + 1), 'the chosen file lands on the board');
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 300, height: 640, deviceScaleFactor: 2, mobile: true });
+        assert.ok(await p.waitFor(`${dividers} === 0`, 3000), 'a 300px window drops the dividers');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('shortens Ask to its icon, then folds tools into More tools on a narrow window', async () => {
+      const waiting = await run.start(['wait', board, '--timeout', '30'], { firstLine: false });
+      const p = await fresh();
+      const bar = `document.querySelector('${tools}')`;
+      const ask = `[...document.querySelectorAll('${tools} button')].find(b => /^Ask /.test(b.textContent.trim()))`;
+      try {
+        assert.ok(await p.waitFor(ask, 15000), 'the Ask button shows for a waiting agent');
+        assert.ok(await p.evaluate(`!${bar}.hasAttribute('data-fold-short') && getComputedStyle(${ask}.querySelector('svg')).display === 'none'`), 'a wide window shows Ask in full');
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await p.waitFor(`document.querySelector('${tools} button[aria-label="More tools"]')?.getClientRects().length > 0`, 5000), 'More tools shows');
+        assert.ok(await p.evaluate(`${bar}.hasAttribute('data-fold-short') && getComputedStyle(${ask}.querySelector('svg')).display !== 'none'`), 'Ask shows only its icon');
+        assert.ok(await p.evaluate(`document.querySelector('${tools} [data-fold-row]').contains(${ask})`), 'Ask stays on the bar');
+        assert.ok(await p.evaluate(`document.querySelector('${tools} [data-fold-card] button[aria-label="Stickers"]') !== null`), 'Stickers folded first');
+        assert.ok(await p.evaluate(`document.querySelector('${tools} [data-fold-row] button[aria-label="Select"]') !== null`), 'Select stays on the bar');
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await p.waitFor(`!(document.querySelector('${tools} button[aria-label="More tools"]')?.getClientRects().length > 0) && !${bar}.hasAttribute('data-fold-short')`, 5000), 'a wide window unfolds');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.close();
+        waiting.child?.kill('SIGTERM');
+        await waiting.exited;
+      }
     });
   });
 });

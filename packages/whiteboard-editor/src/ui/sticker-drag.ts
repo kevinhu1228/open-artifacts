@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, typ
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
+import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { placeSticker, whenStickerRendered } from '../tools/sticker.ts';
@@ -29,6 +30,9 @@ export const STICKER_ART_ATTRIBUTE = 'data-sticker-art';
 export const STICKER_GLYPH_ATTRIBUTE = 'data-sticker-glyph';
 /** The dragged sticker's own picture, by its key (see {@link stickerDrawingAttributes}). */
 export const STICKER_DRAWING_ATTRIBUTE = 'data-sticker-drawing';
+
+/** The id of the board picture a cell drags out a copy of. */
+export const STICKER_PICTURE_ATTRIBUTE = 'data-sticker-picture';
 
 /** Pictures picker cells carry, by key. */
 const cellDrawings = new Map<string, StickerDrawing>();
@@ -88,6 +92,11 @@ function prefersReducedMotion(): boolean {
 /** The sticker a cell carries, if it can be dragged. */
 function cellChoice(cell: Element): StickerChoice | undefined {
   if (!cell.hasAttribute(STICKER_DRAG_ATTRIBUTE)) return undefined;
+  const pictureId = cell.getAttribute(STICKER_PICTURE_ATTRIBUTE);
+  if (pictureId !== null) {
+    const picture = useBoard.getState().whole.content.elements.find((element) => element.id === pictureId);
+    return picture?.type === 'image' ? { picture } : undefined;
+  }
   const drawing = cellDrawings.get(cell.getAttribute(STICKER_DRAWING_ATTRIBUTE) ?? '');
   if (drawing !== undefined) return { drawing };
   const art = cell.getAttribute(STICKER_ART_ATTRIBUTE) ?? '';
@@ -121,7 +130,8 @@ export function dropStickerOnBoard(choice: StickerChoice, client: Point, surface
   const rect = surface.getBoundingClientRect();
   const at = screenToBoard(useCamera.getState().camera, { x: client.x - rect.left, y: client.y - rect.top });
   const id = placeSticker(choice, at, { pop: peel === undefined });
-  if (id === undefined || peel === undefined) return false;
+  // A picture's copy lands as it is; the peel is a sticker's.
+  if (id === undefined || peel === undefined || choice.picture !== undefined) return false;
   whenStickerRendered(
     id,
     (node) => void peel.layDown(node),

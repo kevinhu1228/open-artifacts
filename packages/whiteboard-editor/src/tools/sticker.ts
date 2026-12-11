@@ -5,6 +5,9 @@
  * three times, while it wiggles. A sticker dropped on an item sticks to it
  * (it moves with it).
  *
+ * An armed picture (one of the agent's, from the picker) is placed as a
+ * copy of it, and the tool goes back to Select.
+ *
  * Without an armed sticker (the picker is open) the tool acts like Select.
  * {@link placeSticker} is also what a sticker dragged from the picker (it
  * lays down from its peel instead of popping; `ui/sticker-drag.ts`), the
@@ -27,6 +30,7 @@ import {
   hitSlop,
   type BoardElement,
   type ElementId,
+  type ImageElement,
   type StickerElement,
 } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
@@ -38,7 +42,8 @@ import { useSelection } from '../state/selection.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { hitContext, type HitContext } from './hit.ts';
-import { DOUBLE_TAP, ensureRoom } from './place.ts';
+import { pictureCopyAt } from '../lib/sticker-pictures.ts';
+import { DOUBLE_TAP, ensureRoom, placeElement } from './place.ts';
 import { forgetTap, selectPress } from './select.ts';
 
 export { FACE_STICKER_GLYPH, FACE_STICKER_INSET, FACE_STICKER_SIZE, FACE_STICKER_SPACING } from '../lib/votes.ts';
@@ -206,6 +211,7 @@ export interface PlaceStickerOptions {
  * is one (see {@link voteHost}). Returns its id.
  */
 export function placeSticker(choice: StickerChoice, center: Point, options: PlaceStickerOptions = {}): ElementId | undefined {
+  if (choice.picture !== undefined) return placePictureCopy(choice.picture, center);
   if (!ensureRoom()) return undefined;
   const context = hitContext();
   const sticker = createStickerAt(choice, center, context, choice.art === FACE_STICKER_ART ? voteHost(context) : undefined);
@@ -226,11 +232,23 @@ function rememberUse(choice: StickerChoice, sticker: StickerElement): void {
 /** The last placement, so the second press of a double click does not drop a second sticker. */
 let lastPlaced: { at: number; screen: Point } | null = null;
 
+/** Places a copy of a picture centered on a point and puts the tool down. Returns its id. */
+export function placePictureCopy(picture: ImageElement, center: Point): ElementId | undefined {
+  const copy = pictureCopyAt(picture, center);
+  if (!placeElement(copy, { label: 'Add image', keepTool: true })) return undefined;
+  useTool.getState().pick({ tool: 'select' });
+  return copy.id;
+}
+
 /** The Sticker tool's press. */
 export function stickerPress(sample: PointerSample): Gesture | null {
   const choice = useTool.getState().sticker;
   if (choice === undefined) return selectPress(sample);
   forgetTap();
+  if (choice.picture !== undefined) {
+    placePictureCopy(choice.picture, sample.board);
+    return {};
+  }
   const { event } = sample;
   if (lastPlaced && event.timeStamp - lastPlaced.at <= DOUBLE_TAP.ms && Math.hypot(sample.screen.x - lastPlaced.screen.x, sample.screen.y - lastPlaced.screen.y) <= DOUBLE_TAP.px)
     return {};

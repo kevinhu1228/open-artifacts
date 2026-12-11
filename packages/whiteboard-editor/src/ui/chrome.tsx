@@ -29,6 +29,7 @@ export {
   ChromeMenuItem,
   ChromeMenuLabel,
   ChromeMenuSeparator,
+  SplitToolButton,
   SwatchRow,
   Tip,
   TipGroup,

@@ -33,6 +33,7 @@ import { sampleOf, toolPress, type Gesture } from '../tools/gesture.ts';
 import { panGesture } from '../tools/hand.ts';
 import { eraserPress } from '../tools/eraser.ts';
 import { isPenEraser } from '../tools/pen-input.ts';
+import { installToolbarDrag } from '../tools/toolbar-drag.ts';
 import { Grid } from './Grid.tsx';
 import { PlaceGhost } from './PlaceGhost.tsx';
 import { boardGestureCanceller, surfaceRef } from './surface.ts';
@@ -236,6 +237,13 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       element.removeEventListener('lostpointercapture', onLost);
       window.removeEventListener('keydown', onKey, { capture: true });
     };
+  }, []);
+
+  // A tool dragged off the tool bar and dropped on the board places one there.
+  useEffect(() => {
+    const element = surface.current;
+    if (!element) return;
+    return installToolbarDrag(element, () => active.current !== null);
   }, []);
 
   // The right button drags the board, leaving the selection alone; a right-click without travel opens the menu as before.

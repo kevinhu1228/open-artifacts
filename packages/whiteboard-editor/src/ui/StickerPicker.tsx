@@ -1,22 +1,23 @@
 /**
- * The sticker picker: search, the upload cell (a picture from this
- * device), the face sticker (a vote with your avatar), recent stickers and
- * two packs, Icons and Emoji, each shown in themed sections (whiteboard-core's
+ * The sticker picker: search, the agent's pictures on this board, the face
+ * sticker (a vote with your avatar), recent stickers and two packs, Icons
+ * and Emoji, each shown in themed sections (whiteboard-core's
  * `STICKER_CATEGORIES`). A typed emoji that is not in the catalog can be used
- * as is.
+ * as is. (Pictures from this device come in through the tool bar's Media.)
  *
  * A click arms the Sticker tool with a cell's sticker. Cells drag onto
  * the board, peeling off the panel as they go (`ui/sticker-drag.ts`); the
  * face sticker does not drag, and picked from the keyboard it is placed at
  * once (on the one selected item, else in the middle of the view). The
- * recent row keeps its order while the picker is open.
+ * recent row keeps its order while the picker is open. A picture of the
+ * agent's is placed as a copy (`lib/sticker-pictures.ts`).
  *
  * Drawn stickers (pictures of their own) on this board, and those picked
  * here, lead the grid. When the agent can draw, a word can be made into a
  * sticker (`ui/StickerMaker.tsx`): Icons draws a flat icon, Emoji pixels.
  */
 
-import { ImagePlus, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   FACE_STICKER_ART,
@@ -29,7 +30,9 @@ import {
   stickerArtForEmoji,
   stickerDrawingKey,
   stickerDrawingOf,
+  imageAltText,
   stickerLabel,
+  type ImageElement,
   type StickerDrawing,
 } from '@openartifactsai/whiteboard-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
@@ -37,15 +40,19 @@ import { canEditBoard } from '../services/actions.ts';
 import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
 import { viewCenter } from '../services/navigation.ts';
 import { STICKER_CHANGE_CHARS, wordCanBeDrawn } from '../lib/sticker-asks.ts';
+import { boardPictures, pictureShownSrc } from '../lib/sticker-pictures.ts';
+import { describeElementKind } from '../elements/describe.ts';
+import { resolveAssetUrl } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
-import { useRecentStickers } from '../state/recent-stickers.ts';
+import { useColorScheme } from '../state/theme.ts';
+import { RECENT_STICKERS_LIMIT, useRecentStickers } from '../state/recent-stickers.ts';
 import { rememberPickedDrawing, useStickerMaker } from '../state/sticker-maker.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { placeSticker } from '../tools/sticker.ts';
 import { StickerGlyph } from './StickerGlyph.tsx';
 import { Tip } from './chrome.tsx';
 import { useStickerDrawingRow } from './StickerMaker.tsx';
-import { STICKER_ART_ATTRIBUTE, STICKER_DRAG_ATTRIBUTE, STICKER_GLYPH_ATTRIBUTE, stickerDrawingAttributes, useStickerDrag } from './sticker-drag.ts';
+import { STICKER_ART_ATTRIBUTE, STICKER_DRAG_ATTRIBUTE, STICKER_GLYPH_ATTRIBUTE, STICKER_PICTURE_ATTRIBUTE, stickerDrawingAttributes, useStickerDrag } from './sticker-drag.ts';
 
 /** Places the viewer's face sticker (a vote) and puts the Sticker tool down. */
 function placeFaceSticker(): void {
@@ -153,8 +160,6 @@ let lastPack: StickerPack = 'icons';
 export interface StickerPickerProps {
   /** A sticker was picked (by click or keyboard). */
   onPick(choice: StickerChoice): void;
-  /** Opens the file picker for a picture; absent when uploads are off. */
-  onUpload?: () => void;
   /** The viewer, for the face sticker; absent when the board does not know them. */
   me?: { id: string; name: string };
 }
@@ -163,12 +168,17 @@ export interface StickerPickerProps {
 const COLUMNS = 7;
 
 /** The sticker picker panel. */
-export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
+export function StickerPicker({ onPick, me }: StickerPickerProps) {
   const [query, setQuery] = useState('');
   const [pack, setPack] = useState<StickerPack>(lastPack);
   // Read once: the rows keep still while the picker is open.
   const [recentArts] = useState(() => useRecentStickers.getState().arts);
   const [drawn] = useState(() => drawnCells([...useStickerMaker.getState().picked, ...boardDrawings()]));
+  const scheme = useColorScheme();
+  const [pictures] = useState(() => {
+    const { elements } = useBoard.getState().whole.content;
+    return boardPictures(elements, RECENT_STICKERS_LIMIT).map((picture) => ({ picture, shown: pictureShownSrc(picture, elements, scheme) }));
+  });
   const [leading, setLeading] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -239,6 +249,11 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
 
   function pick(choice: StickerChoice, keyboard: boolean): void {
     if (drag.justDropped()) return;
+    if (choice.picture !== undefined) {
+      maker.picked();
+      onPick(choice);
+      return;
+    }
     if (choice.art === FACE_STICKER_ART) {
       maker.picked();
       if (keyboard) placeFaceSticker();
@@ -334,21 +349,20 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
         </p>
         {maker.stage}
         {maker.failed !== undefined ? <p className="px-2 py-1 text-[13px] text-chrome-muted">{maker.failed}</p> : null}
+        {listing === 'pack' && pictures.length > 0 ? (
+          <div role="group" aria-label={ON_THIS_BOARD}>
+            <p aria-hidden="true" className="px-1 pb-0.5 pt-1.5 text-[12px] text-chrome-muted">
+              {ON_THIS_BOARD}
+            </p>
+            <div className="grid grid-cols-7 gap-0.5 pb-1">
+              {pictures.map(({ picture, shown }) => (
+                <PictureCell key={picture.id} picture={picture} shown={shown} onPick={pick} />
+              ))}
+            </div>
+          </div>
+        ) : null}
         {listing === 'pack' ? (
           <div className="grid grid-cols-7 gap-0.5 pb-1">
-            {onUpload ? (
-              <Tip label="Upload a picture" side="top">
-                <button
-                  type="button"
-                  data-sticker-cell=""
-                  aria-label="Upload a picture"
-                  onClick={onUpload}
-                  className="grid aspect-square place-items-center rounded-[8px] text-chrome-muted outline-none hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-accent"
-                >
-                  <ImagePlus className="size-5" aria-hidden="true" />
-                </button>
-              </Tip>
-            ) : null}
             {me ? <StickerCell cell={{ key: FACE_STICKER_ART, choice: { art: FACE_STICKER_ART }, title: 'Vote with your face', find: [] }} me={me} onPick={pick} fixed /> : null}
             {drawn.map((cell) => (
               <StickerCell key={cell.key} cell={cell} onPick={pick} />
@@ -379,6 +393,31 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
         {maker.row}
       </div>
     </div>
+  );
+}
+
+/** The heading of the agent's pictures. */
+const ON_THIS_BOARD = 'On this board';
+
+/** The side a picture is shown at in its cell, px. */
+const PICTURE_CELL_SIZE = 36;
+
+/** One of the agent's pictures: a click arms the Sticker tool with it; dragged out, a copy goes on the board. */
+function PictureCell({ picture, shown, onPick }: { picture: ImageElement; shown: string; onPick(choice: StickerChoice, keyboard: boolean): void }) {
+  const title = imageAltText(picture) || describeElementKind(picture);
+  return (
+    <Tip label={title} side="top">
+      <button
+        type="button"
+        data-sticker-cell=""
+        {...{ [STICKER_DRAG_ATTRIBUTE]: '', [STICKER_PICTURE_ATTRIBUTE]: picture.id }}
+        aria-label={`Pick sticker: ${title}`}
+        onClick={(event: MouseEvent<HTMLButtonElement>) => onPick({ picture }, event.detail === 0)}
+        className="grid aspect-square place-items-center rounded-[8px] text-chrome-muted outline-none transition-transform hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-accent active:scale-95"
+      >
+        <img src={resolveAssetUrl(shown)} alt="" draggable={false} width={PICTURE_CELL_SIZE} height={PICTURE_CELL_SIZE} className="object-contain" style={{ height: PICTURE_CELL_SIZE }} />
+      </button>
+    </Tip>
   );
 }
 

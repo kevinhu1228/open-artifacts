@@ -40,7 +40,7 @@ describe('spoken text', () => {
 describe('describeElement', () => {
   it('names element kinds', () => {
     assert.equal(describeElementKind(note), 'yellow sticky note');
-    assert.equal(describeElementKind(text), 'title text');
+    assert.equal(describeElementKind(text), 'extra large text');
     assert.equal(describeElementKind(section), 'section');
   });
 

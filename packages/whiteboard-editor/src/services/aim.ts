@@ -70,7 +70,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
-import { useTool } from '../state/tool.ts';
+import { newArrowWeight, useTool } from '../state/tool.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useCurrentItemHints } from '../state/item-hints.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
@@ -375,7 +375,7 @@ function placeDrop(aim: AimState, drop: AimDrop | undefined, fromKey: boolean): 
   let arrow: ArrowElement | undefined;
   const adding = aim.end === undefined;
   if (valid && adding && !sameArrowEnd(aim.origin, valid.end)) {
-    arrow = { type: 'arrow', id: createElementId(), from: aim.origin, to: valid.end, ...(valid.side !== undefined ? { toSide: valid.side } : {}), head: 'end', dash: false, color: useTool.getState().ink };
+    arrow = { type: 'arrow', id: createElementId(), from: aim.origin, to: valid.end, ...(valid.side !== undefined ? { toSide: valid.side } : {}), head: 'end', dash: false, ...newArrowWeight(), color: useTool.getState().ink };
   } else if (valid && !adding && origin?.type === 'arrow' && aim.end !== undefined) arrow = setArrowEnd(origin, aim.end, valid);
   if (!arrow) {
     if (fromKey) announce(endAimWords(aim.end ?? 'to'));

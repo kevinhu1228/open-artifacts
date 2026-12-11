@@ -9,13 +9,23 @@ import { Tabs } from '@base-ui/react/tabs';
 import { Check } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ColorPickerPanel, cn } from '@openartifactsai/ui';
+import { themedInkColor } from '@openartifactsai/whiteboard-core';
 import { colorName } from '../lib/color-names.ts';
-import { NONE_LABEL, chipStyle, currentColorText, hexOf, shownColorNames, type ColorRow } from '../lib/color-rows.ts';
+import { NONE_LABEL, chipStyle, currentColorText, hexOf, inkSwatches, shownColorNames, type ColorRow } from '../lib/color-rows.ts';
+import { useBoard } from '../state/board.ts';
+import { useColorScheme } from '../state/theme.ts';
 import { ChromePopover, ToolButton, type ChromeSide } from './chrome.tsx';
 
 export { hexOf, type ColorRow } from '../lib/color-rows.ts';
 
 type Page = 'colors' | 'custom';
+
+/** The ink rows around the current ink (the board's own inks after the palette), each painted by `drawn` (themed when left out). */
+export function useInkSwatches(current: string | undefined, drawn?: (ink: string) => string): ColorRow[] {
+  const scheme = useColorScheme();
+  const added = useBoard((state) => state.board.content.inks);
+  return useMemo(() => inkSwatches(current, added, drawn ?? ((ink) => themedInkColor(ink, scheme))), [current, added, drawn, scheme]);
+}
 
 /** A slash across a chip: no color. */
 function Slash() {

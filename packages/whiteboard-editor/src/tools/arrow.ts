@@ -24,7 +24,7 @@ import type { Point } from '../lib/camera.ts';
 import { addedMessage, announce } from '../services/announce.ts';
 import { editContent } from '../services/actions.ts';
 import { useSelection } from '../state/selection.ts';
-import { useTool } from '../state/tool.ts';
+import { newArrowWeight, useTool } from '../state/tool.ts';
 import { offerNextItem } from '../selection/next-offer.ts';
 import { useInteraction } from '../selection/store.ts';
 import type { Gesture, PointerSample } from './gesture.ts';
@@ -97,7 +97,7 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
       }
       const ends = newArrowEnds({ from, drop, start, byTool: options.byTool });
       if (!ends || !ensureRoom()) return;
-      const arrow: ArrowElement = { type: 'arrow', id: createElementId(), ...ends, head: 'end', dash: false, color: options.color };
+      const arrow: ArrowElement = { type: 'arrow', id: createElementId(), ...ends, head: 'end', dash: false, ...newArrowWeight(), color: options.color };
       const label = arrowEndIds(arrow).length === 2 ? 'Connect' : 'Draw arrow';
       if (!editContent((content) => appendElement(content, arrow), { label })) return;
       useSelection.getState().select([arrow.id]);
