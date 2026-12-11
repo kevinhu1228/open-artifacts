@@ -68,7 +68,6 @@ export { BLUEPRINT_PALETTES, blueprintLineUnit, blueprintTone, isBlueprintInk, t
 export * from './drawn-svg/layers.ts';
 export * from './drawn-svg/layer-edits.ts';
 export * from './drawn-svg/layer-place.ts';
-export * from './look-paint/index.ts';
 export * from './text/inline-markdown.ts';
 export * from './text/note-markdown.ts';
 export * from './text/text-arrows.ts';
