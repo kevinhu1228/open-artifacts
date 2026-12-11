@@ -193,11 +193,13 @@ pub fn edits_that_take_back(workbook: &Workbook, edits: &[Kept], taking: Taking,
                 if !history::edit_holds(&after, &edit.ops) {
                     return refused("changedSince");
                 }
-                // The browser's zone adopted stays: the reverse paired with adopting it is left out.
-                for (op, reverse) in edit.ops.iter().rev().zip(&edit.reverse) {
-                    if matches!(op, Op::AdoptTimeZone { .. }) {
-                        continue;
-                    }
+                // The browser's zone adopted stays: the reverse paired with adopting it is left out. (A sheet removed
+                // is put back by every operation that makes it again: no reverse is paired then.)
+                let paired = edit.ops.len() == edit.reverse.len();
+                let reverses = edit.reverse.iter().enumerate().filter(|(k, _)| {
+                    !paired || !matches!(edit.ops[edit.ops.len() - 1 - k], Op::AdoptTimeZone { .. })
+                });
+                for (_, reverse) in reverses {
                     match history::put_back(&mut after, std::slice::from_ref(reverse)) {
                         Ok(_) => {}
                         Err(NotTaken::NotAReverse) => return refused("notAReverse"),

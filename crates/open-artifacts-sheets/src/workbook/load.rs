@@ -399,7 +399,18 @@ impl Workbook {
                     Some(i) => Some(super::rebuild::rebuild(start, i)),
                     None => self.sheet_index(sheet_id).map(|i| super::rebuild::rebuild(self, i)),
                 }
-                .map(|ops| (sheet_id.clone(), ops)),
+                .map(|mut ops| {
+                    // After the sheet before it when it is removed (one removed before it in the edit is not).
+                    if let Some(Op::InsertSheet { after, .. }) = ops.first_mut() {
+                        *after = self
+                            .sheet_order
+                            .iter()
+                            .position(|other| other == sheet_id)
+                            .and_then(|at| self.sheet_order[..at].iter().rev().find(|other| self.sheet_index(other).is_some()))
+                            .cloned();
+                    }
+                    (sheet_id.clone(), ops)
+                }),
                 _ => None,
             };
             let undo = self.apply_one(op)?;
