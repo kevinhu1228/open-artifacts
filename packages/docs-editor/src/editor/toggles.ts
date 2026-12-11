@@ -5,9 +5,12 @@
 import { announce } from '@openartifactsai/editor-kit';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type Command, type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
+import { NodeRange } from 'prosemirror-model';
+import { splitListItem } from 'prosemirror-schema-list';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
-import { inTable, listAround, toggleList } from './commands.ts';
+import { inTable, listAround, splitKeepingStyles, toggleList } from './commands.ts';
 import { schema } from './schema.ts';
+import { suggesting } from './style-keys.ts';
 
 const { nodes } = schema;
 
@@ -276,3 +279,80 @@ export const toggleToggleList: Command = (state, dispatch) => {
   dispatch(openTogglesOn(tr, opened).scrollIntoView());
   return true;
 };
+
+/** A list item in a toggle's body, with the toggle two levels up: it lifts out of its list into the body. */
+function liftIntoToggleBody(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  const { $from, $to } = state.selection;
+  const depth = $from.depth - 1;
+  if (depth < 4 || $from.node(depth).type !== nodes.listItem || !isToggle($from.node(depth - 2)) || $to.pos > $from.end(depth)) return false;
+  if (suggesting()) return false;
+  if (dispatch) {
+    const range = new NodeRange(state.doc.resolve($from.start(depth)), state.doc.resolve($from.end(depth)), depth);
+    dispatch(state.tr.lift(range, depth - 2).scrollIntoView());
+  }
+  return true;
+}
+
+/** Outdent in a list inside a toggle's body that has more after it: the item becomes a line of the body, not a bullet beside the toggle. */
+export const outdentInToggle: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.depth <= 3 || $from.after(-2) >= $from.end(-3)) return false;
+  return liftIntoToggleBody(state, dispatch);
+};
+
+/** Tab, ⌘] and ⌘[ in a line of a toggle's body do nothing: the line stays in its toggle. */
+export const keepInToggleBody: Command = state => {
+  const { $from, $to } = state.selection;
+  if (inTable(state) || $from.parent.type.spec.code) return false;
+  let depth = $from.depth;
+  while (depth > 0 && $from.node(depth).type !== nodes.listItem) depth--;
+  return depth > 0 && isToggle($from.node(depth)) && $from.index(depth) > 0 && $to.pos <= $from.end(depth);
+};
+
+/**
+ * Enter in a toggle. In its first line: an open toggle (or one with nothing under it yet, open) goes on in its body; a
+ * closed one with a body gets a new toggle after it, or opens when the line splits; a closed one with no body splits
+ * into two toggles. On the empty last line of its body: that line becomes a new toggle after it. In an empty last bullet
+ * of a list in a body: the line leaves the list but stays in the toggle.
+ */
+export const toggleEnter: Command = (state, dispatch, view) => {
+  const { $from, $to, empty } = state.selection;
+  if (!$from.sameParent($to) || $from.parent.type !== nodes.paragraph) return false;
+  if (
+    $from.depth > 3 &&
+    $from.node(-1).nodeSize === 4 &&
+    $from.index(-2) === $from.node(-2).childCount - 1 &&
+    liftIntoToggleBody(state, dispatch)
+  )
+    return true;
+  if ($from.depth < 2) return false;
+  const item = $from.node(-1);
+  if (!isToggle(item)) return false;
+  const itemPos = $from.before(-1);
+  const line = $from.parent;
+  const blank = line.content.size === 0;
+  if ($from.index(-1) > 0) {
+    if (!blank) return false;
+    if ($from.after() < $from.end(-1) || (suggesting() && !line.attrs.suggestOp)) return splitKeepingStyles(state, dispatch, view);
+    if (dispatch) dispatch(state.tr.split($from.before(), 1, [{ type: nodes.listItem!, attrs: { ...item.attrs, bid: null, toggle: true } }]).scrollIntoView());
+    return true;
+  }
+  const hasBody = item.childCount > 1;
+  if (blank ? !hasBody : empty && $from.parentOffset === 0) return false;
+  const isOpen = shownOpen(item, openToggles(state));
+  if (isOpen) return splitKeepingStyles(state, dispatch, view);
+  if (!hasBody) return splitListItem(nodes.listItem!, { toggle: true })(state, dispatch);
+  if ($to.pos < $to.end()) {
+    const id = item.attrs.bid as string | null;
+    return splitKeepingStyles(state, dispatch && (tr => dispatch(openTogglesOn(tr, id ? [id] : []))), view);
+  }
+  if (dispatch) {
+    const tr = state.tr.deleteSelection();
+    const at = tr.mapping.map(itemPos + item.nodeSize);
+    tr.insert(at, nodes.listItem!.create({ toggle: true }, nodes.paragraph!.create(blockStyleOf(line))));
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 2)).scrollIntoView());
+  }
+  return true;
+};
+
+const blockStyleOf = (line: PMNode) => Object.fromEntries(Object.entries(line.attrs).filter(([key]) => key !== 'bid' && key !== 'heading' && !key.startsWith('suggest')));

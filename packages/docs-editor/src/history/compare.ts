@@ -474,13 +474,16 @@ const BLOCK_LABELS: Record<string, string> = {
 
 const LIST_LABELS: Record<string, string> = { bullet: 'Bulleted list', ordered: 'Numbered list', check: 'Checklist' };
 
+const isToggleList = (block: Pick<Block, 'attrs'> & { children?: Block[] }) =>
+  (block.attrs?.kind ?? 'bullet') === 'bullet' && !!block.children?.length && block.children.every(item => item.attrs?.toggle === true);
+
 const headingLabel = (heading: unknown) => (typeof heading === 'number' && heading > 0 ? `Heading ${heading}` : 'Paragraph');
 const listLabel = (kind: unknown) => LIST_LABELS[typeof kind === 'string' ? kind : 'bullet'] ?? 'List';
 
 /** "Paragraph", "Heading 2", "Numbered list", "Code block"… */
-export function nodeLabel(block: Pick<Block, 'type' | 'attrs'>): string {
+export function nodeLabel(block: Pick<Block, 'type' | 'attrs'> & { children?: Block[] }): string {
   if (block.type === 'paragraph') return headingLabel(block.attrs?.heading);
-  if (block.type === 'list') return listLabel(block.attrs?.kind);
+  if (block.type === 'list') return isToggleList(block) ? 'Toggle list' : listLabel(block.attrs?.kind);
   if (block.type === 'codeBlock' && isContentsLanguage(block.attrs?.language)) return 'Table of contents';
   return BLOCK_LABELS[block.type] ?? 'Block';
 }
@@ -510,6 +513,7 @@ export function attrsSummary(old: Pick<Block, 'type' | 'attrs'>, fresh: Pick<Blo
       break;
     case 'listItem':
       if (has('checked')) items.push(b.checked === true ? 'Checked' : b.checked === false ? 'Unchecked' : 'Checkbox removed');
+      if (has('toggle') && (a.toggle === true) !== (b.toggle === true)) items.push(b.toggle === true ? 'Made toggle' : 'Made bullet');
       break;
     case 'cell': {
       if (has('header')) items.push(b.header === true ? 'Made header cell' : 'Made body cell');

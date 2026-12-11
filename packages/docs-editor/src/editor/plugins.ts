@@ -32,7 +32,7 @@ import {
 } from './commands.ts';
 import { leaveText } from './focus-keys.ts';
 import { foldPlugin, toggleFoldHere } from './fold.ts';
-import { flipToggleHere, togglesPlugin } from './toggles.ts';
+import { flipToggleHere, keepInToggleBody, outdentInToggle, toggleEnter, togglesPlugin } from './toggles.ts';
 import { docInputRules } from './input-rules.ts';
 import { schema } from './schema.ts';
 import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
@@ -113,7 +113,7 @@ function emptyLineHint(text: string): Plugin {
 }
 
 export function docPlugins(actions: EditorActions, options: { writable: boolean }): Plugin[] {
-  const enter = chainCommands(lineBelowPlaceholder, newlineInCode, splitListItem(nodes.listItem!), createParagraphNear, liftEmptyBlock, splitKeepingStyles);
+  const enter = chainCommands(lineBelowPlaceholder, newlineInCode, toggleEnter, splitListItem(nodes.listItem!), createParagraphNear, liftEmptyBlock, splitKeepingStyles);
   const keys: Record<string, Command> = {
     'Mod-z': undo,
     'Shift-Mod-z': redo,
@@ -144,10 +144,10 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Shift-Enter': splitCodeBlock,
     'Shift-Enter': hardBreak,
     Enter: enter,
-    Tab: chainCommands(titleToBody, goToNextCell(1), indent, paragraphIndentCommand(1), () => true),
-    'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), outdent, paragraphIndentCommand(-1), () => true),
-    'Mod-]': chainCommands(indent, paragraphIndentCommand(1)),
-    'Mod-[': chainCommands(outdent, paragraphIndentCommand(-1)),
+    Tab: chainCommands(titleToBody, goToNextCell(1), keepInToggleBody, indent, paragraphIndentCommand(1), () => true),
+    'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), keepInToggleBody, outdentInToggle, outdent, paragraphIndentCommand(-1), () => true),
+    'Mod-]': chainCommands(keepInToggleBody, indent, paragraphIndentCommand(1)),
+    'Mod-[': chainCommands(keepInToggleBody, outdentInToggle, outdent, paragraphIndentCommand(-1)),
     ...STYLE_KEYS,
     'Mod-f': action(() => actions.find('find')),
     'Mod-Shift-h': action(() => actions.find('replace')),

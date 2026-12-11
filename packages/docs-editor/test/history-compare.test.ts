@@ -381,3 +381,13 @@ describe('naming blocks in a comparison', () => {
     assert.equal(nodeLabel({ type: 'paragraph', attrs: { heading: 2 } }), 'Heading 2');
   });
 });
+
+describe('toggles in a change', () => {
+  it('names a list of toggles and says when an item became one', () => {
+    const item = (toggle?: true) => ({ id: 'i', type: 'listItem' as const, ...(toggle ? { attrs: { toggle } } : {}), children: [] });
+    assert.equal(nodeLabel({ type: 'list', attrs: { kind: 'bullet' }, children: [item(true), item(true)] }), 'Toggle list');
+    assert.equal(nodeLabel({ type: 'list', attrs: { kind: 'bullet' }, children: [item(true), item()] }), 'Bulleted list');
+    assert.equal(attrsSummary(item(), item(true)), 'Made toggle');
+    assert.equal(attrsSummary(item(true), item()), 'Made bullet');
+  });
+});
