@@ -3586,13 +3586,13 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await pasteFlavors(p, { text: '**bold** and [link](https://x.dev/)' });
         await p.press('Escape');
         assert.ok(await until(() => saved().w?.text === '**bold** and [link](https://x.dev/)', 4000), JSON.stringify(saved().w?.text));
-        const shapesSaying = text => Object.values(saved()).filter(e => e.type === 'shape' && e.text === text).length;
+        const itemsSaying = text => Object.values(saved()).filter(e => e.type === 'text' && e.text === text).length;
         await p.evaluate(`${surface}.focus(); 1`);
         await pasteFlavors(p, { text: '# Plan\n\n* **a** 2 * 3\n* b' });
-        assert.ok(await until(() => shapesSaying('**Plan**\n- **a** 2 \\* 3\n- b') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        assert.ok(await until(() => itemsSaying('**Plan**\n- **a** 2 \\* 3\n- b') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
         await p.evaluate(`${surface}.focus(); 1`);
         await pasteFlavors(p, { text: 'x y', own: '`x` **y**' });
-        assert.ok(await until(() => shapesSaying('`x` **y**') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        assert.ok(await until(() => itemsSaying('`x` **y**') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
@@ -3616,14 +3616,39 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     it('keeps the formatting of words from another app on the board, and every character with ⇧⌘V', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {
-        const shapesSaying = text => Object.values(saved()).filter(e => e.type === 'shape' && e.text === text).length;
+        const itemsSaying = text => Object.values(saved()).filter(e => e.type === 'text' && e.text === text).length;
         await p.evaluate(`${surface}.focus(); 1`);
         await pasteFlavors(p, { text: 'Read the docs', html: '<p>Read the <a href="https://example.com/docs"><b>docs</b></a></p>' });
-        assert.ok(await until(() => shapesSaying('Read the [docs](https://example.com/docs)') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        assert.ok(await until(() => itemsSaying('Read the [docs](https://example.com/docs)') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
         await p.evaluate(`${surface}.focus(); 1`);
         await p.press('v', { ...(process.platform === 'darwin' ? { meta: true } : { ctrl: true }), shift: true });
         await pasteFlavors(p, { text: '**not bold**\n- not a list' });
-        assert.ok(await until(() => shapesSaying('\\*\\*not bold\\*\\*\n\\- not a list') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        assert.ok(await until(() => itemsSaying('\\*\\*not bold\\*\\*\n\\- not a list') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('puts pasted words at the pointer as a text item, a link to a page as its card, and leaves a blank paste alone', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const ids = () => Object.keys(saved());
+        const before = ids();
+        // Between the notes, away from the middle of the view.
+        const [x, y] = await p.evaluate(`(a => (b => [(a.right + b.left) / 2, (a.bottom + b.top) / 2])(${byId('q')}.getBoundingClientRect()))(${byId('m')}.getBoundingClientRect())`);
+        await p.hover(x, y);
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: 'Placed here' });
+        assert.ok(await until(() => Object.values(saved()).some(e => e.type === 'text' && e.text === 'Placed here'), 4000), JSON.stringify(Object.values(saved()).map(e => [e.type, e.text])));
+        const id = Object.entries(saved()).find(([, e]) => e.text === 'Placed here')[0];
+        const box = await p.evaluate(`(b => [b.left, b.top, b.right, b.bottom])(${byId(id)}.getBoundingClientRect())`);
+        assert.ok(box[0] - 40 <= x && x <= box[2] + 40 && box[1] - 40 <= y && y <= box[3] + 40, `${JSON.stringify(box)} is not at ${x}, ${y}`);
+        await pasteFlavors(p, { text: '#page-p2' });
+        assert.ok(await until(() => Object.values(saved()).some(e => e.type === 'link' && e.href === '#page-p2' && e.look === 'page'), 4000), JSON.stringify(Object.values(saved()).filter(e => e.type === 'link')));
+        const count = ids().length;
+        await pasteFlavors(p, { text: '  \n\t ' });
+        await new Promise(resolve => setTimeout(resolve, 400));
+        assert.equal(ids().length, count, 'a blank paste added an item');
+        assert.equal(ids().length, before.length + 2);
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

@@ -220,6 +220,14 @@ export function glideToReveal(box: Box): void {
   glideCamera(panCameraToReveal(camera, box, viewport, insets));
 }
 
+/** Pans the least that shows `elements` when they fit in the view at this zoom; leaves the view as it is when they do not. */
+export function revealIfFits(elements: readonly BoardElement[]): void {
+  const bounds = contentBounds(elements);
+  if (bounds === undefined) return;
+  const { camera, viewport, insets } = viewGeometry();
+  if (fitsInViewport(camera, bounds, viewport, insets)) setCamera(panCameraToReveal(camera, bounds, viewport, insets));
+}
+
 /** Brings elements into view. */
 export function revealElements(elements: readonly BoardElement[]): void {
   const bounds = contentBounds(elements);

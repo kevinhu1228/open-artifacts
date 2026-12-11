@@ -29,8 +29,6 @@ import {
   MAX_LABEL_CHARS,
   autoFitPatchWithRoom,
   boardPageAnchor,
-  boardPageAnchorId,
-  boardPages,
   clipboardTextIsFileNames,
   copiedItemsText,
   escapeInlineMarkdown,
@@ -43,14 +41,13 @@ import {
   truncateChars,
   truncateMarkdownText,
   type ElementId,
-  type ListedPage,
   type TextProfile,
 } from '@openartifactsai/whiteboard-core';
 import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
 import { stepTextSize } from '../services/actions.ts';
 import { stepEditField } from '../services/edit-field-undo.ts';
 import { undoKeyCommand } from '../services/keyboard.ts';
-import { pasteFilesFromText } from '../services/clipboard.ts';
+import { pasteFilesFromText, pastedBoardPage } from '../services/clipboard.ts';
 import { isImageFile } from '../lib/media.ts';
 import { pastingPlainText } from '../lib/plain-paste.ts';
 import { splitTypingAtPauses } from './typing-pauses.ts';
@@ -98,7 +95,6 @@ import {
 } from './rich-dom.ts';
 import { BOLD_ELEMENT_SELECTOR, ITALIC_ELEMENT_SELECTOR, normalizeTextLinkUrl, serializeEditorText, storedTextCost, toggleBulletLines, type ListKind } from './rich-text.ts';
 import { isBareWebAddress, linkTypedAddresses } from './typed-links.ts';
-import { storedLinkOf } from './links.ts';
 import type { ViewStyle } from './style.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -466,11 +462,6 @@ const BOLD_STYLE_WEIGHT = 600;
 
 /** Whether a key event is a letter shortcut (by its character, or its key position on other layouts). */
 /** The board's page a pasted link (`#page-<id>`, or a page URL of the Shell) leads to, if the board has it. */
-function pastedBoardPage(text: string): ListedPage | undefined {
-  const id = boardPageAnchorId(storedLinkOf(text.trim()));
-  return id === undefined ? undefined : boardPages(useBoard.getState().whole.content).find((page) => page.id === id);
-}
-
 function isLetterKey(event: KeyboardEvent, letter: string): boolean {
   const key = event.key.toLowerCase();
   return key === letter || (!/^[a-z]$/.test(key) && event.code === `Key${letter.toUpperCase()}`);

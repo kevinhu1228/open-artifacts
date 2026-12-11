@@ -39,7 +39,6 @@ import {
   pastedFormattedText,
   plainPastedText,
   findFreePasteOffset,
-  fittedBoxPatch,
   isElementLocked,
   isPastingCutItems,
   isUploadedBlobSource,
@@ -62,7 +61,16 @@ import {
   type PastedCut,
   type ElementId,
   type ShapeElement,
+  type TextElement,
+  type LinkElement,
+  type ElementMeasures,
+  boardPageAnchor,
+  boardPageAnchorId,
+  boardPages,
+  hasBlankText,
+  textWithListPrefixes,
   withoutLockedIds,
+  type ListedPage,
 } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
@@ -77,7 +85,8 @@ import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
-import { revealElements, viewCenter } from './navigation.ts';
+import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
+import { convertElementKind } from '../selection/kind-change.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -120,17 +129,41 @@ export function pasteStep(zoom: number): number {
 export const PASTED_TEXT_WIDTH = 280;
 
 /**
- * The block pasted text becomes: a white rounded shape 280 wide, tall
- * enough for about 30 characters a line, centered on `center`, its text
- * capped like any element's (compare with the input to see whether it was cut).
+ * The box pasted words would fill as a white rounded shape: 280 wide, tall
+ * enough for about 30 characters a line, centered on `center`, the words
+ * capped like any element's (compare with the input to see whether they were cut).
  */
-export function pastedTextShape(text: string, center: Point, id: ElementId = createElementId()): ShapeElement {
+function pastedTextBox(text: string, center: Point, id: ElementId): ShapeElement {
   const clamped = clampElementText(text);
   const lines = clamped.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 30)), 0);
   const w = PASTED_TEXT_WIDTH;
   const h = Math.min(MAX_ELEMENT_SIZE, Math.max(96, lines * 24 + 40));
-  const shape: ShapeElement = { type: 'shape', id, kind: 'rounded', x: center.x - w / 2, y: center.y - h / 2, w, h, color: 'white', size: 'body', text: clamped };
-  return { ...shape, ...fittedBoxPatch(shape) };
+  return { type: 'shape', id, kind: 'rounded', x: center.x - w / 2, y: center.y - h / 2, w, h, color: 'white', size: 'body', text: clamped };
+}
+
+/**
+ * The text item pasted words become: the words of the box they would fill
+ * as a shape, turned into text (wrapped when long), then centred on
+ * `center` and stepped clear of `existing` like any paste.
+ */
+export function pastedTextItem(
+  text: string,
+  center: Point,
+  existing: readonly BoardElement[],
+  step: number,
+  measures?: ElementMeasures,
+  id: ElementId = createElementId(),
+): TextElement {
+  const box = pastedTextBox(text, center, id);
+  const item = convertElementKind(box, 'text', box) as TextElement;
+  const { dx, dy } = pastePlacementOffset([{ ...item, text: textWithListPrefixes(item.text) }], existing, center, step, measures);
+  return { ...item, x: Math.round(item.x + dx), y: Math.round(item.y + dy) };
+}
+
+/** The board page pasted text links to (`#page-<id>`, or this board's address with it), when the page is there. */
+export function pastedBoardPage(text: string): ListedPage | undefined {
+  const id = boardPageAnchorId(storedLinkOf(text.trim()));
+  return id === undefined ? undefined : boardPages(useBoard.getState().whole.content).find((page) => page.id === id);
 }
 
 /** True when pasted text is a single web address (the kind a picture can link to). */
@@ -408,32 +441,46 @@ function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
  */
 export function pasteText(text: string, html = '', own = ''): boolean {
   if (!ensureEditable()) return false;
+  // Words copied from a text here stand for the paste, even for a plain paste.
+  const read = own !== '' ? own : text;
   const picture = linkablePicture();
-  const stored = storedLinkOf(text.trim());
+  const stored = storedLinkOf(read.trim());
   const ours = normalizeImageHref(stored) !== undefined && !isWebAddress(stored);
-  if (picture && (ours || isWebAddress(text))) {
-    const href = ours ? stored : normalizeHttpUrl(text.trim());
+  if (picture && (ours || isWebAddress(read))) {
+    const href = ours ? stored : normalizeHttpUrl(read.trim());
     if (href !== undefined) return setImageLink(picture.id, href);
   }
   const content = useBoard.getState().board.content;
   if (wouldExceedElementLimit(useBoard.getState().whole.content)) return refuse(BOARD_FULL_MESSAGE);
-  const center = viewCenter();
+  const at = pointerOrCenter();
   const step = pasteStep(useCamera.getState().camera.zoom);
   const measures = currentMeasures();
-  const table = tableFromPaste(text, content.elements, center, step, measures);
+  const table = tableFromPaste(read, content.elements, at, step, measures);
   if (typeof table === 'string') return refuse(TABLE_PASTE_MESSAGES[table]);
-  const anchored = elementAnchorId(stored);
-  const target = anchored === undefined ? undefined : useBoard.getState().byId.get(anchored);
-  const card = linkCardFromPaste(stored, content.elements, center, step, measures, target === undefined ? undefined : anchorTitle(target));
   const plain = pastingPlainText();
-  const words = !plain && own !== '' ? own : plain ? plainPastedText(text) : (pastedFormattedText(text, html) ?? text);
-  const element: BoardElement = card ?? table?.el ?? pastedTextShape(words, center);
+  const words = !plain && own !== '' ? own : plain ? plainPastedText(text) : (pastedFormattedText(text, html) ?? read);
+  if (table === undefined && hasBlankText({ text: clampElementText(words) })) return false;
+  const element: BoardElement = pastedCard(stored, content.elements, at, step, measures) ?? table?.el ?? pastedTextItem(words, at, content.elements, step, measures);
   const label = element.type === 'link' ? 'Paste link' : element.type === 'table' ? 'Paste table' : 'Paste text';
   if (!addElements([element], label)) return false;
   announce(addedMessage(element.type));
-  const cut = element.type === 'shape' ? element.text !== words : element.type === 'table' && table !== undefined && table.cut;
+  revealIfFits([element]);
+  const cut = element.type === 'text' ? element.text !== words : element.type === 'table' && table !== undefined && table.cut;
   if (cut) notify(TEXT_CUT_NOTICE);
   return true;
+}
+
+/** The card pasted text becomes: a page card for a link to one of the board's pages, else a link card for an artifact address or a link to an item. */
+function pastedCard(stored: string, existing: readonly BoardElement[], at: Point, step: number, measures?: ElementMeasures): LinkElement | undefined {
+  const page = pastedBoardPage(stored);
+  if (page !== undefined) {
+    const card: LinkElement = { type: 'link', id: createElementId(), x: 0, y: 0, href: boardPageAnchor(page.id), look: 'page' };
+    const { dx, dy } = pastePlacementOffset([card], existing, at, step, measures);
+    return { ...card, x: Math.round(dx), y: Math.round(dy) };
+  }
+  const anchored = elementAnchorId(stored);
+  const target = anchored === undefined ? undefined : useBoard.getState().byId.get(anchored);
+  return linkCardFromPaste(stored, existing, at, step, measures, target === undefined ? undefined : anchorTitle(target));
 }
 
 /* ------------------------------------------------------------------------ */
