@@ -81,8 +81,8 @@ import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
 import { pastedPictureAlt, tidyPaste, type PastedFlavors } from '../lib/paste-tidy.ts';
 import { RICH_TEXT_CLIPBOARD_TYPE } from '../lib/rich-clipboard.ts';
-import { pastingPlainText, watchPasteKeys } from '../lib/plain-paste.ts';
-import { modKey } from '../lib/tools.ts';
+import { isPlatformPasteKey, pastingPlainText, watchPasteKeys } from '../lib/plain-paste.ts';
+import { isApplePlatform, modKey } from '../lib/tools.ts';
 import { resolveAssetUrl, storedLinkOf, thisBoardId } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -90,6 +90,7 @@ import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
 import { NOTE_TEMPLATE_SIZE } from '../tools/place.ts';
+import { offerEditMenuCommands, type EditMenuCommand } from '../lib/edit-menu.ts';
 import { drawnHeight } from '../lib/drawn-height.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
@@ -335,8 +336,34 @@ async function insertMediaFiles(files: readonly File[], at?: Point): Promise<voi
   await insertFiles(files, at);
 }
 
-/** The board point under the pointer, else the middle of the view. */
+/** How long a menu's point waits for the paste that closed the menu, in milliseconds. */
+const MENU_PASTE_POINT_LIFE = 2000;
+
+/** Where a menu opened by a right-click was, held for the paste its paste key closed it for. */
+let menuPastePoint: { at: Point; time: number } | undefined;
+
+/** What open menus do when the paste key is pressed in them. */
+const pasteKeyClosers = new Set<() => void>();
+
+/**
+ * While an open menu offers Paste, the paste key closes it (`close`) so the
+ * paste reaches the board. Returns a function that stops.
+ */
+export function closeOnPasteKey(close: () => void): () => void {
+  pasteKeyClosers.add(close);
+  return () => {
+    pasteKeyClosers.delete(close);
+  };
+}
+
+/** Holds `at` (a board point) as where the paste that follows lands, unless the pointer moves first. */
+export function holdMenuPastePoint(at: Point): void {
+  menuPastePoint = { at, time: performance.now() };
+}
+
+/** The board point under the pointer (or where a right-click menu closed for this paste was), else the middle of the view. */
 function pointerOrCenter(): Point {
+  if (menuPastePoint !== undefined && performance.now() - menuPastePoint.time < MENU_PASTE_POINT_LIFE) return menuPastePoint.at;
   const { camera, pointer } = useCamera.getState();
   return pointer ? screenToBoard(camera, pointer) : viewCenter();
 }
@@ -526,7 +553,7 @@ function hasPageTextSelection(): boolean {
 }
 
 /** True when a clipboard event belongs to text, not to the board. */
-function belongsToText(event: ClipboardEvent): boolean {
+function belongsToText(event: Event): boolean {
   return isTypingTarget(event.target) || isChromePopupTarget(event.target) || useSelection.getState().editing !== null;
 }
 
@@ -645,12 +672,35 @@ export function installClipboard(): () => void {
     }
   };
 
+  // The Edit menu's Copy and Cut while items are picked, and its Paste on a board that can change.
+  const offers = (command: EditMenuCommand, event: Event): boolean => {
+    if (belongsToText(event) || popupOpen()) return false;
+    if (command === 'paste') return canEditBoard();
+    return !hasPageTextSelection() && selectedIds().size > 0 && (command === 'copy' || canEditBoard());
+  };
+  const stopOfferingEditMenu = offerEditMenuCommands(document, offers);
+  // Any key or pointer forgets a menu's point; the paste key then closes the menus that offer Paste.
+  const apple = isApplePlatform();
+  const forgetMenuPoint = (): void => {
+    menuPastePoint = undefined;
+  };
+  const onKeyDownCapture = (event: KeyboardEvent): void => {
+    forgetMenuPoint();
+    if (!event.repeat && isPlatformPasteKey(event, apple)) for (const close of [...pasteKeyClosers]) close();
+  };
+  window.addEventListener('keydown', onKeyDownCapture, true);
+  window.addEventListener('pointermove', forgetMenuPoint, true);
+  window.addEventListener('pointerdown', forgetMenuPoint, true);
   const stopWatchingPasteKeys = watchPasteKeys(window);
   window.addEventListener('paste', tidyPasteEvent, true);
   document.addEventListener('copy', onCopy);
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
   return () => {
+    stopOfferingEditMenu();
+    window.removeEventListener('keydown', onKeyDownCapture, true);
+    window.removeEventListener('pointermove', forgetMenuPoint, true);
+    window.removeEventListener('pointerdown', forgetMenuPoint, true);
     stopWatchingPasteKeys();
     window.removeEventListener('paste', tidyPasteEvent, true);
     document.removeEventListener('copy', onCopy);

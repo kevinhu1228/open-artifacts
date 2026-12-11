@@ -27,6 +27,11 @@ export function isPasteKey(event: PasteKeyLike): boolean {
   return event.altKey ? event.code === 'KeyV' : shortcutLetter(event) === 'v';
 }
 
+/** Whether a keydown is the plain paste key of the platform (⌘V, Ctrl+V): no ⇧ or ⌥, and only the platform's modifier. */
+export function isPlatformPasteKey(event: PasteKeyLike, apple: boolean): boolean {
+  return isPasteKey(event) && event.metaKey === apple && event.ctrlKey !== apple && !event.altKey && !event.shiftKey;
+}
+
 /** Notes a paste key: with ⇧ the next paste is plain, without it is not. */
 export function notePasteKey(event: PasteKeyLike, now = Date.now()): void {
   if (isPasteKey(event)) plainPasteKeyAt = event.shiftKey ? now : Number.NEGATIVE_INFINITY;

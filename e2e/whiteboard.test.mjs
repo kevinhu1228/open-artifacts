@@ -3771,6 +3771,58 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
+    it("keeps the Edit menu's Copy, Cut and Paste usable on picked items, and makes its Select all pick every item", async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const asks = (type) => p.evaluate(`(() => { const e = new Event('${type}', { bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; })()`);
+        const picked = () => p.evaluate('window.__openArtifactsWhiteboard.state().selection.length');
+        await p.evaluate(`${surface}.focus(); 1`);
+        assert.deepEqual([await asks('beforecopy'), await asks('beforecut'), await asks('beforepaste')], [false, false, true], 'nothing picked: only Paste');
+        await p.evaluate(`location.hash = '#element=n'; 1`);
+        assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().selection[0] === "n"', 3000));
+        assert.deepEqual([await asks('beforecopy'), await asks('beforecut')], [true, true], 'a picked item: Copy and Cut');
+        await p.evaluate(`getSelection().selectAllChildren(document.querySelector('#wb-n')); 1`);
+        assert.equal(await asks('beforecopy'), false, 'selected words on the page keep the browser\'s own Copy');
+        await p.evaluate(`getSelection().removeAllRanges(); document.activeElement?.blur(); 1`);
+        // Select all from the menu: a selectstart on the body that no key or pointer started.
+        const taken = await p.evaluate(`(() => { const e = new Event('selectstart', { bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; })()`);
+        assert.equal(taken, true);
+        const fromMenu = await picked();
+        assert.ok(fromMenu > 1, `picked ${fromMenu}`);
+        await p.press('Escape');
+        await p.evaluate(`${surface}.focus(); 1`);
+        await p.press('a', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+        assert.ok(await until(async () => (await picked()) === fromMenu, 3000), 'the menu picked what the select-all key picks');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('closes the board menu on the paste key, and the paste lands where the menu was opened', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const known = new Set(Object.keys(saved()));
+        const added = () => Object.entries(saved()).filter(([id]) => !known.has(id)).map(([, e]) => e);
+        const spot = await p.evaluate(`(() => { const r = ${surface}.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.25), Math.round(r.top + r.height * 0.75)]; })()`);
+        const spotOnBoard = await p.evaluate(`(() => { const c = window.__openArtifactsWhiteboard.state().camera; const r = ${surface}.getBoundingClientRect(); return { x: (${spot[0]} - r.left) / c.zoom + c.x, y: (${spot[1]} - r.top) / c.zoom + c.y }; })()`);
+        await p.rightClick(...spot);
+        assert.ok(await p.waitFor(`document.querySelector('[role="menu"]') !== null`, 3000), 'the board menu opened');
+        // The pointer rests on the menu, off the board, when the key is pressed.
+        const row = await p.evaluate(`(() => { const r = document.querySelector('[role="menu"] [role^="menuitem"]:last-of-type').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+        await p.hover(...row);
+        // The browser's own paste of its clipboard is kept out; a paste of known words follows the key.
+        await p.evaluate(`window.addEventListener('paste', (e) => { if (e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, once: true }); 1`);
+        await p.press('v', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+        assert.ok(await p.waitFor(`document.querySelector('[role="menu"]') === null`, 3000), 'the menu closed');
+        assert.equal(await p.evaluate(`document.activeElement?.classList.contains('wb-surface') === true`), true, 'the board has the focus back');
+        await pasteFlavors(p, { text: 'From the menu' });
+        assert.ok(await until(() => added().length === 1, 4000), JSON.stringify(added().map(e => [e.type, e.text])));
+        const [item] = added();
+        assert.equal(item.text, 'From the menu');
+        assert.ok(Math.abs(item.x - spotOnBoard.x) < 260 && Math.abs(item.y - spotOnBoard.y) < 160, `pasted at ${item.x},${item.y}, the menu was at ${JSON.stringify(spotOnBoard)}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
     it('keeps the description of a picture copied from a page', async () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {

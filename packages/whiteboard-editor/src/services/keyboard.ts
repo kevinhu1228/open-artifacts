@@ -93,6 +93,7 @@ import { enterFirstScreenPart, enterPickedPart, hidePickedPart, holdWholeScreen,
 import { nudgePickedLayer, resizePickedLayer, settleLayerKeys } from './layer-place.ts';
 import { toggleSelectionMark } from './text-marks.ts';
 import { maybeSession } from './session.ts';
+import { pressSelectAll, selectAllFromEditMenu } from '../lib/edit-menu.ts';
 import { groupKeyStep } from './group-keys.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
 import { announceZoom, setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
@@ -947,7 +948,11 @@ export function installKeyboard(): () => void {
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
   document.addEventListener('visibilitychange', onVisibility);
+  // The Edit menu's Select all picks every item, as ⌘A does.
+  const apple = isApplePlatform();
+  const stopEditMenuSelectAll = selectAllFromEditMenu(document, (focused) => pressSelectAll(focused, apple));
   return () => {
+    stopEditMenuSelectAll();
     window.removeEventListener('keydown', onBarEscape, true);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);

@@ -34,7 +34,9 @@ import {
   type TableAxis,
 } from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
+import { focusBoardHome } from '../elements/embed-control.ts';
 import { PAGE_MESSAGES, sendSelectionToPage } from '../services/pages.ts';
 import { announceZoom, stopCameraGlideAloud } from '../services/viewport.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
@@ -67,7 +69,7 @@ import { useAgent } from '../services/agent.ts';
 import { layerActionRefusals, layeredDrawing, layersAt, rightClickWhilePicked, runLayerAction, usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { LAYERS_UNDER_POINTER, LAYER_MESSAGES } from '../lib/layer-picking.ts';
 import { ALT_TEXT_MESSAGES, EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSAGE } from '../services/announce.ts';
-import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, copySelectionCommand, pasteFromMenu } from '../services/clipboard.ts';
+import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, closeOnPasteKey, copySelectionCommand, holdMenuPastePoint, pasteFromMenu } from '../services/clipboard.ts';
 import { selectEverything, isTypingTarget } from '../services/keyboard.ts';
 import { setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
 import { VIEW_WORDS, centerViewOn, contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
@@ -591,6 +593,9 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     groupTooDeep: refusals.group === GROUPING_REFUSALS.deep,
   });
   const run = (command: ItemCommand) => (): void => runItemCommand(command, cell, board, link);
+  useEffect(() => {
+    menuShowsPaste = !leftOut.has('paste');
+  });
   const item = (command: ItemCommand, label: string, shortcut?: string, danger?: boolean) =>
     leftOut.has(command) ? null : (
     <CommandItem
@@ -765,6 +770,9 @@ function BoardMenuItems({ board }: { board: Point | null }) {
   const ask = askRefusal(editable, agentAvailable);
   if (ask) refusals.ask = ask;
   const leftOut = rowsLeftOut(refusals, { locked: false, readOnly: !editable, partPicked: false, groupTooDeep: false });
+  useEffect(() => {
+    menuShowsPaste = !leftOut.has('paste');
+  });
   const item = (command: BoardCommand, label: string, shortcut?: string) =>
     leftOut.has(command) ? null : (
       <CommandItem key={command} label={label} refusal={refusals[command]} onSelect={() => runBoardCommand(command, board)} {...(shortcut !== undefined ? { shortcut } : {})} />
@@ -828,6 +836,9 @@ function MenuGroupRows({ first, rows }: { first: boolean; rows: readonly ReactNo
   );
 }
 
+/** Whether the open menu shows its Paste row. */
+let menuShowsPaste = false;
+
 /** The menu itself, anchored at the press. */
 function BoardMenuPopup() {
   const open = useContextMenu((state) => state.open);
@@ -858,6 +869,22 @@ function BoardMenuPopup() {
     frame = requestAnimationFrame(focusFirst);
     return () => cancelAnimationFrame(frame);
   }, [open, keyboard]);
+  // ⌘V in the menu while it shows Paste: the menu closes so the paste reaches the board, where the menu was right-clicked open.
+  useEffect(() => {
+    if (!open) return undefined;
+    return closeOnPasteKey(() => {
+      const node = popup.current;
+      const active = document.activeElement;
+      const focusedHere = node !== null && active !== null && (node.contains(active) || active.closest('[role="menu"]') !== null);
+      if (!focusedHere || !menuShowsPaste) return;
+      const menu = useContextMenu.getState();
+      if (menu.board !== null && !menu.keyboard && !menu.fromBar) holdMenuPastePoint(menu.board);
+      flushSync(() => menu.hide());
+      focusBoardHome();
+      const left = document.activeElement;
+      if (left instanceof HTMLElement && left.closest('[role="menu"]') !== null) left.blur();
+    });
+  }, [open]);
   const anchor = useMemo(() => ({ getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y, width: 0, height: 0 }) }), [at]);
   const name = kind === 'board' ? 'Board actions' : picked ? LAYER_MESSAGES.menu : count > 1 ? 'Actions for ' + String(count) + ' items' : 'Item actions';
   return (

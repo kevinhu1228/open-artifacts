@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ARTIFACT_CLIPBOARD_ATTRIBUTE } from '@openartifactsai/whiteboard-core';
 import { pastedPictureAlt, tidyPaste, type PastedFlavors } from '../src/lib/paste-tidy.ts';
-import { isPasteKey, notePasteKey, pastingPlainText } from '../src/lib/plain-paste.ts';
+import { isPasteKey, isPlatformPasteKey, notePasteKey, pastingPlainText } from '../src/lib/plain-paste.ts';
 
 const png = (bytes: number, name = 'image.png'): File => new File([new Uint8Array(bytes)], name, { type: 'image/png' });
 const dataPng = (bytes: number): string => `data:image/png;base64,${Buffer.from(new Uint8Array(bytes)).toString('base64')}`;
@@ -94,6 +94,16 @@ describe('paste as plain text', () => {
     notePasteKey(key, 3000);
     notePasteKey({ ...key, shiftKey: false }, 3100);
     assert.equal(pastingPlainText(3200), false);
+  });
+
+  it('takes only the platform\'s plain paste key as the one that closes menus', () => {
+    const key = { key: 'v', code: 'KeyV', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false };
+    assert.equal(isPlatformPasteKey(key, true), true);
+    assert.equal(isPlatformPasteKey(key, false), false, 'Cmd on a platform that pastes with Ctrl');
+    assert.equal(isPlatformPasteKey({ ...key, metaKey: false, ctrlKey: true }, false), true);
+    assert.equal(isPlatformPasteKey({ ...key, shiftKey: true }, true), false);
+    assert.equal(isPlatformPasteKey({ ...key, altKey: true }, true), false);
+    assert.equal(isPlatformPasteKey({ ...key, ctrlKey: true }, true), false);
   });
 
   it('reads the key by position with ⌥ and on other layouts', () => {
