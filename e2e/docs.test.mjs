@@ -1116,6 +1116,33 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('Accept all says how many were accepted, and Undo says how many are back', T, async () => {
+    const root = path.join(tmpDir('docs-all'), 'all');
+    const source = path.join(tmpDir('docs-all-src'), 'all.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    for (const [from, to] of [['$95k', '$90k'], ['Monday', 'Tuesday']]) {
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: from }, source: { text: to } }] })]);
+    }
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const noticeSays = text => page.waitFor(`(${notice}).includes(${JSON.stringify(text)})`, 10000);
+    let page;
+    try {
+      page = await browser.load(url, { ready: textIn('We meet on'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Accept all 2')`);
+      assert.ok(await noticeSays('2 suggestions accepted'), 'the notice counts the accepted suggestions');
+      await clickInEditor(page, `[...document.querySelectorAll('[data-suggest-notice] button')].find(button => button.textContent.trim() === 'Undo')`);
+      assert.ok(await noticeSays('2 suggestions are back'), 'Undo counts the suggestions back');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('an agent’s rewrite that drops words the person just typed offers them back, and Restore your text puts them in place', T, async () => {
     const root = path.join(tmpDir('docs-kept'), 'kept');
     const source = path.join(tmpDir('docs-kept-src'), 'kept.md');

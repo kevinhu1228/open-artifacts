@@ -21,9 +21,17 @@ const RUNNING: Record<Verdict, string> = { accept: 'Accepting…', reject: 'Reje
 
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function decidedLine(verdict: Verdict, count: number): string {
-  return count === 1 ? `Suggestion ${PAST[verdict]}` : `${count} suggestions ${PAST[verdict]}`;
+/** One card's decision says what happened to it; several say how many. */
+function decidedLine(verdict: Verdict, count: number, many: boolean): string {
+  if (!many) return `Suggestion ${PAST[verdict]}`;
+  if (count === 0) return `Nothing ${PAST[verdict]}`;
+  return `${count} ${count === 1 ? 'suggestion' : 'suggestions'} ${PAST[verdict]}`;
 }
+
+const needsLook = (count: number): string => `${count} ${count === 1 ? 'needs' : 'need'} a look`;
+/** Parts of an outcome, each a sentence. */
+const sentences = (parts: readonly string[]): string => (parts.length === 1 ? parts[0]! : parts.map(part => `${part}.`).join(' '));
+const stays = (count: number, past: string): string => `${count} ${count === 1 ? 'stays' : 'stay'} ${past}`;
 
 /** The suggestion after `id` in the shown tab (or before it, when it is the last), once `id` is decided. */
 function neighbourOf(ids: readonly string[]): string | null {
@@ -47,7 +55,7 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     const shadow = open.sync.shadow;
     const taken = ids.filter(id => proposalParts(shadow.blocks, id).length > 0);
     if (!taken.length) {
-      showNotice(`Nothing to ${verdict}. ${ids.length === 1 ? 'This had' : 'These had'} already been decided.`);
+      showNotice(`Nothing to ${verdict}. ${many ? 'These had' : 'This had'} already been decided.`);
       return;
     }
     const focused = getDocs().focusedSuggestion;
@@ -58,7 +66,7 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     setSuggest({ last: { tab, ids: taken, verdict, editSerial }, hoveredCard: null, hoveredText: null });
     setDocs({ focusedSuggestion: next });
     refreshOpenSuggestions();
-    const line = decidedLine(verdict, taken.length);
+    const line = decidedLine(verdict, taken.length, many);
     showNotice(line, true);
     announce(line);
     await open.sync.settled();
@@ -69,8 +77,8 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     const done = taken.length - stillOpen;
     if (!done) {
       if (getSuggest().last?.ids === taken) setSuggest({ last: null });
-      showNotice(stillOpen === 1 ? 'This suggestion changed. Have another look.' : `${stillOpen} need a look`);
-    } else showNotice(`${decidedLine(verdict, done)}. ${stillOpen} need a look`, true);
+      showNotice(many ? sentences([decidedLine(verdict, 0, true), needsLook(stillOpen)]) : 'This suggestion changed. Have another look.');
+    } else showNotice(sentences([decidedLine(verdict, done, many), needsLook(stillOpen)]), true);
   } catch (error) {
     showNotice(error instanceof Error ? `Couldn’t ${verdict}: ${error.message}` : `Couldn’t ${verdict}`);
   } finally {
@@ -133,10 +141,12 @@ export async function undoLastDecision(): Promise<void> {
     const count = last.ids.length;
     const past = PAST[last.verdict];
     let line: string;
-    if (reopened.length === count) line = count === 1 ? 'Suggestion is back' : `${count} suggestions are back`;
-    else if (reopened.length) line = `${reopened.length} suggestions are back. ${count - reopened.length} stay ${past}.`;
-    else if (outcomes.some(item => item.why === 'all_written_since')) line = 'Undo stopped, to keep your other changes';
-    else line = `Couldn’t undo. ${count === 1 ? 'It stays' : `${count} stay`} ${past}.`;
+    const back = reopened.length;
+    const backLine = `${back} ${back === 1 ? 'suggestion is' : 'suggestions are'} back`;
+    const stopped = outcomes.some(item => item.why === 'all_written_since');
+    if (back === count) line = backLine;
+    else if (back) line = `${stopped ? 'Undo stopped, to keep your other changes. ' : ''}${backLine}. ${stays(count - back, past)}.`;
+    else line = `${stopped ? 'Undo stopped, to keep your other changes' : 'Couldn’t undo'}. ${stays(count, past)}.`;
     showNotice(line);
     announce(line);
     if (reopened[0] && useEditor.getState().tab === last.tab) setDocs({ focusedSuggestion: reopened[0] });

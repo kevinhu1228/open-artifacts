@@ -18,13 +18,13 @@ import { isSuggestionMark, schema } from '../editor/schema.ts';
 type Json = Record<string, unknown>;
 
 export const REFUSALS = {
-  notYet: 'that change can’t be made as a suggestion yet',
-  uploads: 'images and files can’t be added as a suggestion',
-  uploadsLeftOut: 'images and files can’t be added as a suggestion, so they were left out. Your text was kept',
-  itemBreak: 'a list item can’t be split in two as a suggestion yet',
-  flattened: 'the line breaks in that paste can’t be kept in a suggestion, so the pasted text stays in this line, joined together',
-  peer: 'that’s someone else’s suggestion: to remove it, reject it from its card or ask an editor',
-  changed: 'someone else just changed that spot, so your change was not made. Check that line before you go on',
+  notYet: 'That change can’t be made as a suggestion yet.',
+  uploads: 'Images and files can’t be added as a suggestion.',
+  uploadsLeftOut: 'Images and files can’t be added as a suggestion, so they were left out. Your text was kept.',
+  itemBreak: 'A list item can’t be split in two as a suggestion yet.',
+  flattened: 'The line breaks in that paste can’t be kept in a suggestion, so the pasted text stays in this line, joined together.',
+  peer: 'That’s someone else’s suggestion: to remove it, reject it from its card or ask an editor.',
+  changed: 'Someone else just changed that spot, so your change wasn’t made and the page now shows theirs. Check that line before you go on.',
 } as const;
 
 /** What a plan needs of the page. */
