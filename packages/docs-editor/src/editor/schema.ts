@@ -4,7 +4,7 @@
  * `suggestIns` / `suggestDel` / `suggestFormat` mark.
  */
 import { type DOMOutputSpec, type Mark, type Node as PMNode, type NodeSpec, type MarkSpec, Schema } from 'prosemirror-model';
-import { DEVICE_FONTS, type DocFont, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, readFormatChanges, storedBlockStyle, TABLE_STYLES } from '@openartifactsai/docs-core';
+import { DEVICE_FONTS, type DocFont, footnoteKeyOf, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, readFormatChanges, storedBlockStyle, TABLE_STYLES } from '@openartifactsai/docs-core';
 import { isAllowedHref, normalizeHref } from '../selbar/link-url.ts';
 import type { EditorView } from 'prosemirror-view';
 import { MEDIA_ATTRS } from '../sync/page.ts';
@@ -62,7 +62,7 @@ function paragraphCss(attrs: Record<string, unknown>): string | null {
 /** A pasted paragraph keeps its alignment; the rest of its look is the page's. */
 function paragraphFromDom(dom: HTMLElement): Record<string, unknown> {
   const align = dom.style.textAlign === 'start' ? 'left' : dom.style.textAlign === 'end' ? 'right' : dom.style.textAlign;
-  return { align: storedBlockStyle('paragraph', 'align', align) ?? null };
+  return { align: storedBlockStyle('paragraph', 'align', align) ?? null, footnote: footnoteKeyOf(dom.getAttribute('data-footnote')) };
 }
 
 /** A font as the page draws it: a named one by its name, else the page's own face for that kind. */
@@ -78,14 +78,15 @@ const nodes: Record<string, NodeSpec> = {
   paragraph: {
     group: 'block',
     content: 'inline*',
-    attrs: { ...blockAttrs, heading: { default: null }, ...nullAttrs(PARAGRAPH_STYLES) },
+    attrs: { ...blockAttrs, heading: { default: null }, footnote: { default: null }, ...nullAttrs(PARAGRAPH_STYLES) },
     parseDOM: [
       { tag: 'p', getAttrs: paragraphFromDom },
       ...HEADINGS.map(level => ({ tag: `h${level}`, getAttrs: (dom: HTMLElement) => ({ ...paragraphFromDom(dom), heading: level }) })),
     ],
     toDOM: (node): DOMOutputSpec => {
       const level = node.attrs.heading as number | null;
-      return [level ? `h${level}` : 'p', blockDom(node, { style: paragraphCss(node.attrs) }), 0];
+      const note = node.attrs.footnote === null ? null : String(node.attrs.footnote);
+      return [level ? `h${level}` : 'p', blockDom(node, { style: paragraphCss(node.attrs), 'data-footnote': note }), 0];
     },
   },
   codeBlock: {
@@ -265,6 +266,16 @@ const nodes: Record<string, NodeSpec> = {
     attrs: { enum: { default: '' }, index: { default: null } },
     parseDOM: [{ tag: 'span[data-dropdown]', getAttrs: dom => ({ enum: dom.getAttribute('data-enum') ?? '', index: numberOr(dom.getAttribute('data-index')) }) }],
     toDOM: (node): DOMOutputSpec => ['span', dataAttrs({ dropdown: '', enum: node.attrs.enum, index: node.attrs.index === null ? null : String(node.attrs.index) })],
+  },
+  /** A footnote's number in the text; the page numbers it, and its note is the paragraphs at the end with its key. */
+  footnote: {
+    group: 'inline',
+    inline: true,
+    atom: true,
+    selectable: true,
+    attrs: { footnote: { default: null } },
+    parseDOM: [{ tag: 'sup[data-footnote]', getAttrs: dom => (footnoteKeyOf(dom.getAttribute('data-footnote')) === null ? false : { footnote: footnoteKeyOf(dom.getAttribute('data-footnote')) }) }],
+    toDOM: (node): DOMOutputSpec => ['sup', { role: 'doc-noteref', 'data-footnote': String(node.attrs.footnote ?? '') }],
   },
   media: {
     group: 'inline',

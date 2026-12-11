@@ -32,6 +32,7 @@ import {
 } from './commands.ts';
 import { leaveText } from './focus-keys.ts';
 import { foldPlugin, toggleFoldHere } from './fold.ts';
+import { FOOTNOTE_CHORD, footnoteCommand, footnotesPlugin } from './footnotes.ts';
 import { flipToggleHere, keepInToggleBody, outdentInToggle, toggleEnter, togglesPlugin } from './toggles.ts';
 import { docInputRules } from './input-rules.ts';
 import { schema } from './schema.ts';
@@ -141,6 +142,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Enter': chainCommands(toggleChecked, exitCodeBlock),
     'Mod-Shift-b': toggleQuote,
     'Mod-Alt-c': toggleCodeBlock,
+    [FOOTNOTE_CHORD]: footnoteCommand,
     'Mod-Shift-Enter': splitCodeBlock,
     'Shift-Enter': hardBreak,
     Enter: enter,
@@ -157,6 +159,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Alt-l': action(actions.copyPlaceLink),
   };
   const plugins = [
+    footnotesPlugin(),
     docInputRules(),
     keymap(keys),
     keymap(baseKeymap),

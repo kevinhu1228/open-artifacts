@@ -38,7 +38,8 @@ export const splitKeepingStyles: Command = (state, dispatch) =>
     if (!atEnd || node.type !== nodes.paragraph) return null;
     const heading = Boolean(node.attrs.heading);
     const attrs = Object.fromEntries(PARAGRAPH_STYLES.filter(key => !(heading && (key === 'spaceBefore' || key === 'spaceAfter'))).map(key => [key, node.attrs[key]]));
-    return { type: nodes.paragraph, attrs };
+    // A new line in a footnote's note is more of that note.
+    return { type: nodes.paragraph, attrs: heading ? attrs : { ...attrs, footnote: node.attrs.footnote } };
   })(
     state,
     dispatch &&

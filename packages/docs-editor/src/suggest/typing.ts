@@ -511,3 +511,27 @@ function sliceHas(slice: Slice, type: PMNode['type']): boolean {
   });
   return found;
 }
+
+/**
+ * A footnote proposed at `pos`: its number in the text and its empty note, `place` in the doc, as one suggestion; the
+ * caret goes into the note.
+ */
+export function planFootnote(ctx: PlanContext, pos: number, key: number, place: number): Plan | null {
+  const inserted = planInsert(ctx, pos, pos, [{ type: 'footnote', footnote: key }]);
+  if (!inserted || inserted.kind !== 'write') return inserted;
+  const [, noteId] = ctx.take(2);
+  const doc = ctx.state.doc;
+  const before = place < doc.content.size ? doc.nodeAt(place) : null;
+  const anchor = before ?? doc.lastChild;
+  const bid = anchor?.attrs.bid;
+  if (typeof bid !== 'string' || !bid) return refuse(REFUSALS.notYet);
+  const note = {
+    op: 'insert',
+    target: blocks(bid),
+    side: before ? 'before' : 'after',
+    ids: { from: noteId, count: 1 },
+    with: { as: 'blocks', from: { kind: 'blocks', content: [{ type: 'paragraph', footnote: key }] } },
+    suggest: inserted.id,
+  };
+  return { kind: 'write', ops: [...inserted.ops, note], id: inserted.id, caret: { bid: noteId!, after: null } };
+}

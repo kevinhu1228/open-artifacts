@@ -338,6 +338,59 @@
   }
 }
 
+/* Footnotes: a raised number in the text, and the notes at the end under a short rule. */
+.doc-text sup[data-footnote] {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: 0.42em;
+  white-space: pre;
+}
+
+.doc-text sup[data-footnote]::after {
+  content: attr(data-number);
+}
+
+.doc-text sup[data-footnote]:not([data-number])::after {
+  content: "*";
+}
+
+.doc-text sup[data-footnote].ProseMirror-selectednode {
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px var(--doc-accent);
+}
+
+.doc-text > p[data-footnote] {
+  margin-block: 0 0.2857em;
+  color: var(--doc-secondary);
+  font-size: 0.875em;
+  line-height: 1.4286;
+}
+
+.doc-text > p[data-footnote][data-number]::before {
+  content: attr(data-number) / attr(data-footnote-name) " ";
+  margin-inline-end: 0.3em;
+  font-size: 0.8571em;
+  line-height: 0;
+  vertical-align: 0.3em;
+}
+
+.doc-text > :not([data-footnote]) + p[data-footnote],
+.doc-text > p[data-footnote]:first-child {
+  position: relative;
+  margin-top: 3.7143em;
+}
+
+.doc-text > :not([data-footnote]) + p[data-footnote]::after,
+.doc-text > p[data-footnote]:first-child::after {
+  content: "";
+  position: absolute;
+  top: -0.8571em;
+  inset-inline-start: 0;
+  width: 144px;
+  height: 1px;
+  background: var(--doc-rule);
+}
+
 .doc-text .doc-toggle-face:focus-visible {
   outline: 2px solid var(--doc-accent);
   outline-offset: 0;

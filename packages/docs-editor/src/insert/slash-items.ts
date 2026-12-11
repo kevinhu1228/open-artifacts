@@ -8,6 +8,7 @@ import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { insertContents } from '../code/contents.ts';
 import { type BlockStyle, type ListKind, inTable, insertBlocks, insertRule, insertTable, listKind, setBlockStyle, toggleList, toggleQuote } from '../editor/commands.ts';
+import { canInsertFootnote, footnoteCommand } from '../editor/footnotes.ts';
 import { schema } from '../editor/schema.ts';
 import { TOGGLE_WORDS, toggleToggleList } from '../editor/toggles.ts';
 import { clearRange, insertDate, insertDropdownChip } from './chips.ts';
@@ -26,6 +27,8 @@ export interface SlashPlace {
   /** In a quote or a list item (a quote can't be made there). */
   inQuoteOrItem: boolean;
   canPickImage: boolean;
+  /** A footnote fits at the caret (not in a note, nor in code). */
+  canFootnote: boolean;
 }
 
 export interface SlashItem extends MenuOption {
@@ -184,6 +187,18 @@ const BASE_ITEMS: readonly SlashItem[] = [
     run: after(insertContents, insertedWords('Table of contents')),
   },
   {
+    id: 'footnote',
+    label: 'Footnote',
+    icon: 'footnote',
+    keywords: 'footnote note reference citation',
+    when: place => place.canFootnote,
+    run(view, range) {
+      clearRange(view, range);
+      footnoteCommand(view.state, view.dispatch, view);
+      view.focus();
+    },
+  },
+  {
     id: 'date',
     label: 'Date',
     icon: 'date',
@@ -264,7 +279,7 @@ export function slashPlace(state: EditorState): SlashPlace {
     const type = $from.node(depth).type;
     if (type === nodes.blockquote || type === nodes.listItem) inQuoteOrItem = true;
   }
-  return { inTable: inTable(state), inQuoteOrItem, canPickImage: canPickImage() };
+  return { inTable: inTable(state), inQuoteOrItem, canPickImage: canPickImage(), canFootnote: canInsertFootnote(state) };
 }
 
 export const slashSource = (query: string, state: EditorState): MenuOption[] => slashItems(query, slashPlace(state));

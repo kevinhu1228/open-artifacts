@@ -115,6 +115,7 @@ function atomTag(item: Atom): string {
   if (item.atom === 'mention') return `<mention${attrs({ user: a.principal ?? undefined, ref: a.ref ?? undefined, label: a.name ?? a.label ?? undefined })}/>`;
   if (item.atom === 'date') return `<date${attrs({ value: a.ts })}/>`;
   if (item.atom === 'dropdown') return `<dropdown${attrs({ enum: a.enum, index: a.index })}/>`;
+  if (item.atom === 'footnote') return `<footnote${attrs({ footnote: a.footnote })}/>`;
   return `<media${attrs(a)}/>`;
 }
 

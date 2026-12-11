@@ -44,6 +44,7 @@ export type InsertIcon =
   | 'ordered'
   | 'quote'
   | 'toggle'
+  | 'footnote'
   | 'person'
   | 'agent'
   | 'tab';

@@ -435,7 +435,7 @@ class DocxReader {
     if (!node) return;
     const marker = this.cited.length + 1;
     this.cited.push({ marker, node });
-    out.nodes.push({ type: 'text', text: `[${marker}]`, marks: this.marksOf(props, link, plain) });
+    out.nodes.push({ type: 'footnote', footnote: marker });
     out.allCode = false;
   }
 
@@ -813,19 +813,24 @@ class DocxReader {
     return to;
   }
 
-  /** What the body cited, under a rule at the end. */
+  /** What the body cited: footnotes, their notes at the end. */
   noteBlocks(): Json[] {
     const out: Json[] = [];
     // Notes can cite notes: the list grows as it is read.
     for (let index = 0; index < this.cited.length; index++) {
       const { marker, node } = this.cited[index]!;
-      const blocks = this.blocks(elements(node));
-      const first = blocks[0];
-      if (first?.type === 'paragraph') first.content = [{ type: 'text', text: `[${marker}] ` }, ...((first.content as Json[]) ?? [])];
-      else blocks.unshift({ type: 'paragraph', content: [{ type: 'text', text: `[${marker}]` }] });
-      out.push(...blocks);
+      // A note holds paragraphs only: what a list or table in it says comes in as its lines.
+      const lines: Json[] = [];
+      const take = (blocks: Json[]) => {
+        for (const block of blocks) {
+          if (block.type === 'paragraph') lines.push({ ...block, attrs: { ...((block.attrs as Json | undefined) ?? {}), heading: null, footnote: marker } });
+          else if (Array.isArray(block.content)) take(block.content as Json[]);
+        }
+      };
+      take(this.blocks(elements(node)));
+      out.push(...(lines.length ? lines : [{ type: 'paragraph', attrs: { footnote: marker } }]));
     }
-    return out.length ? [{ type: 'horizontalRule' }, ...out] : [];
+    return out;
   }
 
   /**

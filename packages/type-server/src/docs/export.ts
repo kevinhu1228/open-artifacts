@@ -3,7 +3,7 @@
  * `export` both end up here.
  */
 import path from 'node:path';
-import { committed, type DocFont, type ExportNote, isDocFont, ExportNotes, ExportRefusal, type ExportSource, languageOf, linkAnchors, type Paper } from '@openartifactsai/docs-core';
+import { committed, type DocFont, type ExportNote, isDocFont, ExportNotes, ExportRefusal, type ExportSource, footnotesForPrint, languageOf, linkAnchors, type Paper } from '@openartifactsai/docs-core';
 import { readDocBlob } from './blobs.ts';
 import { type DocPerson, exportMarkdown } from './calls.ts';
 import { DOCX_MIME, renderDocx } from './docx.ts';
@@ -60,7 +60,7 @@ const fontOf = (value: unknown, fallback: DocFont): DocFont => (isDocFont(value)
 function sourceOf(store: DocStore, person: DocPerson, tabId: string | undefined, paper: Paper, title: string): ExportSource {
   const ids = tabId ? [tabId] : store.tabIds();
   // An export is the doc as it reads now: open suggestions are not in it until the person accepts them.
-  const { tabs, anchors } = linkAnchors(ids.map(id => ({ id, name: store.tab(id).name, blocks: committed(store.doc(id)).blocks })));
+  const { tabs, anchors } = linkAnchors(ids.map(id => ({ id, name: store.tab(id).name, blocks: footnotesForPrint(committed(store.doc(id)).blocks) })));
   const display = store.manifest.display ?? {};
   return {
     title,

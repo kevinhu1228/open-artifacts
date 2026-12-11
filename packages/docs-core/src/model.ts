@@ -78,7 +78,23 @@ export interface Char {
   marks?: Marks;
   suggest?: Proposal;
 }
-export type AtomType = 'hardBreak' | 'mention' | 'date' | 'dropdown' | 'media';
+export type AtomType = 'hardBreak' | 'mention' | 'date' | 'dropdown' | 'media' | 'footnote';
+
+/**
+ * A footnote pairs a number in the text (a `footnote` atom) with its note: paragraphs at the root's end that carry the
+ * same key in their `footnote` attribute. The key is a whole number that names the pair; the page numbers footnotes in
+ * the order their numbers first appear, whatever the keys.
+ */
+export const FOOTNOTE_KEY_MAX = 4294967295;
+/** A footnote's key from a stored or written value: a whole number in range, or digits that spell one; else null. */
+export function footnoteKeyOf(value: unknown): number | null {
+  let key = value;
+  if (typeof value === 'string') {
+    const digits = value.trim();
+    key = digits !== '' && digits[0] !== '0' && [...digits].every(ch => ch >= '0' && ch <= '9') ? Number(digits) : null;
+  }
+  return typeof key === 'number' && Number.isSafeInteger(key) && key > 0 && key <= FOOTNOTE_KEY_MAX ? key : null;
+}
 export interface Atom {
   id: string;
   atom: AtomType;
@@ -475,6 +491,8 @@ function atomXml(item: Atom): string {
       return `<dropdown${attrString({ ...attrs, enum: a.enum ?? undefined, index: a.index ?? undefined })}/>`;
     case 'media':
       return `<media${attrString({ ...attrs, ...a })}/>`;
+    case 'footnote':
+      return `<footnote${attrString({ ...attrs, footnote: a.footnote ?? undefined })}/>`;
   }
 }
 

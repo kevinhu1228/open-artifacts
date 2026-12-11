@@ -12,6 +12,7 @@
  * then its inline items, then its children; typed text one id per code point.
  */
 import { applyMark, atomTypeOf, blocksFromJson, inlineFromJson, type IdSource, textToInline, colorAskedOf, unknownTextColor } from './content.ts';
+import { footnoteAtomKey, footnoteKeysIn, settleFootnotes } from './footnotes.ts';
 import { MarkdownError, type MarkdownContext, parseMarkdown, parseMarkdownInline, type Chips } from './markdown.ts';
 import { blockStyleValue, isParagraphStyle, isTableStyle, PARAGRAPH_STYLES, StyleError } from './styles.ts';
 import { afterDecide, beforeDecide, type Decision, type Undecided, undoDecision } from './decisions.ts';
@@ -268,6 +269,13 @@ export function applyOps(source: DocState, ops: unknown[], session: Session, opt
       }
     });
     if (doc.blocks.length === 0) throw new Refusal('last_block', 'a tab keeps at least one block; replace the last block instead of deleting it');
+    if (options.guards && results.some(result => result.changed)) {
+      for (const { block } of walk(doc.blocks))
+        for (const item of block.inline ?? [])
+          if (isAtom(item) && item.atom === 'footnote' && footnoteAtomKey(item) === null)
+            throw new Refusal('bad_attr', 'a footnote takes "footnote": a whole number from 1 to 4294967295 that no other footnote in the tab has');
+      settleFootnotes(doc.blocks);
+    }
     syncSuggestions(doc, options.suggest, proposed, options.author);
     // An agent's call is judged by what it leaves, not its steps. The page's own writes come from a document its schema
     // already holds to. A misfit that was there before this call doesn't stop the call (one may be mending it).
@@ -642,6 +650,11 @@ class Writer {
     return typeof from.markdown === 'string' ? 'markdown' : typeof from.content === 'string' || typeof from.text === 'string' ? 'text' : 'blocks';
   }
 
+  /** How this write reads markdown: its footnotes get keys of their own beside the tab's. */
+  private markdownContext(): MarkdownContext {
+    return { ...this.options.markdown, footnoteKeys: footnoteKeysIn(this.doc.blocks) };
+  }
+
   /** The source as inline items, or null when it is block content. */
   private sourceInline(source: Json): Inline[] | null {
     const as = this.sourceAs(source);
@@ -649,7 +662,7 @@ class Writer {
     if (as === 'text') return textToInline(String(content ?? ''), this.ids);
     if (as === 'inline') return inlineFromJson(content, this.ids);
     if (as === 'markdown') {
-      return parseMarkdownInline(String(content ?? ''), this.ids, this.chips(source), this.options.markdown);
+      return parseMarkdownInline(String(content ?? ''), this.ids, this.chips(source), this.markdownContext());
     }
     return null;
   }
@@ -657,7 +670,7 @@ class Writer {
   private sourceBlocks(source: Json): Block[] {
     const as = this.sourceAs(source);
     const content = this.sourceContent(source);
-    if (as === 'markdown') return parseMarkdown(String(content ?? ''), this.ids, this.chips(source), this.options.markdown);
+    if (as === 'markdown') return parseMarkdown(String(content ?? ''), this.ids, this.chips(source), this.markdownContext());
     if (as === 'text') {
       // Plain text as blocks: one paragraph per line.
       return String(content ?? '')

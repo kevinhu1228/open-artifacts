@@ -457,7 +457,7 @@ function itemSteps(a: readonly Inline[], b: readonly Inline[]): ItemStep[] {
 
 // ---- words for changes ---------------------------------------------------------------------------------------------
 
-const ATOM_LABELS: Record<string, string> = { hardBreak: 'Line break', mention: 'Mention', media: 'Image', date: 'Date', dropdown: 'Dropdown' };
+const ATOM_LABELS: Record<string, string> = { hardBreak: 'Line break', mention: 'Mention', media: 'Image', date: 'Date', dropdown: 'Dropdown', footnote: 'Footnote' };
 
 const BLOCK_LABELS: Record<string, string> = {
   listItem: 'List item',

@@ -228,6 +228,8 @@ function atomText(item: Atom, source: ExportSource): string {
     }
     case 'media':
       return String(attrs.alt ?? attrs.caption ?? '');
+    case 'footnote':
+      return '';
   }
 }
 

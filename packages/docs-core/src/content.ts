@@ -3,7 +3,7 @@
  * turned into model blocks and inline items. Ids are taken from an IdSource in document order: a block's own id first,
  * then its inline items, then its children.
  */
-import { type Atom, type AtomType, type Block, type BlockType, type Char, type DocState, type Inline, isAtom, MARK_ORDER, type MarkName, type Marks, CONTAINER_TYPES, sameMarks, TEXT_TYPES, textColorOf, highlightColorOf } from './model.ts';
+import { type Atom, type AtomType, type Block, type BlockType, type Char, type DocState, footnoteKeyOf, type Inline, isAtom, MARK_ORDER, type MarkName, type Marks, CONTAINER_TYPES, sameMarks, TEXT_TYPES, textColorOf, highlightColorOf } from './model.ts';
 import { blockStyleValue, isStyleMark, STYLE_MARKS, styleMarkValue, stylesOf, type StyledBlock } from './styles.ts';
 
 export interface IdSource {
@@ -53,6 +53,7 @@ const ATOM_NAMES: Record<string, AtomType> = {
   media: 'media',
   image: 'media',
   img: 'media',
+  footnote: 'footnote',
 };
 const MARK_NAMES: Record<string, keyof Marks> = {
   b: 'bold',
@@ -143,6 +144,9 @@ function atomAttrs(type: AtomType, attrs: Json): Record<string, unknown> | undef
     case 'media':
       for (const [key, value] of Object.entries(attrs)) if (value != null && !['bid', 'id', 'type', 'attrs', 'marks'].includes(key)) out[key] = value;
       break;
+    case 'footnote':
+      out.footnote = footnoteKeyOf(attrs.footnote);
+      break;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -189,6 +193,8 @@ function blockAttrs(type: BlockType, name: string, attrs: Json): Record<string, 
     case 'paragraph': {
       const heading = name === 'heading' ? (int(attrs.level) ?? 1) : int(attrs.heading);
       if (heading) out.heading = heading;
+      const note = footnoteKeyOf(attrs.footnote);
+      if (note !== null) out.footnote = note;
       break;
     }
     case 'list': {
@@ -292,6 +298,7 @@ function blockToJson(block: Block): Json {
   switch (block.type) {
     case 'paragraph':
       attrs.heading = typeof a.heading === 'number' ? a.heading : null;
+      if (typeof a.footnote === 'number') attrs.footnote = a.footnote;
       break;
     case 'list':
       pick('kind', 'start', 'numbering');
@@ -343,6 +350,9 @@ function atomToJson(item: Atom): Json {
       break;
     case 'media':
       attrs = Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined && value !== null));
+      break;
+    case 'footnote':
+      attrs = { footnote: a.footnote ?? null };
       break;
   }
   const marks = marksToJson(item.marks);

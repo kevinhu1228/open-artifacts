@@ -3,7 +3,7 @@
  * and characters carry none. The editor's schema writes exactly these names, so `node.toJSON()` is a page doc and a
  * page doc is what the editor reads.
  */
-import { type Atom, type AtomType, type Block, type DocState, type Inline, isAtom, MARK_ORDER, type Marks, PARAGRAPH_STYLES, type Proposal, applyMark, sameMarks, sameProposal, STYLE_MARKS, TABLE_STYLES } from '@openartifactsai/docs-core';
+import { type Atom, type AtomType, type Block, type DocState, footnoteKeyOf, type Inline, isAtom, MARK_ORDER, type Marks, PARAGRAPH_STYLES, type Proposal, applyMark, sameMarks, sameProposal, STYLE_MARKS, TABLE_STYLES } from '@openartifactsai/docs-core';
 
 export type PageAttrs = Record<string, unknown>;
 
@@ -43,7 +43,7 @@ function proposalOfMark(mark: PageMark): Proposal | null {
 }
 
 export const TEXT_BLOCKS = new Set(['paragraph', 'codeBlock']);
-export const ATOMS = new Set<string>(['hardBreak', 'mention', 'date', 'dropdown', 'media']);
+export const ATOMS = new Set<string>(['hardBreak', 'mention', 'date', 'dropdown', 'media', 'footnote']);
 
 /** The attrs a picture keeps on the page; any others stay on the server as they are. */
 export const MEDIA_ATTRS = ['blob', 'src', 'url', 'alt', 'name', 'mime', 'dims', 'crop', 'width'] as const;
@@ -76,6 +76,7 @@ function blockAttrsOf(block: Block): PageAttrs {
   switch (block.type) {
     case 'paragraph':
       if (typeof a.heading === 'number') out.heading = a.heading;
+      if (footnoteKeyOf(a.footnote) !== null) out.footnote = footnoteKeyOf(a.footnote);
       pick(...PARAGRAPH_STYLES);
       break;
     case 'table':
@@ -148,6 +149,9 @@ export function atomAttrsOf(atom: AtomType, a: PageAttrs): PageAttrs {
       break;
     case 'media':
       for (const key of MEDIA_ATTRS) if (present(a[key])) out[key] = a[key];
+      break;
+    case 'footnote':
+      out.footnote = footnoteKeyOf(a.footnote);
       break;
   }
   return out;

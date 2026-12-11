@@ -72,6 +72,8 @@ export interface BlockPart {
   isBreak: boolean;
   heading?: number;
   listKind?: string;
+  /** A footnote's note. */
+  footnote?: boolean;
 }
 
 /** Words and atoms next to each other in one block, all added, all struck, or all restyled by one change. */
@@ -178,6 +180,7 @@ export function suggestionParts(doc: DocState, id: string): SuggestionParts {
           isBreak: inline.length > 0 && isBreak(block),
           ...(heading ? { heading } : {}),
           ...(listKind ? { listKind } : {}),
+          ...(block.type === 'paragraph' && block.attrs?.footnote !== undefined ? { footnote: true } : {}),
         };
         parts.blocks.push(part);
         // A block added or struck whole carries its words with it; the words of a break or a join are the doc's own.
@@ -417,6 +420,13 @@ function blockSentence(parts: BlockPart[]): Sentence {
 export function describeParts(parts: SuggestionParts): Sentence {
   const { blocks, runs } = parts;
   if (!blocks.length && !runs.length) return words(UNRECOGNISED);
+  // A footnote goes in or out whole: its number and its note.
+  const note = blocks.find(part => part.footnote && part.op !== 'join');
+  const number = runs.find(run => run.atoms.includes('footnote'));
+  if (note || number) {
+    const lead = (note ?? number)!.op === 'del' ? 'Delete footnote' : 'Add footnote';
+    return note ? withQuote(lead, note.text) : words(lead);
+  }
   if (!blocks.length) return runSentence(runs);
   if (!runs.length) return blockSentence(blocks);
   // Words struck over two paragraphs or more, with the breaks between them: the quote shows the breaks (¶).

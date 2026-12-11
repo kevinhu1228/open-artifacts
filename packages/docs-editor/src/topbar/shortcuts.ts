@@ -87,6 +87,9 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: 'Insert',
     rows: [
+      { label: 'Footnote', keys: ['Mod-Alt-f'] },
+      { label: 'Go to the selected footnote’s note', keys: ['Enter'] },
+      { label: 'Go back to the footnote’s number', where: 'in its note', keys: ['Mod-Alt-f'] },
       { label: 'Insert a block — table, code block, checkbox, date…', keys: ['/'], typed: true },
       { label: 'Mention a person, a date or a tab', keys: ['@'], typed: true },
       { label: 'Emoji, by name', keys: [':'], typed: true },

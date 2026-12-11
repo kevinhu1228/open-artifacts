@@ -31,7 +31,7 @@ What goes in: `{"markdown": "…"}`, `{"text": "…"}`, or the long form `{"as":
 "inline", "content": "…"}}`, with `blocks` for its chips (`<?oa block KEY?>`, see Chips in SKILL.md).
 
 Markdown takes ATX headings, paragraphs, bullet, ordered and task lists (nested by indentation), toggles
-(`<details>`, Toggles below), quotes, fenced code, rules, pipe tables, pictures (`![description](blob/<id>)`), and `**bold**`, `*italic*`, `~~strike~~`,
+(`<details>`, Toggles below), footnotes (`[^1]`, Footnotes below), quotes, fenced code, rules, pipe tables, pictures (`![description](blob/<id>)`), and `**bold**`, `*italic*`, `~~strike~~`,
 `` `code` ``, `[link](url)`, `<u>underline</u>`, `==highlight==`, a line break as a backslash at the end of the
 line, and a text colour as `<span data-text-color="red">…</span>` (`red`, `yellow`, `green`, `teal` or `purple`,
 the colours of the page's menu). An empty fenced `toc` block is a table of contents, which lists the tab's headings
@@ -58,6 +58,22 @@ Use one for detail most readers can skip, never for what every reader must see. 
   Only a bulleted list holds toggles: in another kind, `set` `{"kind": "bullet"}` on the list first.
 - What is folded under a toggle is the list item's own blocks after its first paragraph: `insert` with `"side": "end"`
   on the item's id adds to it.
+
+## Footnotes
+
+Footnotes count themselves, 1, 2, 3 in reading order, so write no digits or `¹` of your own. In a read, the mark in
+the sentence is `<footnote … footnote='7'/>`, and the note it points to sits after the rest of the tab as
+`<paragraph … footnote='7'>`; markdown spells them `[^1]` and a line `[^1]: The note.`
+
+- With new words: markdown in one `insert` (or `replace`), `[^1]` right after the words it is about and a line
+  `[^1]: The note.` in the same source. The note lands at the tab's end however the source orders it.
+- After words already there: two ops in one write. An `insert` after the last character of those words with
+  `{"as": "inline", "from": {"kind": "inline", "content": [{"type": "footnote", "footnote": N}]}}`, and an `insert`
+  at `{"kind": "root"}` with `{"as": "blocks", "from": {"kind": "blocks", "content": [{"type": "paragraph",
+  "footnote": N, "content": [{"type": "text", "text": "The note."}]}]}}`. N is a whole number from 1 to 4294967295
+  that no footnote in the tab has; another is refused with `bad_attr`.
+- Removing a footnote (or the sentence that carries it) is two deletes: the mark, as a one-character
+  `{"kind": "chars", "range": [id, id]}` target, and the paragraphs of the note.
 
 ## Links inside the doc
 

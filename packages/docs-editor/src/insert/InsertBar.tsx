@@ -66,7 +66,7 @@ export function InsertBar(): ReactNode {
 /** More's blocks that fit at the caret, a line between groups. */
 function MoreItems(): ReactNode {
   const state = useEditor(hold => hold.state);
-  const place = state ? slashPlace(state) : { inTable: false, inQuoteOrItem: false, canPickImage: false };
+  const place = state ? slashPlace(state) : { inTable: false, inQuoteOrItem: false, canPickImage: false, canFootnote: false };
   const groups = MORE_GROUPS.map(ids => ids.map(itemById).filter(item => fitsPlace(item, place))).filter(group => group.length > 0);
   return groups.map((group, index) => (
     <Fragment key={group[0]!.id}>

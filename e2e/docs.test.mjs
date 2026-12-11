@@ -3091,6 +3091,65 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
   });
 });
 
+describe('docs in Chrome: footnotes', { skip: skip() || chromeSkip() }, () => {
+  const ctx = {};
+
+  before(() => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    ctx.cli = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-footnote-state'), 'state'), HOME: tmpDir('docs-footnote-home'), OPEN_ARTIFACTS_USER: 'E2E' });
+  });
+
+  after(async () => {
+    await ctx.cli?.run(['stop']).catch(() => {});
+    removeTmp();
+  });
+
+  it('[^1] opens as a numbered footnote with its note; ⌘⌥F adds one before it, numbered first; Enter on a number goes to its note', T, async () => {
+    const root = path.join(tmpDir('docs-footnote'), 'notes');
+    const source = path.join(tmpDir('docs-footnote-src'), 'notes.md');
+    fs.writeFileSync(source, ['# Notes', '', 'Early claim here.', '', 'Later claim.[^a]', '', '[^a]: Later source.', ''].join('\n'));
+    const created = await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Notes']);
+    const tab = created.lids.f;
+    assert.match((await ctx.cli.run(['read', root, tab, '--markdown'])).stdout, /Later claim\.\[\^1\]\n\n\[\^1\]: Later source\./);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('Later source.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const numbers = `[...document.querySelectorAll('.doc-text sup[data-footnote]')].map(s => s.getAttribute('data-number')).join()`;
+      const notes = `[...document.querySelectorAll('.doc-text > p[data-footnote]')].map(p => (p.getAttribute('data-number') ?? '') + ' ' + p.textContent).join('|')`;
+      assert.ok(await page.waitFor(`${numbers} === '1' && ${notes} === '1 Later source.'`, 5000), 'the footnote was not numbered with its note');
+
+      const caretIn = `getSelection().anchorNode?.parentElement?.closest('.doc-text p')?.textContent ?? null`;
+      const early = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Early claim here.')`;
+      assert.ok(await until(async () => {
+        await clickInEditor(page, early);
+        await new Promise(resolve => setTimeout(resolve, 800));
+        await clickInEditor(page, early);
+        return (await page.evaluateAll(caretIn)).includes('Early claim here.');
+      }, 10000), 'the caret did not land in the first line');
+      await page.press('End');
+      const mods = 1 | (process.platform === 'darwin' ? 4 : 2);
+      for (const type of ['rawKeyDown', 'keyUp']) await page.cdp('Input.dispatchKeyEvent', { type, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70, modifiers: mods });
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Inserted Footnote. Now in its note.'))`, 5000), 'the new footnote was not said');
+      await page.type('Early source.');
+      assert.ok(await page.waitFor(`${numbers} === '1,2' && ${notes} === '1 Early source.|2 Later source.'`, 5000), 'the new footnote did not take number 1, its note first');
+      let saved = '';
+      assert.ok(
+        await until(async () => (saved = (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout).includes('Early claim here.[^1]') && saved.includes('[^1]: Early source.\n\n[^2]: Later source.'), 10000),
+        `the footnotes were not saved in order: ${saved}`,
+      );
+
+      await clickInEditor(page, `document.querySelectorAll('.doc-text sup[data-footnote]')[1]`);
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text sup.ProseMirror-selectednode')?.getAttribute('data-number') === '2'`, 5000), 'clicking a number did not select it');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`${caretIn} === 'Later source.'`, 5000), 'Enter on a number did not go to its note');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+});
+
 describe('docs in Chrome: toggles', { skip: skip() || chromeSkip() }, () => {
   const ctx = {};
 

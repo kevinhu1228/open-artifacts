@@ -10,12 +10,13 @@
  */
 import { type DocState, Refusal, proposalIds } from '@openartifactsai/docs-core';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import { isApplePlatform as isApple } from '@openartifactsai/editor-kit';
+import { announce, isApplePlatform as isApple } from '@openartifactsai/editor-kit';
 import { Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { type OpenTab, docClient } from '../app/doc-client.ts';
 import { getDocs } from '../app/store.ts';
 import { isSyncedTransaction, pmDocOf, posOfIdPlace } from '../editor/binding.ts';
+import { FOOTNOTE_WORDS, freshFootnoteKey, notePlace, setFootnoteSuggester } from '../editor/footnotes.ts';
 import { useEditor } from '../editor/format.ts';
 import { schema } from '../editor/schema.ts';
 import { decide, undoDecisionByKeys, undoLastDecision } from './decide.ts';
@@ -31,6 +32,7 @@ import {
   marksAt,
   planDeleteChar,
   planEnter,
+  planFootnote,
   planFormat,
   planInsert,
   planRemove,
@@ -302,6 +304,15 @@ function letThrough(tr: Transaction, state: EditorState): boolean {
   });
   return false;
 }
+
+setFootnoteSuggester(view => {
+  const open = openOf(view);
+  if (!open) return false;
+  const state = view.state;
+  const pos = state.selection.to;
+  if (runPlan(view, open, planFootnote(contextOf(state, open), pos, freshFootnoteKey(state.doc), notePlace(state.doc, pos)))) announce(FOOTNOTE_WORDS.inserted);
+  return true;
+});
 
 export function suggestingPlugin(): Plugin {
   return new Plugin({
