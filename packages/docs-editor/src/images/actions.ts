@@ -8,7 +8,7 @@ import { selectedMedia } from '../editor/commands.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { cropOf, mediaSrc } from '../editor/node-views.ts';
 import { schema } from '../editor/schema.ts';
-import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileName, pixelDims, sameCrop, sizeLabel, storedCrop, widthAfterCrop } from './geometry.ts';
+import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileName, isVideoType, pixelDims, sameCrop, sizeLabel, storedCrop, widthAfterCrop } from './geometry.ts';
 import { type ImageTarget, getImages, setImages } from './store.ts';
 
 /** The picture selected in the tab shown. */
@@ -56,11 +56,11 @@ function update(view: EditorView, pos: number, attrs: Attrs): void {
 export function setImageSize(target: ImageTarget, size: ImageSize): void {
   const found = findTarget(target);
   if (!found) {
-    toast.add({ title: 'Couldn’t set the image size. The image was changed or removed.' });
+    toast.add({ title: 'Couldn’t set the size. The image or video was changed or deleted.' });
     return;
   }
   if (found.node.attrs.width !== size) update(found.view, found.pos, { width: size });
-  announce(`Image size set to ${sizeLabel(size)}`);
+  announce(`Size set to ${sizeLabel(size)}`);
   found.view.focus();
 }
 
@@ -210,7 +210,7 @@ const VIEW_FAILED = 'Couldn’t open the image. Try again.';
 
 /** Whether the picture can be shown larger: it has an address to show. */
 export function canViewLarger(node: PMNode | null | undefined): boolean {
-  return !!node && node.type === schema.nodes.media && !!mediaSrc(node.attrs);
+  return !!node && node.type === schema.nodes.media && !!mediaSrc(node.attrs) && !isVideoType(node.attrs.mime);
 }
 
 /** Shows the picture on its own, at its crop, over the page. */

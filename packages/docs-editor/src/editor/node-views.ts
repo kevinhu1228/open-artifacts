@@ -4,6 +4,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
 import { nameOfPerson, usePeopleNames } from '../app/people.ts';
 import { getDocs, useDocs } from '../app/store.ts';
+import { isVideoType } from '../images/geometry.ts';
 import { schema } from './schema.ts';
 
 /** The URL a picture's bytes are at. */
@@ -119,42 +120,78 @@ export function cropOf(value: unknown): Crop | null {
 
 class MediaView implements NodeView {
   dom: HTMLElement;
-  private img: HTMLImageElement;
+  /** The picture, or the video when the stored file is one. */
+  private shown: HTMLImageElement | HTMLVideoElement;
   private node: PMNode;
 
   constructor(node: PMNode) {
     this.node = node;
     this.dom = document.createElement('span');
     this.dom.className = 'doc-media';
-    this.img = document.createElement('img');
-    this.img.draggable = false;
-    this.dom.append(this.img);
+    this.shown = this.make(isVideoType(node.attrs.mime));
+    this.dom.append(this.shown);
     this.draw();
+  }
+
+  private make(video: boolean): HTMLImageElement | HTMLVideoElement {
+    if (!video) {
+      const img = document.createElement('img');
+      img.draggable = false;
+      return img;
+    }
+    const player = document.createElement('video');
+    player.controls = true;
+    player.playsInline = true;
+    player.preload = 'metadata';
+    player.draggable = false;
+    return player;
   }
 
   private draw(): void {
     const { attrs } = this.node;
+    const video = isVideoType(attrs.mime);
+    if (video !== this.shown instanceof HTMLVideoElement) {
+      const next = this.make(video);
+      this.shown.replaceWith(next);
+      this.shown = next;
+    }
+    this.dom.dataset.kind = video ? 'video' : 'image';
     const src = mediaSrc(attrs);
-    if (this.img.getAttribute('src') !== src) this.img.src = src;
-    this.img.alt = (attrs.alt as string | null) ?? '';
+    if (this.shown.getAttribute('src') !== src) this.shown.src = src;
+    const label = (attrs.alt as string | null) ?? '';
+    if (this.shown instanceof HTMLImageElement) this.shown.alt = label;
+    else if (label || attrs.name) this.shown.setAttribute('aria-label', label || `Video: ${String(attrs.name)}`);
+    else this.shown.removeAttribute('aria-label');
     const width = attrs.width as string | number | null;
     this.dom.dataset.size = typeof width === 'string' ? width : '';
     const align = attrs.align as string | null;
     if (align === 'center' || align === 'right') this.dom.dataset.align = align;
     else delete this.dom.dataset.align;
-    const crop = cropOf(attrs.crop);
+    const crop = video ? null : cropOf(attrs.crop);
     const dims = attrs.dims as { w?: number; h?: number } | null;
     this.dom.style.width = typeof width === 'number' ? `${width}px` : crop && !width && dims?.w ? `${Math.round(dims.w * crop.w)}px` : '';
     if (crop) {
       this.dom.classList.add('doc-media-cropped');
       const ratio = dims?.w && dims?.h ? (crop.w * dims.w) / (crop.h * dims.h) : crop.w / crop.h;
       Object.assign(this.dom.style, { aspectRatio: String(ratio) });
-      Object.assign(this.img.style, { width: `${100 / crop.w}%`, height: `${100 / crop.h}%`, left: `${(-crop.x / crop.w) * 100}%`, top: `${(-crop.y / crop.h) * 100}%` });
+      Object.assign(this.shown.style, { width: `${100 / crop.w}%`, height: `${100 / crop.h}%`, left: `${(-crop.x / crop.w) * 100}%`, top: `${(-crop.y / crop.h) * 100}%` });
     } else {
       this.dom.classList.remove('doc-media-cropped');
       Object.assign(this.dom.style, { aspectRatio: '' });
-      Object.assign(this.img.style, { width: '', height: '', left: '', top: '' });
+      Object.assign(this.shown.style, { width: '', height: '', left: '', top: '' });
     }
+  }
+
+  /** The video's own controls take their clicks and keys; the editor keeps the rest. */
+  stopEvent(event: Event): boolean {
+    if (!(this.shown instanceof HTMLVideoElement) || event.target !== this.shown) return false;
+    if (event instanceof KeyboardEvent) return false;
+    if (event instanceof MouseEvent) {
+      // The control bar is the bottom of the frame.
+      const box = this.shown.getBoundingClientRect();
+      return event.clientY >= box.bottom - 48;
+    }
+    return false;
   }
 
   update(node: PMNode): boolean {

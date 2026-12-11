@@ -118,7 +118,7 @@ describe('menu state', () => {
 describe('slash items', () => {
   it('leads with headings, table and dropdown, then the rest A to Z', () => {
     assert.deepEqual(labels(ORDERED_ITEMS.slice(0, FEATURED_COUNT)), ['Heading 1', 'Heading 2', 'Heading 3', 'Table', 'Dropdown']);
-    assert.deepEqual(labels(ORDERED_ITEMS.slice(FEATURED_COUNT)), ['Bulleted list', 'Checklist', 'Code block', 'Date', 'Divider', 'Footnote', 'Image', 'Numbered list', 'Quote', 'Table of contents', 'Toggle list']);
+    assert.deepEqual(labels(ORDERED_ITEMS.slice(FEATURED_COUNT)), ['Bulleted list', 'Checklist', 'Code block', 'Date', 'Divider', 'Footnote', 'Image or video', 'Numbered list', 'Quote', 'Table of contents', 'Toggle list']);
   });
 
   it('lists everything for an empty query', () => {
@@ -151,7 +151,9 @@ describe('slash items', () => {
     const inTable = labels(slashItems('', { ...anywhere, inTable: true }));
     for (const left of ['Heading 1', 'Table', 'Divider', 'Quote', 'Code block']) assert.ok(!inTable.includes(left), left);
     assert.ok(inTable.includes('Checklist'));
-    assert.ok(!labels(slashItems('', { ...anywhere, canPickImage: false })).includes('Image'));
+    assert.ok(!labels(slashItems('', { ...anywhere, canPickImage: false })).includes('Image or video'));
+    // A video is found by its own words, and the one item picks pictures and videos alike.
+    assert.deepEqual(labels(slashItems('movie', anywhere)), ['Image or video']);
     assert.ok(!labels(slashItems('', { ...anywhere, inQuoteOrItem: true })).includes('Quote'));
   });
 

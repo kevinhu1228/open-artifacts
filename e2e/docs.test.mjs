@@ -968,6 +968,59 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('a pasted MP4 plays in the page and stays a video after a reload; a QuickTime movie is refused by name', T, async () => {
+    const root = path.join(tmpDir('docs-video'), 'video');
+    const source = path.join(tmpDir('docs-video-src'), 'video.md');
+    fs.writeFileSync(source, '# Video\n\nThe clip goes here.\n');
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Video']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    // Puts the caret after the line's words, then pastes files made in the page from `files` ([name, type, base64]).
+    const paste = files => `(async () => {
+      const p = [...document.querySelectorAll('.doc-text p')].find(each => each.textContent === 'The clip goes here.');
+      if (!p) return null;
+      p.closest('[contenteditable]').focus();
+      getSelection().collapse(p.firstChild, p.firstChild.data.length);
+      const data = new DataTransfer();
+      for (const [name, type, base64] of ${JSON.stringify(files)}) data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], name, { type }));
+      p.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      return true;
+    })()`;
+    const video = fs.readFileSync(new URL('./fixtures/docs/clip.mp4', import.meta.url)).toString('base64');
+    try {
+      const page = await browser.load(url, { ready: textIn('The clip goes here.'), ignore: [/\/favicon\.ico$/] });
+      // The foot bar's Media menu opens a picker for each kind.
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-media"]')`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent.trim()).join('|') === 'Image…|Video…'`, 5000), 'the Media menu does not offer Image… and Video…');
+      await page.press('Escape');
+      assert.ok((await page.evaluateAll(paste([['talk.mov', 'video/quicktime', 'AAAA']]))).includes(true), 'could not paste');
+      assert.ok(await page.waitFor(`document.body.textContent.includes('“talk.mov” isn’t a supported file type. Use a PNG, JPEG, GIF, or WebP image, or an MP4 or WebM video.')`, 5000), 'the movie was not refused by name');
+      assert.ok((await page.evaluateAll(paste([['clip.mp4', 'video/mp4', video]]))).includes(true), 'could not paste');
+      assert.ok(await page.waitFor(`document.querySelector('.doc-media[data-kind="video"] video')?.videoWidth === 320`, 15000), 'the video did not load in the page');
+      // It plays: muted, so the page may start it without a click.
+      const played = await page.evaluateAll(`(async () => {
+        const player = document.querySelector('.doc-media video');
+        if (!player) return null;
+        player.muted = true;
+        await player.play();
+        await new Promise(done => setTimeout(done, 700));
+        player.pause();
+        return player.currentTime > 0.2 && player.controls;
+      })()`);
+      assert.ok(played.includes(true), 'the video did not play');
+      // The bar names the video's own actions and leaves out what only a picture has.
+      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-image-bar] button[aria-label="Replace video"]') && !document.querySelector('[data-image-bar] button[aria-label="Crop image"]')`, 5000), 'the bar does not fit a video');
+      await page.close?.();
+      const again = await browser.load(url, { ready: textIn('The clip goes here.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await again.waitFor(`document.querySelector('.doc-media video')?.videoWidth === 320`, 15000), 'the video is not a video after a reload');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a table wider than the page starts at the text and scrolls into the space left of it; one that fits does not move', T, async () => {
     const root = path.join(tmpDir('docs-lead'), 'lead');
     const row = cells => `| ${cells.join(' | ')} |`;

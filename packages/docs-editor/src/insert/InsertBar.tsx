@@ -15,20 +15,17 @@ import { formatChord } from '../selbar/chords.ts';
 import { ItemIcon } from './icons.tsx';
 import { useCanPickImage } from './image.ts';
 import { canWrite } from './plugin.ts';
-import { ORDERED_ITEMS, type SlashItem, fitsPlace, slashPlace } from './slash-items.ts';
+import { MEDIA_PICKS, ORDERED_ITEMS, type SlashItem, fitsPlace, slashPlace } from './slash-items.ts';
 
-const itemById = (id: string) => ORDERED_ITEMS.find(item => item.id === id)!;
+const itemById = (id: string) => [...MEDIA_PICKS, ...ORDERED_ITEMS].find(item => item.id === id)!;
 
 /** What each menu offers, in its order and groups. */
-const MEDIA = [['image']];
+const MEDIA = [['image', 'video']];
 const LISTS = [['bullet-list', 'ordered-list', 'checkbox', 'toggle']];
 const BLOCKS = [['quote', 'code', 'divider', 'toc'], ['dropdown', 'date', 'footnote']];
 
 /** The chords the list rows show. */
 const CHORDS: Readonly<Record<string, string>> = { 'bullet-list': 'Mod-Shift-8', 'ordered-list': 'Mod-Shift-7', checkbox: 'Mod-Shift-9' };
-
-/** Media rows name what they open a picker for. */
-const ROW_LABELS: Readonly<Record<string, string>> = { image: 'Image…' };
 
 /** Runs an item at the caret of the editor shown now. */
 function runItem(item: SlashItem): void {
@@ -44,7 +41,7 @@ function useFitting(groups: readonly (readonly string[])[], canImage: boolean): 
   const state = useEditor(hold => hold.state);
   const place = state ? slashPlace(state) : { inTable: false, inQuoteOrItem: false, canPickImage: false, canFootnote: false };
   return groups
-    .map(ids => ids.filter(id => id !== 'image' || canImage).map(itemById).filter(item => fitsPlace(item, place)))
+    .map(ids => ids.filter(id => (id !== 'image' && id !== 'video') || canImage).map(itemById).filter(item => fitsPlace(item, place)))
     .filter(group => group.length > 0);
 }
 
@@ -107,7 +104,7 @@ function BarMenu({ label, icon, shortcut, testId, groups, off }: { label: string
               shortcut={CHORDS[item.id] ? formatChord(CHORDS[item.id]!) : undefined}
               onSelect={() => setTimeout(() => runItem(item), 0)}
             >
-              {ROW_LABELS[item.id] ?? item.label}
+              {item.label}
             </ChromeMenuItem>
           ))}
         </Fragment>

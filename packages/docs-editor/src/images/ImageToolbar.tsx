@@ -16,7 +16,7 @@ import { getDocs } from '../app/store.ts';
 import { mayExportDoc } from '../topbar/export.ts';
 import { type ImageAlign, IMAGE_ALIGNS, canViewLarger, copyImage, deleteImage, downloadImage, findTarget, imageAlignOf, onPicture, openAltText, setImageAlign, setImageSize, startCrop, viewLarger } from './actions.ts';
 import { CAPTION_WORDS, addCaption, captionAction, editCaption, removeCaption } from './captions.ts';
-import { IMAGE_SIZES, sizeOf } from './geometry.ts';
+import { IMAGE_SIZES, isVideoType, sizeOf } from './geometry.ts';
 import { type ImageTarget, getImages, setImages, useImages } from './store.ts';
 import { canAddImages, replaceImage } from './upload.ts';
 import type { MediaBox } from './useMediaBox.ts';
@@ -56,6 +56,7 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
   const node = found?.node ?? null;
   const align = imageAlignOf(node);
   const AlignIcon = ALIGN_ICONS[align];
+  const video = isVideoType(node?.attrs.mime);
   const caption = writable && found ? captionAction(found.view.state, found.pos) : null;
   const offered = PICTURE_ACTIONS.flatMap(key => {
     const action = actions[key];
@@ -101,13 +102,15 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
         {writable ? (
           <>
             {canAddImages() ? (
-              <TipButton tip="Replace image" aria-label="Replace image" square onClick={() => void replaceImage(found?.pos ?? target.pos)}>
+              <TipButton tip={video ? 'Replace video' : 'Replace image'} aria-label={video ? 'Replace video' : 'Replace image'} square onClick={() => void replaceImage(found?.pos ?? target.pos)}>
                 <ImageUp className="size-4" strokeWidth={1.75} />
               </TipButton>
             ) : null}
-            <TipButton tip="Crop" aria-label="Crop image" square onClick={() => startCrop(target)}>
-              <Crop className="size-4" strokeWidth={1.75} />
-            </TipButton>
+            {video ? null : (
+              <TipButton tip="Crop" aria-label="Crop image" square onClick={() => startCrop(target)}>
+                <Crop className="size-4" strokeWidth={1.75} />
+              </TipButton>
+            )}
             <ChromeMenu
               open={alignOpen}
               onOpenChange={setAlignOpen}
@@ -197,6 +200,8 @@ function PictureMenuItems({ target, writable }: { target: ImageTarget; writable:
   const node = found?.node ?? null;
   const size = sizeOf(node?.attrs.width);
   const caption = writable && found ? captionAction(found.view.state, found.pos) : null;
+  // A video has no picture to copy, crop or describe: its menu sizes, places and removes it.
+  const video = isVideoType(node?.attrs.mime);
   return (
     <>
       {canViewLarger(node) ? (
@@ -204,10 +209,12 @@ function PictureMenuItems({ target, writable }: { target: ImageTarget; writable:
           View larger
         </ChromeMenuItem>
       ) : null}
-      <ChromeMenuItem icon={<Copy className="size-4" />} onSelect={() => copyImage(target)}>
-        Copy image
-      </ChromeMenuItem>
-      {mayExportDoc() ? (
+      {video ? null : (
+        <ChromeMenuItem icon={<Copy className="size-4" />} onSelect={() => copyImage(target)}>
+          Copy image
+        </ChromeMenuItem>
+      )}
+      {mayExportDoc() && !video ? (
         <ChromeMenuItem icon={<Download className="size-4" />} onSelect={() => downloadSelected(target)}>
           Download image
         </ChromeMenuItem>
@@ -217,15 +224,17 @@ function PictureMenuItems({ target, writable }: { target: ImageTarget; writable:
       </ChromeMenuItem>
       {writable ? (
         <>
-          <ChromeMenuItem icon={<Type className="size-4" />} onSelect={() => openAltText(target)}>
-            Edit alt text
-          </ChromeMenuItem>
+          {video ? null : (
+            <ChromeMenuItem icon={<Type className="size-4" />} onSelect={() => openAltText(target)}>
+              Edit alt text
+            </ChromeMenuItem>
+          )}
           {caption === 'edit' ? (
             <ChromeMenuItem icon={<Captions className="size-4" />} onSelect={() => onPicture(target, removeCaption) && announce(CAPTION_WORDS.removed)}>
               {CAPTION_WORDS.remove}
             </ChromeMenuItem>
           ) : null}
-          <ChromeSubmenu label="Set image size" icon={<Maximize2 className="size-4" />} mark="data-image-bar">
+          <ChromeSubmenu label={video ? 'Set video size' : 'Set image size'} icon={<Maximize2 className="size-4" />} mark="data-image-bar">
             {IMAGE_SIZES.map(item => (
               <ChromeMenuItem key={item.width} checked={size === item.width} onSelect={() => setImageSize(target, item.width)}>
                 {item.label}
@@ -234,7 +243,7 @@ function PictureMenuItems({ target, writable }: { target: ImageTarget; writable:
           </ChromeSubmenu>
           <ChromeMenuSeparator />
           <ChromeMenuItem danger icon={<Trash2 className="size-4" />} onSelect={() => deleteImage(target)}>
-            Remove image
+            {video ? 'Remove video' : 'Remove image'}
           </ChromeMenuItem>
         </>
       ) : null}

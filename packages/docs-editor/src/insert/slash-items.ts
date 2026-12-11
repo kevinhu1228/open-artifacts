@@ -132,13 +132,13 @@ const BASE_ITEMS: readonly SlashItem[] = [
   },
   {
     id: 'image',
-    label: 'Image',
+    label: 'Image or video',
     icon: 'image',
-    keywords: 'image picture photo img upload png jpg jpeg gif screenshot',
+    keywords: 'image picture photo img upload png jpg jpeg gif screenshot video mp4 webm movie clip',
     when: place => place.canPickImage,
     run(view, range) {
       clearRange(view, range);
-      chooseImage(view);
+      chooseImage(view, 'media');
     },
   },
   {
@@ -215,6 +215,19 @@ const BASE_ITEMS: readonly SlashItem[] = [
 const FEATURED = ['h1', 'h2', 'h3', 'table', 'dropdown'];
 
 /** The menu's items in order: the featured ones, then the rest by label. */
+/** The Media menu's rows: each opens the picker for its own kind of file. */
+export const MEDIA_PICKS: readonly SlashItem[] = (['image', 'video'] as const).map(kind => ({
+  id: kind,
+  label: kind === 'image' ? 'Image…' : 'Video…',
+  icon: kind,
+  keywords: '',
+  when: place => place.canPickImage,
+  run(view, range) {
+    clearRange(view, range);
+    chooseImage(view, kind);
+  },
+}));
+
 export const ORDERED_ITEMS: readonly SlashItem[] = [
   ...FEATURED.map(id => BASE_ITEMS.find(item => item.id === id)!),
   ...BASE_ITEMS.filter(item => !FEATURED.includes(item.id)).toSorted((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)),

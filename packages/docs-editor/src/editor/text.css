@@ -743,9 +743,16 @@
   position: relative;
 }
 
-.doc-text .doc-media img {
+.doc-text .doc-media img,
+.doc-text .doc-media video {
   max-width: 100%;
   border-radius: 4px;
+}
+
+/* A video plays where it stands, as wide as it was made until it is given a size. */
+.doc-text .doc-media video {
+  display: block;
+  background: #000;
 }
 
 /* A picture set to the centre or the right stands on its own line there; the words beside it stay where they were. */
@@ -773,7 +780,8 @@
   width: 100%;
 }
 
-.doc-text .doc-media[data-size] img {
+.doc-text .doc-media[data-size] img,
+.doc-text .doc-media[data-size] video {
   width: 100%;
 }
 

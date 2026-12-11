@@ -8,7 +8,7 @@ import { useEditor } from '../editor/format.ts';
 import { canViewLarger, openPictureMenu, pictureTarget, viewLarger } from './actions.ts';
 import { pagePoint } from '../tables/store.ts';
 import type { ImageTarget } from './store.ts';
-import { IMAGE_TYPES } from './geometry.ts';
+import { IMAGE_TYPES, VIDEO_TYPES } from './geometry.ts';
 import { pendingPlugin } from './pending.ts';
 import { addImageFiles, canAddImages, filesOf } from './upload.ts';
 
@@ -19,15 +19,16 @@ function htmlHasText(html: string): boolean {
   return (doc.body.textContent ?? '').replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '') !== '';
 }
 
-const isImage = (file: File) => IMAGE_TYPES.has(file.type.toLowerCase());
+const isMedia = (file: File) => IMAGE_TYPES.has(file.type.toLowerCase()) || VIDEO_TYPES.has(file.type.toLowerCase());
 
 function filesPlugin(): Plugin {
   return new Plugin({
     props: {
       handlePaste(view, event) {
         const files = filesOf(event.clipboardData);
-        if (!files.some(isImage) || !canAddImages()) return false;
-        if (files.every(isImage) && htmlHasText(event.clipboardData?.getData('text/html') ?? '')) return false;
+        if (!files.length || !canAddImages()) return false;
+        // Words copied with a picture of them (from a sheet, a slide) paste as words; files alone are added or refused by name.
+        if ((files.every(isMedia) || !files.some(isMedia)) && htmlHasText(event.clipboardData?.getData('text/html') ?? '')) return false;
         event.preventDefault();
         return addImageFiles(view, files);
       },
