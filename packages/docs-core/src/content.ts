@@ -233,11 +233,11 @@ function blockAttrs(type: BlockType, name: string, attrs: Json): Record<string, 
   return out;
 }
 
-/** The styles a paragraph or table node spells, checked (a bad value is a StyleError). */
-function blockStyles(type: StyledBlock, attrs: Json): Record<string, number | string> {
+/** The styles a paragraph or table node spells, checked (a bad value is a StyleError); `stored` also takes the values only the page sets. */
+function blockStyles(type: StyledBlock, attrs: Json, stored: boolean): Record<string, number | string> {
   const out: Record<string, number | string> = {};
   for (const key of stylesOf(type)) {
-    const value = blockStyleValue(type, key, attrs[key]);
+    const value = blockStyleValue(type, key, attrs[key], stored);
     if (value !== null) out[key] = value;
   }
   return out;
@@ -247,7 +247,7 @@ function blockStyles(type: StyledBlock, attrs: Json): Record<string, number | st
  * Block JSON (`[{type:'paragraph', attrs, content}]`) to blocks. Unknown nodes are skipped. `made` hears which block
  * each node became, for a reader that knows more of a node than its JSON says (a Word file's bookmarks).
  */
-export function blocksFromJson(content: unknown, ids: IdSource, made?: (node: Json, block: Block) => void): Block[] {
+export function blocksFromJson(content: unknown, ids: IdSource, made?: (node: Json, block: Block) => void, stored = false): Block[] {
   const out: Block[] = [];
   for (const node of Array.isArray(content) ? content : [content]) {
     if (!isRecord(node)) continue;
@@ -263,12 +263,12 @@ export function blocksFromJson(content: unknown, ids: IdSource, made?: (node: Js
       continue;
     }
     const given = isRecord(node.attrs) ? { ...node, ...node.attrs } : node;
-    const attrs = { ...(type === 'paragraph' || type === 'table' ? blockStyles(type, given) : {}), ...blockAttrs(type, name, given) };
+    const attrs = { ...(type === 'paragraph' || type === 'table' ? blockStyles(type, given, stored) : {}), ...blockAttrs(type, name, given) };
     const block: Block = { id: ids.take(), type };
     if (Object.keys(attrs).length) block.attrs = attrs;
     if (TEXT_TYPES.has(type)) block.inline = inlineFromJson(node.content ?? node.text ?? [], ids);
     else if (CONTAINER_TYPES.has(type)) {
-      block.children = blocksFromJson(node.content ?? [], ids, made);
+      block.children = blocksFromJson(node.content ?? [], ids, made, stored);
       if (type === 'listItem' && node.checked !== undefined && block.attrs?.checked === undefined) block.attrs = { ...(block.attrs ?? {}), checked: !!node.checked };
     }
     made?.(node, block);

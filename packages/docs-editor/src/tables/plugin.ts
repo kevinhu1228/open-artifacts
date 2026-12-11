@@ -34,9 +34,11 @@ function tableDecorations(doc: PMNode, lock: Lock | null): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
     if (node.type.spec.tableRole !== 'table') return !node.isTextblock;
-    const locked = lock?.pos === pos ? lock.widths : null;
-    decorations.push(Decoration.node(pos, pos + node.nodeSize, locked ? { 'data-fit-lock': 'cursor' } : { 'data-fit': '' }));
-    const fits = new Map(fitTable(node).map(cell => [cell.offset, cell]));
+    // A table across the whole page keeps its columns' share of it; it isn't fitted to its words.
+    const full = node.attrs.align === 'full';
+    const locked = !full && lock?.pos === pos ? lock.widths : null;
+    if (!full) decorations.push(Decoration.node(pos, pos + node.nodeSize, locked ? { 'data-fit-lock': 'cursor' } : { 'data-fit': '' }));
+    const fits = new Map(full ? [] : fitTable(node).map(cell => [cell.offset, cell]));
     const map = TableMap.get(node);
     const seen = new Set<number>();
     for (const offset of map.map) {
@@ -120,8 +122,8 @@ function cellAtPointer(view: EditorView, event: MouseEvent): number | null {
 }
 
 /**
- * Keeps `--table-room` and `--table-left` on the text's parent: how wide a table of its own may be ({@link tableRoom})
- * and how far left of the text it may be scrolled into ({@link tableLead}).
+ * Keeps `--table-room`, `--table-left` and `--table-text` on the text's parent: how wide a table of its own may be
+ * ({@link tableRoom}), how far left of the text it may be scrolled into ({@link tableLead}), and the text's width.
  */
 function roomTracker(view: EditorView): () => void {
   const scroller = view.dom.closest<HTMLElement>('[data-doc-scroll]');
@@ -141,7 +143,7 @@ function roomTracker(view: EditorView): () => void {
     );
     const lead = tableLead({ left: text.left + view.dom.clientLeft * zoom }, { left: box.left + scroller.clientLeft });
     const own = (px: number) => `${Math.floor(px / zoom)}px`;
-    for (const [name, value] of [['--table-room', own(room)], ['--table-left', own(lead)]] as const)
+    for (const [name, value] of [['--table-room', own(room)], ['--table-left', own(lead)], ['--table-text', own(view.dom.clientWidth * zoom)]] as const)
       if (holder.style.getPropertyValue(name) !== value) holder.style.setProperty(name, value);
   };
   const resize = new ResizeObserver(measure);
@@ -157,6 +159,7 @@ function roomTracker(view: EditorView): () => void {
     column.disconnect();
     holder.style.removeProperty('--table-room');
     holder.style.removeProperty('--table-left');
+    holder.style.removeProperty('--table-text');
   };
 }
 

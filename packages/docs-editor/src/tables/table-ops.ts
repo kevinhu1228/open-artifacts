@@ -51,7 +51,7 @@ export interface ColumnWidthPreset {
   px: number;
 }
 
-const FULL_WIDTH = 672;
+export const FULL_WIDTH = 672;
 
 export const COLUMN_WIDTHS: readonly ColumnWidthPreset[] = [
   { key: 'narrow', label: 'Narrow', px: Math.floor(FULL_WIDTH / 6) },

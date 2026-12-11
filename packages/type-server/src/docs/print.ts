@@ -275,7 +275,9 @@ function tableHtml(block: Block, source: ExportSource, notes: ExportNotes): stri
       })
       .join('')}</tr>`;
   const head = leading ? `<thead>${rows.slice(0, leading).map(rowHtml).join('')}</thead>` : '';
-  const align = storedBlockStyle('table', 'align', block.attrs?.align);
+  const stored = storedBlockStyle('table', 'align', block.attrs?.align);
+  // A table across the whole page is as wide as the page's text, as a table with no alignment is.
+  const align = stored === 'full' ? undefined : stored;
   const borders = storedBlockStyle('table', 'borders', block.attrs?.borders);
   // An aligned table is as wide as its columns ask, not the whole line.
   const placed = align === undefined ? '' : ` data-align="${align}"${sized ? ` style="width:${total}px"` : ''}`;

@@ -677,25 +677,21 @@ class Writer {
   }
 
   private sourceBlocks(source: Json): Block[] {
-    const as = this.sourceAs(source);
     const content = this.sourceContent(source);
-    if (as === 'markdown') return parseMarkdown(String(content ?? ''), this.ids, this.chips(source), this.markdownContext());
-    if (as === 'text') {
-      // Plain text as blocks: one paragraph per line.
-      return String(content ?? '')
-        .split('\n')
-        .map(line => {
-          const block = newBlock('paragraph', this.ids.take());
-          block.inline = textToInline(line, this.ids);
-          return block;
-        });
+    // The paragraph's id first, then its text's.
+    const paragraph = (fill: () => NonNullable<Block['inline']>): Block => Object.assign(newBlock('paragraph', this.ids.take()), { inline: fill() });
+    switch (this.sourceAs(source)) {
+      case 'markdown':
+        return parseMarkdown(String(content ?? ''), this.ids, this.chips(source), this.markdownContext());
+      case 'text':
+        // A paragraph a line.
+        return String(content ?? '').split('\n').map(line => paragraph(() => textToInline(line, this.ids)));
+      case 'inline':
+        return [paragraph(() => inlineFromJson(content, this.ids))];
+      default:
+        // Block JSON; the page's own writes may hold values only the page sets (a table across the page).
+        return blocksFromJson(content, this.ids, undefined, !this.options.guards);
     }
-    if (as === 'inline') {
-      const block = newBlock('paragraph', this.ids.take());
-      block.inline = inlineFromJson(content, this.ids);
-      return [block];
-    }
-    return blocksFromJson(content, this.ids);
   }
 
   private chips(source: Json): Chips {
@@ -1119,7 +1115,7 @@ class Writer {
         continue;
       }
       if (block.type === 'table' && isTableStyle(key)) {
-        put(block, key, blockStyleValue('table', key, value));
+        put(block, key, blockStyleValue('table', key, value, !this.options.guards));
         continue;
       }
       if (isParagraphStyle(key) && key !== 'align') throw new Refusal('bad_target', `${key} belongs to a paragraph`);

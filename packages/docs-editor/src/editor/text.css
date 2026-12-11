@@ -1314,6 +1314,31 @@ img.ProseMirror-separator {
   margin-inline-start: auto;
 }
 
+/*
+ * A table across the whole page fills what holds it, its columns sharing it as their widths do (tables/view.ts). One of
+ * its own is never narrower than the text, and as wide as its columns ask (`--table-columns`) when that is a good deal
+ * wider, up to the room on both sides of the text; it stays centred on the text as far as the room on its left allows.
+ */
+.doc-text table[data-align="full"] {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.doc-text > .tableWrapper:has(> table[data-align="full"]) {
+  overflow-x: hidden;
+}
+
+@media screen {
+  .doc-text > .tableWrapper > table[data-align="full"] {
+    --full-text: var(--table-text, 100%);
+    --full-wide: min(var(--table-columns, 0px), calc(var(--table-room, 100%) + var(--table-left, 0px)));
+    --full-gain: calc(var(--full-wide) - var(--full-text));
+    --table-full: calc(var(--full-text) + max(0px, min(var(--full-gain), calc((var(--full-gain) - 96px) * 100000))));
+    width: var(--table-full);
+    margin-left: min(0px, calc(var(--table-room, 100%) - var(--table-full)), max(calc(0px - var(--table-left, 0px)), calc((var(--full-text) - var(--table-full)) / 2)));
+  }
+}
+
 .doc-text table[data-borders="none"] :is(td, th) {
   border-color: transparent;
 }

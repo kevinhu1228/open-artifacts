@@ -38,6 +38,7 @@ import { flipToggleHere, keepInToggleBody, outdentInToggle, toggleEnter, toggles
 import { docInputRules } from './input-rules.ts';
 import { schema } from './schema.ts';
 import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
+import { fullTableResizePlugin } from '../tables/full-resize.ts';
 import { FitTableView } from '../tables/view.ts';
 
 const { nodes } = schema;
@@ -176,6 +177,8 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
   ];
   if (options.writable) {
     plugins.unshift(columnResizing({ cellMinWidth: 48, defaultCellMinWidth: 48, View: FitTableView }));
+    // Before it: a table across the page trades width between neighbouring columns instead.
+    plugins.unshift(fullTableResizePlugin());
     plugins.push(emptyLineHint('Type / for more'));
     plugins.push(captionsPlugin());
   }

@@ -12,9 +12,9 @@ import type { EditorView } from 'prosemirror-view';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useEditor } from '../editor/format.ts';
 import { isTable, tableDom } from '../editor/schema.ts';
-import { type DrawnCell, measureColumns, scaleColumns, snapWidth } from './fit.ts';
+import { scaleColumns, snapWidth } from './fit.ts';
 import { BESIDE, drawnAt, tableFrame, tableOfElement } from './place.ts';
-import { releaseTableLock } from './plugin.ts';
+import { commitWidths, drawnWidths } from './widths.ts';
 
 /** The handle's box, beside the table's bottom-right corner, its square level with the bar that adds a column. */
 const BOX = BESIDE + 6;
@@ -48,21 +48,6 @@ function tableAt(view: EditorView, x: number, y: number): number | 'keep' | null
   return tableOfElement(view, element);
 }
 
-/** Each column's width as drawn. */
-function drawnWidths(view: EditorView, pos: number, node: PMNode): number[] | null {
-  const map = TableMap.get(node);
-  const seen = new Set<number>();
-  const cells: DrawnCell[] = [];
-  for (const offset of map.map) {
-    if (seen.has(offset)) continue;
-    seen.add(offset);
-    const dom = view.nodeDOM(pos + 1 + offset);
-    const { left, right } = map.findCell(offset);
-    cells.push({ left, right, width: dom instanceof HTMLElement ? dom.getBoundingClientRect().width : null });
-  }
-  return measureColumns(cells, map.width);
-}
-
 /** The width of a box's content: the text, or the room a table's wrapper gives it. */
 function contentWidth(element: HTMLElement): number {
   const style = getComputedStyle(element);
@@ -82,25 +67,6 @@ function drawWidths(table: HTMLTableElement, widths: readonly number[]): void {
   table.style.width = `${widths.reduce((all, width) => all + width, 0)}px`;
   table.style.removeProperty('min-width');
   table.setAttribute('data-resizing', '');
-}
-
-/** Every cell of the table at `pos` set to the widths of the columns it covers, in one change. */
-function commitWidths(view: EditorView, pos: number, widths: readonly number[]): void {
-  const node = view.state.doc.nodeAt(pos);
-  if (!node || !isTable(node)) return;
-  const map = TableMap.get(node);
-  if (map.width !== widths.length) return;
-  const tr = view.state.tr;
-  const seen = new Set<number>();
-  for (const offset of map.map) {
-    if (seen.has(offset)) continue;
-    seen.add(offset);
-    const cell = node.nodeAt(offset);
-    if (!cell) continue;
-    const { left, right } = map.findCell(offset);
-    tr.setNodeMarkup(pos + 1 + offset, undefined, { ...cell.attrs, colwidth: widths.slice(left, right) });
-  }
-  view.dispatch(releaseTableLock(tr));
 }
 
 export function TableResize(): ReactNode {

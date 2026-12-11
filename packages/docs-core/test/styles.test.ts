@@ -15,6 +15,7 @@ import {
   Refusal,
   type Session,
   shapeProblems,
+  storedBlockStyle,
 } from '../src/index.ts';
 
 const idsFor = (session: Session) => ({ take: () => `${session.sess}.${session.next++}` });
@@ -111,6 +112,25 @@ test('a table takes its own alignment and borders; a paragraph in a cell aligns 
   assert.equal(result.blocks[0]!.children![0]!.children![0]!.attrs?.align, undefined);
   const bad = refusal(() => applyOps(doc, [{ op: 'set', target: { kind: 'blocks', ids: [table.id] }, attrs: { align: 'justify' } }], session, { guards: true }));
   assert.equal(bad.message, 'align takes left or center or right, or null to clear it');
+});
+
+test('full page width is kept on a table the page stretched, but the agent cannot set it', () => {
+  const { doc, session } = docOf('| A | B |\n| --- | --- |\n| 1 | 2 |');
+  const table = doc.blocks[0]!;
+  assert.equal(storedBlockStyle('table', 'align', 'full'), 'full');
+  assert.equal(storedBlockStyle('paragraph', 'align', 'full'), undefined);
+  const bad = refusal(() => applyOps(doc, [{ op: 'set', target: { kind: 'blocks', ids: [table.id] }, attrs: { align: 'full' } }], session, { guards: true }));
+  assert.equal(bad.message, 'align takes left or center or right, or null to clear it');
+  const fullTable = { type: 'table', attrs: { align: 'full' }, content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }] }] };
+  const insert = { op: 'insert', target: { kind: 'blocks', ids: [table.id] }, side: 'after', source: { as: 'blocks', content: [fullTable] } };
+  assert.equal(refusal(() => applyOps(doc, [insert], session, { guards: true })).message, bad.message);
+  // The page's own writes keep it.
+  const set = applyOps(doc, [{ op: 'set', target: { kind: 'blocks', ids: [table.id] }, attrs: { align: 'full' } }], session);
+  assert.equal(set.doc.blocks[0]!.attrs!.align, 'full');
+  const inserted = applyOps(doc, [insert], session);
+  assert.equal(inserted.doc.blocks[1]!.attrs!.align, 'full');
+  const stretched: DocState = { ...doc, blocks: [{ ...table, attrs: { align: 'full' } }] };
+  assert.match(docXml(stretched), /<table[^>]* align='full'/);
 });
 
 test('a figure is a picture and caption paragraphs; anything else is refused', () => {

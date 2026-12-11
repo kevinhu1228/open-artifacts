@@ -1197,9 +1197,10 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
-  it("a table's handle, left of its top edge, selects the table when clicked and moves it when dragged, never into a table", T, async () => {
+  it("a table's handle, left of its top edge, opens the table's menu when clicked and moves it when dragged, never into a table", T, async () => {
     // 2026-12-03: every block had a handle that opened a menu (copy, duplicate, delete) and did not drag. Now only a
-    // table has one: a click selects its cells, a drag moves it.
+    // table has one: a drag moves it. 2026-12-11: a click selected its cells; now it opens the table's own menu
+    // (comment, react, full page width, alignment, borders, delete), which Suggesting shows but refuses.
     const root = path.join(tmpDir('docs-handle'), 'handle');
     const source = path.join(tmpDir('docs-handle-src'), 'handle.md');
     fs.writeFileSync(source, ['# Tables', '', 'Above the table.', '', '| Layer | From |', '| --- | --- |', '| Rules | The prompt |', '| Types | The list |', '',
@@ -1228,13 +1229,79 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
         const page = document.querySelector('.doc-page').getBoundingClientRect();
         return grip ? { label: ${handle}.getAttribute('aria-label'), gap: Math.round(table.left - grip.right), top: Math.round(grip.top - table.top), inPage: grip.left >= page.left } : null;
       })()`);
-      assert.deepEqual(placed, { label: 'Drag to move table', gap: 18, top: 0, inPage: true });
+      assert.deepEqual(placed, { label: 'More actions', gap: 18, top: 0, inPage: true });
 
-      // A click selects every cell of the table, and opens no menu.
+      // A click opens the table's menu: what can be done to the whole table, how it looks, and deleting it.
+      const tableMenu = `[...document.querySelectorAll('[role="menu"]')].find(menu => menu.textContent.includes('Delete table'))`;
+      const rows = `(list => list.length ? list : null)([...(${tableMenu})?.querySelectorAll('[role^="menuitem"]') ?? []].map(item => item.textContent.trim() + (item.querySelector('svg.lucide-check') ? ' ✓' : '') + (item.getAttribute('aria-describedby') ? ' — ' + document.getElementById(item.getAttribute('aria-describedby'))?.textContent : '')))`;
+      const row = words => `[...(${tableMenu})?.querySelectorAll('[role^="menuitem"]') ?? []].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
+      const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+      const openMenu = async () => {
+        await page.hover(...await page.evaluate(placeOf(cell('The prompt'))));
+        assert.ok(await page.waitFor(handle, 5000), 'no handle beside the table');
+        await page.click(...await page.evaluate(placeOf(handle)));
+        assert.ok(await page.waitFor(`!!${row('Delete table')}`, 5000), 'the click did not open the table menu');
+      };
+      const saved = async () => (await ctx.cli.run(['read', root, tab])).stdout;
       await page.click(...await page.evaluate(placeOf(handle)));
-      assert.ok(await page.waitFor("document.querySelectorAll('.doc-text .selectedCell').length === 6", 5000),
-        `the click did not select the table: ${await inEditor(page, "document.querySelectorAll('.doc-text .selectedCell').length")} cells selected`);
-      assert.equal(await inEditor(page, "document.querySelector('[role=menu]') ? true : null"), null, 'a menu opened');
+      assert.ok(await page.waitFor(`!!${row('Delete table')}`, 5000), 'the click did not open the table menu');
+      assert.deepEqual(await inEditor(page, rows), ['Comment', 'Add a reaction', 'Full page width', 'Table left ✓', 'Table center', 'Table right',
+        'All borders ✓', 'Row lines only', 'No borders', 'Delete table']);
+      assert.match(await inEditor(page, `(${tableMenu})?.textContent`), /Full page width\s*Table alignment\s*Table left.*Table right\s*Table borders\s*All borders/);
+
+      // Each row sets the table, saves it and says so; a row that is already so says nothing.
+      await clickInEditor(page, row('Table center'));
+      assert.ok(await until(async () => /<table[^>]* align='center'/.test(await saved()), 10000), `the alignment was not saved: ${await saved()}`);
+      assert.ok(await said('Table aligned center'), 'the alignment was not said');
+      await openMenu();
+      await clickInEditor(page, row('Row lines only'));
+      assert.ok(await until(async () => /<table[^>]* borders='horizontal'/.test(await saved()), 10000), `the borders were not saved: ${await saved()}`);
+      await openMenu();
+      await clickInEditor(page, row('Full page width'));
+      assert.ok(await until(async () => /<table[^>]* align='full'/.test(await saved()), 10000), `full page width was not saved: ${await saved()}`);
+      assert.ok(await said('Table set to full page width'), 'full page width was not said');
+      // Across the page: at least the text's width, and no alignment to choose.
+      assert.ok(await inEditor(page, `document.querySelector('.doc-text table').getBoundingClientRect().width >= document.querySelector('.doc-text > p').getBoundingClientRect().width - 1`), 'a full width table narrower than the text');
+      // Its inner edge trades width between the two columns, the table as wide as before; its last edge has no handle.
+      const edgeAt = right => `(cell => { const frame = document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect(); const box = cell.getBoundingClientRect(); return [frame.x + box.right - 2, frame.y + box.top + box.height / 2]; })(document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelectorAll('.doc-text tr:first-child > *')[${right ? 1 : 0}])`;
+      const tableWidth = `Math.round(document.querySelector('.doc-text table')?.getBoundingClientRect().width ?? 0) || null`;
+      const wide = await inEditor(page, tableWidth);
+      const inner = await page.evaluate(edgeAt(false));
+      await page.hover(...inner);
+      assert.ok(await page.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('.doc-text .column-resize-handle')`, 5000), 'no handle on the inner edge');
+      await page.dragMouse(inner, [inner[0] + 60, inner[1]]);
+      const cells = async () => (await ctx.cli.run(['read', root, tab, '--parent', (await saved()).match(/<table id='([^']+)'/)[1]])).stdout;
+      assert.ok(await until(async () => /colwidth='\d+'[\s\S]*colwidth='\d+'/.test(await cells()), 10000), `the widths were not saved: ${await cells()}`);
+      const kept = [...(await cells()).matchAll(/colwidth='(\d+)'/g)].slice(0, 2).map(match => Number(match[1]));
+      assert.ok(Math.abs(kept[0] + kept[1] - wide) <= 2, `the columns ${kept} do not add up to the table's ${wide}`);
+      assert.ok(kept[0] > kept[1], `the first column did not take width from the second: ${kept}`);
+      assert.ok(Math.abs((await inEditor(page, tableWidth)) - wide) <= 1, 'the table changed width');
+      await page.hover(...await page.evaluate(edgeAt(true)));
+      await sleep(300);
+      assert.equal(await inEditor(page, `document.querySelector('.doc-text .column-resize-handle') ? true : null`), null, 'the last edge has a handle');
+      await openMenu();
+      assert.deepEqual(await inEditor(page, rows), ['Comment', 'Add a reaction', 'Full page width ✓', 'All borders', 'Row lines only ✓', 'No borders', 'Delete table']);
+      await clickInEditor(page, row('Full page width'));
+      assert.ok(await until(async () => !/align='full'/.test(await saved()), 10000), `full page width was not taken off: ${await saved()}`);
+      assert.ok(await said('Full page width removed'), 'taking full page width off was not said');
+      await openMenu();
+      await clickInEditor(page, row('Row lines only'));
+      await sleep(400);
+      assert.match(await saved(), /<table[^>]* borders='horizontal'/);
+      await page.press('Escape');
+
+      // In Suggesting the rows show, but each says why it can't be used, and changes nothing.
+      await clickInEditor(page, `document.querySelector('button[aria-label="Editing, mode"]')`);
+      await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Suggesting'))`);
+      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"]')`, 5000), 'Suggesting did not come on');
+      await openMenu();
+      // Its columns now fill the text, so there is no alignment to choose.
+      assert.deepEqual((await inEditor(page, rows)).slice(2), ['Full page width — Switch to Editing to change table width.',
+        'All borders — Switch to Editing to change table borders.', 'Row lines only ✓ — Switch to Editing to change table borders.', 'No borders — Switch to Editing to change table borders.', 'Delete table']);
+      await page.press('Escape');
+      await clickInEditor(page, `document.querySelector('button[aria-label="Suggesting, mode"]')`);
+      await clickInEditor(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.includes('Editing'))`);
+      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Editing, mode"]')`, 5000), 'Editing did not come back');
 
       // Dropped into the table: refused, nothing moves.
       await page.hover(...await page.evaluate(placeOf(cell('The prompt'))));
@@ -1266,9 +1333,9 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
         `the table did not move to the end: ${JSON.stringify(await inEditor(page, order))}`);
       assert.equal(await inEditor(page, "document.querySelectorAll('.doc-text table').length || null"), 1);
       // Saved so: the file has the table once, after the last line.
-      const saved = async () => (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
-      assert.ok(await until(async () => /The last line of the doc\.\s*\n\s*\| Layer \| From \|/.test(await saved()), 10000), `the move was not saved: ${await saved()}`);
-      assert.equal((await saved()).match(/\| Layer \|/g).length, 1);
+      const markdown = async () => (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+      assert.ok(await until(async () => /The last line of the doc\.\s*\n\s*\| Layer \| From \|/.test(await markdown()), 10000), `the move was not saved: ${await markdown()}`);
+      assert.equal((await markdown()).match(/\| Layer \|/g).length, 1);
 
       // Dragged up beside the text, where the pointer is when the table hangs from its handle: the bar shows between
       // the blocks level with it, and the table lands there.
@@ -1288,6 +1355,45 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await until(async () => JSON.stringify(await inEditor(page, order)) === JSON.stringify(back), 5000),
         `the table did not move up: ${JSON.stringify(await inEditor(page, order))}`);
       assert.equal(await inEditor(page, "document.querySelectorAll('.doc-text table').length || null"), 1);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('a table cut off beside room to spare offers, once, to stretch across the page, and the notice can put it back', T, async () => {
+    // A cut-off table used only to scroll: nothing said it could be stretched across the room beside the text.
+    const root = path.join(tmpDir('docs-table-tip'), 'tip');
+    const source = path.join(tmpDir('docs-table-tip-src'), 'tip.md');
+    // Twenty columns of long words: more than the page can fit, so the table stays cut off.
+    const columns = Array.from({ length: 20 }, (_, index) => `Measurement ${index + 1}`);
+    fs.writeFileSync(source, ['# Wide', '', 'First line.', '', 'Second line.', '', 'Third line.', '', `| ${columns.join(' | ')} |`, `| ${columns.map(() => '---').join(' | ')} |`,
+      `| ${columns.map((_, index) => `Quarterly ${index + 1}`).join(' | ')} |`, '', 'After the table.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Tip'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const saved = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: textIn('After the table.'), settle: 500, ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="table-tip"]')`, 8000), 'no tip beside the cut-off table');
+      assert.match(await inEditor(page, `document.querySelector('[data-testid="table-tip"]')?.textContent`), /See the whole table\s*Stretch it across the page\. The text stays in the center\./);
+      assert.equal(await inEditor(page, `document.querySelector('[data-testid="wide-tip"]') ? true : null`), null, 'both tips at once');
+
+      await clickInEditor(page, `document.querySelector('[data-testid="table-tip-action"]')`);
+      assert.ok(await until(async () => /<table[^>]* align='full'/.test(await saved()), 10000), `the table was not stretched: ${await saved()}`);
+      // Across the room beside the text, no longer cut off.
+      const across = `(wrap => wrap ? wrap.scrollWidth - wrap.clientWidth < 2 && wrap.querySelector('table').getBoundingClientRect().width > document.querySelector('.doc-text > p').getBoundingClientRect().width + 400 : null)(document.querySelector('.doc-text > .tableWrapper'))`;
+      assert.ok(await until(async () => (await inEditor(page, across)) === true, 5000), 'the table was not stretched across the page');
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[data-testid="table-tip"]')].length === 0`, 5000), 'the tip stayed');
+      const undo = `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Undo' && button.closest('[role=dialog], [role=alert], [role=status], [data-toast], li'))`;
+      assert.ok(await page.waitFor(`!!${undo}`, 5000), 'no notice to put it back');
+      assert.match(await inEditor(page, `${undo}?.closest('[role=dialog], [role=alert], [role=status], [data-toast], li')?.textContent ?? null`), /Table set to full page width/);
+      await clickInEditor(page, undo);
+      assert.ok(await until(async () => !/align='full'/.test(await saved()), 10000), `Undo did not put it back: ${await saved()}`);
+
+      // Once in this browser: opened again, no tip.
+      const again = await browser.load(url, { ready: textIn('After the table.'), settle: 3000, ignore: [/\/favicon\.ico$/] });
+      assert.equal(await inEditor(again, `document.querySelector('[data-testid="table-tip"]') ? true : null`), null, 'the tip showed again');
       assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);

@@ -432,7 +432,9 @@ class DocumentWriter {
   private table(block: Block, place: Place): string {
     const layout = tableLayout(block);
     const left = contentLeft(place);
-    const align = storedBlockStyle('table', 'align', block.attrs?.align) as string | undefined;
+    const stored = storedBlockStyle('table', 'align', block.attrs?.align) as string | undefined;
+    // A table across the whole page fills the width between the margins, as a table with no alignment does.
+    const align = stored === 'full' ? undefined : stored;
     const widths = columnsOf(layout, place.width - left, align !== undefined);
     const sum = (from: number, span: number) => widths.slice(from, from + span).reduce((total, width) => total + width, 0);
     let leading = true;
