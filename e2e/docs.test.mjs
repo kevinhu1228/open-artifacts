@@ -3589,6 +3589,21 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       assert.ok(await page.waitFor(trigger('Text, highlight, and cell color'), 5000), 'the menu is not named for cells in a table');
       await clickInEditor(page, trigger('Text, highlight, and cell color'));
       assert.ok(await page.waitFor(`(${under('Cell')})?.length > 1`, 5000), 'the menu has no Cell group in a table');
+      // Custom opens a picker by the cell; a fill the text can't be read on offers a readable shade.
+      await clickInEditor(page, row('Cell', 'Custom'));
+      const panel = `document.querySelector('[data-custom-fill]')`;
+      assert.ok(await page.waitFor(`${panel}?.getAttribute('aria-label') === 'Fill color'`, 5000), 'Custom did not open the fill picker');
+      await clickInEditor(page, `${panel}.querySelector('input[aria-label="Color value"]')`);
+      await page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
+      await page.type('#1d3f8f');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`${panel}?.textContent.includes('Poor contrast')`, 5000), 'a dark fill under dark text is not called poor');
+      await clickInEditor(page, `[...${panel}.querySelectorAll('button')].find(button => button.textContent === 'Use a readable shade')`);
+      assert.ok(await page.waitFor(`${panel}?.textContent.includes('Good contrast')`, 5000), 'the readable shade does not read well');
+      assert.ok(
+        await until(() => fs.readdirSync(root, { recursive: true }).filter(name => String(name).endsWith('.json')).some(name => /"background":\s*"#[0-9a-f]{6}"/.test(fs.readFileSync(path.join(root, String(name)), 'utf8')) && !/"background":\s*"#1d3f8f"/.test(fs.readFileSync(path.join(root, String(name)), 'utf8'))), 8000),
+        'the custom fill was not saved',
+      );
       await page.press('Escape');
 
       // In Suggesting a colour is proposed: the words show it, marked as a suggested format change.

@@ -36,6 +36,7 @@ import {
 import { type FormatState, currentView, runOnEditor, useEditor } from '../editor/format.ts';
 import type { HighlightColor, TextColor } from '../editor/schema.ts';
 import { ColorItems } from '../tables/CellMenu.tsx';
+import { openCustomFill } from '../tables/CustomFill.tsx';
 import { cellMenu } from '../tables/table-menu.ts';
 import { colorMenuLabel, DEFAULT_TEXT_ROW, HIGHLIGHT_OFF, HIGHLIGHT_ROWS, TEXT_COLOR_ROWS } from './colors.ts';
 import { formatChord } from './chords.ts';
@@ -97,6 +98,10 @@ function CellColors(): ReactNode {
         onPick={value => {
           const view = currentView();
           if (view) model.color.pick(view, value);
+        }}
+        onCustom={() => {
+          const view = currentView();
+          if (view) openCustomFill(view, null, model.color.current, value => model.color.pick(view, value));
         }}
       />
       <ChromeMenuSeparator />

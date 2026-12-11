@@ -15,6 +15,7 @@ import { TableHandle, tableDropPlugin } from './TableHandle.tsx';
 import { TableResize } from './TableResize.tsx';
 import { tablePlugins } from './plugin.ts';
 import './tables.css';
+import { CustomFillPanel } from './CustomFill.tsx';
 
 addEditorExtension({ plugins: tablePlugins });
 addEditorExtension({ plugins: () => [tableDropPlugin()] });
@@ -25,4 +26,5 @@ fillSlot('layer', 'table-append', TableAppend, 20);
 fillSlot('layer', 'table-cell-bar', CellBar, 21);
 fillSlot('layer', 'table-context-menu', CellContextMenu, 22);
 fillSlot('overlay', 'table-tip', TableTip, 40);
+fillSlot('overlay', 'custom-fill', CustomFillPanel, 41);
 fillSlot('float', 'table-dock', DockedScrollbar, 10);
