@@ -876,7 +876,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
-  it('a picture on its own line aligns from its bar and takes a caption that the agent reads', T, async () => {
+  it('a picture on its own line aligns from its bar, takes a caption that the agent reads, and shows larger', T, async () => {
     const root = path.join(tmpDir('docs-caption'), 'caption');
     const source = path.join(tmpDir('docs-caption-src'), 'caption.md');
     fs.writeFileSync(source, '# Caption\n\nAbove the picture.\n');
@@ -904,6 +904,26 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
         'the agent reads the centred picture with its caption in one figure');
       await clickInEditor(page, `document.querySelector('.doc-media')`);
       assert.ok(await page.waitFor(inFrame(`!!document.querySelector('[data-testid="image-caption"][aria-label="Edit caption"]')`), 5000), 'a captioned picture offers Edit caption');
+      // A double-click shows the picture larger; Escape puts it away. A right-click opens its menu.
+      const center = async selector => {
+        let point;
+        assert.ok(await until(async () => (point = await page.evaluate(`(() => {
+          const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
+          const rect = frame?.contentDocument?.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+          const outer = frame?.getBoundingClientRect();
+          return rect?.width ? [outer.x + rect.x + rect.width / 2, outer.y + rect.y + rect.height / 2] : null;
+        })()`))), 'Missing ' + selector);
+        return point;
+      };
+      await page.clickTimes(...(await center('.doc-media img')), 2);
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('[data-testid="picture-view"] img')`), 5000), 'the picture shows larger');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(inFrame(`!document.querySelector('[data-testid="picture-view"]')`), 5000), 'Escape closes the larger picture');
+      await page.rightClick(...(await center('.doc-media img')));
+      assert.ok(await page.waitFor(inFrame(`!!${menuItem('View larger')} && !!${menuItem('Remove caption')}`), 5000), 'a right-click opens the picture’s menu');
+      await clickInEditor(page, menuItem('View larger'));
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('[data-testid="picture-view"] img')`), 5000), 'View larger shows the picture');
+      await page.press('Escape');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

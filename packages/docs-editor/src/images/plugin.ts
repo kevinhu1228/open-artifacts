@@ -1,5 +1,12 @@
-/** The editor's side of pictures: upload boxes, picture files pasted or dropped into the text, and Enter into a selected picture's bar. */
+/**
+ * The editor's side of pictures: upload boxes, picture files pasted or dropped into the text, Enter into a selected
+ * picture's bar, a double-click to show a picture larger and a right-click for its menu.
+ */
 import { NodeSelection, Plugin } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
+import { useEditor } from '../editor/format.ts';
+import { canViewLarger, openPictureMenu, pictureTarget, viewLarger } from './actions.ts';
+import type { ImageTarget } from './store.ts';
 import { IMAGE_TYPES } from './geometry.ts';
 import { pendingPlugin } from './pending.ts';
 import { addImageFiles, canAddImages, filesOf } from './upload.ts';
@@ -53,6 +60,38 @@ function enterBarPlugin(): Plugin {
   });
 }
 
+/** The picture an event landed on, in the shown tab. */
+function pointedPicture(view: EditorView, event: Event): ImageTarget | null {
+  const tab = useEditor.getState().tab;
+  const element = event.target instanceof Element ? event.target.closest<HTMLElement>('.doc-media') : null;
+  return tab && element && view.dom.contains(element) ? pictureTarget(view, tab, element) : null;
+}
+
+/** A double-click shows the picture larger; a right-click on one in editable text selects it and opens its menu. */
+function pictureClicksPlugin(): Plugin {
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        dblclick(view, event) {
+          if (event.button !== 0 || !(event.target instanceof HTMLImageElement)) return false;
+          const picture = pointedPicture(view, event);
+          if (!picture || !canViewLarger(view.state.doc.nodeAt(picture.pos))) return false;
+          event.preventDefault();
+          viewLarger(picture);
+          return true;
+        },
+        contextmenu(view, event) {
+          const picture = view.editable ? pointedPicture(view, event) : null;
+          if (!picture) return false;
+          event.preventDefault();
+          openPictureMenu(view, picture);
+          return true;
+        },
+      },
+    },
+  });
+}
+
 export function imagePlugins(): Plugin[] {
-  return [pendingPlugin(), filesPlugin(), enterBarPlugin()];
+  return [pendingPlugin(), filesPlugin(), enterBarPlugin(), pictureClicksPlugin()];
 }

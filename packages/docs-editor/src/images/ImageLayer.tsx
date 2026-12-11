@@ -3,12 +3,10 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { EditorView } from 'prosemirror-view';
 import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
-import { schema } from '../editor/schema.ts';
-import { selectedTarget } from './actions.ts';
+import { pictureTarget, selectedTarget } from './actions.ts';
 import { CropOverlay } from './CropOverlay.tsx';
 import { ImageToolbar } from './ImageToolbar.tsx';
 import { ResizeHandles } from './ResizeHandles.tsx';
-import type { ImageTarget } from './store.ts';
 import { useImages } from './store.ts';
 import { useMediaBox } from './useMediaBox.ts';
 
@@ -49,21 +47,6 @@ function useHoveredMedia(view: EditorView | null): [HTMLElement | null, (element
   return [hovered, setHovered];
 }
 
-function targetOf(view: EditorView, tab: string, element: HTMLElement): ImageTarget | null {
-  if (!element.isConnected) return null;
-  let pos: number;
-  try {
-    pos = view.posAtDOM(element, 0);
-  } catch {
-    return null;
-  }
-  for (const at of [pos, pos - 1]) {
-    const node = at >= 0 ? view.state.doc.nodeAt(at) : null;
-    if (node?.type === schema.nodes.media && view.nodeDOM(at) === element) return { tab, pos: at, blob: node.attrs.blob };
-  }
-  return null;
-}
-
 export function ImageLayer(): ReactNode {
   const view = useEditor(hold => hold.view);
   const state = useEditor(hold => hold.state);
@@ -77,7 +60,7 @@ export function ImageLayer(): ReactNode {
   const fine = useFinePointer();
 
   const selected = useMemo(() => (state ? selectedTarget() : null), [state]);
-  const pointed = useMemo(() => (view && tab && hovered ? targetOf(view, tab, hovered) : null), [view, tab, hovered, state]);
+  const pointed = useMemo(() => (view && tab && hovered ? pictureTarget(view, tab, hovered) : null), [view, tab, hovered, state]);
   const target = selected ?? pointed;
   const { box, element } = useMediaBox(view, target?.pos ?? null);
 

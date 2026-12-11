@@ -11,6 +11,7 @@ export * from './menu.tsx';
 export * from './tab-strip.tsx';
 export * from './tab-strip-layout.ts';
 export * from './overlays.tsx';
+export * from './picture-viewer.tsx';
 export * from './fields.tsx';
 export * from './text-area-view.tsx';
 export * from './layout.tsx';

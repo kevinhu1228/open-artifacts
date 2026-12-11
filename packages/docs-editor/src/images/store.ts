@@ -1,4 +1,4 @@
-/** What the picture tools have open: crop mode and the alt text dialog. */
+/** What the picture tools have open: crop mode, the alt text dialog, the picture viewer and the picture's menu. */
 import { create } from 'zustand';
 import type { CropRect } from './geometry.ts';
 
@@ -21,11 +21,23 @@ export interface CropSession extends ImageTarget {
   rect: CropRect;
 }
 
+/** A picture shown larger: its address once it is ready (cut to its crop), and how wide it is in the text. */
+export interface PictureView extends ImageTarget {
+  src: string | null;
+  alt: string;
+  shownWidth: number;
+  /** An address made for the viewer, given back when it closes. */
+  made: boolean;
+}
+
 interface ImagesState {
   crop: CropSession | null;
   alt: (ImageTarget & { text: string }) | null;
+  view: PictureView | null;
+  /** A right-click asked for this picture's menu; the bar over it opens the menu and clears this. */
+  menuFor: ImageTarget | null;
 }
 
-export const useImages = create<ImagesState>(() => ({ crop: null, alt: null }));
+export const useImages = create<ImagesState>(() => ({ crop: null, alt: null, view: null, menuFor: null }));
 export const setImages = useImages.setState;
 export const getImages = useImages.getState;

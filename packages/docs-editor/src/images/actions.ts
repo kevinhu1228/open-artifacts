@@ -180,6 +180,73 @@ export function copyImage(target: ImageTarget): void {
   );
 }
 
+/** The picture a drawn `.doc-media` element shows, as a target. */
+export function pictureTarget(view: EditorView, tab: string, element: HTMLElement): ImageTarget | null {
+  if (!element.isConnected) return null;
+  let pos: number;
+  try {
+    pos = view.posAtDOM(element, 0);
+  } catch {
+    return null;
+  }
+  for (const at of [pos, pos - 1]) {
+    const node = at >= 0 ? view.state.doc.nodeAt(at) : null;
+    if (node?.type === schema.nodes.media && view.nodeDOM(at) === element) return { tab, pos: at, blob: node.attrs.blob };
+  }
+  return null;
+}
+
+/** Selects a picture and asks its bar to open the picture's menu (a right-click on it). */
+export function openPictureMenu(view: EditorView, target: ImageTarget): void {
+  const selection = NodeSelection.create(view.state.doc, target.pos);
+  view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true));
+  view.focus();
+  setImages({ menuFor: target });
+}
+
+/* -------------------------------- view larger -------------------------------- */
+
+const VIEW_FAILED = 'Couldn’t open the image. Try again.';
+
+/** Whether the picture can be shown larger: it has an address to show. */
+export function canViewLarger(node: PMNode | null | undefined): boolean {
+  return !!node && node.type === schema.nodes.media && !!mediaSrc(node.attrs);
+}
+
+/** Shows the picture on its own, at its crop, over the page. */
+export function viewLarger(target: ImageTarget): void {
+  const found = findTarget(target);
+  const src = found ? mediaSrc(found.node.attrs) : null;
+  if (!found || !src) return;
+  const crop = cropOf(found.node.attrs.crop);
+  const element = found.view.nodeDOM(found.pos);
+  const shownWidth = element instanceof HTMLElement ? element.getBoundingClientRect().width : 0;
+  const alt = typeof found.node.attrs.alt === 'string' ? found.node.attrs.alt : '';
+  const base = { tab: target.tab, pos: target.pos, blob: target.blob, alt, shownWidth };
+  if (!crop) {
+    setImages({ view: { ...base, src, made: false } });
+    return;
+  }
+  setImages({ view: { ...base, src: null, made: false } });
+  pngOf(src, crop).then(
+    blob => {
+      if (getImages().view?.blob !== target.blob) return;
+      setImages({ view: { ...base, src: URL.createObjectURL(blob), made: true } });
+    },
+    () => closePictureView(true),
+  );
+}
+
+/** Closes the viewer; `failed` says why in a toast. */
+export function closePictureView(failed = false): void {
+  const open = getImages().view;
+  if (!open) return;
+  if (open.made && open.src) URL.revokeObjectURL(open.src);
+  setImages({ view: null });
+  if (failed) toast.add({ title: VIEW_FAILED });
+  findTarget(open)?.view.focus();
+}
+
 /* -------------------------------- download -------------------------------- */
 
 const DOWNLOAD_FAILED = 'Couldn’t download the image. Try again.';

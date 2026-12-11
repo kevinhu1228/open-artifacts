@@ -4,17 +4,19 @@
  */
 import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton } from '@openartifactsai/editor-kit/react';
 import { announce, assertMayExport, saveFile } from '@openartifactsai/editor-kit';
-import { AlignCenter, AlignLeft, AlignRight, Captions, ChevronDown, Copy, Crop, Download, Ellipsis, ImageUp, Maximize2, Trash2, Type } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Captions, ChevronDown, Copy, Crop, Download, Ellipsis, Expand, ImageUp, Link, Maximize2, Trash2, Type } from 'lucide-react';
 import { type FocusEvent, type MouseEvent, type ReactNode, useEffect, useState } from 'react';
+import { editorActions } from '../app/actions.ts';
 import { type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
+import { formatChord } from '../selbar/chords.ts';
 import { useEditor } from '../editor/format.ts';
 import { session } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';
 import { mayExportDoc } from '../topbar/export.ts';
-import { type ImageAlign, IMAGE_ALIGNS, copyImage, deleteImage, downloadImage, findTarget, imageAlignOf, onPicture, openAltText, setImageAlign, setImageSize, startCrop } from './actions.ts';
+import { type ImageAlign, IMAGE_ALIGNS, canViewLarger, copyImage, deleteImage, downloadImage, findTarget, imageAlignOf, onPicture, openAltText, setImageAlign, setImageSize, startCrop, viewLarger } from './actions.ts';
 import { CAPTION_WORDS, addCaption, captionAction, editCaption, removeCaption } from './captions.ts';
 import { IMAGE_SIZES, sizeOf } from './geometry.ts';
-import { type ImageTarget, getImages } from './store.ts';
+import { type ImageTarget, getImages, setImages, useImages } from './store.ts';
 import { canAddImages, replaceImage } from './upload.ts';
 import type { MediaBox } from './useMediaBox.ts';
 
@@ -69,13 +71,20 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
     onMenu(menuOpen || alignOpen || focusWithin);
     return () => onMenu(false);
   }, [menuOpen, alignOpen, focusWithin, onMenu]);
+  // A right-click on the picture asks for this menu.
+  const menuFor = useImages(state => state.menuFor);
+  useEffect(() => {
+    if (!menuFor || menuFor.tab !== target.tab || menuFor.pos !== target.pos || menuFor.blob !== target.blob) return;
+    setImages({ menuFor: null });
+    setMenuOpen(true);
+  }, [menuFor, target]);
   const openMenu = (open: boolean) => {
     setMenuOpen(open);
     if (open) return;
     // Once the menu has closed, the keyboard goes back to the picture, unless what was chosen opened a place of its own.
     setTimeout(() => {
       const images = getImages();
-      if (!images.alt && !images.crop) findTarget(target)?.view.focus();
+      if (!images.alt && !images.crop && !images.view) findTarget(target)?.view.focus();
     });
   };
   const leave = (event: FocusEvent) => {
@@ -158,6 +167,11 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
           </TipButton>
         }
       >
+        {canViewLarger(node) ? (
+          <ChromeMenuItem icon={<Expand className="size-4" />} onSelect={() => viewLarger(target)}>
+            View larger
+          </ChromeMenuItem>
+        ) : null}
         <ChromeMenuItem icon={<Copy className="size-4" />} onSelect={() => copyImage(target)}>
           Copy image
         </ChromeMenuItem>
@@ -166,6 +180,9 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
             Download image
           </ChromeMenuItem>
         ) : null}
+        <ChromeMenuItem icon={<Link className="size-4" />} shortcut={formatChord('Mod-Alt-l')} onSelect={() => editorActions.copyPlaceLink()}>
+          Copy link to selection
+        </ChromeMenuItem>
         {writable ? (
           <>
             <ChromeMenuItem icon={<Type className="size-4" />} onSelect={() => openAltText(target)}>
