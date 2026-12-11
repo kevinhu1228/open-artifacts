@@ -3440,7 +3440,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   describe('pasting from other apps', { skip: noBrowser }, () => {
-    let board, entry;
+    let board, entry, fixed;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const saved = () => Object.fromEntries(fs.readdirSync(path.join(board, 'db/elements')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(board, 'db/elements', f), 'utf8'))]));
     const said = text => `[...document.querySelectorAll('[aria-live], [data-toast]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
@@ -3449,9 +3449,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     // A 1×1 PNG.
     const dotPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     // Dispatches a paste carrying these flavors (and a PNG file when `picture`) at the focused node.
-    const pasteFlavors = (p, { text = '', html = '', picture = false }) => p.evaluate(`(() => {
+    const pasteFlavors = (p, { text = '', html = '', own = '', picture = false }) => p.evaluate(`(() => {
       const d = new DataTransfer();
       if (${JSON.stringify(text)} !== '') d.setData('text/plain', ${JSON.stringify(text)});
+      if (${JSON.stringify(own)} !== '') d.setData('application/x-whiteboard-text+markdown', ${JSON.stringify(own)});
       if (${JSON.stringify(html)} !== '') d.setData('text/html', ${JSON.stringify(html)});
       if (${picture}) d.items.add(new File([Uint8Array.from(atob('${dotPng}'), c => c.charCodeAt(0))], 'cat.png', { type: 'image/png' }));
       (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }));
@@ -3462,10 +3463,20 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       board = tmpDir('whiteboard-paste-from-apps');
       for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
       const els = {
+        // Pasted items land in the middle of the view, which is left empty.
         n: { type: 'note', x: 0, y: 0, w: 220, h: 180, color: 'yellow', text: 'start', tilt: 0 },
         m: { type: 'note', x: 300, y: 0, w: 220, h: 180, color: 'yellow', text: 'keep', tilt: 0 },
+        s: { type: 'note', x: 600, y: 0, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
+        t: { type: 'note', x: 900, y: 0, w: 220, h: 180, color: 'yellow', text: 'keep', tilt: 0 },
+        r: { type: 'note', x: 0, y: 300, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
+        q: { type: 'note', x: 900, y: 300, w: 220, h: 180, color: 'yellow', text: 'keep', tilt: 0 },
+        u: { type: 'note', x: 0, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
+        v: { type: 'note', x: 300, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
+        pg: { type: 'note', x: 900, y: 600, w: 220, h: 180, color: 'yellow', text: '', tilt: 0 },
       };
+      fixed = Object.keys(els);
       fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Paste from other apps', order: Object.keys(els) }));
+      fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } }));
       for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
       const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
       const at = new URL(url);
@@ -3498,9 +3509,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const p = await browser.load(entry, { ready: byId('n') });
       try {
         await p.evaluate(`${surface}.focus(); 1`);
+        const before = await p.evaluate(`window.__openArtifactsWhiteboard.state().elements`);
         await pasteFlavors(p, { text: 'ship it :rocket:', html: '<span>ship it <img data-stringify-emoji=":rocket:" src="https://emoji.example/1f680.png" alt=":rocket:"></span>' });
-        assert.ok(await p.waitFor(`(() => { const s = window.__openArtifactsWhiteboard.state(); return s.elements === 3; })()`, 5000), 'the words were not pasted');
-        const added = () => Object.entries(saved()).filter(([id]) => id !== 'n' && id !== 'm').map(([, e]) => e.text);
+        assert.ok(await p.waitFor(`window.__openArtifactsWhiteboard.state().elements === ${before + 1}`, 5000), 'the words were not pasted');
+        const added = () => Object.entries(saved()).filter(([id]) => !fixed.includes(id)).map(([, e]) => e.text);
         assert.ok(await until(() => added().length === 1, 4000), 'not saved');
         assert.equal(added()[0], 'ship it \u{1f680}');
         assert.deepEqual(p.problems, []);
@@ -3523,6 +3535,71 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const pictures = () => Object.values(saved()).filter(e => e.type === 'image');
         assert.ok(await until(() => pictures().length === 1, 6000), 'no picture was added');
         assert.equal(pictures()[0].alt, 'A tiny dot');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the formatting of words from another app in a note, and pastes a list alone mid-line as its words', async () => {
+      const p = await browser.load(entry, { ready: byId('r') });
+      try {
+        await typeInto(p, 'r');
+        await pasteFlavors(p, { text: 'Plan\nship\ntest', html: '<meta charset="utf-8"><p><b>Plan</b></p><ul><li>ship</li><li>test</li></ul>' });
+        assert.ok(await p.waitFor(`document.activeElement.querySelectorAll('strong').length === 1 && document.activeElement.querySelectorAll('li').length === 2`, 3000), await p.evaluate(`document.activeElement.innerHTML`));
+        await p.press('Escape');
+        assert.ok(await until(() => saved().r?.text === '**Plan**\n- ship\n- test', 4000), JSON.stringify(saved().r?.text));
+        await typeInto(p, 'q');
+        await pasteFlavors(p, { text: 'a\nb', html: '<ul><li>a</li><li>b</li></ul>' });
+        await p.press('Escape');
+        assert.ok(await until(() => saved().q?.text === 'keepa\nb', 4000), JSON.stringify(saved().q?.text));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('pastes formatting with nothing to show inline as lines: lists, code as its words, and words sent in as stored text', async () => {
+      const p = await browser.load(entry, { ready: byId('u') });
+      try {
+        await typeInto(p, 'u');
+        await pasteFlavors(p, { text: 'a\nb', html: '<ul><li>a</li><li>b</li></ul>' });
+        await p.press('Escape');
+        assert.ok(await until(() => saved().u?.text === '- a\n- b', 4000), JSON.stringify(saved().u?.text));
+        await typeInto(p, 's');
+        await pasteFlavors(p, { text: 'x and y', own: '`x` and y' });
+        await p.press('Escape');
+        assert.ok(await until(() => saved().s?.text === 'x and y', 4000), JSON.stringify(saved().s?.text));
+        await typeInto(p, 't');
+        await pasteFlavors(p, { text: 'one', own: '- **one**' });
+        await p.press('Escape');
+        assert.ok(await until(() => saved().t?.text === 'keep**one**', 4000), JSON.stringify(saved().t?.text));
+        await typeInto(p, 'v');
+        await p.evaluate(`document.activeElement.dispatchEvent(new CustomEvent('wb-stored-words', { detail: '- c\\n- d' })), 1`);
+        await p.press('Escape');
+        assert.ok(await until(() => saved().v?.text === '- c\n- d', 4000), JSON.stringify(saved().v?.text));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('pastes a link to one of the board’s pages into text as a mention of it', async () => {
+      const p = await browser.load(entry, { ready: byId('pg') });
+      try {
+        await typeInto(p, 'pg');
+        await pasteFlavors(p, { text: '#page-p2', html: '<b>#page-p2</b>' });
+        await p.press('Escape');
+        assert.ok(await until(() => saved().pg?.text === '[@Two](#page-p2)', 4000), JSON.stringify(saved().pg?.text));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the formatting of words from another app on the board, and every character with ⇧⌘V', async () => {
+      const p = await browser.load(entry, { ready: byId('n') });
+      try {
+        const shapesSaying = text => Object.values(saved()).filter(e => e.type === 'shape' && e.text === text).length;
+        await p.evaluate(`${surface}.focus(); 1`);
+        await pasteFlavors(p, { text: 'Read the docs', html: '<p>Read the <a href="https://example.com/docs"><b>docs</b></a></p>' });
+        assert.ok(await until(() => shapesSaying('Read the [docs](https://example.com/docs)') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
+        await p.evaluate(`${surface}.focus(); 1`);
+        await p.press('v', { ...(process.platform === 'darwin' ? { meta: true } : { ctrl: true }), shift: true });
+        await pasteFlavors(p, { text: '**not bold**\n- not a list' });
+        assert.ok(await until(() => shapesSaying('\\*\\*not bold\\*\\*\n\\- not a list') === 1, 4000), JSON.stringify(Object.values(saved()).map(e => e.text)));
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

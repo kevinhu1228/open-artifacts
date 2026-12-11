@@ -97,5 +97,6 @@ export * from './clipboard.ts';
 export * from './copied-lines.ts';
 export { copiedLinesHtml, copiedRunsHtml } from './copied-html.ts';
 export * from './html-tags.ts';
+export { pastedFormattedText, plainPastedText } from './pasted-text.ts';
 export * from './board-file.ts';
 export * from './check.ts';

@@ -28,14 +28,21 @@ import {
   MAX_HTML_CHARS,
   MAX_LABEL_CHARS,
   autoFitPatchWithRoom,
+  boardPageAnchor,
+  boardPageAnchorId,
+  boardPages,
   clipboardTextIsFileNames,
   escapeInlineMarkdown,
   normalizeArrowLabel,
+  pageLinkMarkup,
+  pastedFormattedText,
   textCutNotice,
   textLimitNotice,
+  textWithListPrefixes,
   truncateChars,
   truncateMarkdownText,
   type ElementId,
+  type ListedPage,
   type TextProfile,
 } from '@openartifactsai/whiteboard-core';
 import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
@@ -90,6 +97,7 @@ import {
 } from './rich-dom.ts';
 import { BOLD_ELEMENT_SELECTOR, ITALIC_ELEMENT_SELECTOR, normalizeTextLinkUrl, serializeEditorText, storedTextCost, toggleBulletLines, type ListKind } from './rich-text.ts';
 import { isBareWebAddress, linkTypedAddresses } from './typed-links.ts';
+import { storedLinkOf } from './links.ts';
 import type { ViewStyle } from './style.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -456,6 +464,12 @@ const FOCUS_SETTLE_MS = 150;
 const BOLD_STYLE_WEIGHT = 600;
 
 /** Whether a key event is a letter shortcut (by its character, or its key position on other layouts). */
+/** The board's page a pasted link (`#page-<id>`, or a page URL of the Shell) leads to, if the board has it. */
+function pastedBoardPage(text: string): ListedPage | undefined {
+  const id = boardPageAnchorId(storedLinkOf(text.trim()));
+  return id === undefined ? undefined : boardPages(useBoard.getState().whole.content).find((page) => page.id === id);
+}
+
 function isLetterKey(event: KeyboardEvent, letter: string): boolean {
   const key = event.key.toLowerCase();
   return key === letter || (!/^[a-z]$/.test(key) && event.code === `Key${letter.toUpperCase()}`);
@@ -569,12 +583,14 @@ function RichTextEditor({
   };
 
   /** Inserts formatted text copied from a field, when it fits; `false` to paste it as plain text instead. */
-  const insertStored = (stored: string): boolean => {
+  /** Inserts stored text formatted: `'long'` when it would pass the cap, `'plain'` when it has nothing to show formatted here. */
+  const insertStored = (stored: string): 'done' | 'long' | 'plain' => {
     const root = box.current;
-    if (!root) return false;
+    if (!root) return 'plain';
     const selected = storedTextCost(doc().getSelection()?.toString() ?? '', profile);
     const room = limit - [...session.latest.current].length + selected;
-    return storedTextCost(stored, profile) <= room && pasteStoredText(root, stored, profile);
+    if (storedTextCost(stored, profile) > room) return 'long';
+    return pasteStoredText(root, stored, profile) ? 'done' : 'plain';
   };
 
   /** Links the selection to a web address, within the cap; `false` when it cannot. */
@@ -704,7 +720,9 @@ function RichTextEditor({
     });
     const onStoredWords = (event: Event) => {
       const stored = event instanceof CustomEvent ? String(event.detail) : '';
-      if (stored !== '' && !insertStored(stored)) notifyOnce(textLimitNotice(limit));
+      const outcome = stored === '' ? 'done' : insertStored(stored);
+      if (outcome === 'long') notifyOnce(textLimitNotice(limit));
+      else if (outcome === 'plain') insertPlain(textWithListPrefixes(stored, profile));
     };
     root.addEventListener(LIST_PRESS_EVENT, onList);
     root.addEventListener(STORED_WORDS_EVENT, onStoredWords);
@@ -838,15 +856,26 @@ function RichTextEditor({
     const text = event.clipboardData.getData('text/plain');
     if (handlers.current.onPasteText?.(text) || pasteAddressOver(text)) return;
     // ⇧⌘V pastes the words only, without the formatting copied with them.
-    const stored = pastingPlainText() ? '' : event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE);
-    if (stored !== '' && insertStored(stored)) return;
-    const files = [...event.clipboardData.files];
-    const pictures = files.filter(isImageFile);
-    if (text === '' || (pictures.length > 0 && clipboardTextIsFileNames(pictures, text))) {
-      pasteFilesFromText(files);
+    const plain = pastingPlainText();
+    const own = plain ? '' : event.clipboardData.getData(RICH_TEXT_CLIPBOARD_TYPE);
+    // A link to one of the board's pages goes in as a mention of it, not as the formatting it was copied with.
+    const page = pastedBoardPage(text);
+    const formatted = own !== '' ? own : plain || profile.marks !== 'on' || page !== undefined ? undefined : pastedFormattedText(text, event.clipboardData.getData('text/html'));
+    if (formatted === undefined) {
+      const files = [...event.clipboardData.files];
+      const pictures = files.filter(isImageFile);
+      if (text === '' || (pictures.length > 0 && clipboardTextIsFileNames(pictures, text))) {
+        pasteFilesFromText(files);
+        return;
+      }
+      if (page === undefined || insertStored(pageLinkMarkup(page.name, boardPageAnchor(page.id), 'mention')) !== 'done') insertPlain(text);
       return;
     }
-    insertPlain(text);
+    if (insertStored(formatted) === 'done') return;
+    // Formatting with nothing to show inline goes in as plain text: the app's own words mid-line, else the lines with their list marks.
+    const root = box.current;
+    const midLine = textBeforeCaret(doc()) !== '' || (root !== null && caretListItem(root) !== null);
+    insertPlain(own === '' && midLine ? text : textWithListPrefixes(formatted, profile));
   };
 
   const drop = (event: DragEvent<HTMLDivElement>) => {

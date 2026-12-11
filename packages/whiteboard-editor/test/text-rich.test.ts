@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARROW_TEXT_TRANSFORM, TEXT_PROFILES, type TextProfile } from '@openartifactsai/whiteboard-core';
+import { ARROW_TEXT_TRANSFORM, TEXT_PROFILES, pastedFormattedText, type TextProfile } from '@openartifactsai/whiteboard-core';
 import {
   buildEditorNodes,
   editorBlocks,
@@ -306,4 +306,21 @@ test('web links typed into the link field', () => {
   assert.equal(normalizeTextLinkUrl(''), null);
   assert.equal(normalizeTextLinkUrl(`https://example.com/${'a'.repeat(2048)}`), null);
   assert.equal(visibleLinkHref('https://a‮b'), 'https://a\uFFFDb');
+});
+
+test('a list pasted from another app nests as it did there, as deep as lists go', () => {
+  const html = '<ul><li>a<ul><li>b<ul><li>c<ul><li>d<ul><li>e<ul><li>f</li></ul></li></ul></li></ul></li></ul></li></ul></li></ul>';
+  const stored = pastedFormattedText('a\nb\nc\nd\ne\nf', html) ?? '';
+  const depths: string[] = [];
+  const walk = (list: { items: { tokens: { text: string }[]; lists: unknown[] }[] }, depth: number): void => {
+    for (const item of list.items) {
+      depths.push(`${depth}:${item.tokens.map((token) => token.text).join('')}`);
+      for (const inner of item.lists) walk(inner as typeof list, depth + 1);
+    }
+  };
+  const [list] = editorBlocks(stored, TEXT_PROFILES.note);
+  assert.equal(list?.kind, 'ul');
+  if (list?.kind === 'ul') walk(list, 0);
+  // Lists nest five levels deep; deeper items stay at the deepest.
+  assert.deepEqual(depths, ['0:a', '1:b', '2:c', '3:d', '4:e', '4:f']);
 });

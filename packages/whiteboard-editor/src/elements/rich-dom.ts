@@ -870,19 +870,29 @@ export function copyEditorSelection(event: ClipboardEvent, root: HTMLElement, pr
 }
 
 /**
- * Inserts stored text (copied from a formatted field) at the selection,
- * formatted. Returns `false` when it does not fit the field (it holds one
- * line, or has no marks), for the caller to paste it as plain text.
+ * Inserts stored text (copied from a formatted field, or formatting read
+ * from another app's paste) at the selection, formatted. Returns `false`
+ * when it does not fit the field (it holds one line) or carries no bold,
+ * italic, underline, strike-through or link, for the caller to paste it
+ * as plain text (lists are read from that).
  */
 export function pasteStoredText(root: HTMLElement, stored: string, profile: TextProfile): boolean {
   if (profile.marks !== 'on' || stored === '' || (profile.lines === 'one' && stored.includes('\n'))) return false;
   const doc = root.ownerDocument;
   const holder = doc.createElement('div');
   renderIntoEditor(holder, stored, profile);
+  // Pasted code goes in as its words.
+  for (const code of [...holder.querySelectorAll('code')]) {
+    code.before(...code.childNodes);
+    code.remove();
+  }
+  if (holder.querySelector('a, strong, em, u, s') === null) return false;
   // The browser moves atomic chips out of the line it inserts into; they are locked again once in.
   for (const chip of holder.querySelectorAll('[contenteditable]')) chip.removeAttribute('contenteditable');
-  // One paragraph goes in as inline content, so it joins the line at the caret.
-  const only = holder.childElementCount === 1 && holder.firstElementChild?.tagName === 'DIV' ? holder.firstElementChild : holder;
+  // One paragraph (or one list item after words on the caret's line) goes in as inline content, so it joins that line.
+  const blocks = holder.querySelectorAll(':scope > div, li');
+  const [block] = blocks;
+  const only = blocks.length === 1 && block !== undefined && (block.tagName === 'DIV' || textBeforeCaret(doc) !== '') ? block : holder;
   doc.execCommand('insertHTML', false, only.innerHTML);
   lockEditorLinks(root);
   return true;

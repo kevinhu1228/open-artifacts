@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ARTIFACT_CLIPBOARD_ATTRIBUTE, clipboardTextIsFileNames, lonePictureHtml, ownClipboardHtml } from '../src/clipboard.ts';
-import { decodeHtmlEntities, htmlPieces, type HtmlPiece } from '../src/html-tags.ts';
+import { decodeHtmlEntities, htmlPieces, readHtmlText, type HtmlPiece } from '../src/html-tags.ts';
 
 const pieces = (html: string): (HtmlPiece | undefined)[] => [...htmlPieces(html)];
 
@@ -32,6 +32,34 @@ describe('reading clipboard HTML', () => {
       read.map((piece) => (piece && 'text' in piece ? piece.text : '?')),
       ['a ', '<', ' b'],
     );
+  });
+
+  it('leaves out scripts, styles and drawings with what they hold', () => {
+    const read = pieces('<style>p > b { color: red }</style><p>a<script>if (x < 1) y();</script>b</p><SVG><text>c</text></svg>d');
+    assert.deepEqual(
+      read.map((piece) => (piece === undefined ? '?' : 'text' in piece ? piece.text : 'tag' in piece ? `${piece.tag.closing ? '/' : ''}${piece.tag.name}` : '#')),
+      ['p', 'a', 'b', '/p', 'd'],
+    );
+    assert.deepEqual(pieces('<p>a<style>never closed'), [{ tag: { name: 'p', closing: false, attributes: new Map(), from: 0, to: 3 } }, { text: 'a', from: 3, to: 4 }]);
+  });
+
+  it('stops at a comment or declaration that never closes', () => {
+    assert.deepEqual(pieces('a<!-- open'), [{ text: 'a', from: 0, to: 1 }, undefined]);
+    assert.deepEqual(pieces('<!DOCTYPE html'), [undefined]);
+  });
+});
+
+describe('reading pasted text strictly', () => {
+  it('reads the references clipboard text uses', () => {
+    assert.equal(readHtmlText('Tom &amp; Jerry &mdash; &ldquo;hi&rdquo;&hellip; &#169; &#x1F600; AT&T'), 'Tom & Jerry \u2014 \u201chi\u201d\u2026 \u00a9 \u{1f600} AT&T');
+  });
+
+  it('gives up on a reference it does not know', () => {
+    assert.equal(readHtmlText('a &copy; b'), undefined);
+    assert.equal(readHtmlText('&AMP;'), undefined);
+    assert.equal(readHtmlText('&#0;'), undefined);
+    assert.equal(readHtmlText('&#xD800;'), undefined);
+    assert.equal(readHtmlText('&#x110000;'), undefined);
   });
 });
 

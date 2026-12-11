@@ -36,6 +36,8 @@ import {
   elementsToCopy,
   embedAccessKeys,
   orderCopyForReading,
+  pastedFormattedText,
+  plainPastedText,
   findFreePasteOffset,
   fittedBoxPatch,
   isElementLocked,
@@ -399,9 +401,11 @@ function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
  * Pastes text: a link on a selected picture becomes its link; otherwise a
  * link to an element of this board or to an artifact (an address, or a
  * page URL of the Shell) becomes a link card, tab-separated rows a table,
- * and anything else a block of text in the middle of the view.
+ * and anything else a block of text in the middle of the view, keeping
+ * the formatting another app's `html` carries (with ⇧⌘V, every character
+ * as typed).
  */
-export function pasteText(text: string): boolean {
+export function pasteText(text: string, html = ''): boolean {
   if (!ensureEditable()) return false;
   const picture = linkablePicture();
   const stored = storedLinkOf(text.trim());
@@ -420,11 +424,12 @@ export function pasteText(text: string): boolean {
   const anchored = elementAnchorId(stored);
   const target = anchored === undefined ? undefined : useBoard.getState().byId.get(anchored);
   const card = linkCardFromPaste(stored, content.elements, center, step, measures, target === undefined ? undefined : anchorTitle(target));
-  const element: BoardElement = card ?? table?.el ?? pastedTextShape(text, center);
+  const words = pastingPlainText() ? plainPastedText(text) : (pastedFormattedText(text, html) ?? text);
+  const element: BoardElement = card ?? table?.el ?? pastedTextShape(words, center);
   const label = element.type === 'link' ? 'Paste link' : element.type === 'table' ? 'Paste table' : 'Paste text';
   if (!addElements([element], label)) return false;
   announce(addedMessage(element.type));
-  const cut = element.type === 'shape' ? element.text !== text : element.type === 'table' && table !== undefined && table.cut;
+  const cut = element.type === 'shape' ? element.text !== words : element.type === 'table' && table !== undefined && table.cut;
   if (cut) notify(TEXT_CUT_NOTICE);
   return true;
 }
@@ -542,7 +547,7 @@ export function installClipboard(): () => void {
     }
     if (kind === 'text') {
       event.preventDefault();
-      pasteText(text);
+      pasteText(text, html);
     }
   };
 
