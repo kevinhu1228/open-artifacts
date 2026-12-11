@@ -79,6 +79,7 @@ import {
   selectedListItem,
   textBeforeCaret,
   toggleInlineStyle,
+  toggleLineMark,
   toggleListAtCaret,
   toggleListPreservingCaret,
   type MarkLocks,
@@ -495,6 +496,7 @@ function RichTextEditor({
   const locks = (): MarkLocks => ({
     bold: profile.marks !== 'on' || box.current?.hasAttribute('data-bold-off') === true,
     italic: profile.marks !== 'on',
+    lines: profile.marks !== 'on',
   });
 
   /** Whether inserting `text` over the selection keeps the stored text within the cap. */
@@ -658,6 +660,9 @@ function RichTextEditor({
         event.preventDefault();
         event.stopImmediatePropagation();
         if (type === 'formatBold' || type === 'formatItalic') toggleInlineStyle(type === 'formatBold' ? 'bold' : 'italic', locks(), root.ownerDocument);
+        // The browser's own underline and strikethrough (a menu, a key it knows) go through the board's.
+        const line = type === 'formatUnderline' ? 'underline' : type === 'formatStrikeThrough' ? 'strike' : undefined;
+        if (line !== undefined && !locks().lines) toggleLineMark(line, root.ownerDocument);
         return;
       }
       if (type === 'insertOrderedList' || type === 'insertUnorderedList') {
@@ -810,9 +815,15 @@ function RichTextEditor({
       else toggleList('ol');
       return;
     }
-    if (!event.shiftKey && (isLetterKey(event, 'b') || isLetterKey(event, 'i') || isLetterKey(event, 'u'))) {
+    // ⌘U underlines, ⇧⌘X strikes through.
+    const line = event.shiftKey ? (isLetterKey(event, 'x') ? 'strike' : undefined) : isLetterKey(event, 'u') ? 'underline' : undefined;
+    if (line !== undefined) {
       event.preventDefault();
-      if (isLetterKey(event, 'u')) return;
+      if (!event.repeat && !locks().lines) toggleLineMark(line, root.ownerDocument);
+      return;
+    }
+    if (!event.shiftKey && (isLetterKey(event, 'b') || isLetterKey(event, 'i'))) {
+      event.preventDefault();
       toggleInlineStyle(isLetterKey(event, 'b') ? 'bold' : 'italic', locks(), root.ownerDocument);
     }
   };

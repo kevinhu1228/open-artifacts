@@ -24,7 +24,7 @@
 import { Bold, Italic, Link2, List, LocateFixed } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_TEXT_PROFILE, MAX_TEXT_CHARS, anchorTitle, elementAnchor, elementAnchorId, textProfileForElement, type InlineToken } from '@openartifactsai/whiteboard-core';
-import { markCoverage, markDisabledReason, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
+import { markCoverage, markDisabledReason, type RichTextItem } from '../elements/mark-across.ts';
 import {
   LIST_PRESS_EVENT,
   LINK_CHORD_EVENT,
@@ -36,6 +36,7 @@ import {
   readSelectionFormat,
   relinkLink,
   toggleInlineStyle,
+  toggleLineMark,
   unlinkLink,
   type LinkTarget,
   type MarkLocks,
@@ -57,6 +58,7 @@ import { selectionEditable, typeIntoWhole } from '../services/whole-text.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ToolButton, type ChromeSide } from './chrome.tsx';
+import { LineMarksControl } from './LineMarks.tsx';
 
 /** Said when the link field opens. */
 export const LINK_FIELD_MESSAGES = {
@@ -135,7 +137,7 @@ function useBarAboveKeyboard(field: { readonly current: HTMLInputElement | null 
 }
 
 /** The names of the mark buttons. */
-const MARK_LABELS: Readonly<Record<TextMark, string>> = { bold: 'Bold', italic: 'Italic' };
+const MARK_LABELS: Readonly<Record<'bold' | 'italic', string>> = { bold: 'Bold', italic: 'Italic' };
 
 /** Every line's tokens of some blocks, lists included. */
 function blockLines(blocks: readonly EditorBlock[]): InlineToken[][] {
@@ -161,7 +163,7 @@ function wholeControls(item: RichTextItem, side: ChromeSide): FormatControls {
     .flatMap((token) => (token.kind === 'link' ? [token.href] : []));
   const words = item.text.trim() !== '';
   const marksOn = profile.marks === 'on';
-  const markButton = (mark: TextMark) => {
+  const markButton = (mark: 'bold' | 'italic') => {
     const reason = marksOn ? markDisabledReason(mark, item) : '';
     return (
       <ToolButton
@@ -178,10 +180,12 @@ function wholeControls(item: RichTextItem, side: ChromeSide): FormatControls {
     );
   };
   const bulleted = blocks.length > 0 && blocks.every((block) => block.kind === 'ul');
+  const line = (mark: 'underline' | 'strike') => ({ pressed: markCoverage(item.text, profile, mark).all, onClick: () => void toggleSelectionMark(mark) });
   return {
     marks: [
       markButton('bold'),
       markButton('italic'),
+      marksOn ? <LineMarksControl key="lines" side={side} keys="both" name="whole-lines" underline={line('underline')} strike={line('strike')} /> : null,
       <ToolButton
         key="link"
         label="Link"
@@ -440,8 +444,8 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
 
   const editable = selectionEditable();
   const marksOn = editable?.dataset.marks === 'on';
-  const locks: MarkLocks = { bold: !marksOn || editable?.hasAttribute('data-bold-off') === true, italic: !marksOn };
-  const format = editable ? readSelectionFormat(document, locks) : { allBold: false, allItalic: false, ul: false, ol: false };
+  const locks: MarkLocks = { bold: !marksOn || editable?.hasAttribute('data-bold-off') === true, italic: !marksOn, lines: !marksOn };
+  const format = editable ? readSelectionFormat(document, locks) : { allBold: false, allItalic: false, allUnder: false, allStruck: false, ul: false, ol: false };
   const links = editable ? (captureLinkTarget(document)?.chips ?? []) : [];
   const selection = document.getSelection();
   const linkTip = links[0]
@@ -466,6 +470,13 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
       }}
     />
   );
+  const line = (mark: 'underline' | 'strike') => ({
+    pressed: mark === 'underline' ? format.allUnder : format.allStruck,
+    onClick: () => {
+      toggleLineMark(mark);
+      bump();
+    },
+  });
   const wholeBullets = editable !== null && needsWholeBulletToggle(editable);
   const bulletsShown = editable?.hasAttribute('data-lists') === true && !(wholeBullets && cell);
 
@@ -473,6 +484,9 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
     marks: [
       markButton('bold'),
       markButton('italic'),
+      editable !== null && marksOn ? (
+        <LineMarksControl key="lines" side={side} keys="both" name="text-lines" underline={line('underline')} strike={line('strike')} onMenuClosed={() => editable.focus({ preventScroll: true })} />
+      ) : null,
       <ToolButton
         key="link"
         label="Link"

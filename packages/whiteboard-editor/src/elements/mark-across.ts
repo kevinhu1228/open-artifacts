@@ -1,11 +1,13 @@
 /**
- * ⌘B and ⌘I on selected items (not while typing): bold or italic on all
- * of each item's text at once, written as one undo step.
+ * ⌘B, ⌘I, ⌘U and ⇧⌘X on selected items (not while typing): bold, italic,
+ * underline or strikethrough on all of each item's text at once, written
+ * as one undo step.
  *
  * Works over the stored Markdown through the same round trip the editor
  * uses (`rich-text.ts`): the text becomes the editor's blocks, every word
  * run gets or loses the mark, and the blocks are written back. Code and
- * links keep their look (the stored subset cannot mark them).
+ * links keep their look, except that taking a line off takes it off them
+ * too.
  *
  * A selection turns the mark on unless every item that can take it
  * already has it throughout; turning it on skips items that already have
@@ -19,6 +21,7 @@ import {
   textProfileForElement,
   type BoardElement,
   type InlineToken,
+  type LineMark,
   type NoteElement,
   type ShapeElement,
   type TextElement,
@@ -27,8 +30,19 @@ import {
 import { capText } from './edit.ts';
 import { buildEditorNodes, editorBlocks, serializeEditorText, type EditorBlock, type EditorList, type RichNode, type RichNodeFactory } from './rich-text.ts';
 
-/** A mark ⌘B or ⌘I toggles. */
-export type TextMark = 'bold' | 'italic';
+/** A mark the format keys toggle: ⌘B, ⌘I, ⌘U, ⇧⌘X. */
+export type TextMark = 'bold' | 'italic' | 'underline' | 'strike';
+
+/** The marks that draw a line under or through words. */
+export type LineTextMark = Extract<TextMark, 'underline' | 'strike'>;
+
+/** True for underline and strikethrough. */
+export function isLineTextMark(mark: TextMark): mark is LineTextMark {
+  return mark === 'underline' || mark === 'strike';
+}
+
+/** The flag a line mark sets on a token. */
+const LINE_FLAGS: Readonly<Record<LineTextMark, LineMark>> = { underline: 'under', strike: 'struck' };
 
 /** An item whose whole text ⌘B and ⌘I format. */
 export type RichTextItem = NoteElement | ShapeElement | TextElement;
@@ -50,13 +64,15 @@ const BOLD_WEIGHT = 600;
 export const ALREADY_BOLD_MESSAGE = 'This text is already bold';
 
 /**
- * The mark a key press toggles: ⌘B or ⌘I (Ctrl elsewhere), without Shift
- * or ⌥. Latin layouts go by the letter, others by the key's place.
+ * The mark a key press toggles: ⌘B, ⌘I or ⌘U (Ctrl elsewhere), or ⇧⌘X for
+ * strikethrough; never with ⌥. Latin layouts go by the letter, others by
+ * the key's place.
  */
 export function markShortcutOf(event: MarkKeyPress): TextMark | undefined {
-  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return undefined;
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return undefined;
   const code = /^\p{Script=Latin}$/u.test(event.key) ? `Key${event.key.toUpperCase()}` : event.code;
-  return code === 'KeyB' ? 'bold' : code === 'KeyI' ? 'italic' : undefined;
+  const plain: Readonly<Record<string, TextMark>> = { KeyB: 'bold', KeyI: 'italic', KeyU: 'underline' };
+  return event.shiftKey ? (code === 'KeyX' ? 'strike' : undefined) : plain[code];
 }
 
 /** True for items whose whole text ⌘B and ⌘I format. */
@@ -93,12 +109,13 @@ function isWordToken(token: InlineToken): token is WordToken {
   return token.kind === 'text' || token.kind === 'bold' || token.kind === 'italic' || token.kind === 'bolditalic';
 }
 
-function hasMark(kind: WordKind, mark: TextMark): boolean {
-  return kind === 'bolditalic' || kind === mark;
+function hasMark(token: WordToken, mark: TextMark): boolean {
+  if (isLineTextMark(mark)) return token[LINE_FLAGS[mark]] === true;
+  return token.kind === 'bolditalic' || token.kind === mark;
 }
 
-/** A word kind with a mark added or taken away. */
-function withMark(kind: WordKind, mark: TextMark, on: boolean): WordKind {
+/** A word kind with bold or italic added or taken away. */
+function withMark(kind: WordKind, mark: 'bold' | 'italic', on: boolean): WordKind {
   const bold = mark === 'bold' ? on : kind === 'bold' || kind === 'bolditalic';
   const italic = mark === 'italic' ? on : kind === 'italic' || kind === 'bolditalic';
   return bold && italic ? 'bolditalic' : bold ? 'bold' : italic ? 'italic' : 'text';
@@ -227,7 +244,7 @@ function profileOf(element: RichTextItem): TextProfile {
 /** Whether stored text has words, and whether all of them carry a mark. */
 export function markCoverage(text: string, profile: TextProfile, mark: TextMark): { words: boolean; all: boolean } {
   const words = visibleWords(editorBlocks(text, profile));
-  return { words: words.length > 0, all: words.length > 0 && words.every((token) => hasMark(token.kind, mark)) };
+  return { words: words.length > 0, all: words.length > 0 && words.every((token) => hasMark(token, mark)) };
 }
 
 /**
@@ -239,16 +256,35 @@ export function toggleMarkInText(text: string, profile: TextProfile, mark: TextM
   let changed = false;
   const next = mapBlockTokens(blocks, (tokens) =>
     tokens.map((token) => {
-      if (!isWordToken(token) || token.text.trim() === '') return token;
-      const kind = withMark(token.kind, mark, on);
-      if (kind === token.kind) return token;
-      changed = true;
-      return { ...token, kind };
+      const marked = markedToken(token, mark, on);
+      changed ||= marked !== token;
+      return marked;
     }),
   );
   if (!changed) return undefined;
   const fitted = fitBlocks(next, profile, profile.cap);
   return fitted.text === text ? undefined : fitted;
+}
+
+/**
+ * A token with a mark put on or taken off (the same token when nothing
+ * changes). Bold and italic go on words only. A line goes on words with
+ * something to see, and off blank ones; taken off, it comes off code and
+ * links as well.
+ */
+function markedToken(token: InlineToken, mark: TextMark, on: boolean): InlineToken {
+  if (!isLineTextMark(mark)) {
+    if (!isWordToken(token) || token.text.trim() === '') return token;
+    const kind = withMark(token.kind, mark, on);
+    return kind === token.kind ? token : { ...token, kind };
+  }
+  const flag = LINE_FLAGS[mark];
+  const wanted = on && isWordToken(token) ? token.text.trim() !== '' : on ? token[flag] === true : false;
+  if ((token[flag] === true) === wanted) return token;
+  const next: InlineToken = { ...token };
+  if (wanted) next[flag] = true;
+  else delete next[flag];
+  return next;
 }
 
 /** What {@link toggleMarkAcross} changes. */
@@ -277,7 +313,7 @@ export function markAcrossState(elements: readonly RichTextItem[], mark: TextMar
 
 /** Whether some of the items' words carry a mark (a half-pressed button when not all do). */
 export function markSomewhere(elements: readonly RichTextItem[], mark: TextMark): boolean {
-  return elements.some((element) => visibleWords(editorBlocks(element.text, profileOf(element))).some((token) => hasMark(token.kind, mark)));
+  return elements.some((element) => visibleWords(editorBlocks(element.text, profileOf(element))).some((token) => hasMark(token, mark)));
 }
 
 /**

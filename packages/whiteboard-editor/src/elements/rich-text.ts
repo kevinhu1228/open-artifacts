@@ -149,6 +149,12 @@ function styleSays(node: RichNode, ...parts: string[]): boolean {
   return parts.every((part) => style.includes(part));
 }
 
+/** Elements that underline their words: `<u>`, or an underline style on anything but a link. */
+export const UNDER_ELEMENT_SELECTOR = ['u', ':not(a)[style*="text-decoration"][style*="underline"]'].join(',');
+
+/** Elements that strike through their words: `<s>`, `<strike>`, `<del>`, or a line-through style. */
+export const STRUCK_ELEMENT_SELECTOR = ['s', 'strike', 'del', '[style*="text-decoration"][style*="line-through"]'].join(',');
+
 /** Whether a tag is one {@link STYLED_TAGS} names. */
 function isStyledTag(tag: string): boolean {
   return (STYLED_TAGS as readonly string[]).includes(tag.toLowerCase());

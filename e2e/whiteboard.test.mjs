@@ -3735,6 +3735,13 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const els = {
         lined: { type: 'note', x: 0, y: 0, w: 200, h: 180, color: 'yellow', text: '~~old~~ plan <u>today</u>', tilt: 0 },
         typed: { type: 'note', x: 300, y: 0, w: 200, h: 180, color: 'yellow', text: 'a', tilt: 0 },
+        keyed: { type: 'note', x: 600, y: 0, w: 200, h: 180, color: 'yellow', text: 'plain words', tilt: 0 },
+        whole: { type: 'note', x: 0, y: 300, w: 200, h: 180, color: 'yellow', text: 'whole', tilt: 0 },
+        s1: { type: 'note', x: 300, y: 300, w: 180, h: 180, color: 'yellow', text: 'one', tilt: 0 },
+        s2: { type: 'note', x: 520, y: 300, w: 180, h: 180, color: 'yellow', text: '<u>two</u>', tilt: 0 },
+        menu: { type: 'note', x: 0, y: 600, w: 200, h: 180, color: 'yellow', text: 'menu words', tilt: 0 },
+        half: { type: 'note', x: 300, y: 600, w: 200, h: 180, color: 'yellow', text: 'plain <u>words</u>', tilt: 0 },
+        chip: { type: 'note', x: 600, y: 600, w: 200, h: 180, color: 'yellow', text: '~~see [docs](https://example.com/docs)~~', tilt: 0 },
       };
       fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Struck and underlined', order: Object.keys(els) }));
       for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
@@ -3773,6 +3780,123 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await until(() => stored('typed').text.replaceAll('\u200c', '') === '~~x~~'), `stored: ${JSON.stringify(stored('typed').text)}`);
         assert.ok(stored('typed').text.includes('\u200c'), 'the tildes are stored so they read back as typed');
         assert.ok(await p.waitFor(`${byId('typed')}.textContent.includes('~~x~~') && !${byId('typed')}.querySelector('s')`, 5000), 'the note shows the tildes, nothing struck');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('underlines with ⌘U and strikes through with ⇧⌘X while typing', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('keyed'), 10000));
+        await openEditor(p, 'keyed');
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        await p.press('u', mod);
+        const lined = sel => `[...document.activeElement.querySelectorAll('${sel}')].map(e => e.textContent).join('')`;
+        assert.ok(await p.waitFor(`${lined('u')} === 'plain words'`, 5000), `underlined: ${await p.evaluate(lined('u'))}`);
+        await p.press('x', { ...mod, shift: true });
+        assert.ok(await p.waitFor(`${lined('s,strike')} === 'plain words'`, 5000), `struck: ${await p.evaluate(lined('s,strike'))}`);
+        assert.equal(await p.evaluate(lined('u')), 'plain words', 'the underline stays');
+        assert.equal(await p.evaluate(`document.getSelection().toString()`), 'plain words', 'the selection is kept');
+        await p.press('Escape');
+        assert.ok(await until(() => stored('keyed').text === '~~<u>plain words</u>~~'), `stored: ${stored('keyed').text}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('strikes through typed words from the line menu, and typing goes on in the text', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('menu'), 10000));
+        await openEditor(p, 'menu');
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        const trigger = `document.querySelector('[data-wb-lines="text-lines-menu"]')`;
+        assert.ok(await p.waitFor(`!!${trigger}`, 5000), 'the format bar has the line menu while typing');
+        const pressMiddle = async expr => {
+          const [x, y] = await p.evaluate(`(b => [b.left + b.width / 2, b.top + b.height / 2])(${expr}.getBoundingClientRect())`);
+          await p.click(x, y);
+        };
+        await pressMiddle(trigger);
+        const item = name => `[...document.querySelectorAll('[role^="menuitem"]')].find(e => e.textContent.includes('${name}'))`;
+        assert.ok(await p.waitFor(`!!${item('Strikethrough')}`, 5000), 'the menu opens');
+        await pressMiddle(item('Strikethrough'));
+        const struck = `[...document.querySelector('#wb-menu [contenteditable="true"]')?.querySelectorAll('s,strike') ?? []].map(e => e.textContent).join('')`;
+        assert.ok(await p.waitFor(`${struck} === 'menu words'`, 5000), `struck: ${await p.evaluate(struck)}`);
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true && document.activeElement.closest('#wb-menu') !== null`, 5000), 'the text has the focus again');
+        assert.equal(await p.evaluate(`document.getSelection().toString()`), 'menu words', 'the selection is kept');
+        await p.press('End');
+        await p.type('!');
+        await p.press('Escape');
+        assert.ok(await until(() => stored('menu').text.startsWith('~~menu words') && stored('menu').text.replaceAll('~~', '') === 'menu words!'), `stored: ${stored('menu').text}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the underline of some words when the rest is struck through, then underlines all of it', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('half'), 10000));
+        await openEditor(p, 'half');
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        await p.press('x', { ...mod, shift: true });
+        const lined = sel => `[...document.activeElement.querySelectorAll('${sel}')].map(e => e.textContent).join('')`;
+        assert.ok(await p.waitFor(`${lined('s,strike')} === 'plain words'`, 5000), `struck: ${await p.evaluate(lined('s,strike'))}`);
+        assert.equal(await p.evaluate(lined('u')), 'words', 'the underlined word keeps its line');
+        await p.press('u', mod);
+        assert.ok(await p.waitFor(`${lined('u')} === 'plain words'`, 5000), `underlined: ${await p.evaluate(lined('u'))}`);
+        assert.equal(await p.evaluate(lined('s,strike')), 'plain words', 'the strikethrough stays');
+        await p.press('Escape');
+        assert.ok(await until(() => stored('half').text === '~~<u>plain words</u>~~'), `stored: ${stored('half').text}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('takes a line off a link in the selection too', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('chip'), 10000));
+        await openEditor(p, 'chip');
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        await p.press('x', { ...mod, shift: true });
+        await p.press('Escape');
+        assert.ok(await until(() => stored('chip').text === 'see [docs](https://example.com/docs)'), `stored: ${stored('chip').text}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('puts a line on a whole note from the menu beside the underline button', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('whole'), 10000));
+        const box = await rectOf(p, 'whole');
+        await p.click(box.x + box.w / 2, box.y + box.h / 2);
+        assert.ok(await p.waitFor(`${selection} === '["whole"]'`, 5000));
+        const menu = `document.querySelector('[data-wb-lines="whole-lines-menu"]')`;
+        assert.ok(await p.waitFor(`${menu}?.getAttribute('aria-label') === 'Underline or strikethrough'`, 5000), 'the bar has the line menu');
+        assert.equal(await p.evaluate(`document.querySelector('[data-wb-lines="whole-lines-underline"]')?.getAttribute('aria-label')`), 'Underline', 'underline is shown first');
+        await p.evaluate(`${menu}.click()`);
+        const item = name => `[...document.querySelectorAll('[role^="menuitem"]')].find(e => e.textContent.includes('${name}'))`;
+        assert.ok(await p.waitFor(`${item('Underline')} && ${item('Strikethrough')}`, 5000), 'the menu has both lines');
+        await p.evaluate(`${item('Strikethrough')}.click()`);
+        assert.ok(await until(() => stored('whole').text === '~~whole~~'), `stored: ${stored('whole').text}`);
+        const strikeButton = `document.querySelector('[data-wb-lines="whole-lines-strike"]')`;
+        assert.ok(await p.waitFor(`${strikeButton}?.getAttribute('aria-pressed') === 'true'`, 5000), 'then the button shows strikethrough, pressed');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('underlines several notes with ⌘U unless all of them are underlined already', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('s1')} && ${byId('s2')}`, 10000));
+        const [a, b] = [await rectOf(p, 's1'), await rectOf(p, 's2')];
+        await p.click(a.x + a.w / 2, a.y + a.h / 2);
+        await p.click(b.x + b.w / 2, b.y + b.h / 2, { shift: true });
+        assert.ok(await p.waitFor(`JSON.parse(${selection}).length === 2`, 5000), 'both notes are selected');
+        assert.ok(await p.waitFor(`!!document.querySelector('[data-wb-lines="several-lines"]')`, 5000), 'the bar has the line control for several items');
+        await p.press('u', mod);
+        assert.ok(await until(() => stored('s1').text === '<u>one</u>' && stored('s2').text === '<u>two</u>'), `both underlined: ${stored('s1').text} / ${stored('s2').text}`);
+        await p.press('u', mod);
+        assert.ok(await until(() => stored('s1').text === 'one' && stored('s2').text === 'two'), `then neither: ${stored('s1').text} / ${stored('s2').text}`);
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

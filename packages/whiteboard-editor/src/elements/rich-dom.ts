@@ -20,6 +20,8 @@ import {
   BLOCK_TAG_PATTERN,
   BOLD_ELEMENT_SELECTOR,
   ITALIC_ELEMENT_SELECTOR,
+  STRUCK_ELEMENT_SELECTOR,
+  UNDER_ELEMENT_SELECTOR,
   buildEditorNodes,
   editorBlocks,
   listShortcutOf,
@@ -175,6 +177,8 @@ export function runEditCommand(doc: Document, command: string, value?: string): 
 export interface MarkLocks {
   bold: boolean;
   italic: boolean;
+  /** Underline and strikethrough. */
+  lines: boolean;
 }
 
 /** Focuses the editing surface the selection is in (a chrome button may hold focus). */
@@ -255,13 +259,21 @@ export function toggleInlineStyle(style: 'bold' | 'italic', locks: MarkLocks, do
     runEditCommand(doc, style);
     return;
   }
+  commandFromFirstUnmarked(doc, root, selection, style === 'bold' ? BOLD_ELEMENT_SELECTOR : ITALIC_ELEMENT_SELECTOR, style);
+}
+
+/**
+ * Runs a mark's command over the selection from its first words without
+ * the mark (or that are not a chip), then puts the selection back.
+ */
+function commandFromFirstUnmarked(doc: Document, root: HTMLElement, selection: Selection, markSelector: string, command: string): void {
   const range = selection.getRangeAt(0);
-  const stretches = selectedStretches(root, range, style === 'bold' ? BOLD_ELEMENT_SELECTOR : ITALIC_ELEMENT_SELECTOR);
+  const stretches = selectedStretches(root, range, markSelector);
   const first = stretches[0];
   const last = stretches[stretches.length - 1];
   const from = stretches.find((stretch) => !stretch.chip && !stretch.marked) ?? stretches.find((stretch) => !stretch.chip);
   if (first === undefined || last === undefined || from === undefined || from === first) {
-    runEditCommand(doc, style);
+    runEditCommand(doc, command);
     return;
   }
   const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
@@ -277,14 +289,88 @@ export function toggleInlineStyle(style: 'bold' | 'italic', locks: MarkLocks, do
     else selection.setBaseAndExtent(span.startContainer, span.startOffset, span.endContainer, span.endOffset);
   };
   select(from.start, false);
-  runEditCommand(doc, style);
+  runEditCommand(doc, command);
   select(first.start, backward);
 }
 
-/** What the selection shows: bold or italic all over, in a bulleted or numbered list. */
+/** Each line: the command that draws it and the elements that show it. */
+const LINES = {
+  underline: { command: 'underline', shownBy: UNDER_ELEMENT_SELECTOR },
+  strike: { command: 'strikeThrough', shownBy: STRUCK_ELEMENT_SELECTOR },
+} as const;
+
+/** Whether a text node is drawn with a line (its element or one around it shows it). */
+function drawnWith(text: Node, shownBy: string): boolean {
+  return text.parentElement?.closest(shownBy) != null;
+}
+
+/**
+ * Underlines or strikes through the selection, or takes the line off when
+ * every selected word has it. Taking it off also takes it off the chips
+ * (code, links) in the selection. Words with the other line keep it.
+ * At a caret, the next words typed get (or lose) the line.
+ */
+export function toggleLineMark(mark: 'underline' | 'strike', doc: Document = document): void {
+  focusSelectionEditable(doc);
+  const line = LINES[mark];
+  const otherLine = LINES[mark === 'underline' ? 'strike' : 'underline'];
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed || root === null) {
+    runEditCommand(doc, line.command);
+    return;
+  }
+  const covered = coveredTexts(root, selection.getRangeAt(0));
+  const words = covered.filter(({ text }) => !inChip(text));
+  const adding = words.some(({ text }) => !drawnWith(text, line.shownBy));
+  let chipsChanged = false;
+  if (!adding) {
+    const chips = new Set(covered.flatMap(({ text }) => elementOf(text)?.closest('[contenteditable="false"]') ?? []));
+    for (const chip of chips)
+      for (const drawn of chip.querySelectorAll(line.shownBy)) {
+        drawn.replaceWith(...drawn.childNodes);
+        chipsChanged = true;
+      }
+  }
+  const [head] = words;
+  const tail = words.at(-1);
+  if (head === undefined || tail === undefined) {
+    if (chipsChanged) root.dispatchEvent(new Event('input', { bubbles: true }));
+    else runEditCommand(doc, line.command);
+    return;
+  }
+  if (!words.some(({ text }) => drawnWith(text, otherLine.shownBy))) {
+    commandFromFirstUnmarked(doc, root, selection, line.shownBy, line.command);
+    return;
+  }
+  // Some words have the other line, which the browser can drop along the way: each
+  // word run is set on its own, and the other line put back where it went missing.
+  const pick = (start: number, end: number): Range => {
+    const span = doc.createRange();
+    span.setStart(...pointAtChars(root, start, true));
+    span.setEnd(...pointAtChars(root, end, false));
+    selection.removeAllRanges();
+    selection.addRange(span);
+    return span;
+  };
+  const ensure = (start: number, end: number, which: typeof line, wanted: boolean): void => {
+    const shown = coveredTexts(root, pick(start, end)).some(({ text }) => drawnWith(text, which.shownBy));
+    if (shown !== wanted) runEditCommand(doc, which.command);
+  };
+  const runs = words.map(({ text, start, end }) => ({ start, end, other: drawnWith(text, otherLine.shownBy) }));
+  for (const run of runs) {
+    ensure(run.start, run.end, line, adding);
+    if (run.other) ensure(run.start, run.end, otherLine, true);
+  }
+  pick(head.start, tail.end);
+}
+
+/** What the selection shows: bold, italic, underlined or struck all over, in a bulleted or numbered list. */
 export interface SelectionFormat {
   allBold: boolean;
   allItalic: boolean;
+  allUnder: boolean;
+  allStruck: boolean;
   ul: boolean;
   ol: boolean;
 }
@@ -294,12 +380,14 @@ export interface SelectionFormat {
  * character has it (at a caret, when typing would get it).
  */
 export function readSelectionFormat(doc: Document = document, locks?: MarkLocks): SelectionFormat {
-  const state: SelectionFormat = { allBold: false, allItalic: false, ul: false, ol: false };
+  const state: SelectionFormat = { allBold: false, allItalic: false, allUnder: false, allStruck: false, ul: false, ol: false };
   const selection = doc.getSelection();
   const range = selection && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
   if (!range && locks && selection?.rangeCount) {
     if (!locks.bold && doc.queryCommandState('bold')) state.allBold = true;
     if (!locks.italic && doc.queryCommandState('italic')) state.allItalic = true;
+    if (!locks.lines && doc.queryCommandState('underline')) state.allUnder = true;
+    if (!locks.lines && doc.queryCommandState('strikeThrough')) state.allStruck = true;
   }
   let editable: HTMLElement | null = null;
   for (let node: Node | null = range ? range.commonAncestorContainer : (selection?.anchorNode ?? null); node && node.nodeType !== Node.DOCUMENT_NODE; node = node.parentNode) {
@@ -311,12 +399,16 @@ export function readSelectionFormat(doc: Document = document, locks?: MarkLocks)
     }
     if (element.matches(BOLD_ELEMENT_SELECTOR)) state.allBold = true;
     if (element.matches(ITALIC_ELEMENT_SELECTOR)) state.allItalic = true;
+    if (element.matches(UNDER_ELEMENT_SELECTOR)) state.allUnder = true;
+    if (element.matches(STRUCK_ELEMENT_SELECTOR)) state.allStruck = true;
     if (!state.ul && !state.ol && element.tagName === 'UL') state.ul = true;
     else if (!state.ul && !state.ol && element.tagName === 'OL') state.ol = true;
   }
   if (editable && range) {
     let bold = true;
     let italic = true;
+    let under = true;
+    let struck = true;
     let ul = true;
     let ol = true;
     let sawText = false;
@@ -332,9 +424,13 @@ export function readSelectionFormat(doc: Document = document, locks?: MarkLocks)
       if (typed.size > 0 && !typed.has(text)) continue;
       bold &&= !!parent?.closest(BOLD_ELEMENT_SELECTOR);
       italic &&= !!parent?.closest(ITALIC_ELEMENT_SELECTOR);
+      under &&= !!parent?.closest(UNDER_ELEMENT_SELECTOR);
+      struck &&= !!parent?.closest(STRUCK_ELEMENT_SELECTOR);
     }
     state.allBold ||= sawText && bold;
     state.allItalic ||= sawText && italic;
+    state.allUnder ||= sawText && under;
+    state.allStruck ||= sawText && struck;
     if (!state.ul && !state.ol) {
       state.ul = sawText && ul;
       state.ol = sawText && !ul && ol;

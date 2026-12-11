@@ -1,10 +1,11 @@
 /**
- * ⌘B / ⌘I on the selection (not while typing): bold or italic on the whole
- * text of the selected notes, shapes and texts, as one "Edit text" undo
+ * ⌘B, ⌘I, ⌘U and ⇧⌘X on the selection (not while typing): bold, italic,
+ * underline or strikethrough on the whole text of the selected notes,
+ * shapes and texts, as one "Edit text" undo
  * step (see `elements/mark-across.ts` for which way it goes). Notes and
  * shapes grow to fit the marked text where there is room, as after typing.
- * A table selected on its own gets the mark on every cell with words, as
- * one cell step.
+ * A table selected on its own gets bold or italic on every cell with
+ * words, as one cell step.
  */
 
 import {
@@ -18,7 +19,7 @@ import {
   type ShapeElement,
   type TableElement,
 } from '@openartifactsai/whiteboard-core';
-import { markDisabledReason, richTextTargets, toggleMarkAcross, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
+import { isLineTextMark, markDisabledReason, richTextTargets, toggleMarkAcross, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
 import { tableCellShape } from '../export/look.ts';
 import { useSelection } from '../state/selection.ts';
 import { tableEditor } from './table-edits.ts';
@@ -40,7 +41,8 @@ export function toggleSelectionMark(mark: TextMark, repeat = false): boolean {
   if (!canEditBoard() || useTool.getState().commentMode) return false;
   const selected = selectedElements();
   const [table] = selected;
-  if (selected.length === 1 && table?.type === 'table' && useSelection.getState().editing === null) {
+  // A table selected alone takes bold and italic on its cells; lines are for notes, shapes and texts.
+  if (!isLineTextMark(mark) && selected.length === 1 && table?.type === 'table' && useSelection.getState().editing === null) {
     if (!repeat) toggleTableMark(table.id, mark);
     return true;
   }

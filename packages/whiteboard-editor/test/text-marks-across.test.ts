@@ -1,5 +1,5 @@
 /**
- * ⌘B and ⌘I on selected items (`elements/mark-across.ts`): which items
+ * ⌘B, ⌘I, ⌘U and ⇧⌘X on selected items (`elements/mark-across.ts`): which items
  * take them, which way a mixed selection goes, and the stored text each
  * item ends with.
  */
@@ -131,5 +131,32 @@ describe('markAcrossState', () => {
   it('tells a half-marked set from an unmarked one', () => {
     assert.equal(markSomewhere([note('n1', 'a **b**'), note('n2', 'c')], 'bold'), true);
     assert.equal(markSomewhere([note('n1', 'a *b*'), note('n2', 'c')], 'bold'), false);
+  });
+});
+
+describe('underline and strikethrough over whole items', () => {
+  const profile = TEXT_PROFILES.note;
+
+  it('reads ⌘U and ⇧⌘X, leaving ⇧⌘U to the link key', () => {
+    assert.equal(markShortcutOf(key('u')), 'underline');
+    assert.equal(markShortcutOf(key('x', { shiftKey: true })), 'strike');
+    assert.equal(markShortcutOf(key('X', { shiftKey: true })), 'strike');
+    assert.equal(markShortcutOf(key('u', { shiftKey: true })), undefined);
+    assert.equal(markShortcutOf(key('x')), undefined);
+  });
+
+  it('puts a line on the words, not on code or links, and takes it off all of them', () => {
+    assert.equal(toggleMarkInText('ship `it` and [docs](https://x.dev) **today**', profile, 'underline', true)?.text, '<u>ship</u> `it` <u>and</u> [docs](https://x.dev) <u>**today**</u>');
+    assert.equal(toggleMarkInText('<u>ship `it`</u> and ~~[docs](https://x.dev)~~', profile, 'strike', false)?.text, '<u>ship `it`</u> and [docs](https://x.dev)');
+    assert.equal(toggleMarkInText('<u>a</u>', profile, 'strike', true)?.text, '~~<u>a</u>~~');
+    assert.deepEqual(markCoverage('<u>a</u> `b`', profile, 'underline'), { words: true, all: true });
+    assert.deepEqual(markCoverage('<u>a</u> b', profile, 'underline'), { words: true, all: false });
+  });
+
+  it('turns a line on across items unless all have it, skipping those that do', () => {
+    const items = [note('n1', '<u>a</u>'), note('n2', 'b')];
+    assert.equal(markAcrossState(items, 'underline'), false);
+    assert.deepEqual([...toggleMarkAcross(items, 'underline').texts], [['n2', '<u>b</u>']]);
+    assert.deepEqual([...toggleMarkAcross([note('n1', '~~a~~'), note('n2', '~~b~~')], 'strike').texts], [['n1', 'a'], ['n2', 'b']]);
   });
 });

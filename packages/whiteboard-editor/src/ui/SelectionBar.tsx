@@ -142,6 +142,7 @@ import { sharedDrawingStyle, styleMenuDrawings } from '../lib/style-menu.ts';
 import { FormatBar } from './FormatBar.tsx';
 import { useCoarsePointer } from './hooks.ts';
 import { ShapeKindIcon } from './icons.tsx';
+import { LineMarksControl } from './LineMarks.tsx';
 import { linkAction, selectionLinks } from './selection-links.ts';
 import { VideoControls } from './VideoControls.tsx';
 import { replaceImageFile } from '../services/files.ts';
@@ -477,15 +478,22 @@ const SEVERAL_MARKS_MIN_WIDTH = 520;
 
 /**
  * Bold and italic for what is selected when it is not typed in: several
- * items' texts, or a table's cells. A table half marked shows them half
- * pressed. Nothing to mark: no buttons.
+ * items' texts, or a table's cells; several items also get underline and
+ * strikethrough. A table half marked shows them half pressed. Nothing to
+ * mark: no buttons.
  */
 function severalMarkButtons(selected: readonly BoardElement[], side: ChromeSide): ReactNode[] {
   const [only] = selected;
   const table = selected.length === 1 && only?.type === 'table' ? only : undefined;
   if (table === undefined && selected.length < 2) return [];
   const items: RichTextItem[] = table !== undefined ? tableCellItems(table) : selected.filter(isRichTextItem);
-  return (['bold', 'italic'] as const satisfies readonly TextMark[]).flatMap((mark) => {
+  const under = table === undefined ? markAcrossState(items, 'underline') : undefined;
+  const line = (mark: 'underline' | 'strike', pressed: boolean) => ({ pressed, onClick: () => void toggleSelectedItemsMark(mark) });
+  const lines =
+    under === undefined
+      ? []
+      : [<LineMarksControl key="several-lines" side={side} keys="both" name="several-lines" underline={line('underline', under)} strike={line('strike', markAcrossState(items, 'strike') === true)} />];
+  const marks = (['bold', 'italic'] as const satisfies readonly TextMark[]).flatMap((mark) => {
     const state = markAcrossState(items, mark);
     if (state === undefined) return [];
     const mixed = table !== undefined && state === false && markSomewhere(items, mark);
@@ -503,6 +511,7 @@ function severalMarkButtons(selected: readonly BoardElement[], side: ChromeSide)
       />,
     ];
   });
+  return [...marks, ...lines];
 }
 
 /** A block kind's name. */
