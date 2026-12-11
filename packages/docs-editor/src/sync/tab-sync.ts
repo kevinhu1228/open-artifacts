@@ -215,6 +215,8 @@ export class TabSync {
   private localEdits = 0;
   /** When this page made each character and block it wrote, for a while. */
   private readonly madeAt = new Map<string, number>();
+  /** The rev at which each of those reached the server. */
+  private readonly landedAt = new Map<string, number>();
 
   get editCount(): number {
     return this.localEdits;
@@ -266,6 +268,13 @@ export class TabSync {
     this.events.suggestions?.(tab.suggestions);
     this.forgetOnline = listenOnline(() => this.tryNow());
     if (this.wal && !reader) void this.recover();
+  }
+
+  /** Whether this page made `id` and it reached the server after rev `rev` (or hasn't yet). */
+  madeAfter(id: string, rev: number): boolean {
+    if (!this.madeAt.has(id)) return false;
+    const landed = this.landedAt.get(id);
+    return landed === undefined || landed > rev;
   }
 
   /** Whether this page made the character or block `id` within the last `ms`. */
@@ -429,7 +438,11 @@ export class TabSync {
   private enqueue(ops: Json[], undo?: boolean): void {
     this.localEdits++;
     const now = Date.now();
-    for (const [id, at] of this.madeAt) if (now - at > MADE_KEPT_MS) this.madeAt.delete(id);
+    for (const [id, at] of this.madeAt) {
+      if (now - at <= MADE_KEPT_MS) continue;
+      this.madeAt.delete(id);
+      this.landedAt.delete(id);
+    }
     for (const id of idsOfOps(ops)) this.madeAt.set(id, now);
     const seq = this.wal?.append(ops);
     this.queued.push({ ops, at: Date.now(), ...(seq !== undefined ? { seq } : {}), ...(undo ? { undo: true } : {}) });
@@ -529,6 +542,7 @@ export class TabSync {
       this.queued.splice(0, sent.items.length);
       this.wal?.done(seqsOf(sent.items));
       const rev = typeof answer.rev === 'number' ? answer.rev : undefined;
+      if (rev !== undefined) for (const id of idsOfOps(sent.items.flatMap(item => item.ops))) this.landedAt.set(id, rev);
       if (rev !== undefined) {
         // A rev past ours plus this write: someone else wrote in between.
         if (rev > this.rev + (answer.noop || answer.replayed ? 0 : 1)) this.stale = true;

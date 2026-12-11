@@ -1131,9 +1131,22 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       await page.press('End');
       await page.type(' We start Monday.');
       assert.ok(await until(async () => (await view()).includes('We start Monday.'), 10000), 'the typed words are saved');
+      // The agent reads the words, then rewrites the paragraph without them: it saw them, so nothing is offered.
+      const read = await view();
+      const seen = /<paragraph id='([^']+)' h='([^']+)'[^>]*>(?:(?!<\/paragraph>).)*The plan is set/s.exec(read);
+      assert.ok(seen, 'the paragraph is found');
+      const rev = Number(/<doc rev='(\d+)'/.exec(read)?.[1]);
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ifRev: rev, ops: [{ op: 'replace', target: { kind: 'blocks', ids: [seen[1]] }, ifHash: seen[2], with: { as: 'markdown', from: { kind: 'blocks', content: 'The plan is set.' } } }] })]);
+      assert.ok(await until(async () => !(await view()).includes('We start Monday.'), 10000), 'the agent took the words out');
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      assert.doesNotMatch(await page.evaluate(toastText), /Agent’s edit removed text you added/, 'words the agent read are not offered back');
+      // Typed again, then rewritten without a read: those words went unseen.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'The plan is set.')`);
+      await page.press('End');
+      await page.type(' We start Monday.');
+      assert.ok(await until(async () => (await view()).includes('We start Monday.'), 10000), 'the typed words are saved again');
       const id = /<paragraph id='([^']+)'[^>]*>(?:(?!<\/paragraph>).)*The plan is set/s.exec(await view())?.[1];
-      assert.ok(id, 'the paragraph is found');
-      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'blocks', ids: [id] }, force: true, with: { as: 'markdown', from: { kind: 'blocks', content: 'The plan is set.' } } }] })]);
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ifRev: rev, ops: [{ op: 'replace', target: { kind: 'blocks', ids: [id] }, force: true, with: { as: 'markdown', from: { kind: 'blocks', content: 'The plan is set.' } } }] })]);
       assert.ok(await page.waitFor(`(${toastText}).includes('Agent’s edit removed text you added')`, 10000), 'the page offers the words back');
       assert.match(await page.evaluate(toastText), /“\u2068We start Monday\.\u2069”/);
       await clickInEditor(page, `[...document.querySelectorAll('[data-toast] button')].find(button => button.textContent.trim() === 'Restore your text')`);

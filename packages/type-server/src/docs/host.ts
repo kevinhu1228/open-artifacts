@@ -547,7 +547,8 @@ export class DocHost {
   private agentCallNow(call: unknown): CallOutcome {
     const before = new Map(this.store.tabIds().map((tabId) => [tabId, this.store.doc(tabId)] as const));
     const outcome = runCall(this.store, call, this.options.owner);
-    if (outcome.changes) this.announce(outcome.changes, { by: 'agent', touched: touchedBlocks(before, this.store, outcome.changes.tabs ?? []) });
+    const base = namedRev(call);
+    if (outcome.changes) this.announce(outcome.changes, { by: 'agent', touched: touchedBlocks(before, this.store, outcome.changes.tabs ?? []), ...(base !== undefined ? { base } : {}) });
     return outcome;
   }
 
@@ -564,7 +565,7 @@ export class DocHost {
   }
 
   /** Tells the open pages what changed (an import, an agent's call, a restore, a page's write). */
-  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]> }): void {
+  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]>; base?: number }): void {
     for (const tabId of changes.tabs ?? []) {
       let rev: number;
       try {
@@ -582,6 +583,7 @@ export class DocHost {
           ...(source.sess ? { sess: source.sess } : {}),
           ...(source.opId ? { opId: source.opId } : {}),
           ...(blocks?.length ? { blocks } : {}),
+          ...(source.base !== undefined ? { base: source.base } : {}),
         },
         source.except,
       );
@@ -590,3 +592,15 @@ export class DocHost {
     if (changes.project) this.options.emit({ kind: 'project', project: this.projectNow() });
   }
 }
+
+/** The oldest rev an agent's call names as read (`ifRev` on its payload or its ops), if it names one. */
+function namedRev(call: unknown): number | undefined {
+  const payload = (call as { payload?: unknown } | null)?.payload;
+  if (!payload || typeof payload !== 'object') return undefined;
+  const { ifRev, ops } = payload as { ifRev?: unknown; ops?: unknown };
+  const revs = [ifRev, ...(Array.isArray(ops) ? ops.map(op => (op && typeof op === 'object' ? (op as { ifRev?: unknown }).ifRev : undefined)) : [])]
+    .map(rev => (typeof rev === 'string' && rev.trim() ? Number(rev) : rev))
+    .filter((rev): rev is number => typeof rev === 'number' && Number.isInteger(rev) && rev >= 0);
+  return revs.length ? Math.min(...revs) : undefined;
+}
+

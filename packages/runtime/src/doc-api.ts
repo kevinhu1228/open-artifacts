@@ -183,6 +183,8 @@ export interface DocTabFrame {
   opId?: string;
   /** The blocks the write changed, added or removed (the agent's writes). */
   blocks?: string[];
+  /** The rev an agent's write named as the one it read (its `ifRev`): what the page wrote after it went unseen. */
+  base?: number;
 }
 
 /** The doc's name, tabs or display record changed. */

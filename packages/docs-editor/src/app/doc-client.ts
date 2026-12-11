@@ -183,8 +183,12 @@ export class DocClient {
       case 'tab': {
         const open = this.open.get(frame.tab);
         // The person's own words in the blocks an agent's write names, to see once it is read whether it took them out.
-        if (open && frame.by === 'agent' && frame.blocks?.length) {
-          const runs = ownRuns(open.sync.shadow, frame.blocks, char => open.sync.madeWithin(char, JUST_TYPED_MS));
+        // A frame already read is in the shadow: its words are gone from it by now.
+        if (open && frame.by === 'agent' && frame.blocks?.length && frame.rev > open.sync.serverRev) {
+          // Words that reached the server after the rev the write read went unseen; without one, words just typed.
+          const base = frame.base;
+          const unseen = base !== undefined ? (char: string) => open.sync.madeAfter(char, base) : (char: string) => open.sync.madeWithin(char, JUST_TYPED_MS);
+          const runs = ownRuns(open.sync.shadow, frame.blocks, unseen);
           if (runs.length) this.watched.set(frame.tab, [...(this.watched.get(frame.tab) ?? []), ...runs]);
         }
         open?.sync.heard(frame);
