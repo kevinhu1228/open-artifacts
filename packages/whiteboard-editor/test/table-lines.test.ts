@@ -2,9 +2,9 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { createCommandHistory, createTableEditor, tableColumnIds, tableFromGrid, tableRowIds, type BoardContent, type BoardElement } from '@openartifactsai/whiteboard-core';
-import { deleteSelection } from '../src/services/actions.ts';
-import { setTableEditor } from '../src/services/table-edits.ts';
+import { createCommandHistory, createTableEditor, tableCellFill, tableColumnIds, tableFromGrid, tableRowIds, type BoardContent, type BoardElement, type TableElement } from '@openartifactsai/whiteboard-core';
+import { deletePickedLinesOrSelection, deleteSelection } from '../src/services/actions.ts';
+import { setTableEditor, tintPickedTableLines } from '../src/services/table-edits.ts';
 import { EMPTY_BOARD, setBoardSink, setBoardSnapshot, useBoard } from '../src/state/board.ts';
 import { useSelection } from '../src/state/selection.ts';
 import { useTableLines } from '../src/state/table-lines.ts';
@@ -16,6 +16,9 @@ import {
   lineRuns,
   nearestLineEdge,
   pickLines,
+  pickedLineCells,
+  pickedLinesTint,
+  tableBarRoom,
   tableCellMenuShape,
   tableLineMenuRows,
   tableMoveTarget,
@@ -143,7 +146,7 @@ describe('a cell\u2019s table rows', () => {
   });
 });
 
-describe('deleting with lines picked', () => {
+describe('Delete on the bar with lines picked', () => {
   const load = (...elements: BoardElement[]): void => {
     useBoard.setState({ board: EMPTY_BOARD, whole: EMPTY_BOARD, byId: new Map(), order: new Map() });
     setBoardSnapshot({ title: 'Board', content: { elements } }, { status: 'ready', pending: 0 });
@@ -173,11 +176,21 @@ describe('deleting with lines picked', () => {
     const [, second, third] = tableRowIds(table);
     useSelection.getState().select(['t']);
     useTableLines.getState().pick({ id: 't', axis: 'rows', keys: [second!, third!], anchor: second! });
-    assert.equal(deleteSelection(), true);
+    assert.equal(deletePickedLinesOrSelection(), true);
     const after = useBoard.getState().byId.get('t');
     assert.ok(after?.type === 'table', 'the table stays');
     assert.equal(tableRowIds(after).length, 1);
     assert.equal(useTableLines.getState().picked, null);
+  });
+
+  it('deletes the whole table from elsewhere (the menu, the keys) even with lines picked', () => {
+    load(grid());
+    const table = useBoard.getState().byId.get('t');
+    assert.ok(table?.type === 'table');
+    useSelection.getState().select(['t']);
+    useTableLines.getState().pick({ id: 't', axis: 'rows', keys: [tableRowIds(table)[1]!], anchor: tableRowIds(table)[1]! });
+    assert.equal(deleteSelection(), true);
+    assert.equal(useBoard.getState().byId.has('t'), false);
   });
 
   it('deletes the whole table when every line is picked, and every item when more is selected', () => {
@@ -187,7 +200,7 @@ describe('deleting with lines picked', () => {
     const cols = tableColumnIds(table);
     useSelection.getState().select(['t']);
     useTableLines.getState().pick({ id: 't', axis: 'cols', keys: cols, anchor: cols[0]! });
-    assert.equal(deleteSelection(), true);
+    assert.equal(deletePickedLinesOrSelection(), true);
     assert.equal(useBoard.getState().byId.has('t'), false);
 
     load(grid(), note);
@@ -195,8 +208,107 @@ describe('deleting with lines picked', () => {
     assert.ok(again?.type === 'table');
     useSelection.getState().select(['t', 'n']);
     useTableLines.getState().pick({ id: 't', axis: 'rows', keys: [tableRowIds(again)[1]!], anchor: tableRowIds(again)[1]! });
-    assert.equal(deleteSelection(), true);
+    assert.equal(deletePickedLinesOrSelection(), true);
     assert.equal(useBoard.getState().byId.has('t'), false);
     assert.equal(useBoard.getState().byId.has('n'), false);
+  });
+});
+
+describe('the bar for picked lines', () => {
+  const tinted = (): TableElement => ({
+    type: 'table',
+    id: 't',
+    x: 0,
+    y: 0,
+    head: true,
+    color: 'white',
+    ...tableFromGrid([['A', 'B'], ['1', '2'], ['3', '4']]),
+  });
+
+  it('colors whole picked rows, and picked columns below the header row', () => {
+    const table = tinted();
+    const [head, second] = tableRowIds(table);
+    const [first, last] = tableColumnIds(table);
+    assert.deepEqual(pickedLineCells(table, { axis: 'rows', keys: [second!] }), [
+      { row: second, col: first },
+      { row: second, col: last },
+    ]);
+    assert.deepEqual(
+      pickedLineCells(table, { axis: 'cols', keys: [last!] }).map((cell) => cell.row),
+      tableRowIds(table).filter((row) => row !== head),
+    );
+    assert.equal(pickedLineCells({ ...table, head: false }, { axis: 'cols', keys: [last!] }).length, 3, 'without a header row, the whole column');
+    assert.deepEqual(pickedLineCells(table, { axis: 'rows', keys: [head!] }), [], 'the header row alone has nothing to color');
+    assert.equal(pickedLineCells(table, { axis: 'rows', keys: [head!, second!] }).length, 4, 'with another row, the header row is colored too');
+  });
+
+  it('reads the fills among the cells, and the heat map of one picked line', () => {
+    const table = tinted();
+    const [, second, third] = tableRowIds(table);
+    const [first, last] = tableColumnIds(table);
+    const filled: TableElement = { ...table, fills: { [second!]: { [first!]: 'pink' } }, heat: { cols: { [last!]: 'green' } } };
+    assert.deepEqual(pickedLinesTint(filled, { axis: 'rows', keys: [second!] })?.fills, ['pink', '']);
+    assert.equal(pickedLinesTint(filled, { axis: 'rows', keys: [second!] })?.heat, undefined);
+    assert.equal(pickedLinesTint(filled, { axis: 'cols', keys: [last!] })?.heat, 'green');
+    assert.equal(pickedLinesTint(filled, { axis: 'cols', keys: [first!, last!] })?.heat, undefined, 'two lines color their cells');
+    assert.equal(pickedLinesTint(filled, { axis: 'rows', keys: [tableRowIds(table)[0]!] }), undefined);
+    assert.deepEqual(pickedLinesTint(filled, { axis: 'rows', keys: [third!] })?.fills, ['']);
+  });
+
+  it('leaves the handles and, with a fine pointer, the add-row button room past the bar\u2019s gap', () => {
+    assert.deepEqual(tableBarRoom(false), { above: 0, below: 25 });
+    assert.deepEqual(tableBarRoom(true), { above: 7, below: 0 });
+  });
+});
+
+describe('coloring picked lines', () => {
+  let history = createCommandHistory();
+  const doc = {
+    content: (): BoardContent => useBoard.getState().whole.content,
+    setContent: (next: BoardContent): void => setBoardSnapshot({ ...useBoard.getState().whole, content: next }),
+  };
+  const grid = (): TableElement => ({ type: 'table', id: 't', x: 0, y: 0, head: true, color: 'white', ...tableFromGrid([['A', 'B'], ['1', '2'], ['3', '4']]) });
+  const load = (element: BoardElement): void => {
+    useBoard.setState({ board: EMPTY_BOARD, whole: EMPTY_BOARD, byId: new Map(), order: new Map() });
+    setBoardSnapshot({ title: 'Board', content: { elements: [element] } }, { status: 'ready', pending: 0 });
+  };
+  const table = (): TableElement => {
+    const found = useBoard.getState().byId.get('t');
+    assert.ok(found?.type === 'table');
+    return found;
+  };
+
+  beforeEach(() => {
+    history = createCommandHistory();
+    setBoardSink((next) => setBoardSnapshot(next));
+    setTableEditor(createTableEditor(doc, history));
+  });
+  afterEach(() => {
+    setBoardSink(null);
+    setTableEditor(null);
+  });
+
+  it('fills every cell of the picked rows as one undo step', () => {
+    load(grid());
+    const [, second, third] = tableRowIds(table());
+    const cols = tableColumnIds(table());
+    assert.equal(tintPickedTableLines('t', { axis: 'rows', keys: [second!, third!] }, 'blue'), true);
+    for (const row of [second!, third!]) for (const col of cols) assert.equal(tableCellFill(table(), row, col), 'blue');
+    assert.equal(tableCellFill(table(), tableRowIds(table())[0]!, cols[0]!), '', 'the header row keeps its own');
+    history.undo();
+    for (const row of [second!, third!]) for (const col of cols) assert.equal(tableCellFill(table(), row, col), '');
+  });
+
+  it('colors the heat map of a single picked line that has one, not its cells, and takes it off with none', () => {
+    const plain = grid();
+    const [, last] = tableColumnIds(plain);
+    load({ ...plain, heat: { cols: { [last!]: 'green' } } });
+    assert.equal(tintPickedTableLines('t', { axis: 'cols', keys: [last!] }, 'pink'), true);
+    assert.equal(table().heat?.cols?.[last!], 'pink');
+    assert.equal(table().fills, undefined, 'no cell is filled');
+    assert.equal(tintPickedTableLines('t', { axis: 'cols', keys: [last!] }, ''), true);
+    assert.equal(table().heat?.cols?.[last!], undefined);
+    history.undo();
+    assert.equal(table().heat?.cols?.[last!], 'pink');
   });
 });

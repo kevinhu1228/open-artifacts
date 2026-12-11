@@ -5909,6 +5909,141 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
+
+    /** Where to press a bar control once the bar holds still (it is drawn again as lines are picked or let go). */
+    const steadyAt = async (p, selector) => {
+      for (let i = 0; i < 20; i++) {
+        const still = await p.evaluate(`new Promise(resolve => { const button = document.querySelector('${selector}'); const at = () => JSON.stringify(button?.getBoundingClientRect()); const was = at(); setTimeout(() => resolve(button !== null && document.querySelector('${selector}') === button && was === at()), 150); })`);
+        if (still) break;
+      }
+      return p.evaluate(center(selector));
+    };
+    const picked = `document.querySelector('[data-testid=table-lines-picked]')`;
+    /** Picks the line under the pointer's cell with its handle, closing the handle menu. */
+    const pickWith = async (p, handle, row, col) => {
+      await p.hover(...await p.evaluate(center(cell(row, col))));
+      assert.ok(await p.waitFor(`document.querySelector('${handle}')`, 3000));
+      await p.click(...await p.evaluate(center(handle)));
+      assert.ok(await p.waitFor(`${menuRows} !== '[]'`, 3000), 'the handle menu opens');
+      await p.press('Escape');
+      assert.ok(await p.waitFor(`!document.querySelector('[role=menu]') && ${picked}`, 3000), 'the line stays picked');
+    };
+
+    it('colors the cells of a picked row from the bar, its tint hidden once the bar is pressed, and bolds only them', async () => {
+      restore();
+      const p = await openOver('r3', 'c2');
+      try {
+        await pickWith(p, rowHandle, 'r3', 'c2');
+        const fill = '[data-wb-bar="selection"] button[aria-label^="Fill color"]';
+        assert.ok(await p.waitFor(`document.querySelector('${fill}')`, 3000), 'the bar colors the picked cells');
+        assert.equal(await p.evaluate(`document.querySelector('[data-wb-bar="selection"] button[aria-label^="Header fill"]')`), null, 'in place of the header fill');
+        assert.equal(await p.evaluate(`${picked}.hasAttribute('data-untinted')`), false);
+        await p.click(...await steadyAt(p, fill));
+        assert.ok(await p.waitFor(`${picked}?.hasAttribute('data-untinted')`, 3000), 'pressing the bar keeps the row picked with its tint hidden');
+        const green = '[role=group][aria-label="Fill color"] button[aria-label="Green"]';
+        assert.ok(await p.waitFor(`document.querySelector('${green}')`, 3000));
+        await p.click(...await p.evaluate(center(green)));
+        assert.ok(await until(() => Object.keys(saved().fills?.r3 ?? {}).sort().join() === 'c1,c2,c3'), `every cell of the row is colored: ${JSON.stringify(saved().fills)}`);
+        assert.equal(saved().fills?.r2, undefined, 'the other rows are not');
+        assert.ok(await p.waitFor(said('Fill color updated'), 3000));
+        assert.ok(await p.waitFor(picked, 3000), 'the row stays picked');
+
+        const bold = '[data-wb-bar="selection"] button[aria-label="Bold"]';
+        assert.equal(await p.evaluate(`document.querySelector('${bold}').getAttribute('aria-pressed')`), 'false');
+        await p.click(...await steadyAt(p, bold));
+        assert.ok(await until(() => saved().rows.r3.c1 === '**B**' && saved().rows.r3.c3 === '**$2**'), `the picked row is bold: ${JSON.stringify(saved().rows)}`);
+        assert.equal(saved().rows.r2.c1, 'A', 'the others are not');
+        assert.ok(await p.waitFor(`document.querySelector('${bold}').getAttribute('aria-pressed') === 'true'`, 3000), 'Bold reads the picked row');
+        await pickWith(p, rowHandle, 'r2', 'c2');
+        assert.ok(await p.waitFor(`document.querySelector('${bold}').getAttribute('aria-pressed') === 'false'`, 3000), 'and another picked row');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('lets picked lines go from a whole-table control of the bar, pressed or opened from the keys, and keeps them through a menu row', async () => {
+      restore();
+      const p = await openOver('r3', 'c2');
+      try {
+        await pickWith(p, colHandle, 'r3', 'c2');
+        const wide = `JSON.stringify([...document.querySelectorAll('[data-wb-bar="selection"] [data-table-wide] button')].map(b => b.getAttribute('aria-label').split(':')[0]))`;
+        assert.equal(await p.evaluate(wide), '["Text style","Text color"]', 'the size and text color work on the whole table, the alignment on the picked column');
+        await p.click(...await steadyAt(p, '[data-wb-bar="selection"] [data-table-wide] button[aria-label^="Text style"]'));
+        assert.ok(await p.waitFor(`!${picked}`, 3000), 'pressing one lets the column go');
+        assert.ok(await p.waitFor(`document.querySelector('[role=dialog][aria-label="Text size"]')`, 3000), 'and it opens');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('[role=dialog][aria-label="Text size"]')`, 3000));
+
+        await pickWith(p, colHandle, 'r3', 'c2');
+        await p.evaluate(`document.querySelector('[data-wb-bar="selection"] button[aria-label^="Fill color"]').focus()`);
+        for (let i = 0; i < 6 && !(await p.evaluate(`!!document.activeElement?.closest('[data-table-wide]')`)); i++) await p.press('ArrowLeft');
+        assert.ok(await p.evaluate(`!!document.activeElement?.closest('[data-table-wide]')`), 'the arrows reach a whole-table control');
+        assert.ok(await p.evaluate(`!!${picked}`), 'moving along the bar keeps the column');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`!${picked}`, 3000), 'Enter on it lets the column go');
+        await p.press('Escape');
+
+        await pickWith(p, colHandle, 'r3', 'c2');
+        await p.click(...await steadyAt(p, '[data-wb-bar="selection"] button[aria-label^="Alignment"]'));
+        assert.ok(await p.waitFor(menuItem('Center'), 3000));
+        await p.click(...await p.evaluate(`(() => { const r = ${menuItem('Center')}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`));
+        assert.ok(await until(() => saved().aligns?.c2 === 'center'), 'a press on the menu row aligns the picked column');
+        assert.equal(saved().textAlign, undefined, 'not the table');
+        assert.ok(await p.waitFor(picked, 3000), 'and keeps it picked');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('paints a heat map\u2019s colors like the cell fills, for picked lines and a cell being typed in, whose None takes the heat map off', async () => {
+      fs.writeFileSync(file(), JSON.stringify({ ...table, heat: { cols: { c3: 'green' } } }));
+      const p = await openOver('r3', 'c2');
+      try {
+        const swatches = group => `JSON.stringify([...document.querySelectorAll('[role=group][aria-label="${group}"] button[data-swatch]:not([data-swatch=none])')].map(b => [b.getAttribute('aria-label'), getComputedStyle(b.firstElementChild).backgroundColor]))`;
+        const open = async label => {
+          const button = `[data-wb-bar="selection"] button[aria-label^="${label}"]`;
+          assert.ok(await p.waitFor(`document.querySelector('${button}')`, 3000), `the bar has ${label}`);
+          await p.click(...await steadyAt(p, button));
+          assert.ok(await p.waitFor(`document.querySelectorAll('[role=group][aria-label="${label}"] button[data-swatch]').length > 9`, 3000), `${label} opens with None and nine colors`);
+          return p.evaluate(swatches(label));
+        };
+        await pickWith(p, colHandle, 'r3', 'c2');
+        const fills = await open('Fill color');
+        await p.press('Escape');
+        await pickWith(p, colHandle, 'r3', 'c3');
+        assert.equal(await open('Heat map color'), fills, 'the picked heat-mapped column offers the fill colors');
+        await p.press('Escape');
+
+        await p.clickTimes(...await p.evaluate(center(cell('r3', 'c3'))), 2);
+        assert.ok(await p.waitFor(`document.querySelector('${cell('r3', 'c3')} [contenteditable=true]')`, 3000), 'the cell opens for typing');
+        assert.equal(await open('Heat map color'), fills, 'so does the cell being typed in');
+        const none = '[role=group][aria-label="Heat map color"] button[data-swatch=none]';
+        assert.equal(await p.evaluate(`document.querySelector('${none}').getAttribute('aria-pressed')`), 'false');
+        await p.click(...await p.evaluate(center(none)));
+        assert.ok(await until(() => saved().heat?.cols?.c3 === undefined), 'None takes the heat map off');
+        assert.ok(await p.waitFor(said('Heat map removed'), 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the bar off the table\u2019s handles above and its add-row button below', async () => {
+      restore();
+      const p = await openOver('r3', 'c2');
+      try {
+        const gaps = `(() => { const t = document.querySelector('#wb-t').getBoundingClientRect(); const b = document.querySelector('[data-wb-bar="selection"]').getBoundingClientRect(); const add = document.querySelector('.wb-table-add-row').getBoundingClientRect(); return [Math.round(t.top - b.bottom), Math.round(b.top - t.bottom), Math.round(b.top - add.bottom)]; })()`;
+        assert.ok(await p.waitFor(`document.querySelector('[data-wb-bar="selection"]') && document.querySelector('.wb-table-add-row')`, 3000));
+        await steadyAt(p, '[data-wb-bar="selection"]');
+        const [above] = await p.evaluate(gaps);
+        assert.ok(Math.abs(above - 24) <= 1, `above, the usual gap already clears the column handles: ${above}`);
+        await p.evaluate(`window.__openArtifactsWhiteboard.setCamera({ x: 0, y: 70, zoom: 1 }); 1`);
+        assert.ok(await p.waitFor(`(() => { const t = document.querySelector('#wb-t').getBoundingClientRect(); return document.querySelector('[data-wb-bar="selection"]').getBoundingClientRect().top > t.bottom; })()`, 3000), 'the bar goes below a table at the top');
+        await p.hover(...await p.evaluate(center(cell('r2', 'c2'))));
+        assert.ok(await p.waitFor(`document.querySelector('.wb-table-add-row')`, 3000));
+        await steadyAt(p, '[data-wb-bar="selection"]');
+        const [, below, pastPlus] = await p.evaluate(gaps);
+        assert.ok(Math.abs(below - 49) <= 1, `below, it leaves the add-row button its room: ${below}`);
+        assert.ok(pastPlus >= 11, `clear of the add-row button: ${pastPlus}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
   });
 
   describe('whiteboard polish: video and embeds', { skip: noBrowser }, () => {

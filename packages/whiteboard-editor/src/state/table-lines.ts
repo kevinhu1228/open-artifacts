@@ -1,7 +1,7 @@
 /**
- * The rows or columns picked with a table's line handles. The bar's
- * alignment aligns picked columns, the bold and italic keys mark only their
- * cells, and Delete deletes them.
+ * The rows or columns picked with a table's line handles. The bar colors
+ * their cells and aligns picked columns, the bold and italic keys mark only
+ * their cells, and Delete deletes them.
  */
 
 import { create } from 'zustand';
@@ -14,6 +14,8 @@ export interface PickedTableLines {
   keys: readonly string[];
   /** Where the next Shift-click range starts. */
   anchor: string;
+  /** Their cells' tint is hidden (a press on the bar), so colors picked there show as they are. */
+  untinted?: boolean;
 }
 
 interface TableLinesState {
@@ -33,6 +35,12 @@ export const useTableLines = create<TableLinesState>()((set) => ({
 export function pickedTableLines(id?: ElementId): PickedTableLines | null {
   const { picked } = useTableLines.getState();
   return picked !== null && (id === undefined || picked.id === id) ? picked : null;
+}
+
+/** Hides the tint of the picked lines until they are picked again. */
+export function untintPickedTableLines(): void {
+  const { picked, pick } = useTableLines.getState();
+  if (picked !== null && picked.untinted !== true) pick({ ...picked, untinted: true });
 }
 
 /** Lets go of the picked lines (of table `id` only, when given). */

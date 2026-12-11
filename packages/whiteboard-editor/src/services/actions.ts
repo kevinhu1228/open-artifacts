@@ -245,11 +245,16 @@ export function deleteIds(ids: ReadonlySet<ElementId>, message?: string): boolea
   return true;
 }
 
-/** Deletes the selection (in a table selected alone, the rows or columns picked with its handles). */
+/** Deletes the selection. */
 export function deleteSelection(): boolean {
   const ids = selectedIds();
   if (ids.size === 0) return refuse(NOTHING_SELECTED_MESSAGE);
-  // Rows or columns picked with a table's handles (not every one) go in place of the table.
+  return deleteIds(ids);
+}
+
+/** The bar's Delete: the rows or columns picked with the handles of the one table selected (not every one), else the selection. */
+export function deletePickedLinesOrSelection(): boolean {
+  const ids = selectedIds();
   const picked = pickedTableLines();
   const table = picked !== null && ids.size === 1 && ids.has(picked.id) ? useBoard.getState().byId.get(picked.id) : undefined;
   if (picked !== null && table?.type === 'table' && picked.keys.length < (picked.axis === 'rows' ? tableRowIds(table) : tableColumnIds(table)).length) {
@@ -257,7 +262,7 @@ export function deleteSelection(): boolean {
     if (removed) clearPickedTableLines(picked.id);
     return removed;
   }
-  return deleteIds(ids);
+  return deleteSelection();
 }
 
 /** True when the selection holds only arrows that would lose an end. */

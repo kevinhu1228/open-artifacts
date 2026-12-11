@@ -3,7 +3,8 @@
  * the column under the pointer (with a finger: of the cell being typed in).
  * A click opens the line's menu (insert, delete, the header row) and picks
  * the line; Shift picks a range and Command (Ctrl) one more or one less,
- * for the bar's alignment, the bold and italic keys and Delete to work on. Dragging a handle moves its line (or the picked lines) to the
+ * for the bar's color and alignment, the bold and italic keys and Delete to
+ * work on. Dragging a handle moves its line (or the picked lines) to the
  * nearest edge, shown by a drop line.
  */
 
@@ -13,6 +14,7 @@ import { elementTurn, exceedsTableCellLimit, tableColumnIds, tableRowIds, type T
 import {
   TABLE_LINE_HANDLE,
   TABLE_LINE_WORDS,
+  TABLE_WIDE_ATTRIBUTE,
   lineAt,
   lineCommandIndex,
   lineRuns,
@@ -27,7 +29,7 @@ import { useBoard } from '../state/board.ts';
 import { announce } from '../services/announce.ts';
 import { flushTableCell, moveTableLines, removeTableLines, setTableHeadRow } from '../services/table-edits.ts';
 import { useSelection } from '../state/selection.ts';
-import { clearPickedTableLines, useTableLines } from '../state/table-lines.ts';
+import { clearPickedTableLines, untintPickedTableLines, useTableLines } from '../state/table-lines.ts';
 import { ChromeMenuItem, ChromeMenuSeparator, POPUP, Tip } from '../ui/chrome.tsx';
 import { useCoarsePointer } from '../ui/hooks.ts';
 
@@ -94,12 +96,23 @@ function tablePoint(root: HTMLElement, turn: number, scale: number, clientX: num
   return { x: dx * cos - dy * sin + root.offsetWidth / 2, y: dx * sin + dy * cos + root.offsetHeight / 2 };
 }
 
-/** Where a press (or a key) leaves picked lines picked: the handles, the selection bar and its popups. */
-const KEEPS_PICK = '[data-table-line], [data-wb-bar], [role="menu"], [role="dialog"], [data-wb-chrome]:not(.wb-table-controls)';
+/** The selection bar: its strip and its fold card. A press there keeps picked lines but hides their tint. */
+const BAR = '[data-wb-bar="selection"]';
 
-/** Keys that leave picked lines picked: modifiers, and the format, undo and zoom keys. */
+/** The bar's whole-table controls and its More button: pressing one lets picked lines go. */
+const LETS_GO = `[${TABLE_WIDE_ATTRIBUTE}], [data-fold-more]`;
+
+/** Keys that open a focused whole-table control or More, letting picked lines go. */
+const OPENING_KEYS = ['Enter', ' ', 'ArrowUp', 'ArrowDown'];
+
+/** Whether a menu or popup is open: a press outside it only closes it, so picked lines stay. */
+function popupOpen(): boolean {
+  return document.querySelector('[role="menu"][data-open], [role="dialog"][data-open], [role="alertdialog"][data-open], [role="listbox"][data-open]') !== null;
+}
+
+/** Keys that leave picked lines picked: modifiers, F6, Space, and the format, undo and zoom keys. */
 function keepsPick(event: KeyboardEvent): boolean {
-  if (['Shift', 'Meta', 'Control', 'Alt', 'CapsLock'].includes(event.key)) return true;
+  if (['Shift', 'Meta', 'Control', 'Alt', 'CapsLock', 'F6', ' '].includes(event.key)) return true;
   if ((event.metaKey || event.ctrlKey) && /^[biuzy=+\-0-9]$/i.test(event.key)) return true;
   return event.shiftKey && /^Digit[0-9]$/.test(event.code);
 }
@@ -176,8 +189,9 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
     const onKey = (event: KeyboardEvent): void => {
       const current = pickedNow.current;
       const target = event.target instanceof Element ? event.target : null;
-      if (current === undefined || event.defaultPrevented || target?.closest('input, textarea, select, [role="textbox"], [contenteditable="true"], [role="menu"], [role="dialog"]')) return;
-      if (event.key === 'Tab' || event.key === 'F6') return clearPickedTableLines(id);
+      if (current !== undefined && target?.closest(LETS_GO) && OPENING_KEYS.includes(event.key)) return clearPickedTableLines(id);
+      if (current === undefined || event.defaultPrevented || popupOpen() || target?.closest('input, textarea, select, [role="textbox"], [contenteditable="true"]')) return;
+      if (event.key === 'Tab') return clearPickedTableLines(id);
       const deleting = (event.key === 'Delete' || event.key === 'Backspace') && !event.metaKey && !event.ctrlKey && !event.altKey;
       const count = current.axis === 'rows' ? rows.length : cols.length;
       if (deleting && current.lines.length >= count) return clearPickedTableLines(id);
@@ -195,12 +209,15 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
         event.stopPropagation();
         return clearPickedTableLines(id);
       }
-      if (target?.closest(KEEPS_PICK) || keepsPick(event)) return;
+      if (target?.closest(`[data-table-line], ${BAR}`) || keepsPick(event)) return;
       clearPickedTableLines(id);
     };
     const onDown = (event: PointerEvent): void => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(KEEPS_PICK) && !target.closest('[data-fold-more]')) return;
+      if (target?.closest('[data-table-line], [data-wb-ask]')) return;
+      const near = target?.closest(`${LETS_GO}, ${BAR}`);
+      if (near?.matches(BAR)) return untintPickedTableLines();
+      if (near == null && popupOpen()) return;
       clearPickedTableLines(id);
     };
     window.addEventListener('keydown', onKey, true);
@@ -483,7 +500,16 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
         ? lineRuns(pickedLines.lines).map(([first, last]) => {
             const [start] = span(pickedLines.axis, first);
             const [lastStart, lastLength] = span(pickedLines.axis, last);
-            return <div key={first} className="wb-table-lines-picked" data-testid="table-lines-picked" data-axis={pickedLines.axis} style={band(pickedLines.axis, start, lastStart + lastLength - start)} />;
+            return (
+              <div
+                key={first}
+                className="wb-table-lines-picked"
+                data-testid="table-lines-picked"
+                data-axis={pickedLines.axis}
+                data-untinted={picked?.untinted === true ? '' : undefined}
+                style={band(pickedLines.axis, start, lastStart + lastLength - start)}
+              />
+            );
           })
         : null}
       {markShown && markAxis !== undefined && markLine !== undefined ? (

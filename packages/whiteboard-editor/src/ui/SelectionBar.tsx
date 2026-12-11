@@ -114,7 +114,7 @@ import {
   alignSelectionTo,
   boardElements,
   canEditBoard,
-  deleteSelection,
+  deletePickedLinesOrSelection,
   ensureEditable,
   patchElements,
   selectedIds,
@@ -139,13 +139,14 @@ import { ColorPopover, TextColorChip, hexOf, useInkSwatches } from './ColorPopov
 import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
 import { CustomSizeRow, useInlineCustomSize } from './CustomTextSize.tsx';
 import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
-import { pickTableHeatColor, setTableCellFill, setTableColumnAligns, toggleTableLineHeat } from '../services/table-edits.ts';
+import { pickTableHeatColor, setTableCellFill, setTableColumnAligns, setTableLineHeat, tintPickedTableLines, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
 import { useAltTextField } from '../state/alt-text.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
-import { useTableLines } from '../state/table-lines.ts';
+import { useTableLines, type PickedTableLines } from '../state/table-lines.ts';
+import { TABLE_WIDE_ATTRIBUTE, pickedLinesTint, tableBarRoom } from '../lib/table-lines.ts';
 import { openCropFields } from '../services/size-fields.ts';
 import { useTableHeat } from '../state/table-heat.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -202,13 +203,17 @@ function clampBetween(value: number, min: number, max: number): number {
  * (surface pixels): centered above it, or below it when the top is too
  * close to the viewport edge; kept inside the viewport, but never so far
  * that it leaves the selection's side (it follows the selection off screen).
+ * `room` is screen pixels the selection's own controls take above and
+ * below its box (a table's handles and add button), left to them.
  */
 export function placeSelectionBar(
-  selection: Box,
+  around: Box,
   bar: { width: number; height: number },
   view: { width: number; height: number },
   air: number,
+  room: { above: number; below: number } = { above: 0, below: 0 },
 ): SelectionBarPlacement {
+  const selection: Box = { ...around, y: around.y - room.above, h: around.h + room.above + room.below };
   const half = bar.width / 2;
   const left = selection.x;
   const right = selection.x + selection.w;
@@ -582,14 +587,18 @@ const SEVERAL_MARKS_MIN_WIDTH = 520;
 /**
  * Bold and italic for what is selected when it is not typed in: several
  * items' texts, or a table's cells; several items also get underline and
- * strikethrough. A table half marked shows them half pressed. Nothing to
- * mark: no buttons.
+ * strikethrough. A table half marked shows them half pressed; with lines
+ * picked, they read and mark those lines' cells. Nothing to mark: no buttons.
  */
-function severalMarkButtons(selected: readonly BoardElement[], side: ChromeSide): ReactNode[] {
+function severalMarkButtons(selected: readonly BoardElement[], side: ChromeSide, picked: PickedTableLines | null): ReactNode[] {
   const [only] = selected;
   const table = selected.length === 1 && only?.type === 'table' ? only : undefined;
   if (table === undefined && selected.length < 2) return [];
-  const items: RichTextItem[] = table !== undefined ? tableCellItems(table) : selected.filter(isRichTextItem);
+  const pickedHere = picked !== null && picked.id === table?.id ? picked : undefined;
+  const items: RichTextItem[] =
+    table !== undefined
+      ? tableCellItems(table).filter((cell) => pickedHere === undefined || pickedHere.keys.includes(pickedHere.axis === 'rows' ? cell.row : cell.col))
+      : selected.filter(isRichTextItem);
   const under = table === undefined ? markAcrossState(items, 'underline') : undefined;
   const line = (mark: 'underline' | 'strike', pressed: boolean) => ({ pressed, onClick: () => void toggleSelectedItemsMark(mark) });
   const lines =
@@ -1091,7 +1100,6 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
   const heatLine = heatAxis === 'cols' ? col : row;
   const heat = heatAxis === undefined ? undefined : table.heat?.[heatAxis]?.[heatLine];
   const cellSwatches = useMemo(() => fillSwatches((stored) => tableFillPaint(stored, scheme).fill), [scheme]);
-  const heatSwatches = useMemo(() => fillSwatches((stored) => shapeFillForColor(stored)), []);
   const toggles = (
     <div role="group" aria-label="Heat map" className="mt-1 flex flex-col border-t border-chrome-line pt-1">
       <HeatToggle table={table} axis="cols" line={col} />
@@ -1103,10 +1111,11 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
       <ColorPopover
         label="Heat map color"
         side={side}
-        rows={heatSwatches}
+        rows={cellSwatches}
         current={fillSwatchName(heat)}
         paint={shapeFillForColor(heat)}
         code={blockColorHex(heat).toLowerCase()}
+        none={{ on: false, onPick: () => setTableLineHeat(table.id, heatAxis, heatLine, '') }}
         custom={{ start: hexOf(noteFillColor('yellow')) ?? '#fff3b0', onPick: (hex) => pickTableHeatColor(table.id, heatAxis, heatLine, hex as FillColor) }}
         onPick={(name) => pickTableHeatColor(table.id, heatAxis, heatLine, name as FillColor)}
         below={toggles}
@@ -1125,6 +1134,36 @@ function CellColorButton({ table, row, col, side }: SideProps & { table: TableEl
       custom={rowHeat ? { start: hexOf(noteFillColor('yellow')) ?? '#fff3b0', onPick: (hex) => setTableCellFill(table.id, [{ row, col }], hex as FillColor) } : undefined}
       onPick={(name) => setTableCellFill(table.id, [{ row, col }], name as FillColor)}
       below={toggles}
+    />
+  );
+}
+
+/** The color of the cells of lines picked with a table's handles; a single picked line with a heat map colors the heat map. */
+function PickedLinesFillButton({ table, picked, tint, side }: SideProps & { table: TableElement; picked: PickedTableLines; tint: NonNullable<ReturnType<typeof pickedLinesTint>> }) {
+  const scheme = useColorScheme();
+  const cellSwatches = useMemo(() => fillSwatches((stored) => tableFillPaint(stored, scheme).fill), [scheme]);
+  const { heat, fills } = tint;
+  const shared = heat ?? (fills.length === 1 ? fills[0] : undefined);
+  const shown = shared === '' ? undefined : shared;
+  const code = shown === undefined ? undefined : blockColorHex(shown).toLowerCase();
+  const apply = (color: FillColor | ''): void => void tintPickedTableLines(table.id, picked, color);
+  return (
+    <ColorPopover
+      label={heat !== undefined ? 'Heat map color' : 'Fill color'}
+      side={side}
+      rows={cellSwatches}
+      current={fillSwatchName(shown)}
+      paint={shown === undefined ? undefined : heat !== undefined ? shapeFillForColor(shown) : tableFillPaint(shown, scheme).fill}
+      code={code}
+      mixed={fills.map((fill) => (fill === '' ? null : tableFillPaint(fill, scheme).fill))}
+      none={{ on: heat === undefined && fills.every((fill) => fill === ''), onPick: () => apply('') }}
+      custom={{
+        start: code ?? hexOf(noteFillColor('yellow')) ?? '#fff3b0',
+        onPick: (hex) => {
+          if (hex.toLowerCase() !== code) apply(hex.toLowerCase() as FillColor);
+        },
+      }}
+      onPick={(name) => apply(name as FillColor)}
     />
   );
 }
@@ -1612,6 +1651,7 @@ export function SelectionBar(): ReactNode {
   const pickedPart = usePickedScreenPart();
   const pinned = useBoard((state) => state.board.content.pinnedStyle);
   const pinnedStyle = pinned === false ? undefined : pinned;
+  const picked = useTableLines((state) => state.picked);
 
   const selected = useMemo(() => ids.flatMap((id) => byId.get(id) ?? []), [ids, byId]);
   const idle = selected.length > 0 && cropping === null && marquee === null && transform === null;
@@ -1664,7 +1704,9 @@ export function SelectionBar(): ReactNode {
   const topLeft = boardToScreen(camera, { x: bounds.x, y: bounds.y });
   const onScreen: Box = { x: topLeft.x, y: topLeft.y, w: bounds.w * camera.zoom, h: bounds.h * camera.zoom };
   const metrics = coarse ? SELECTION_BAR_METRICS.coarse : SELECTION_BAR_METRICS.fine;
-  const placement = placeSelectionBar(onScreen, size, { width: viewWidth, height: viewHeight }, metrics.air);
+  const [lone] = selected;
+  const loneTable = selected.length === 1 && lone?.type === 'table' ? lone : undefined;
+  const placement = placeSelectionBar(onScreen, size, { width: viewWidth, height: viewHeight }, metrics.air, loneTable !== undefined ? tableBarRoom(coarse) : undefined);
   const surface = surfaceRef.current?.getBoundingClientRect();
   const style: CSSProperties = {
     left: (surface?.left ?? 0) + placement.x,
@@ -1688,6 +1730,19 @@ export function SelectionBar(): ReactNode {
   const cellTable = cell && editing?.kind === 'cell' && selected[0]?.type === 'table' ? selected[0] : undefined;
   const cellColorControl =
     cellTable !== undefined && editing?.kind === 'cell' ? <CellColorButton key="cell-color" table={cellTable} row={editing.row} col={editing.col} side={side} /> : null;
+  // Lines picked with the table's handles: the bar colors their cells, and its whole-table controls let them go.
+  const tablePick = loneTable !== undefined && !cell && picked?.id === loneTable.id ? picked : undefined;
+  const linesTint = loneTable !== undefined && tablePick !== undefined ? pickedLinesTint(loneTable, tablePick) : undefined;
+  const linesFillControl =
+    loneTable !== undefined && tablePick !== undefined && linesTint !== undefined ? <PickedLinesFillButton key="fill" table={loneTable} picked={tablePick} tint={linesTint} side={side} /> : null;
+  const wide = (control: ReactNode, on: boolean): ReactNode =>
+    loneTable === undefined || !isValidElement(control) ? (
+      control
+    ) : (
+      <span key={control.key} className="contents" {...{ [TABLE_WIDE_ATTRIBUTE]: on ? '' : undefined }}>
+        {control}
+      </span>
+    );
   const strokeControl = model.stroke ? (
     model.stroke.kind === 'ink' ? (
       <InkButton key="stroke" stroke={model.stroke} side={side} />
@@ -1762,7 +1817,7 @@ export function SelectionBar(): ReactNode {
         icon={<Trash2 aria-hidden="true" />}
         onClick={() => {
           leaveTyping();
-          deleteSelection();
+          deletePickedLinesOrSelection();
         }}
       />
     ) : null,
@@ -1814,13 +1869,13 @@ export function SelectionBar(): ReactNode {
           model.allLocked ? null : <AltTextButton key="alt-text" image={model.image} side={side} />,
         ]
       : [];
-    const markButtons = viewWidth >= SEVERAL_MARKS_MIN_WIDTH && !model.allLocked ? severalMarkButtons(selected, side) : [];
+    const markButtons = viewWidth >= SEVERAL_MARKS_MIN_WIDTH && !model.allLocked ? severalMarkButtons(selected, side, picked) : [];
     content = withDividers([
       [videoControl],
       [kindControl],
-      [sizeControl, ...markButtons, textColorControl, alignControl],
+      [wide(sizeControl, tablePick !== undefined), ...markButtons, wide(textColorControl, tablePick !== undefined), wide(alignControl, tablePick?.axis === 'rows')],
       [
-        fillControl,
+        linesFillControl ?? fillControl,
         lineColorControl,
         model.arrowEnds ? <ArrowEndPicker key="start" end="start" current={model.arrowEnds.start} side={side} /> : null,
         strokeControl,

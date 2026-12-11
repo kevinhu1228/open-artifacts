@@ -1058,6 +1058,10 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   background: color-mix(in srgb, var(--wb-select) 12%, transparent);
 }
 
+.wb-table-lines-picked[data-untinted] {
+  background: none;
+}
+
 .wb-table-lines-picked[data-axis='rows'],
 .wb-table-line-mark[data-open][data-axis='rows'] {
   box-shadow:

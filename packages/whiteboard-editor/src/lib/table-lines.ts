@@ -1,11 +1,13 @@
 /**
  * Rows and columns picked with a table's line handles: the handles' sizes,
  * which line the pointer is on, where a dragged line lands, the moves a
- * drop makes, how a click picks lines, and the handle menu's rows. Pure,
- * so the handles and their tests share it.
+ * drop makes, how a click picks lines, the handle menu's rows, the cells
+ * the bar colors and the room the bar leaves the handles. Pure, so the
+ * handles, the bar and their tests share it.
  */
 
-import type { TableAxis } from '@openartifactsai/whiteboard-core';
+import { tableCellFill, tableColumnIds, tableRowIds, type FillColor, type TableAxis, type TableElement } from '@openartifactsai/whiteboard-core';
+import { SIDE_DOT_OFFSET_PX } from './side-dots.ts';
 
 /** Sizes of the line handles and the add buttons, screen pixels. */
 export const TABLE_LINE_HANDLE = {
@@ -234,4 +236,57 @@ export function tableCellMenuShape(place: TableCellPlace): { insert: TableInsert
   const moves = TABLE_MOVE_COMMANDS.filter((command) => tableMoveTarget(command, place) !== undefined);
   const remove = (['row-delete', 'col-delete'] as const).filter((command) => (command === 'row-delete' ? place.rows : place.cols) > 1);
   return { insert, moves, ...(place.row === 0 ? { header: place.head } : {}), remove, removeTable: !place.locked };
+}
+
+/** Marks a bar control that works on the whole table: pressing it lets go of the picked lines. */
+export const TABLE_WIDE_ATTRIBUTE = 'data-table-wide';
+
+/** Lines picked in a table, as the bar reads them. */
+export interface PickedLines {
+  axis: TableAxis;
+  keys: readonly string[];
+}
+
+/**
+ * The cells the bar colors for picked lines: every cell of picked rows, or
+ * of picked columns less the header row. None when only the header row is
+ * picked.
+ */
+export function pickedLineCells(table: TableElement, picked: PickedLines): { row: string; col: string }[] {
+  const rows = tableRowIds(table);
+  const head = table.head ? rows[0] : undefined;
+  if (picked.axis === 'rows' && head !== undefined && picked.keys.length === 1 && picked.keys[0] === head) return [];
+  const pickedRows = picked.axis === 'rows' ? rows.filter((row) => picked.keys.includes(row)) : rows.filter((row) => row !== head);
+  const pickedCols = picked.axis === 'cols' ? tableColumnIds(table).filter((col) => picked.keys.includes(col)) : tableColumnIds(table);
+  return pickedRows.flatMap((row) => pickedCols.map((col) => ({ row, col })));
+}
+
+/**
+ * What the bar's color button shows for picked lines: their cells, the
+ * fills among them (`""` for none), and the heat map of a single picked
+ * line that has one (then the button colors the heat map instead).
+ * `undefined` when there is nothing to color.
+ */
+export function pickedLinesTint(table: TableElement, picked: PickedLines): { cells: { row: string; col: string }[]; fills: (FillColor | '')[]; heat: FillColor | undefined } | undefined {
+  const cells = pickedLineCells(table, picked);
+  if (cells.length === 0) return undefined;
+  const [only] = picked.keys;
+  return {
+    cells,
+    fills: [...new Set(cells.map(({ row, col }) => tableCellFill(table, row, col)))],
+    heat: picked.keys.length === 1 && only !== undefined ? table.heat?.[picked.axis]?.[only] : undefined,
+  };
+}
+
+/**
+ * Room the selection bar leaves around one selected table, screen pixels
+ * past its usual gap (which clears the side dots): the column handles
+ * above, and with a fine pointer the add-row button below.
+ */
+export function tableBarRoom(coarse: boolean): { above: number; below: number } {
+  const handle = TABLE_LINE_HANDLE[coarse ? 'coarse' : 'fine'];
+  return {
+    above: Math.max(0, handle.thick / 2 + handle.out - SIDE_DOT_OFFSET_PX),
+    below: coarse ? 0 : Math.max(0, TABLE_PLUS.pastCorner + TABLE_PLUS.fine - SIDE_DOT_OFFSET_PX),
+  };
 }

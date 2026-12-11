@@ -30,12 +30,12 @@ import {
   type TextAlign,
 } from '@openartifactsai/whiteboard-core';
 import { TABLE_TINT_MESSAGES, heatChangeMessage, heatColorFor } from '../lib/table-heat.ts';
-import { TABLE_LINE_WORDS, lineMoves, tableMoveTarget, type TableMoveCommand } from '../lib/table-lines.ts';
+import { TABLE_LINE_WORDS, lineMoves, pickedLinesTint, tableMoveTarget, type PickedLines, type TableMoveCommand } from '../lib/table-lines.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTableHeat } from '../state/table-heat.ts';
 import { TABLE_MESSAGES, ensureEditable } from './actions.ts';
-import { LOCKED_MESSAGE, announce, notify, refuse, textAlignedMessage } from './announce.ts';
+import { LOCKED_MESSAGE, announce, colorUpdatedMessage, notify, refuse, textAlignedMessage } from './announce.ts';
 
 /** Names of the buttons that add a row or a column. */
 export const TABLE_ADD_LABELS = { row: 'Add a row', column: 'Add a column' } as const;
@@ -194,6 +194,27 @@ export function toggleTableLineHeat(id: ElementId, axis: TableAxis, line: string
   if (table?.type !== 'table') return false;
   const on = table.heat?.[axis]?.[line] !== undefined;
   return setTableLineHeat(id, axis, line, on ? '' : heatColorFor(table, axis, line, useTableHeat.getState().lastPicked));
+}
+
+/**
+ * Colors the cells of lines picked with the handles (`""` clears them), or
+ * the heat map of a single picked line that has one (`""` takes it off),
+ * as one step, and says the fill color changed.
+ */
+export function tintPickedTableLines(id: ElementId, picked: PickedLines, color: FillColor | ''): boolean {
+  const target = tintableTable(id);
+  const tint = target === undefined ? undefined : pickedLinesTint(target.table, picked);
+  if (target === undefined || tint === undefined) return false;
+  const [line] = picked.keys;
+  const changed =
+    tint.heat !== undefined && line !== undefined
+      ? target.tables.setHeat(id, picked.axis, line, color)
+      : target.tables.setFills(
+          id,
+          tint.cells.map(({ row, col }) => [row, col, color] as const),
+        );
+  if (changed) announce(colorUpdatedMessage('fill'));
+  return changed;
 }
 
 /** Sets a heat map's color, remembering it for the next heat map turned on. */
