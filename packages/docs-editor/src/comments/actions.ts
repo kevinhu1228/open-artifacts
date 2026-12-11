@@ -589,9 +589,38 @@ export async function removePlace(thread: CommentThread, place: string | null): 
   const anchor = docComments.anchorOf(thread);
   const next = withoutPlace(anchor, place);
   if (next === anchor) return;
-  await docComments.move(thread.id, next);
+  if (!(await docComments.move(thread.id, next, { failed: () => {} }))) {
+    toast.add({ title: 'Couldn’t remove the comment from these words. Try again.', type: 'error' });
+    return;
+  }
   setCommentUi({ activePlace: null });
   toast.add({ title: 'Comment removed from these words' });
+}
+
+const NOT_COPIED = 'comment-not-copied';
+const NOT_MOVED = 'comment-did-not-move';
+
+/** Pasted words came without a thread their words carried: copied ones say so, cut ones offer the thread. */
+export function sayCommentKeptOff(id: string, cut: boolean): void {
+  if (!cut) {
+    toast.close(NOT_COPIED);
+    toast.add({ id: NOT_COPIED, title: 'A comment wasn’t copied with the text' });
+    return;
+  }
+  toast.close(NOT_MOVED);
+  toast.add({
+    id: NOT_MOVED,
+    title: 'A comment didn’t move with the text',
+    actionProps: {
+      children: 'Open comment',
+      onClick: () => {
+        const thread = threadById(id);
+        if (!thread) return;
+        setDocs({ comments: 'all' });
+        void revealThread(thread);
+      },
+    },
+  });
 }
 
 function scrollElement(): HTMLElement | null {

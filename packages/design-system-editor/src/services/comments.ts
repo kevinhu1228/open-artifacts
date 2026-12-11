@@ -131,8 +131,8 @@ export function revealThread(thread: CommentThread): void {
 }
 
 /** Moves a thread to another item (its token was renamed). */
-export function moveThread(id: string, anchor: SystemAnchor): Promise<void> {
-  return systemComments.move(id, { anchor });
+export async function moveThread(id: string, anchor: SystemAnchor): Promise<void> {
+  await systemComments.move(id, { anchor });
 }
 
 /** Hands every open thread not yet sent to the agent. */

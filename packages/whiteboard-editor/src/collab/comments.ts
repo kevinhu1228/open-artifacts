@@ -121,8 +121,8 @@ function elementBoxAt(point: Point): Box | null {
 const sameBox = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
 
 /** Moves a thread's pin to a board point (re-anchoring it to what is there). */
-export function moveThread(id: string, point: Point): Promise<void> {
-  return boardComments.move(id, pointCommentDraft(point, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
+export async function moveThread(id: string, point: Point): Promise<void> {
+  await boardComments.move(id, pointCommentDraft(point, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
 }
 
 /** What a thread is about, as a request target. */

@@ -13,9 +13,9 @@ import { getDocs, setDocs, useDocs } from '../app/store.ts';
 import { addEditorExtension } from '../editor/DocEditor.tsx';
 import { useEditor } from '../editor/format.ts';
 import { provideSuggestionReply } from '../suggest/reply.ts';
-import { commentOnSelection, commentOnSuggestion, revealThread, selectionCommentable } from './actions.ts';
+import { commentOnSelection, commentOnSuggestion, revealThread, sayCommentKeptOff, selectionCommentable } from './actions.ts';
 import { CommentsButton } from './CommentsButton.tsx';
-import { commentsPlugin, rangeAt } from './plugin.ts';
+import { commentsPlugin, onCommentKeptOff, rangeAt } from './plugin.ts';
 import { CommentsMargin, CommentsRail } from './Rail.tsx';
 import { SelectionReactionPicker } from './Reactions.tsx';
 import { startReads } from './reads.ts';
@@ -25,6 +25,7 @@ import { commentInLink, withoutComment } from './threads.ts';
 import './comments.css';
 
 addEditorExtension({ plugins: () => [commentsPlugin()] });
+onCommentKeptOff(sayCommentKeptOff);
 
 fillSlot('topBar', 'comments', CommentsButton, 30);
 fillSlot('rail', 'comments', CommentsRail, 10);

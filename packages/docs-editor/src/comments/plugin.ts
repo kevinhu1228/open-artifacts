@@ -12,6 +12,7 @@ import { docClient } from '../app/doc-client.ts';
 import { useDocs } from '../app/store.ts';
 import { type DocAnchor, anchorRanges, serializeAnchor, withPlace } from './anchor.ts';
 import { idsOfRange, rangeOfBlock, rangeOfIds, textUnits, unitRange, unitsCovering } from './anchor-map.ts';
+import { isNetworkError } from './outbox.ts';
 import { isReactionThread } from './threads.ts';
 import { ASIDE, type Hold, NEW_THREAD, canComment, docComments, setActive, setCommentUi, threadById, useCommentUi } from './store.ts';
 
@@ -32,6 +33,8 @@ interface PendingPlace {
   thread: string;
   from: number;
   to: number;
+  /** The words were cut, not copied: the thread moves with them. */
+  cut: boolean;
 }
 
 interface CommentsPluginState {
@@ -55,9 +58,19 @@ interface Clip {
   tab: string;
   text: string;
   hits: Array<{ thread: string; start: number; end: number }>;
+  cut: boolean;
 }
 
 let clip: Clip | null = null;
+
+type KeptOffListener = (thread: string, cut: boolean) => void;
+const keptOffListeners = new Set<KeptOffListener>();
+
+/** Calls `listener` when pasted words couldn't take a thread their copied (or cut) words carried. */
+export function onCommentKeptOff(listener: KeptOffListener): () => void {
+  keptOffListeners.add(listener);
+  return () => keptOffListeners.delete(listener);
+}
 
 const withoutLight = ({ light: _light, ...range }: MarkedRange): MarkedRange => range;
 
@@ -98,11 +111,11 @@ function pastedPlaces(tr: Transaction, before: EditorState, after: EditorState, 
   if (units.text !== clip.text) return [];
   return clip.hits.flatMap(hit => {
     const range = unitRange(units, hit.start, hit.end);
-    return range ? [{ thread: hit.thread, ...range }] : [];
+    return range ? [{ thread: hit.thread, cut: clip!.cut, ...range }] : [];
   });
 }
 
-function recordCopy(view: EditorView): void {
+function recordCopy(view: EditorView, cut: boolean): void {
   const state = commentsKey.getState(view.state);
   const { from, to, empty } = view.state.selection;
   if (!state?.tab || empty) {
@@ -116,7 +129,7 @@ function recordCopy(view: EditorView): void {
     const covered = unitsCovering(units, range.from, range.to);
     if (covered && !hits.some(hit => hit.thread === range.id && hit.start === covered[0])) hits.push({ thread: range.id, start: covered[0], end: covered[1] });
   }
-  clip = { tab: state.tab, text: units.text, hits };
+  clip = { tab: state.tab, text: units.text, hits, cut };
 }
 
 /** Marks of comments not posted yet: the composer's, and those set aside. */
@@ -278,7 +291,10 @@ class CommentsView {
       this.view.dispatch(this.view.state.tr.setMeta(commentsKey, { type: 'placed' } satisfies CommentsMeta).setMeta('addToHistory', false));
       if (open.binding.doc !== this.view.state.doc) return;
       const byThread = new Map<string, Array<[string, string]>>();
+      const cut = new Map<string, boolean>();
+      const keptOff = new Set<string>();
       for (const place of pending) {
+        cut.set(place.thread, (cut.get(place.thread) ?? false) || place.cut);
         const ids = idsOfRange(this.view.state.doc, open.binding.shadow, place.from, place.to);
         if (ids) byThread.set(place.thread, [...(byThread.get(place.thread) ?? []), ids]);
       }
@@ -288,8 +304,10 @@ class CommentsView {
         const anchor = docComments.anchorOf(thread);
         let next = anchor;
         for (const range of places) next = withPlace(next, range);
-        if (next !== anchor) await docComments.move(id, next);
+        // Refused by the doc: said once. Not reached: the paste keeps its words, as any comment write that can't go out.
+        if (next !== anchor) await docComments.move(id, next, { failed: error => void (isNetworkError(error) || keptOff.add(id)) });
       }
+      for (const id of keptOff) if (threadById(id)) for (const listener of keptOffListeners) listener(id, cut.get(id) ?? false);
     } finally {
       this.settling = false;
     }
@@ -362,11 +380,11 @@ export function commentsPlugin(): Plugin<CommentsPluginState> {
       },
       handleDOMEvents: {
         copy: view => {
-          recordCopy(view);
+          recordCopy(view, false);
           return false;
         },
         cut: view => {
-          recordCopy(view);
+          recordCopy(view, true);
           return false;
         },
       },
