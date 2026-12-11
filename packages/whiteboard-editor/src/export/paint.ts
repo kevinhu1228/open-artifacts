@@ -97,6 +97,7 @@ import {
   strokeDrawing,
   strokePointsToPath,
   tableCellPaints,
+  tableCellTextAlign,
   tableColumnIds,
   tableRowIds,
   textBackdrops,
@@ -651,6 +652,7 @@ function paintTable(scope: PaintScope, el: TableElement): void {
   const lineColor = TABLE_LINE_COLORS[options.scheme];
   const head = tableHeadColors(el, options.scheme);
   const { laid, heights } = layoutRasterTableCells(ctx, el, options.scheme);
+  const columns = tableColumnIds(el);
   const { board, scale } = options.frame;
   const snapY = (y: number): number => board.y + Math.round((y - board.y) * scale) / scale;
   const height = snapY(box.y + heights.reduce((sum, rowHeight) => sum + rowHeight, 0)) - box.y;
@@ -664,7 +666,7 @@ function paintTable(scope: PaintScope, el: TableElement): void {
   laid.forEach((row, rowIndex) => {
     let x = box.x;
     const rowBottom = snapY(y + (heights[rowIndex] ?? 0));
-    for (const cell of row) {
+    row.forEach((cell, colIndex) => {
       const background = cell.head ? head.fill : cell.tint;
       if (background !== undefined) {
         ctx.fillStyle = background;
@@ -677,10 +679,10 @@ function paintTable(scope: PaintScope, el: TableElement): void {
       drawRasterTextLines(ctx, cell.lines, cell.look, x + TABLE_CELL_PADDING.padX, y + TABLE_CELL_PADDING.padY, cell.look.px * TABLE_CELL_PADDING.line, {
         side: textAlignOf(cell.shape),
         w: cell.shape.w - 2 * TABLE_CELL_PADDING.padX,
-        unpicked: el.textAlign === undefined,
+        unpicked: tableCellTextAlign(el, columns[colIndex] ?? '') === undefined,
       });
       x += cell.shape.w;
-    }
+    });
     y += heights[rowIndex] ?? 0;
     if (rowIndex < laid.length - 1) {
       ctx.fillStyle = lineColor;

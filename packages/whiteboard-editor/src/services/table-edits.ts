@@ -27,13 +27,15 @@ import {
   type TableAxis,
   type TableEditor,
   type TableElement,
+  type TextAlign,
 } from '@openartifactsai/whiteboard-core';
 import { TABLE_TINT_MESSAGES, heatChangeMessage, heatColorFor } from '../lib/table-heat.ts';
+import { TABLE_LINE_WORDS, lineMoves, tableMoveTarget, type TableMoveCommand } from '../lib/table-lines.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTableHeat } from '../state/table-heat.ts';
 import { TABLE_MESSAGES, ensureEditable } from './actions.ts';
-import { LOCKED_MESSAGE, announce, notify, refuse } from './announce.ts';
+import { LOCKED_MESSAGE, announce, notify, refuse, textAlignedMessage } from './announce.ts';
 
 /** Names of the buttons that add a row or a column. */
 export const TABLE_ADD_LABELS = { row: 'Add a row', column: 'Add a column' } as const;
@@ -198,4 +200,68 @@ export function toggleTableLineHeat(id: ElementId, axis: TableAxis, line: string
 export function pickTableHeatColor(id: ElementId, axis: TableAxis, line: string, color: FillColor): boolean {
   useTableHeat.getState().remember(color);
   return setTableLineHeat(id, axis, line, color);
+}
+
+/** The table `id` and the editor when the viewer may change its rows and columns (refusing, with the reason, otherwise). */
+function editableTable(id: ElementId): { table: TableElement; tables: TableEditor } | undefined {
+  if (!ensureEditable()) return undefined;
+  const table = useBoard.getState().byId.get(id);
+  if (table?.type !== 'table' || editor === null) return undefined;
+  if (isElementLocked(table)) return void refuse(LOCKED_MESSAGE);
+  flushTableCell();
+  return { table, tables: editor };
+}
+
+/** Turns the header row of table `id` on or off, and says which. */
+export function setTableHeadRow(id: ElementId, head: boolean): boolean {
+  const target = editableTable(id);
+  if (target === undefined) return false;
+  const changed = target.tables.setHead(id, head);
+  if (changed) announce(TABLE_LINE_WORDS.headerNow(head));
+  return changed;
+}
+
+/** Deletes rows or columns of table `id` as one step, and says so. */
+export function removeTableLines(id: ElementId, axis: TableAxis, keys: readonly string[]): boolean {
+  const target = editableTable(id);
+  if (target === undefined || keys.length === 0) return false;
+  const changed = keys.length === 1 ? (axis === 'rows' ? target.tables.removeRow(id, keys[0]!) : target.tables.removeCol(id, keys[0]!)) : target.tables.removeLines(id, axis, keys);
+  if (changed) announce(keys.length === 1 ? TABLE_MESSAGES.removed(axis === 'rows' ? 'row' : 'column') : TABLE_LINE_WORDS.removed(axis, keys.length));
+  return changed;
+}
+
+/** Moves rows or columns of table `id` (keys in table order) to the edge `edge` as one step, and says so. */
+export function moveTableLines(id: ElementId, axis: TableAxis, keys: readonly string[], edge: number): boolean {
+  const target = editableTable(id);
+  if (target === undefined) return false;
+  const order = axis === 'rows' ? tableRowIds(target.table) : tableColumnIds(target.table);
+  const moves = lineMoves(
+    keys.map((key) => order.indexOf(key)).filter((index) => index >= 0),
+    edge,
+  ).map(([from, to]) => [order[from]!, to] as const);
+  if (moves.length === 0) return false;
+  const changed = moves.length === 1 && keys.length === 1 ? target.tables.moveLine(id, axis, moves[0]![0], moves[0]![1]) : target.tables.moveLines(id, axis, moves);
+  if (changed) announce(TABLE_LINE_WORDS.moved(axis, keys.length));
+  return changed;
+}
+
+/** Moves a cell's row or column one place (a cell menu's Move rows), and says so. */
+export function moveTableCellLine(id: ElementId, cell: { row: string; col: string }, command: TableMoveCommand): boolean {
+  const target = editableTable(id);
+  if (target === undefined) return false;
+  const rows = tableRowIds(target.table);
+  const cols = tableColumnIds(target.table);
+  const move = tableMoveTarget(command, { row: rows.indexOf(cell.row), col: cols.indexOf(cell.col), rows: rows.length, cols: cols.length, head: target.table.head });
+  if (move === undefined) return false;
+  const changed = target.tables.moveLine(id, move.axis, move.axis === 'rows' ? cell.row : cell.col, move.to);
+  if (changed) announce(TABLE_LINE_WORDS.moved(move.axis, 1));
+  return changed;
+}
+
+/** Sets the alignment of columns of table `id` as one step. */
+export function setTableColumnAligns(id: ElementId, cols: readonly string[], align: TextAlign): boolean {
+  const target = editableTable(id);
+  const changed = target !== undefined && target.tables.setAligns(id, cols, align);
+  if (changed) announce(textAlignedMessage(align));
+  return changed;
 }

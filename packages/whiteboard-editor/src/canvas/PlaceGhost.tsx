@@ -1,6 +1,6 @@
 /**
  * The place ghost: what a placing tool would drop, drawn faintly under the
- * pointer. The Note, Shape and Text tools show the new item
+ * pointer. The Note, Shape, Text and Table tools show the new item
  * at its real size and zoom; the Sticker tool shows its sticker (or the
  * copy of a picture it places) in place of the pointer. The Note and Sticker tools hide the system cursor while the
  * ghost shows, so the pointer becomes the note or sticker; the others keep
@@ -21,10 +21,14 @@ import {
   defaultShapeSize,
   inkTextColor,
   noteColorForAuthor,
+  tableColumnIds,
+  tableRowHeights,
+  tableWidth,
   type ImageElement,
   type ShapeElement,
   type ShapeKind,
 } from '@openartifactsai/whiteboard-core';
+import { TABLE_LINE_COLORS, TABLE_RADIUS, tableHeadColors } from '../export/look.ts';
 import { FACE_STICKER_SIZE } from '../lib/votes.ts';
 import { pictureCopySize, pictureShownSrc } from '../lib/sticker-pictures.ts';
 import { resolveAssetUrl } from '../elements/links.ts';
@@ -33,7 +37,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool, type StickerChoice } from '../state/tool.ts';
-import { NOTE_TEMPLATE_SIZE, TEXT_TEMPLATE_Y } from '../tools/place.ts';
+import { NOTE_TEMPLATE_SIZE, TEXT_TEMPLATE_Y, createTableAt } from '../tools/place.ts';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
 
 /** What the ghost shows. */
@@ -41,6 +45,7 @@ type Ghost =
   | { kind: 'note'; tilt: number }
   | { kind: 'shape'; shape: ShapeKind }
   | { kind: 'text' }
+  | { kind: 'table' }
   | { kind: 'sticker'; choice: StickerChoice };
 
 /** The ghost of the active tool, if it has one. */
@@ -60,6 +65,8 @@ function useGhost(): Ghost | undefined {
       return { kind: 'shape', shape };
     case 'text':
       return { kind: 'text' };
+    case 'table':
+      return { kind: 'table' };
     case 'sticker':
       return sticker ? { kind: 'sticker', choice: sticker } : undefined;
     default:
@@ -138,9 +145,31 @@ export function PlaceGhost({ surface }: { surface: React.RefObject<HTMLDivElemen
   );
 }
 
-/** A note, shape or text centered on the pointer, in board units. */
+/** A note, shape or text centered on the pointer (a table where a click puts it), in board units. */
 function BlockGhost({ ghost }: { ghost: Exclude<Ghost, { kind: 'sticker' }> }): ReactNode {
   const scheme = useColorScheme();
+  if (ghost.kind === 'table') {
+    const table = createTableAt({ x: 0, y: 0 });
+    const head = table.head ? tableHeadColors(table, scheme).fill : undefined;
+    const style = { left: table.x, top: table.y, width: tableWidth(table), borderRadius: TABLE_RADIUS, '--wb-table-line': TABLE_LINE_COLORS[scheme] } as React.CSSProperties;
+    return (
+      <div className="wb-el wb-table" data-boxed="" style={style}>
+        <div className="wb-table-frame">
+          <table>
+            <tbody>
+              {tableRowHeights(table).map((height, row) => (
+                <tr key={row} style={{ height }}>
+                  {tableColumnIds(table).map((col) => (
+                    <td key={col} style={row === 0 && head !== undefined ? { background: head } : undefined} />
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
   if (ghost.kind === 'text') {
     return (
       <div className="wb-el wb-text wb-text-body" style={{ left: 0, top: TEXT_TEMPLATE_Y, '--wb-ink': inkTextColor('ink', scheme) } as React.CSSProperties}>

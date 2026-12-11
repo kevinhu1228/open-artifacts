@@ -24,6 +24,7 @@ import {
   isSvgBase64DataUrl,
   sanitizeAltText,
   applyGroupChanges,
+  clearedTableAligns,
   arrowHeadFields,
   arrowHeads,
   withArrowLineStyle,
@@ -53,6 +54,7 @@ import {
   stepElementOrder,
   stickersOnHosts,
   tableColumnIds,
+  tableHasColumnAligns,
   tableRowIds,
   tidyUpSelection,
   topLevelSelectedIds,
@@ -113,7 +115,8 @@ import {
 import { maybeSession } from './session.ts';
 import { STYLE_MESSAGES } from '../lib/style-menu.ts';
 import { steppedTextPx } from '../lib/text-size-step.ts';
-import { flushTableCell, tableEditor } from './table-edits.ts';
+import { flushTableCell, removeTableLines, tableEditor } from './table-edits.ts';
+import { clearPickedTableLines, pickedTableLines } from '../state/table-lines.ts';
 import { INVALID_WEB_ADDRESS_MESSAGE, isUnlikelyWebAddress } from '../lib/link-address.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -242,10 +245,18 @@ export function deleteIds(ids: ReadonlySet<ElementId>, message?: string): boolea
   return true;
 }
 
-/** Deletes the selection. */
+/** Deletes the selection (in a table selected alone, the rows or columns picked with its handles). */
 export function deleteSelection(): boolean {
   const ids = selectedIds();
   if (ids.size === 0) return refuse(NOTHING_SELECTED_MESSAGE);
+  // Rows or columns picked with a table's handles (not every one) go in place of the table.
+  const picked = pickedTableLines();
+  const table = picked !== null && ids.size === 1 && ids.has(picked.id) ? useBoard.getState().byId.get(picked.id) : undefined;
+  if (picked !== null && table?.type === 'table' && picked.keys.length < (picked.axis === 'rows' ? tableRowIds(table) : tableColumnIds(table)).length) {
+    const removed = removeTableLines(picked.id, picked.axis, picked.keys);
+    if (removed) clearPickedTableLines(picked.id);
+    return removed;
+  }
   return deleteIds(ids);
 }
 
@@ -665,13 +676,15 @@ export function stepTextSize(direction: 1 | -1, ids: Iterable<ElementId> = selec
   return changed;
 }
 
-/** Sets the text alignment of notes, shapes, texts and tables. */
+/** Sets the text alignment of notes, shapes, texts and tables (a table's columns follow it again). */
 export function setTextAlign(textAlign: TextAlign): boolean {
   return restyle(
     (element) =>
-      (element.type === 'note' || element.type === 'shape' || element.type === 'text' || element.type === 'table') && element.textAlign !== textAlign
-        ? { ...element, textAlign }
-        : element,
+      element.type === 'table' && (element.textAlign !== textAlign || tableHasColumnAligns(element))
+        ? { ...element, textAlign, ...clearedTableAligns(element) }
+        : (element.type === 'note' || element.type === 'shape' || element.type === 'text') && element.textAlign !== textAlign
+          ? { ...element, textAlign }
+          : element,
     'Text alignment',
     textAlignedMessage(textAlign),
   );

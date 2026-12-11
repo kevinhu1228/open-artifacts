@@ -89,6 +89,8 @@ import {
   type TextBackdrop,
   type TextElement,
   type TextAlign,
+  tableCellTextAlign,
+  tableColumnIds,
 } from '@openartifactsai/whiteboard-core';
 import { ScrubNumberField } from '@openartifactsai/ui';
 import { isComposingKey } from '@openartifactsai/ui/keys';
@@ -135,12 +137,13 @@ import {
 import { ColorPopover, TextColorChip, hexOf, useInkSwatches } from './ColorPopover.tsx';
 import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
 import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
-import { pickTableHeatColor, setTableCellFill, toggleTableLineHeat } from '../services/table-edits.ts';
+import { pickTableHeatColor, setTableCellFill, setTableColumnAligns, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
 import { useAltTextField } from '../state/alt-text.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { useTableLines } from '../state/table-lines.ts';
 import { openCropFields } from '../services/size-fields.ts';
 import { useTableHeat } from '../state/table-heat.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -929,8 +932,26 @@ function CaretFace({ children }: { children: ReactNode }) {
   );
 }
 
-/** The text alignment menu. */
-function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | undefined }) {
+/**
+ * The columns of a lone table the alignment menu works on: the one typed
+ * in, or the ones picked with the column handles (`cols` empty: the whole
+ * table), and the alignment they share.
+ */
+function useAlignedColumns(): { table: ElementId; cols: readonly string[]; current: TextAlign | undefined } | undefined {
+  const editing = useSelection((state) => state.editing);
+  const lone = useSelection((state) => (state.ids.length === 1 ? state.ids[0] : undefined));
+  const table = useBoard((state) => (lone === undefined ? undefined : state.byId.get(lone)));
+  const picked = useTableLines((state) => state.picked);
+  if (table?.type !== 'table') return undefined;
+  const cols = editing?.kind === 'cell' && editing.id === table.id ? [editing.col] : picked?.id === table.id && picked.axis === 'cols' ? picked.keys : [];
+  const shown = new Set((cols.length > 0 ? cols : tableColumnIds(table)).map((col) => tableCellTextAlign(table, col) ?? 'left'));
+  return { table: table.id, cols, current: shown.size === 1 ? [...shown][0] : undefined };
+}
+
+/** The text alignment menu; in a table, it aligns the column typed in or the columns picked. */
+function TextAlignMenu({ current: shown, side }: SideProps & { current: TextAlign | undefined }) {
+  const columns = useAlignedColumns();
+  const current = columns === undefined ? shown : columns.current;
   const name = current === undefined ? 'Alignment: mixed' : `Alignment: ${TEXT_ALIGN_LABELS[current]}`;
   return (
     <ChromeMenu
@@ -944,7 +965,7 @@ function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | und
       }
     >
       {(['left', 'center', 'right'] as const).map((align) => (
-        <ChromeMenuItem key={align} checked={current === align} icon={TEXT_ALIGN_ICONS[align]} onSelect={() => setTextAlign(align)}>
+        <ChromeMenuItem key={align} checked={current === align} icon={TEXT_ALIGN_ICONS[align]} onSelect={() => (columns !== undefined && columns.cols.length > 0 ? setTableColumnAligns(columns.table, columns.cols, align) : setTextAlign(align))}>
           {TEXT_ALIGN_LABELS[align]}
         </ChromeMenuItem>
       ))}

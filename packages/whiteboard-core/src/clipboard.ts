@@ -21,7 +21,7 @@ import { copiedLines, copiedLinesText, copiedRun, lineWordsWithAddresses, type C
 import { copiedLinesHtml, copiedRunsHtml, escapeClipboardHtml } from './copied-html.ts';
 import { htmlPieces } from './html-tags.ts';
 import type { ElementMeasures } from './geometry.ts';
-import { tableCellGrid, tableColumnIds, tableRowIds, tableToTsv } from './table.ts';
+import { tableCellGrid, tableCellTextAlign, tableColumnIds, tableRowIds, tableToTsv } from './table.ts';
 import { tableCellFill, tableCellToneFill } from './table-tints.ts';
 import { blockColorHex, contrastRatio, parseRgbaColor, strongerContrastColor } from './theme.ts';
 import { TEXT_PROFILE_BY_ELEMENT_TYPE, plainTextOfMarkup, textLinesWithSpans } from './text/markup.ts';
@@ -334,8 +334,8 @@ const BLACK = { r: 0, g: 0, b: 0, a: 1 };
 /**
  * A table as an HTML `<table>`: a `<tr>` per row, its cells joined by
  * tabs, the header row in `<th>`. A cell keeps its fill (inked black or
- * white, whichever reads better; a light fill also as `data-bg`), the
- * table's alignment, and its styles when its safe text is just its words.
+ * white, whichever reads better; a light fill also as `data-bg`), its
+ * column's alignment, and its styles when its safe text is just its words.
  * `undefined` for a table without words.
  */
 export function tableClipboardHtml(table: TableElement): string | undefined {
@@ -348,7 +348,10 @@ export function tableClipboardHtml(table: TableElement): string | undefined {
   const unguarded = (text: string): string => sanitizeClipboardTableCell('x' + text).slice(1);
   const rowIds = tableRowIds(table);
   const columnIds = tableColumnIds(table);
-  const align = table.textAlign !== undefined && table.textAlign !== 'left' ? `text-align:${table.textAlign}` : '';
+  const aligns = columnIds.map((columnId) => {
+    const align = tableCellTextAlign(table, columnId);
+    return align !== undefined && align !== 'left' ? `text-align:${align}` : '';
+  });
   const cellHtml = (runs: readonly CopiedRun[], shown: string): string => {
     const plain = runs.map((run) => unguarded(run.text)).join('');
     if (shown !== plain && shown !== `'${plain}`) return escapeClipboardHtml(shown);
@@ -360,7 +363,7 @@ export function tableClipboardHtml(table: TableElement): string | undefined {
     // A palette color goes out as a light board draws it in a table; a color of one's own as stored.
     const hex = fill === '' ? undefined : (tableCellToneFill(fill, 'light') ?? (HEX_COLOR_PATTERN.test(fill) ? fill : blockColorHex(fill)));
     const solid = hex !== undefined && HEX_COLOR_PATTERN.test(hex) ? hex : undefined;
-    const style = (solid !== undefined ? `background-color:${solid};color:${strongerContrastColor(solid, '#ffffff', '#000000')};` : '') + align;
+    const style = (solid !== undefined ? `background-color:${solid};color:${strongerContrastColor(solid, '#ffffff', '#000000')};` : '') + (aligns[columnIndex] ?? '');
     const light = solid !== undefined && contrastRatio(BLACK, parseRgbaColor(solid) ?? BLACK) >= 7;
     const text = safe[rowIndex]?.[columnIndex] ?? '';
     const shown = !quoted && GUARDED_SIGNED_NUMBER.test(text) ? text.slice(1) : text;

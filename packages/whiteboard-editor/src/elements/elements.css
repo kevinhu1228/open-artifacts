@@ -931,6 +931,14 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.wb-table [data-wb-side='center'] {
+  text-align: center;
+}
+
+.wb-table [data-wb-side='right'] {
+  text-align: right;
+}
+
 /* The column the size fields work on. */
 .wb-table [data-wb-meant] {
   box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--color-chrome-accent) 12%, transparent);
@@ -1009,11 +1017,135 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
 .wb-table-add {
   position: absolute;
   z-index: 6;
+  width: var(--wb-table-plus, 24px);
+  height: var(--wb-table-plus, 24px);
   scale: var(--wb-ts, 1);
   transform-origin: 0 0;
+  border: 2px solid transparent;
   border-radius: 999px;
-  background: var(--wbc-card);
-  box-shadow: var(--wbc-card-shadow);
+  background: var(--wbc-card) padding-box;
+  box-shadow: inset 0 0 0 0.75px var(--wb-select);
+  color: color-mix(in srgb, var(--wb-select) 72%, var(--wbc-card));
+  -webkit-text-stroke: 1.1px currentColor;
+}
+
+.wb-table-add:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-select) 14%, var(--wbc-card)) padding-box;
+  color: var(--wb-select);
+}
+
+.wb-table-add:disabled {
+  opacity: 0.5;
+}
+
+/* Row and column handles (TableLineHandles): board units, sized by --wb-ts. */
+.wb-table-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.wb-table-lines-picked,
+.wb-table-line-mark,
+.wb-table-drop-line {
+  position: absolute;
+  pointer-events: none;
+  forced-color-adjust: none;
+}
+
+.wb-table-lines-picked,
+.wb-table-line-mark[data-open] {
+  background: color-mix(in srgb, var(--wb-select) 12%, transparent);
+}
+
+.wb-table-lines-picked[data-axis='rows'],
+.wb-table-line-mark[data-open][data-axis='rows'] {
+  box-shadow:
+    inset 0 calc(1px * var(--wb-ts, 1)) 0 var(--wb-select),
+    inset 0 calc(-1px * var(--wb-ts, 1)) 0 var(--wb-select);
+}
+
+.wb-table-lines-picked[data-axis='cols'],
+.wb-table-line-mark[data-open][data-axis='cols'] {
+  box-shadow:
+    inset calc(1px * var(--wb-ts, 1)) 0 0 var(--wb-select),
+    inset calc(-1px * var(--wb-ts, 1)) 0 0 var(--wb-select);
+}
+
+.wb-table-line-mark {
+  background: color-mix(in srgb, var(--wb-select) 6%, transparent);
+}
+
+.wb-table-drop-line {
+  z-index: 7;
+  border-radius: 999px;
+  background: var(--wb-select);
+}
+
+.wb-table-line-handle {
+  position: absolute;
+  z-index: 7;
+  padding: 0;
+  border: 0;
+  background: none;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.wb-table-line-handle:focus-visible {
+  outline: none;
+}
+
+/* The pill (its box and bar sizes set inline, in board units): three short bars on a rounded fill. */
+.wb-table-line-grip {
+  --wb-grip-fill: var(--wbc-card);
+  --wb-grip-ink: color-mix(in srgb, var(--wb-select) 58%, var(--wbc-card));
+  --wb-grip-lift: 0 1px 2px rgb(11 11 11 / 0.1), 0 2px 6px rgb(11 11 11 / 0.06);
+  position: absolute;
+  box-sizing: border-box;
+  border: calc(0.75px * var(--wb-ts, 1)) solid var(--wb-select);
+  border-radius: 999px;
+  background: var(--wb-grip-fill);
+  box-shadow: var(--wb-grip-lift);
+  pointer-events: none;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+  forced-color-adjust: none;
+}
+
+.wb-table-line-handle[data-state='over'] .wb-table-line-grip {
+  --wb-grip-fill: color-mix(in srgb, var(--wb-select) 14%, var(--wbc-card));
+  --wb-grip-ink: var(--wb-select);
+  --wb-grip-lift: 0 1px 2px rgb(11 11 11 / 0.16), 0 2px 6px rgb(11 11 11 / 0.1);
+}
+
+.wb-table-line-handle[data-state='picked'] .wb-table-line-grip {
+  --wb-grip-fill: var(--wb-select);
+  --wb-grip-ink: #ffffff;
+}
+
+.wb-table-line-grip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 9px;
+  background: var(--wb-grip-ink);
+}
+
+.wb-table-line-grip[data-axis='rows']::after {
+  width: var(--wb-grip-line);
+  height: var(--wb-grip-weight);
+  box-shadow:
+    0 calc(-1 * var(--wb-grip-pitch)) 0 var(--wb-grip-ink),
+    0 var(--wb-grip-pitch) 0 var(--wb-grip-ink);
+}
+
+.wb-table-line-grip[data-axis='cols']::after {
+  width: var(--wb-grip-weight);
+  height: var(--wb-grip-line);
+  box-shadow:
+    calc(-1 * var(--wb-grip-pitch)) 0 0 var(--wb-grip-ink),
+    var(--wb-grip-pitch) 0 0 var(--wb-grip-ink);
 }
 
 .wb-table-add-col {

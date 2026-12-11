@@ -586,6 +586,9 @@ export type TableRow = { at?: number } & { [columnId: string]: string | number |
 /** Cell backgrounds of a table: `{ [rowId]: { [columnId]: color } }`. */
 export type TableFills = Record<string, Record<string, FillColor>>;
 
+/** Column alignments of a table by column id; `""` is a column that follows the table's `textAlign`. */
+export type TableAligns = Record<string, TextAlign | ''>;
+
 /** Heat maps of a table: a color per column and per row, tinting its numbers by value. */
 export interface TableHeat {
   cols?: Record<string, FillColor>;
@@ -605,6 +608,7 @@ export interface TableElement extends ElementBase, Authorship, TextStyle {
   color: FillColor;
   fills?: TableFills;
   heat?: TableHeat;
+  aligns?: TableAligns;
 }
 
 /** Every element. */

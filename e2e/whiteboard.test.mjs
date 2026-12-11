@@ -5687,4 +5687,191 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); await run.run(['stop', board]); }
     });
   });
+
+  describe('whiteboard polish: tables', { skip: noBrowser }, () => {
+    let board, entry;
+    const table = {
+      type: 'table', x: 100, y: 100, head: true, color: 'white', aligns: { c3: 'right' },
+      cols: { c1: { at: 1 }, c2: { at: 2 }, c3: { at: 3 } },
+      rows: { r1: { at: 1, c1: 'Name', c2: 'Qty', c3: 'Cost' }, r2: { at: 2, c1: 'A', c2: '1', c3: '$1' }, r3: { at: 3, c1: 'B', c2: '2', c3: '$2' }, r4: { at: 4, c1: 'C', c2: '3', c3: '$3' } },
+    };
+    const file = () => path.join(board, 'db/elements/t.json');
+    const saved = () => JSON.parse(fs.readFileSync(file(), 'utf8'));
+    const rowOrder = () => Object.entries(saved().rows).sort(([, a], [, b]) => a.at - b.at).map(([id]) => id);
+    const center = selector => `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const cell = (row, col) => `[data-wb-row="${row}"][data-wb-col="${col}"]`;
+    const rowHandle = '[data-testid=table-row-handle]';
+    const colHandle = '[data-testid=table-column-handle]';
+    const menuRows = `JSON.stringify([...document.querySelectorAll('[role=menu]')].at(-1) ? [...[...document.querySelectorAll('[role=menu]')].at(-1).querySelectorAll('[role^=menuitem]')].map(e => e.textContent.trim()) : [])`;
+    const menuItem = label => `[...document.querySelectorAll('[role^=menuitem]')].find(e => e.textContent.trim() === ${JSON.stringify(label)})`;
+    const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
+    const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+    const restore = () => fs.writeFileSync(file(), JSON.stringify(table));
+
+    /** Opens the board with the table selected and the pointer over a cell, so its handles show. */
+    const openOver = async (row, col) => {
+      const p = await browser.load(entry, { ready });
+      assert.ok(await p.waitFor(`document.querySelector('${cell('r2', 'c1')}')`, 10000));
+      await p.click(...await p.evaluate(center(cell('r2', 'c1'))));
+      assert.ok(await p.waitFor(`${selection} === '["t"]'`, 5000), 'the table is selected');
+      await p.hover(...await p.evaluate(center(cell(row, col))));
+      assert.ok(await p.waitFor(`document.querySelector('${rowHandle}') && document.querySelector('${colHandle}')`, 3000), 'the handles show');
+      return p;
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-tables');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Tables', order: ['t'] }));
+      restore();
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('draws each column in its own alignment, rounds the table and keeps the add buttons 13 pixels off it', async () => {
+      restore();
+      const p = await openOver('r3', 'c2');
+      try {
+        assert.equal(await p.evaluate(`document.querySelector('${cell('r3', 'c3')}').dataset.wbSide`), 'right', 'the column keeps its alignment');
+        assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('${cell('r3', 'c3')}')).textAlign`), 'right');
+        assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('${cell('r3', 'c1')}')).textAlign`), 'left', 'the others follow the table');
+        assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('#wb-t')).borderTopLeftRadius`), '3px');
+        assert.equal(await p.evaluate(`document.querySelector('#wb-t').hasAttribute('data-boxed')`), true);
+        assert.equal(await p.evaluate(`getComputedStyle(document.querySelector('.wb-sel-frame')).borderTopLeftRadius`), '3px', 'the selection frame follows the corners');
+        const gaps = await p.evaluate(`(() => {
+          const t = document.querySelector('#wb-t').getBoundingClientRect();
+          const row = document.querySelector('.wb-table-add-row').getBoundingClientRect();
+          const col = document.querySelector('.wb-table-add-col').getBoundingClientRect();
+          return [Math.round(row.top - t.bottom), Math.round(col.left - t.right), Math.round(row.width), Math.round(col.height)];
+        })()`);
+        assert.deepEqual(gaps, [13, 13, 24, 24], 'the add buttons sit 13 pixels off and are 24 across');
+        assert.equal(await p.evaluate(`document.querySelector('${rowHandle}').getAttribute('aria-label')`), 'Row options');
+        assert.equal(await p.evaluate(`document.querySelector('${colHandle}').getAttribute('aria-label')`), 'Column options');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('picks a column with its handle and aligns it from the selection bar', async () => {
+      restore();
+      const p = await openOver('r3', 'c2');
+      try {
+        await p.click(...await p.evaluate(center(colHandle)));
+        assert.ok(await p.waitFor(`${menuRows} === '["Insert column left","Insert column right","Delete column"]'`, 3000), 'the column menu opens');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('[role=menu]')`, 3000), 'the menu closes');
+        assert.ok(await p.waitFor(`document.querySelector('[data-testid=table-lines-picked]')`, 3000), 'the column stays picked');
+        assert.equal(await p.evaluate(selection), '["t"]', 'the table stays selected');
+        const align = '[data-wb-bar="selection"] button[aria-label^="Alignment"]';
+        assert.equal(await p.evaluate(`document.querySelector('${align}').getAttribute('aria-label')`), 'Alignment: Left', 'the bar shows the column\u2019s alignment');
+        await p.click(...await p.evaluate(center(align)));
+        assert.ok(await p.waitFor(menuItem('Center'), 3000));
+        await p.evaluate(`${menuItem('Center')}.click()`);
+        assert.ok(await until(() => saved().aligns?.c2 === 'center'), 'the picked column is aligned');
+        assert.deepEqual(saved().aligns, { c2: 'center', c3: 'right' }, 'the other columns keep theirs');
+        assert.equal(saved().textAlign, undefined, 'the table keeps its own');
+        assert.ok(await p.waitFor(`document.querySelector('${cell('r2', 'c2')}').dataset.wbSide === 'center'`, 3000), 'the column draws centered');
+        assert.ok(await p.waitFor(said('Text aligned'), 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('aligns the column of the cell being typed in from the selection bar', async () => {
+      restore();
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`document.querySelector('${cell('r3', 'c1')}')`, 10000));
+        await p.clickTimes(...await p.evaluate(center(cell('r3', 'c1'))), 2);
+        assert.ok(await p.waitFor(`document.querySelector('${cell('r3', 'c1')} [contenteditable=true]')`, 3000), 'the cell opens for typing');
+        const align = '[data-wb-bar="selection"] button[aria-label^="Alignment"]';
+        assert.ok(await p.waitFor(`document.querySelector('${align}')?.getAttribute('aria-label') === 'Alignment: Left'`, 3000), 'the bar shows the cell\u2019s alignment');
+        // The bar is drawn again for typing (a new button, moved) just after the cell opens: press it once it holds still.
+        const steady = () => p.evaluate(`new Promise(resolve => { const button = document.querySelector('${align}'); const at = () => JSON.stringify(button?.getBoundingClientRect()); const was = at(); setTimeout(() => resolve(button !== null && document.querySelector('${align}') === button && was === at()), 150); })`);
+        for (let i = 0; i < 20 && !await steady(); i++);
+        await p.click(...await p.evaluate(center(align)));
+        assert.ok(await p.waitFor(menuItem('Right'), 3000));
+        await p.evaluate(`${menuItem('Right')}.click()`);
+        assert.ok(await until(() => saved().aligns?.c1 === 'right'), 'the cell\u2019s column is aligned');
+        assert.equal(saved().textAlign, undefined, 'not the whole table');
+        assert.ok(await p.waitFor(`document.querySelector('${cell('r2', 'c1')}').dataset.wbSide === 'right'`, 3000), 'the whole column draws on the right');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('picks rows with Shift and deletes them with Delete', async () => {
+      restore();
+      const p = await openOver('r2', 'c1');
+      try {
+        await p.click(...await p.evaluate(center(rowHandle)));
+        assert.ok(await p.waitFor(`${menuRows} === '["Insert row above","Insert row below","Delete row"]'`, 3000));
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('[role=menu]')`, 3000));
+        await p.hover(...await p.evaluate(center(cell('r3', 'c1'))));
+        assert.ok(await p.waitFor(`(() => { const h = document.querySelector('${rowHandle}').getBoundingClientRect(), c = document.querySelector('${cell('r3', 'c1')}').getBoundingClientRect(); return h.top > c.top && h.bottom < c.bottom; })()`, 3000), 'the handle follows the pointer');
+        await p.click(...await p.evaluate(center(rowHandle)), { shift: true });
+        assert.ok(await p.waitFor(said('2 rows selected'), 3000), 'the pick is said');
+        assert.equal(await p.evaluate(`document.querySelectorAll('[data-testid=table-lines-picked]').length`), 1, 'neighbouring rows are marked as one band');
+        await p.press('Delete');
+        assert.ok(await until(() => rowOrder().join() === 'r1,r4'), 'both rows are deleted');
+        assert.ok(await p.waitFor(said('2 rows deleted'), 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('switches the header row off and adds a row above from the first row\u2019s handle', async () => {
+      restore();
+      const p = await openOver('r1', 'c1');
+      try {
+        await p.click(...await p.evaluate(center(rowHandle)));
+        assert.ok(await p.waitFor(`${menuRows} === '["Insert row below","Header row","Delete row"]'`, 3000), 'no row goes above the header row');
+        assert.equal(await p.evaluate(`${menuItem('Header row')}.querySelector('svg') !== null`), true, 'the header row is checked');
+        await p.evaluate(`${menuItem('Header row')}.click()`);
+        assert.ok(await until(() => saved().head === false), 'the header row is off');
+        assert.ok(await p.waitFor(said('Header row off'), 3000));
+        await p.hover(...await p.evaluate(center(cell('r1', 'c2'))));
+        await p.click(...await p.evaluate(center(rowHandle)));
+        assert.ok(await p.waitFor(menuItem('Insert row above'), 3000));
+        await p.evaluate(`${menuItem('Insert row above')}.click()`);
+        assert.ok(await until(() => rowOrder().length === 5 && rowOrder()[1] === 'r1'), 'a row is added above the first');
+        assert.ok(await p.waitFor(said('Row added'), 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('moves a row by dragging its handle to another edge', async () => {
+      restore();
+      const p = await openOver('r2', 'c1');
+      try {
+        const from = await p.evaluate(center(rowHandle));
+        const to = await p.evaluate(`(() => { const r = document.querySelector('${cell('r4', 'c1')}').getBoundingClientRect(); return [${from[0]}, r.bottom - 2]; })()`);
+        await p.dragMouse(from, to, { steps: 12 });
+        assert.ok(await until(() => rowOrder().join() === 'r1,r3,r4,r2'), 'the row lands below the last');
+        assert.ok(await p.waitFor(said('Row moved'), 3000));
+        assert.equal(await p.evaluate(`document.querySelector('[data-testid=table-drop-line]')`), null, 'the drop line goes');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('offers Insert, Move, Header row and Delete in a cell\u2019s menu, and moves the cell\u2019s row', async () => {
+      restore();
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`document.querySelector('${cell('r2', 'c2')}')`, 10000));
+        await p.rightClick(...await p.evaluate(center(cell('r2', 'c2'))));
+        assert.ok(await p.waitFor(menuItem('Insert'), 3000));
+        const top = await p.evaluate(`[...document.querySelector('[role=menu]').children].flatMap(e => e.matches('[role^=menuitem]') ? [e.textContent.trim()] : [...e.querySelectorAll(':scope > [role^=menuitem]')].map(x => x.textContent.trim()))`);
+        for (const label of ['Insert', 'Move', 'Move table\u2026', 'Delete']) assert.ok(top.includes(label), `the menu has ${label}: ${top.join(' | ')}`);
+        assert.equal(top.includes('Insert row above'), false, 'the line commands are in submenus');
+        await p.evaluate(`${menuItem('Move')}.focus()`);
+        await p.press('ArrowRight');
+        assert.ok(await p.waitFor(`${menuRows} === '["Row down","Column left","Column right"]'`, 3000), 'only the moves the cell\u2019s lines can make, none across the header row');
+        await p.evaluate(`${menuItem('Row down')}.click()`);
+        assert.ok(await until(() => rowOrder().join() === 'r1,r3,r2,r4'), 'the row moves down');
+        assert.ok(await p.waitFor(said('Row moved'), 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
 });

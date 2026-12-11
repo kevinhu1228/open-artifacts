@@ -49,6 +49,7 @@ import {
   type TableFills,
   type TextElement,
   type HexColor,
+  type TextAlign,
   HEX_COLOR_PATTERN,
   arrowBow,
 } from './schema.ts';
@@ -76,9 +77,15 @@ export function arrowNeedsEndsMessage(verb: string): string {
   return 'To ' + verb + ' an arrow, select what it is attached to as well.';
 }
 
-/** The stored size of a table's cells, columns, fills and heat maps (what {@link TABLE_LIMITS}.bytes bounds). */
-export function tableContentBytes(table: Pick<TableElement, 'cols' | 'rows' | 'fills' | 'heat'>): number {
-  return escapedJsonByteLength({ cols: table.cols, rows: table.rows, ...(table.fills !== undefined ? { fills: table.fills } : {}), ...(table.heat !== undefined ? { heat: table.heat } : {}) });
+/** The stored size of a table's cells, columns, fills, heat maps and column alignments (what {@link TABLE_LIMITS}.bytes bounds). */
+export function tableContentBytes(table: Pick<TableElement, 'cols' | 'rows' | 'fills' | 'heat' | 'aligns'>): number {
+  return escapedJsonByteLength({
+    cols: table.cols,
+    rows: table.rows,
+    ...(table.fills !== undefined ? { fills: table.fills } : {}),
+    ...(table.heat !== undefined ? { heat: table.heat } : {}),
+    ...(table.aligns !== undefined ? { aligns: table.aligns } : {}),
+  });
 }
 
 /** A new table (at the origin, header row on, white header) from pasted cell text. */
@@ -896,9 +903,16 @@ export function tableFromPaste(
       if (fill !== undefined && HEX_COLOR_PATTERN.test(fill)) (fills[rowId] ??= {})[columnId] = fill as HexColor;
     }),
   );
-  const table = Object.keys(fills).length > 0 ? normalizeElementOrKeep<TableElement>({ ...plain, fills }) : plain;
+  const aligns = columnIds.flatMap((columnId, c): [string, TextAlign][] => {
+    const align = grid?.aligns?.[c];
+    return align !== undefined ? [[columnId, align]] : [];
+  });
+  const table =
+    Object.keys(fills).length > 0 || aligns.length > 0
+      ? normalizeElementOrKeep<TableElement>({ ...plain, ...(Object.keys(fills).length > 0 && { fills }), ...(aligns.length > 0 && { aligns: Object.fromEntries(aligns) }) })
+      : plain;
   if (tableContentBytes(pinColumnWidths(table)) > TABLE_LIMITS.bytes) {
-    return grid?.looks !== undefined ? tableFromPaste(text, existing, center, step, measures, { rows: grid.rows, header: grid.header }) : 'bytes';
+    return grid !== undefined && (grid.looks ?? grid.aligns) !== undefined ? tableFromPaste(text, existing, center, step, measures, { rows: grid.rows, header: grid.header }) : 'bytes';
   }
   const { dx, dy } = pastePlacementOffset([table], existing, center, step, measures);
   return { el: { ...table, x: Math.round(dx), y: Math.round(dy) }, cut };

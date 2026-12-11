@@ -12,7 +12,24 @@
  * Node (the agent's checks).
  */
 
-import { FILL_COLOR_ALIASES, HEX_COLOR_PATTERN, NOTE_COLORS, type FillColor, type HexColor, type NoteColor, type TableColumn, type TableElement, type TableHeat, TEXT_SIZE_STYLES, type TableRow, type BoardTextSize, textStyleForSize } from './schema.ts';
+import {
+  FILL_COLOR_ALIASES,
+  HEX_COLOR_PATTERN,
+  NOTE_COLORS,
+  TEXT_ALIGNMENTS,
+  type FillColor,
+  type HexColor,
+  type NoteColor,
+  type TableAligns,
+  type TableColumn,
+  type TableElement,
+  type TableHeat,
+  TEXT_SIZE_STYLES,
+  type TableRow,
+  type BoardTextSize,
+  type TextAlign,
+  textStyleForSize,
+} from './schema.ts';
 
 /** Most cells one table holds, and most bytes of its JSON. */
 export const TABLE_LIMITS = { cells: 3000, bytes: 194_560 } as const;
@@ -382,12 +399,13 @@ function tintColorMap(raw: unknown, keep: (key: string) => boolean): Record<stri
  *
  * `fills` and `heat` keep valid colors of rows and columns that exist. A
  * cell written as `{text, color}` reads as its text, with its color as the
- * cell's fill unless `fills` names that cell.
+ * cell's fill unless `fills` names that cell. `aligns` keeps valid keys
+ * and alignments (`""` included), whether or not the column exists.
  */
 export function normalizeTable(
-  raw: { cols?: unknown; rows?: unknown; fills?: unknown; heat?: unknown; head?: unknown },
+  raw: { cols?: unknown; rows?: unknown; fills?: unknown; heat?: unknown; head?: unknown; aligns?: unknown },
   cellText: (text: string) => string,
-): Pick<TableElement, 'cols' | 'rows' | 'fills' | 'heat'> {
+): Pick<TableElement, 'cols' | 'rows' | 'fills' | 'heat' | 'aligns'> {
   const entriesOf = (record: unknown, limit: number): [string, Record<string, unknown>][] => {
     const entries = Object.fromEntries(
       (isRecord(record) ? Object.entries(record) : []).filter((entry): entry is [string, Record<string, unknown>] => isTableKey(entry[0]) && isRecord(entry[1])),
@@ -439,12 +457,50 @@ export function normalizeTable(
   const headRowId = raw.head !== false ? sortedTableKeys(Object.fromEntries(normalizedRows))[0] : undefined;
   const heatRows = tintColorMap(rawHeat.rows, (key) => rowIds.has(key) && key !== headRowId);
   const heat: TableHeat = { ...(heatCols !== undefined ? { cols: heatCols } : {}), ...(heatRows !== undefined ? { rows: heatRows } : {}) };
+  const aligns = (isRecord(raw.aligns) ? Object.entries(raw.aligns) : [])
+    .slice(0, MAX_TABLE_KEYS)
+    .flatMap(([key, value]): [string, TextAlign | ''][] => {
+      const align = value === '' ? '' : TEXT_ALIGNMENTS.find((known) => known === value);
+      return align !== undefined && isTableKey(key) ? [[key, align]] : [];
+    });
   return {
     cols: sortedEntriesObject(normalizedCols),
     rows: sortedEntriesObject(normalizedRows),
     ...(fills.length > 0 ? { fills: sortedEntriesObject(fills) } : {}),
     ...(heatCols !== undefined || heatRows !== undefined ? { heat } : {}),
+    ...(aligns.length > 0 ? { aligns: sortedEntriesObject(aligns) } : {}),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Column alignment                                                           */
+/* -------------------------------------------------------------------------- */
+
+/** The alignment set on a column itself (`undefined` when it follows the table). */
+export function tableColumnAlign(table: Pick<TableElement, 'aligns'>, columnId: string): TextAlign | undefined {
+  const align = table.aligns?.[columnId];
+  return align === '' ? undefined : align;
+}
+
+/** How a column's cells are aligned: the column's own alignment, else the table's (`undefined` when neither is set). */
+export function tableCellTextAlign(table: Pick<TableElement, 'aligns' | 'textAlign'>, columnId: string): TextAlign | undefined {
+  return tableColumnAlign(table, columnId) ?? table.textAlign;
+}
+
+/** Whether some column of the table has an alignment of its own. */
+export function tableHasColumnAligns(table: Pick<TableElement, 'aligns' | 'cols'>): boolean {
+  return tableColumnIds(table).some((columnId) => tableColumnAlign(table, columnId) !== undefined);
+}
+
+/** Sets a column's own alignment (`undefined` makes it follow the table again, kept as `""`). */
+export function withTableColumnAlign<T extends Pick<TableElement, 'cols' | 'aligns'>>(table: T, columnId: string, align: TextAlign | undefined): T {
+  if (table.cols[columnId] === undefined || tableColumnAlign(table, columnId) === align) return table;
+  return { ...table, aligns: sortedEntriesObject(Object.entries({ ...table.aligns, [columnId]: align ?? '' })) };
+}
+
+/** Every column alignment of the table turned back to following the table (`""`), or nothing when it has none. */
+export function clearedTableAligns(table: Pick<TableElement, 'aligns'>): Pick<TableElement, 'aligns'> | Record<string, never> {
+  return table.aligns === undefined ? {} : { aligns: mapObjectValues(table.aligns, (): '' => '') };
 }
 
 /** True when a fill or a heat map tints the row. */
@@ -634,20 +690,36 @@ export function scaleTableWidth<T extends TableData>(table: T, width: number, re
 /**
  * Undo/redo of a table edit applied over current content: takes the
  * incoming rows, columns, fills and heat maps but keeps column widths that
- * changed locally since `base`.
+ * changed locally since `base`. Column alignments go column by column: one
+ * the incoming table still has as in `base` takes the local alignment; the
+ * table's own alignment is the local one when it changed since `base`.
  */
 export function mergeTableEdit<T extends { type: string }>(current: T, incoming: { type: string }, base?: { type: string }): T {
   if (current.type !== 'table' || incoming.type !== 'table') return current;
   const local = current as unknown as TableElement;
   const remote = incoming as TableElement;
   const baseTable = base?.type === 'table' ? (base as TableElement) : undefined;
-  if (local.cols === remote.cols && local.rows === remote.rows && local.fills === remote.fills && local.heat === remote.heat) return current;
+  if (
+    local.cols === remote.cols &&
+    local.rows === remote.rows &&
+    local.fills === remote.fills &&
+    local.heat === remote.heat &&
+    local.aligns === remote.aligns &&
+    local.textAlign === remote.textAlign
+  )
+    return current;
   const cols = mapObjectValues(remote.cols, (column, key): TableColumn => {
     const width = baseTable !== undefined && local.cols[key] !== undefined && baseTable.cols[key]?.w !== local.cols[key]?.w ? local.cols[key]?.w : column.w;
     return { ...atField(column.at), ...(width !== undefined ? { w: width } : {}) };
   });
-  const merged = { ...current, cols, rows: remote.rows, fills: remote.fills, heat: remote.heat };
-  for (const field of ['fills', 'heat'] as const) if (merged[field] === undefined) Reflect.deleteProperty(merged, field);
+  const aligns =
+    remote.aligns &&
+    mapObjectValues(remote.aligns, (align, key): TextAlign | '' =>
+      baseTable !== undefined && tableColumnAlign(baseTable, key) === tableColumnAlign(remote, key) ? (tableColumnAlign(local, key) ?? '') : align,
+    );
+  const textAlign = baseTable !== undefined && baseTable.textAlign !== local.textAlign ? local.textAlign : remote.textAlign;
+  const merged = { ...current, cols, rows: remote.rows, fills: remote.fills, heat: remote.heat, aligns, textAlign };
+  for (const field of ['fills', 'heat', 'aligns', 'textAlign'] as const) if (merged[field] === undefined) Reflect.deleteProperty(merged, field);
   return merged;
 }
 

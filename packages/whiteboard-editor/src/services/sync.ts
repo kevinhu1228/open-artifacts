@@ -394,6 +394,12 @@ export function startSync(options: SyncOptions = {}): () => void {
     fill: (...args) => (beforeTableEdit(), tables.fill(...args)),
     setFills: (...args) => (beforeTableEdit(), tables.setFills(...args)),
     setHeat: (...args) => (beforeTableEdit(), tables.setHeat(...args)),
+    removeLines: (...args) => (beforeTableEdit(), tables.removeLines(...args)),
+    moveLine: (...args) => (beforeTableEdit(), tables.moveLine(...args)),
+    moveLines: (...args) => (beforeTableEdit(), tables.moveLines(...args)),
+    setHead: (...args) => (beforeTableEdit(), tables.setHead(...args)),
+    setAlign: (...args) => (beforeTableEdit(), tables.setAlign(...args)),
+    setAligns: (...args) => (beforeTableEdit(), tables.setAligns(...args)),
   });
   stops.push(() => {
     flushTableCell();

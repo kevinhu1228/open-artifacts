@@ -28,7 +28,7 @@ const SHAPING = ['move', 'move-start', 'move-end', 'bend', 'turn', 'size-turn', 
 const ARRANGING = ['front', 'back', 'group', 'ungroup', 'tidy'] as const;
 
 /** Rows of a table cell's rows and columns. */
-const TABLE_ROWS = ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', 'heat-cols', 'heat-rows', 'heat-cols-off', 'heat-rows-off'] as const;
+const TABLE_ROWS = ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', 'heat-cols', 'heat-rows', 'heat-cols-off', 'heat-rows-off', 'move-up', 'move-down', 'move-left', 'move-right', 'header'] as const;
 
 /** What a locked selection can't do. */
 const LOCKED_OUT = [...SHAPING, ...ARRANGING, 'cut', 'delete', 'rename', 'alt'] as const;

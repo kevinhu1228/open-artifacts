@@ -22,6 +22,7 @@ import {
 import { isLineTextMark, markDisabledReason, richTextTargets, toggleMarkAcross, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
 import { tableCellShape } from '../export/look.ts';
 import { useSelection } from '../state/selection.ts';
+import { pickedTableLines } from '../state/table-lines.ts';
 import { tableEditor } from './table-edits.ts';
 import { updateElements } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
@@ -96,7 +97,7 @@ export function tableCellItems(table: TableElement): TableCellItem[] {
   );
 }
 
-/** Toggles a mark over every table cell that has words, as one cell step. */
+/** Toggles a mark over every table cell that has words (in the lines picked with the handles, when some are), as one cell step. */
 export function toggleTableMark(id: ElementId, mark: TextMark): void {
   const table = boardElements().find((element) => element.id === id);
   if (table?.type !== 'table' || !canEditBoard()) return;
@@ -104,7 +105,8 @@ export function toggleTableMark(id: ElementId, mark: TextMark): void {
     refuse(LOCKED_MESSAGE);
     return;
   }
-  const cells = tableCellItems(table);
+  const picked = pickedTableLines(id);
+  const cells = tableCellItems(table).filter((cell) => picked === null || picked.keys.includes(picked.axis === 'rows' ? cell.row : cell.col));
   const { texts, cut } = toggleMarkAcross(cells, mark);
   const edits = cells.flatMap((cell) => {
     const next = texts.get(cell.id);

@@ -1,0 +1,237 @@
+/**
+ * Rows and columns picked with a table's line handles: the handles' sizes,
+ * which line the pointer is on, where a dragged line lands, the moves a
+ * drop makes, how a click picks lines, and the handle menu's rows. Pure,
+ * so the handles and their tests share it.
+ */
+
+import type { TableAxis } from '@openartifactsai/whiteboard-core';
+
+/** Sizes of the line handles and the add buttons, screen pixels. */
+export const TABLE_LINE_HANDLE = {
+  fine: { thick: 16, long: 26, out: 2, slop: 5, across: 11, along: 22, into: 5, line: 5, weight: 2, pitch: 4 },
+  coarse: { thick: 28, long: 36, out: 5, slop: 9, across: 20, along: 30, into: 6, line: 10, weight: 2.5, pitch: 6 },
+  /** A first or last row's handle with a fine pointer, kept clear of the rounded corner. */
+  besideCorner: 18,
+  /** Lines thinner than this get no handle. */
+  least: 12,
+} as const;
+
+/** The add-row and add-column buttons: their size, and their gap to the table. */
+export const TABLE_PLUS = { fine: 24, coarse: 32, pastCorner: 13, far: 20 } as const;
+
+/** A row or column command of the handle menu. */
+export type TableLineCommand = 'row-above' | 'row-below' | 'row-delete' | 'col-left' | 'col-right' | 'col-delete';
+
+/** What the handles and their menu say. */
+export const TABLE_LINE_WORDS = {
+  name: (axis: TableAxis): string => (axis === 'rows' ? 'Row options' : 'Column options'),
+  tip: (axis: TableAxis, draggable: boolean): string =>
+    !draggable ? 'Click for row options' : axis === 'rows' ? 'Click for row options \u00b7 drag to move' : 'Click for column options \u00b7 drag to move',
+  command: {
+    'row-above': 'Insert row above',
+    'row-below': 'Insert row below',
+    'row-delete': 'Delete row',
+    'col-left': 'Insert column left',
+    'col-right': 'Insert column right',
+    'col-delete': 'Delete column',
+  } satisfies Record<TableLineCommand, string>,
+  header: 'Header row',
+  headerNow: (on: boolean): string => (on ? 'Header row on' : 'Header row off'),
+  remove: (axis: TableAxis, count: number): string => `Delete ${count} ${lineNoun(axis, count)}`,
+  picked: (axis: TableAxis, count: number): string => `${count} ${lineNoun(axis, count)} selected`,
+  removed: (axis: TableAxis, count: number): string => `${count} ${lineNoun(axis, count)} deleted`,
+  moved: (axis: TableAxis, count: number): string => (count === 1 ? (axis === 'rows' ? 'Row moved' : 'Column moved') : `${count} ${lineNoun(axis, count)} moved`),
+} as const;
+
+function lineNoun(axis: TableAxis, count: number): string {
+  return (axis === 'rows' ? 'row' : 'column') + (count === 1 ? '' : 's');
+}
+
+/** The commands of each axis's menu, in order. */
+export const TABLE_LINE_COMMANDS: Readonly<Record<TableAxis, readonly TableLineCommand[]>> = {
+  rows: ['row-above', 'row-below', 'row-delete'],
+  cols: ['col-left', 'col-right', 'col-delete'],
+};
+
+/** The line whose span holds `at` (spans run between `edges`, first to last), held to the first and last line. */
+export function lineAt(edges: readonly number[], at: number): number {
+  const count = edges.length - 1;
+  let index = 0;
+  while (index < count - 1 && at >= (edges[index + 1] ?? Number.POSITIVE_INFINITY)) index += 1;
+  return Math.max(0, Math.min(index, count - 1));
+}
+
+/** The edge nearest to `at` that a dragged line may land on (`least` and after). */
+export function nearestLineEdge(edges: readonly number[], at: number, least = 0): number {
+  let best = least;
+  for (let index = least; index < edges.length; index += 1) {
+    if (Math.abs((edges[index] ?? 0) - at) < Math.abs((edges[best] ?? 0) - at)) best = index;
+  }
+  return best;
+}
+
+/**
+ * The moves that bring the lines `lines` (indices) together at the edge
+ * `edge`, as `[from, to]` index pairs, each `to` counted without the moved
+ * line: lines before the edge go last first to just before it, lines after
+ * it go first first to just after. Moves that leave a line where it is are
+ * left out.
+ */
+export function lineMoves(lines: readonly number[], edge: number): [from: number, to: number][] {
+  const sorted = [...lines].sort((a, b) => a - b);
+  const before = sorted.filter((line) => line < edge).reverse();
+  const after = sorted.filter((line) => line >= edge);
+  return [...before.map((line, index): [number, number] => [line, edge - 1 - index]), ...after.map((line, index): [number, number] => [line, edge + index])].filter(
+    ([from, to]) => from !== to,
+  );
+}
+
+/** Runs of neighbouring indices, as `[first, last]`. */
+export function lineRuns(indices: readonly number[]): [first: number, last: number][] {
+  const sorted = [...new Set(indices)].sort((a, b) => a - b);
+  const runs: [number, number][] = [];
+  for (const index of sorted) {
+    const last = runs[runs.length - 1];
+    if (last !== undefined && last[1] === index - 1) last[1] = index;
+    else runs.push([index, index]);
+  }
+  return runs;
+}
+
+/** How a click on a handle picks: that line alone, a range from the anchor (Shift), or one more or one less (Command or Ctrl). */
+export type LinePickMode = 'only' | 'range' | 'toggle';
+
+/** The lines picked after a click on `line` (keys in table order), and the anchor of the next range. */
+export function pickLines(order: readonly string[], picked: readonly string[], anchor: string | undefined, line: string, mode: LinePickMode): { keys: string[]; anchor: string } {
+  if (mode === 'only' || (mode === 'range' && (anchor === undefined || !order.includes(anchor)))) return { keys: [line], anchor: line };
+  if (mode === 'range') {
+    const [from, to] = [order.indexOf(anchor ?? line), order.indexOf(line)].sort((a, b) => a - b);
+    return { keys: order.slice(from, (to ?? 0) + 1), anchor: anchor ?? line };
+  }
+  const next = picked.includes(line) ? picked.filter((key) => key !== line) : [...picked, line];
+  return { keys: order.filter((key) => next.includes(key)), anchor: line };
+}
+
+/** A row of the handle menu: a command, or the header row switch. */
+export type TableLineMenuRow = { kind: 'command'; command: TableLineCommand; label: string; refusal?: string; danger: boolean } | { kind: 'header'; checked: boolean };
+
+/** What the handle menu needs to know. */
+export interface TableLineMenuFacts {
+  axis: TableAxis;
+  /** The line the menu is on (index). */
+  line: number;
+  /** The picked lines (indices), when more than one is picked on this axis. */
+  several?: readonly number[];
+  rows: number;
+  cols: number;
+  head: boolean;
+  /** Why a row (or a column) cannot be added. */
+  fullRow?: string;
+  fullCol?: string;
+}
+
+/**
+ * The rows of a handle's menu: the axis's commands, with the header row
+ * switch after Insert row below on the first row (one line picked). With
+ * several lines picked, inserting goes above (or left of) the first and
+ * below (or right of) the last, and deleting deletes them all. The header
+ * row has no Insert row above; the last row or column, or every one of
+ * them, has no delete.
+ */
+export function tableLineMenuRows(facts: TableLineMenuFacts): TableLineMenuRow[] {
+  const { axis, several, rows, cols, head } = facts;
+  const first = several?.[0] ?? facts.line;
+  const count = axis === 'rows' ? rows : cols;
+  const hidden = (command: TableLineCommand): boolean => {
+    if (command === 'row-above') return head && first === 0;
+    if (!command.endsWith('delete')) return false;
+    return count <= 1 || (several !== undefined && several.length >= count);
+  };
+  const refusal = (command: TableLineCommand): string | undefined =>
+    command === 'row-above' || command === 'row-below' ? facts.fullRow : command === 'col-left' || command === 'col-right' ? facts.fullCol : undefined;
+  const result: TableLineMenuRow[] = [];
+  for (const command of TABLE_LINE_COMMANDS[axis]) {
+    if (!hidden(command)) {
+      const reason = refusal(command);
+      const danger = command.endsWith('delete');
+      const label = danger && several !== undefined ? TABLE_LINE_WORDS.remove(axis, several.length) : TABLE_LINE_WORDS.command[command];
+      result.push({ kind: 'command', command, label, danger, ...(reason !== undefined ? { refusal: reason } : {}) });
+    }
+    if (command === 'row-below' && several === undefined && facts.line === 0) result.push({ kind: 'header', checked: head });
+  }
+  return result;
+}
+
+/** The index a command works at: with several lines picked, the first for inserting before, the last for inserting after. */
+export function lineCommandIndex(command: TableLineCommand, line: number, several?: readonly number[]): number {
+  if (several === undefined || several.length === 0) return line;
+  return command === 'row-above' || command === 'col-left' ? (several[0] ?? line) : (several[several.length - 1] ?? line);
+}
+
+/** The cell move commands of a cell's menu. */
+export type TableMoveCommand = 'move-up' | 'move-down' | 'move-left' | 'move-right';
+
+/** Labels of the cell move commands. */
+export const TABLE_MOVE_WORDS: Readonly<Record<TableMoveCommand, string>> = {
+  'move-up': 'Row up',
+  'move-down': 'Row down',
+  'move-left': 'Column left',
+  'move-right': 'Column right',
+};
+
+/** The cell move commands, in menu order. */
+export const TABLE_MOVE_COMMANDS: readonly TableMoveCommand[] = ['move-up', 'move-down', 'move-left', 'move-right'];
+
+/** Where a cell move takes the cell's row or column, or `undefined` when it cannot go there (out of the table, or across the header row). */
+export function tableMoveTarget(
+  command: TableMoveCommand,
+  place: { row: number; col: number; rows: number; cols: number; head: boolean },
+): { axis: TableAxis; from: number; to: number } | undefined {
+  const vertical = command === 'move-up' || command === 'move-down';
+  const from = vertical ? place.row : place.col;
+  const to = from + (command === 'move-up' || command === 'move-left' ? -1 : 1);
+  if (Math.min(from, to) < (vertical && place.head ? 1 : 0) || to >= (vertical ? place.rows : place.cols)) return undefined;
+  return { axis: vertical ? 'rows' : 'cols', from, to };
+}
+
+/** What a cell's menu says about the cell's table. */
+export const TABLE_CELL_MENU_WORDS = {
+  insert: 'Insert',
+  move: 'Move',
+  remove: 'Delete',
+  insertRow: { 'row-above': 'Row above', 'row-below': 'Row below', 'col-left': 'Column left', 'col-right': 'Column right' },
+  removeLine: { 'row-delete': 'Row', 'col-delete': 'Column' },
+  table: 'Table',
+  moveTable: 'Move table\u2026',
+  changed: 'The table changed. Open the menu again.',
+} as const;
+
+/** Where a cell sat in its table when its menu opened. */
+export interface TableCellPlace {
+  row: number;
+  col: number;
+  rows: number;
+  cols: number;
+  head: boolean;
+  locked: boolean;
+}
+
+/** The commands of a cell's Insert submenu. */
+export type TableInsertCommand = 'row-above' | 'row-below' | 'col-left' | 'col-right';
+
+/** The commands of a cell's Delete submenu (besides the table itself). */
+export type TableRemoveCommand = 'row-delete' | 'col-delete';
+
+/**
+ * The table rows of a cell's menu, from where the cell sat when the menu
+ * opened: Insert (no row above the header row), the moves its row and
+ * column can make, the header row switch on the first row, and Delete with
+ * its row and column (unless the last one) and the table (unless locked).
+ */
+export function tableCellMenuShape(place: TableCellPlace): { insert: TableInsertCommand[]; moves: TableMoveCommand[]; header?: boolean; remove: TableRemoveCommand[]; removeTable: boolean } {
+  const insert = (['row-above', 'row-below', 'col-left', 'col-right'] as const).filter((command) => !(command === 'row-above' && place.head && place.row === 0));
+  const moves = TABLE_MOVE_COMMANDS.filter((command) => tableMoveTarget(command, place) !== undefined);
+  const remove = (['row-delete', 'col-delete'] as const).filter((command) => (command === 'row-delete' ? place.rows : place.cols) > 1);
+  return { insert, moves, ...(place.row === 0 ? { header: place.head } : {}), remove, removeTable: !place.locked };
+}

@@ -48,6 +48,7 @@ import {
   isTimerRunning,
   isTimerUnstarted,
   tableCellPaints,
+  tableCellTextAlign,
   tableCellValue,
   tableColumnIds,
   tableFontSize,
@@ -262,7 +263,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
   const font = { px, weight: 400, bold: 700 };
   const controls = useTableControls(element);
   return (
-    <div {...item} ref={ref} className="wb-el wb-table" style={style}>
+    <div {...item} ref={ref} className="wb-el wb-table" data-boxed="" style={style}>
       <div className="wb-table-frame">
         <table>
           <colgroup>
@@ -286,6 +287,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
                         data-wb-row={row}
                         data-wb-col={col}
                         data-wb-meant={col === meant ? '' : undefined}
+                        data-wb-side={tableCellTextAlign(element, col)}
                         {...(paint !== undefined ? { 'data-wb-tint': paint.fill, style: tintedCellStyle(paint, dividers[row]?.[col]) } : {})}
                       >
                         {cellEditing ? (

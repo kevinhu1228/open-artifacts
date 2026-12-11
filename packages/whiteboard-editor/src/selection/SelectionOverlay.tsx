@@ -62,7 +62,7 @@ import {
   type NextItem,
   type RoutePoint,
 } from '@openartifactsai/whiteboard-core';
-import { elementInkColor, paperTextColor } from '../export/look.ts';
+import { TABLE_RADIUS, elementInkColor, paperTextColor } from '../export/look.ts';
 import type { Camera, Point } from '../lib/camera.ts';
 import { screenToBoard } from '../lib/camera.ts';
 import { useSectionHover } from '../tools/hover.ts';
@@ -209,7 +209,7 @@ function pointPairs(points: readonly number[]): [number, number][] {
 const TEXT_FRAME_OUTSET_PX = 5.5;
 
 /** The hover mark of an item: a box, or a band along a line (board units; `width` in screen pixels). */
-type HoverMark = { kind: 'box'; box: Box; turn: number } | { kind: 'band'; d: string; transform: string | undefined; width: number };
+type HoverMark = { kind: 'box'; box: Box; turn: number; radius?: number } | { kind: 'band'; d: string; transform: string | undefined; width: number };
 
 /**
  * The hover mark of an element: the union box of its group when the group
@@ -247,7 +247,7 @@ function hoverOutline(
   const box = elementLayoutBox(element, measures);
   if (!box) return undefined;
   const outset = element.type === 'text' ? TEXT_FRAME_OUTSET_PX / zoom : 0;
-  return { kind: 'box', box: { ...box, x: box.x - outset, w: box.w + 2 * outset }, turn: elementTurn(element) };
+  return { kind: 'box', box: { ...box, x: box.x - outset, w: box.w + 2 * outset }, turn: elementTurn(element), ...(element.type === 'table' ? { radius: TABLE_RADIUS } : {}) };
 }
 
 /** The ink an element's color paints with (the preview of a pen stroke or an arrow). */
@@ -267,7 +267,7 @@ interface MarksProps {
   guides: readonly GuideLine[];
   hover: HoverMark | undefined;
   section: { box: Box; turn: number } | undefined;
-  connect: { box: Box; turn: number; dot?: Point } | undefined;
+  connect: { box: Box; turn: number; radius?: number; dot?: Point } | undefined;
   hairlines: readonly { id: ElementId; box: Box; turn: number }[];
   groups: readonly Box[];
   arrowLines: readonly { id: ElementId; d: string }[];
@@ -308,14 +308,14 @@ function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairl
           />
         ) : null}
         {hover?.kind === 'box' ? (
-          <rect className="wb-sel-hover" x={hover.box.x} y={hover.box.y} width={hover.box.w} height={hover.box.h} transform={turnTransform(hover.box, hover.turn)} vectorEffect="non-scaling-stroke" />
+          <rect className="wb-sel-hover" x={hover.box.x} y={hover.box.y} width={hover.box.w} height={hover.box.h} rx={hover.radius} transform={turnTransform(hover.box, hover.turn)} vectorEffect="non-scaling-stroke" />
         ) : null}
         {hover?.kind === 'band' ? (
           <path className="wb-sel-hover-band" d={hover.d} transform={hover.transform} strokeWidth={hover.width} vectorEffect="non-scaling-stroke" />
         ) : null}
         {connect ? (
           <>
-            <rect className="wb-sel-connect" x={connect.box.x} y={connect.box.y} width={connect.box.w} height={connect.box.h} transform={turnTransform(connect.box, connect.turn)} vectorEffect="non-scaling-stroke" />
+            <rect className="wb-sel-connect" x={connect.box.x} y={connect.box.y} width={connect.box.w} height={connect.box.h} rx={connect.radius} transform={turnTransform(connect.box, connect.turn)} vectorEffect="non-scaling-stroke" />
             {connect.dot ? <circle className="wb-sel-connect-dot" cx={connect.dot.x} cy={connect.dot.y} r={5 / zoom} vectorEffect="non-scaling-stroke" /> : null}
           </>
         ) : null}
@@ -922,7 +922,12 @@ export function SelectionOverlay(): ReactNode {
   const connectBox = connectElement ? elementLayoutBox(connectElement, measures) : undefined;
   const connect =
     connectElement && connectBox
-      ? { box: connectBox, turn: elementTurn(connectElement), ...(connectTarget?.side ? { dot: sideDotPoint(connectBox, connectTarget.side, camera.zoom, true) } : {}) }
+      ? {
+          box: connectBox,
+          turn: elementTurn(connectElement),
+          ...(connectElement.type === 'table' ? { radius: TABLE_RADIUS } : {}),
+          ...(connectTarget?.side ? { dot: sideDotPoint(connectBox, connectTarget.side, camera.zoom, true) } : {}),
+        }
       : undefined;
 
   // The dots with room around them, for the selected or the hovered item.
@@ -981,7 +986,7 @@ export function SelectionOverlay(): ReactNode {
         holdRing={holdRing}
       />
       {screen && croppingImage === undefined && !titling ? (
-        <div className="wb-sel-frame" data-locked={locked || undefined} data-thin={typing || pickedLayer !== undefined || undefined} data-sides={handles.length === 2 || undefined} data-bare={opened || undefined} style={frameStyle(screen)}>
+        <div className="wb-sel-frame" data-locked={locked || undefined} data-thin={typing || pickedLayer !== undefined || undefined} data-sides={handles.length === 2 || undefined} data-bare={opened || undefined} style={{ ...frameStyle(screen), ...(lone?.type === 'table' ? { borderRadius: TABLE_RADIUS * camera.zoom } : {}) }}>
           <FrameHandles handles={handles} turnable={turnable} turn={screen.turn} dots={dotChoices} dotsFor={dotsFor} turning={turning} />
         </div>
       ) : null}

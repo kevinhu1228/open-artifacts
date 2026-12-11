@@ -20,6 +20,7 @@ import {
   roundedRoutePath,
   shapeFillForColor,
   shapeTextColor,
+  tableCellTextAlign,
   tableCellValue,
   tableToneFill,
   tableColumnIds,
@@ -145,10 +146,10 @@ export function stickerOutlineShadows(withEdge: boolean): StickerRimStamp[] {
 /* Tables                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Corner radius of a table. */
-export const TABLE_RADIUS = 12;
+/** Corner radius of a table (and of the frames drawn around one). */
+export const TABLE_RADIUS = 3;
 /** Grid line color of tables. */
-export const TABLE_LINE_COLORS: Readonly<Record<ColorScheme, string>> = { light: 'rgba(0,0,0,.08)', dark: 'rgba(255,255,255,.08)' };
+export const TABLE_LINE_COLORS: Readonly<Record<ColorScheme, string>> = { light: 'rgba(0,0,0,.1)', dark: 'rgba(255,255,255,.1)' };
 /** Header fill of tables with a white header. */
 export const TABLE_HEAD_FILLS: Readonly<Record<ColorScheme, string>> = { light: '#f3f3f3', dark: '#252525' };
 /** Header text of tables with a white header and no ink of their own. */
@@ -186,7 +187,7 @@ export function tableHeadColors(table: Pick<TableElement, 'color' | 'ink' | 'siz
 
 /** The weight of a table's header text (at least medium). */
 export function tableHeadWeight(table: Pick<TableElement, 'size'>): number {
-  return Math.max(500, textStyleForSize(table.size ?? 'body').weight);
+  return textStyleForSize(table.size ?? 'body').weight;
 }
 
 /** Which sides of a tinted cell meet another tinted cell: there the board draws a divider in the paper color. */
@@ -234,7 +235,7 @@ export function tableCellShape(table: TableElement, rowId: string, columnId: str
     ...(head ? {} : { stroke: 'ink', hollow: true as const }),
     size: table.size ?? 'body',
     ...(table.ink !== undefined ? { ink: table.ink } : {}),
-    textAlign: table.textAlign ?? 'left',
+    textAlign: tableCellTextAlign(table, columnId) ?? 'left',
     text: tableCellValue(table, rowId, columnId),
   };
 }

@@ -29,6 +29,8 @@ import {
   planGroupSelection,
   planUngroupSelection,
   quoteSpokenText,
+  tableColumnIds,
+  tableRowIds,
   type BoardContent,
   type ElementId,
   type TableAxis,
@@ -41,6 +43,7 @@ import { PAGE_MESSAGES, sendSelectionToPage } from '../services/pages.ts';
 import { announceZoom, stopCameraGlideAloud } from '../services/viewport.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { TABLE_HEAT_LABELS, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
+import { TABLE_CELL_MENU_WORDS, TABLE_LINE_WORDS, TABLE_MOVE_COMMANDS, TABLE_MOVE_WORDS, tableCellMenuShape, tableMoveTarget, type TableCellPlace, type TableMoveCommand } from '../lib/table-lines.ts';
 import { isApplePlatform, modKey } from '../lib/tools.ts';
 import { useContextMenu, type MenuCell, type MenuKind } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -71,7 +74,7 @@ import { LAYERS_UNDER_POINTER, LAYER_MESSAGES } from '../lib/layer-picking.ts';
 import { ALT_TEXT_MESSAGES, EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSAGE } from '../services/announce.ts';
 import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, closeOnPasteKey, copySelectionCommand, holdMenuPastePoint, pasteFromMenu } from '../services/clipboard.ts';
 import { selectEverything, isTypingTarget } from '../services/keyboard.ts';
-import { setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
+import { moveTableCellLine, setTableHeadRow, setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
 import { VIEW_WORDS, centerViewOn, contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
 import { useAltTextField } from '../state/alt-text.ts';
 import { useAsk } from '../state/ask.ts';
@@ -248,6 +251,8 @@ type ItemCommand =
   | 'lock'
   | TableCellCommand
   | TableHeatCommand
+  | TableMoveCommand
+  | 'header'
   | 'cut'
   | 'copy'
   | 'paste'
@@ -277,6 +282,9 @@ const AIM_LOCKED: readonly AimMenuCommand[] = ['move', 'turn', 'size-turn', 'res
 type TableHeatCommand = 'heat-cols' | 'heat-rows' | 'heat-cols-off' | 'heat-rows-off';
 
 const TABLE_HEAT_COMMANDS: readonly TableHeatCommand[] = ['heat-cols', 'heat-rows', 'heat-cols-off', 'heat-rows-off'];
+
+/** A cell menu's row and column commands. */
+const TABLE_CELL_ROWS = ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', ...TABLE_MOVE_COMMANDS, 'header'] as const;
 
 /** The axis a heat map command works on. */
 function heatCommandAxis(command: TableHeatCommand): TableAxis {
@@ -312,7 +320,7 @@ function itemRefusals(
   if (ask) refusals.ask = ask;
   if (!facts.editable) {
     for (const command of ['alt', 'rename', 'lock', 'cut', 'paste', 'duplicate', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete'] as const) refusals[command] = READ_ONLY_MESSAGE;
-    for (const command of ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', ...TABLE_HEAT_COMMANDS] as const) refusals[command] = READ_ONLY_MESSAGE;
+    for (const command of [...TABLE_CELL_ROWS, ...TABLE_HEAT_COMMANDS] as const) refusals[command] = READ_ONLY_MESSAGE;
     for (const command of AIM_EDITS) refusals[command] = READ_ONLY_MESSAGE;
     return refusals;
   }
@@ -340,6 +348,14 @@ function itemRefusals(
         const reason = cellRefusals ? cellRefusals[command] : LOCKED_MESSAGE;
         if (reason) refusals[command] = reason;
       }
+      const rows = tableRowIds(table);
+      const cols = tableColumnIds(table);
+      const now = { row: rows.indexOf(cell.row), col: cols.indexOf(cell.col), rows: rows.length, cols: cols.length, head: table.head };
+      for (const command of TABLE_MOVE_COMMANDS) {
+        const reason = cellRefusals === undefined ? LOCKED_MESSAGE : tableMoveTarget(command, now) === undefined ? TABLE_CELL_MENU_WORDS.changed : undefined;
+        if (reason) refusals[command] = reason;
+      }
+      if (cellRefusals === undefined) refusals.header = LOCKED_MESSAGE;
       if (isElementLocked(table)) for (const command of TABLE_HEAT_COMMANDS) refusals[command] = LOCKED_MESSAGE;
       else
         for (const command of ['heat-cols', 'heat-rows'] as const) {
@@ -349,7 +365,7 @@ function itemRefusals(
         }
     } else {
       // The table went away under the open menu (a peer deleted it).
-      for (const command of ['row-above', 'row-below', 'row-delete', 'col-left', 'col-right', 'col-delete', ...TABLE_HEAT_COMMANDS] as const) refusals[command] = TABLE_GONE_MESSAGE;
+      for (const command of [...TABLE_CELL_ROWS, ...TABLE_HEAT_COMMANDS] as const) refusals[command] = TABLE_GONE_MESSAGE;
     }
   }
   return refusals;
@@ -382,6 +398,9 @@ function partPickRefusals(picked: PickedScreenPart): Partial<Record<ItemCommand,
 
 /** Whether the last menu row was chosen with a key (aiming then speaks its keys). */
 let chosenByKey = false;
+
+/** Where the open menu's table cell sat when the menu opened (the header row switch flips what it showed). */
+let cellMenuPlace: TableCellPlace | undefined;
 
 /** Runs an item command. */
 function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Point | null, link: string | undefined): void {
@@ -432,6 +451,15 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
     case 'col-right':
     case 'col-delete':
       if (cell) runTableCellCommand(cell.table, cell, command);
+      return;
+    case 'move-up':
+    case 'move-down':
+    case 'move-left':
+    case 'move-right':
+      if (cell) moveTableCellLine(cell.table, cell, command);
+      return;
+    case 'header':
+      if (cell) setTableHeadRow(cell.table, cellMenuPlace?.head !== true);
       return;
     case 'heat-cols':
     case 'heat-rows':
@@ -609,8 +637,24 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   );
   const lockItem = item('lock', locked ? 'Unlock' : 'Lock', keyLabel('L', { mod: true, shift: true }));
   const table = cell ? content.elements.find((element) => element.id === cell.table) : undefined;
+  // Where the cell sat when the menu opened: its table rows are built from it.
+  const placeOf = useRef<{ cell: MenuCell | null; place: TableCellPlace | undefined }>({ cell: null, place: undefined });
+  if (placeOf.current.cell !== cell) {
+    const rows = table?.type === 'table' ? tableRowIds(table) : [];
+    const cols = table?.type === 'table' ? tableColumnIds(table) : [];
+    const [row, col] = cell ? [rows.indexOf(cell.row), cols.indexOf(cell.col)] : [-1, -1];
+    placeOf.current = {
+      cell,
+      place: editable && table?.type === 'table' && row >= 0 && col >= 0 ? { row, col, rows: rows.length, cols: cols.length, head: table.head, locked: isElementLocked(table) } : undefined,
+    };
+  }
+  const place = placeOf.current.place;
+  useEffect(() => {
+    cellMenuPlace = place;
+  });
+  const cellShape = place === undefined ? undefined : tableCellMenuShape(place);
   const heatItems: ReactNode[] = [];
-  if (cell && table?.type === 'table') {
+  if (cell && place !== undefined && table?.type === 'table') {
     const axes: readonly TableAxis[] = takesRowHeat(table, cell.row) ? ['cols', 'rows'] : ['cols'];
     const heatOn = (axis: TableAxis): boolean => table.heat?.[axis]?.[axis === 'rows' ? cell.row : cell.col] !== undefined;
     for (const axis of axes) {
@@ -642,22 +686,31 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
   if (section) first.push(item('rename', section.text.trim() === '' ? 'Add a title' : 'Rename'));
   // Comment first, then rows about the items themselves, then (in a table cell) the cell's rows and columns.
   const groups: ReactNode[][] = [commenting ? [item('comment', commentWords().comment)] : [], first];
-  if (cell)
+  if (cellShape !== undefined)
     groups.push(
-        [
-          item('row-above', 'Insert row above'),
-          item('row-below', 'Insert row below'),
-          item('row-delete', 'Delete row'),
-          item('col-left', 'Insert column left'),
-          item('col-right', 'Insert column right'),
-          item('col-delete', 'Delete column'),
-        ],
-        heatItems,
+      [
+        <ChromeSubmenu key="table-insert" label={TABLE_CELL_MENU_WORDS.insert}>
+          {cellShape.insert.map((command) => item(command, TABLE_CELL_MENU_WORDS.insertRow[command]))}
+        </ChromeSubmenu>,
+        cellShape.moves.length > 0 ? (
+          <ChromeSubmenu key="table-move" label={TABLE_CELL_MENU_WORDS.move}>
+            {cellShape.moves.map((command) => item(command, TABLE_MOVE_WORDS[command]))}
+          </ChromeSubmenu>
+        ) : null,
+      ],
+      cellShape.header === undefined
+        ? []
+        : [
+            <ChromeMenuItem key="header" checked={cellShape.header} onSelect={run('header')} disabled={refusals.header !== undefined} {...(refusals.header !== undefined ? { title: refusals.header } : {})}>
+              {TABLE_LINE_WORDS.header}
+            </ChromeMenuItem>,
+          ],
+      heatItems,
     );
   const commentMode = useTool.getState().commentMode;
   const aims = aimCommandsFor(selected, arrowBends);
   const reshapes = aims.includes('move-start') && refusals['move-start'] === undefined;
-  const sends = editable && !commentMode && selected.length > 0 && refusals.move === undefined && picked === undefined;
+  const sends = place === undefined && editable && !commentMode && selected.length > 0 && refusals.move === undefined && picked === undefined;
   const others = sends ? boardPages(whole).filter((page) => page.id !== open) : [];
   const words = aimWords();
   const aimRows = aims
@@ -689,7 +742,7 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
             ))}
           </ChromeSubmenu>
         );
-      return item(command, aimCommandLabel(command));
+      return item(command, command === 'move' && place !== undefined ? TABLE_CELL_MENU_WORDS.moveTable : aimCommandLabel(command));
     });
   const layered = editable && selected.length === 1 ? layeredDrawing(only) : undefined;
   if (layered !== undefined) {
@@ -734,7 +787,18 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
       item('ungroup', 'Ungroup', keyLabel('G', { mod: true, shift: true })),
       item('tidy', 'Tidy up'),
     ],
-    [picked !== undefined || pickedPart !== undefined ? item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '⌫' : 'Delete') : item('delete', 'Delete', isApplePlatform() ? '⌫' : 'Delete', true)],
+    [
+      picked !== undefined || pickedPart !== undefined ? (
+        item('hide-layer', LAYER_MESSAGES.hide, isApplePlatform() ? '\u232b' : 'Delete')
+      ) : cellShape !== undefined && cellShape.remove.length > 0 ? (
+        <ChromeSubmenu key="table-delete" label={TABLE_CELL_MENU_WORDS.remove}>
+          {cellShape.remove.map((command) => item(command, TABLE_CELL_MENU_WORDS.removeLine[command], undefined, true))}
+          {cellShape.removeTable ? item('delete', TABLE_CELL_MENU_WORDS.table, isApplePlatform() ? '\u232b' : 'Delete', true) : null}
+        </ChromeSubmenu>
+      ) : (
+        item('delete', 'Delete', isApplePlatform() ? '\u232b' : 'Delete', true)
+      ),
+    ],
   );
   if (refusals.ask === undefined) groups.push([item('ask', 'Ask the agent', modKey() + 'K')]);
   return <MenuGroups groups={groups} />;

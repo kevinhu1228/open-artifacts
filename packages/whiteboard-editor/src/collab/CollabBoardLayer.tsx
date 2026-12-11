@@ -9,6 +9,7 @@
  * at any zoom (`vector-effect: non-scaling-stroke`).
  */
 
+import { TABLE_RADIUS } from '../export/look.ts';
 import { CLAIM_FADE_MS, elementBounds, elementLayoutBox, shownTurn, unionBounds, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import { useTurn } from '../services/agent-turn.ts';
 import { useAsk } from '../state/ask.ts';
@@ -81,11 +82,11 @@ function ClaimFrames() {
 }
 
 /** A ring around each element of a peer's selection, turned the way the element is drawn. */
-function peerRings(ids: readonly string[], byId: ReadonlyMap<string, BoardElement>, measures: ElementMeasures): { id: string; box: Box; turn: number }[] {
+function peerRings(ids: readonly string[], byId: ReadonlyMap<string, BoardElement>, measures: ElementMeasures): { id: string; box: Box; turn: number; radius: number | undefined }[] {
   return ids.slice(0, MAX_PEER_RINGS).flatMap((id) => {
     const element = byId.get(id);
     const box = element === undefined ? undefined : elementLayoutBox(element, measures);
-    return box === undefined ? [] : [{ id, box, turn: shownTurn(element) }];
+    return box === undefined ? [] : [{ id, box, turn: shownTurn(element), radius: element?.type === 'table' ? TABLE_RADIUS + RING_GAP : undefined }];
   });
 }
 
@@ -99,7 +100,7 @@ function PeerSelections() {
     <>
       {peersOnPage(peers, page).map((peer) =>
         peerRings(peer.selection, byId, measures).map((ring) => (
-          <Rect key={`${peer.id}:${ring.id}`} box={ring.box} turn={ring.turn} className="wb-peer-ring" color={peer.color} pad={RING_GAP} radius={6} />
+          <Rect key={`${peer.id}:${ring.id}`} box={ring.box} turn={ring.turn} className="wb-peer-ring" color={peer.color} pad={RING_GAP} radius={ring.radius ?? 6} />
         )),
       )}
     </>
@@ -123,7 +124,8 @@ function AskAreas() {
   const marks: AskMark[] = [];
   const mark = (key: string, claimKey: string, color: string, rect: Box | undefined, ids: readonly string[] | undefined): void => {
     const box = rect ?? (ids && ids.length > 0 ? unionBounds(boundsOf(ids, byId, measures, MAX_MARKED_ITEMS)) : undefined);
-    if (box) marks.push({ key, claimKey, box, color });
+    const lone = rect === undefined && ids?.length === 1 ? byId.get(ids[0] ?? '') : undefined;
+    if (box) marks.push({ key, claimKey, box, color, ...(lone?.type === 'table' ? { radius: TABLE_RADIUS } : {}) });
   };
   for (const ask of asks.values()) {
     if (!isAskPending(ask.status)) continue;
@@ -137,7 +139,7 @@ function AskAreas() {
   return (
     <>
       {visibleAskMarks(marks, claims).map((area) => (
-        <Rect key={area.key} box={area.box} className="wb-ask-area" color={area.color} radius={8} />
+        <Rect key={area.key} box={area.box} className="wb-ask-area" color={area.color} radius={area.radius ?? 8} />
       ))}
       {scopeArea ? <Rect box={scopeArea} className="wb-ask-area wb-ask-scope" color={myColor} radius={8} /> : null}
     </>

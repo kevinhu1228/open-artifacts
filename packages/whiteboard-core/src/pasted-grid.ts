@@ -24,7 +24,12 @@ export interface PastedGrid {
   rows: string[][];
   header: boolean;
   looks?: Record<string, PastedCellLook>;
+  /** Each column's alignment, when some column has one. */
+  aligns?: PastedColumnAlign[];
 }
+
+/** How a pasted column is aligned (`undefined`: as the table is). */
+export type PastedColumnAlign = 'center' | 'right' | undefined;
 
 /** The limits on reading a grid from a paste. */
 export const PASTED_GRID_LIMITS = {
@@ -557,7 +562,12 @@ function gridWithLooks(grid: ReadGrid, fromThisApp: boolean): PastedGrid {
       if (marks.length > 0 || keptFill !== undefined) looks[`${r}.${c}`] = { ...(marks.length > 0 && { marks }), ...(keptFill !== undefined && { fill: keptFill }) };
     }),
   );
-  return { rows: grid.rows, header: grid.header, ...(Object.keys(looks).length > 0 && { looks }) };
+  const aligns = (grid.rows[0] ?? []).map((_, c): PastedColumnAlign => {
+    const seen = new Set(grid.rows.flatMap((row, r) => ((grid.header && r === 0) || row[c] === '' ? [] : [grid.cells[r]?.[c]?.align])));
+    const align = seen.size === 0 ? grid.cells[0]?.[c]?.align : seen.size === 1 ? [...seen][0] : undefined;
+    return align === 'center' ? 'center' : align === 'right' || align === 'end' ? 'right' : undefined;
+  });
+  return { rows: grid.rows, header: grid.header, ...(Object.keys(looks).length > 0 && { looks }), ...(aligns.some(Boolean) && { aligns }) };
 }
 
 /** Whether a cell starts with the `'` that keeps a spreadsheet from reading it as a formula (`'=SUM(…)`, `' -3`). */
