@@ -7,9 +7,9 @@
  * run gets or loses the mark, and the blocks are written back. Code and
  * links keep their look (the stored subset cannot mark them).
  *
- * A selection turns the mark on unless its last item already has it
- * throughout; turning it on skips items that already have it, so a mixed
- * selection ends all marked and a second press clears it.
+ * A selection turns the mark on unless every item that can take it
+ * already has it throughout; turning it on skips items that already have
+ * it, so a mixed selection ends all marked and a second press clears it.
  */
 
 import {
@@ -259,15 +259,35 @@ export interface MarkAcrossResult {
   cut: boolean;
 }
 
+/** Whether an item can take a mark: it has words and no reason against it. */
+function takesMark(element: RichTextItem, mark: TextMark): boolean {
+  return markDisabledReason(mark, element) === '' && markCoverage(element.text, profileOf(element), mark).words;
+}
+
 /**
- * Toggles a mark across items: on, unless the last item that can take it
+ * How a mark stands over items, for a pressed button: `true` when every
+ * item that can take it has it throughout, `false` when one of them does
+ * not, `undefined` when none can take it.
+ */
+export function markAcrossState(elements: readonly RichTextItem[], mark: TextMark): boolean | undefined {
+  const targets = elements.filter((element) => takesMark(element, mark));
+  if (targets.length === 0) return undefined;
+  return targets.every((element) => markCoverage(element.text, profileOf(element), mark).all);
+}
+
+/** Whether some of the items' words carry a mark (a half-pressed button when not all do). */
+export function markSomewhere(elements: readonly RichTextItem[], mark: TextMark): boolean {
+  return elements.some((element) => visibleWords(editorBlocks(element.text, profileOf(element))).some((token) => hasMark(token.kind, mark)));
+}
+
+/**
+ * Toggles a mark across items: on, unless every item that can take it
  * already has it throughout. Items without words, or that cannot take the
  * mark, are left alone; turning on skips items already marked.
  */
 export function toggleMarkAcross(elements: readonly RichTextItem[], mark: TextMark): MarkAcrossResult {
-  const targets = elements.filter((element) => markDisabledReason(mark, element) === '' && markCoverage(element.text, profileOf(element), mark).words);
-  const last = targets[targets.length - 1];
-  const on = last !== undefined && !markCoverage(last.text, profileOf(last), mark).all;
+  const targets = elements.filter((element) => takesMark(element, mark));
+  const on = markAcrossState(targets, mark) === false;
   const texts = new Map<string, string>();
   let cut = false;
   for (const element of targets) {

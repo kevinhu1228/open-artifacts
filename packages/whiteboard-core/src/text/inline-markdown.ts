@@ -49,8 +49,14 @@ export const HTTP_LINK_PATTERN = /^https?:\/\/[^\s)[]*$/;
 export const TEXT_LINK_PATTERN =
   /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|#page-[a-z][a-z0-9]{0,23}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
 
+/** An italic `*`: one that does not stand between spaces (so `2 * 3 * 4` stays as typed). */
+const ITALIC_STAR = String.raw`(?:\*(?!\s)|(?<!\s)\*)`;
+
 /** Emphasis and links (code spans are found separately). */
-export const INLINE_MARKDOWN_PATTERN = /(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(\[([^\][]+)\]\(([^)\s[]+)\))/g;
+export const INLINE_MARKDOWN_PATTERN = new RegExp(
+  String.raw`(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(${ITALIC_STAR}([^*]+)${ITALIC_STAR})|(\[([^\][]+)\]\(([^)\s[]+)\))`,
+  'g',
+);
 
 /** Characters a `\` escapes. */
 export const MARKDOWN_ESCAPABLE_CHARACTERS = '*`[]\\';

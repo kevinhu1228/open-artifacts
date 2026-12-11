@@ -7,7 +7,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MAX_TEXT_CHARS, TEXT_PROFILES, type ArrowElement, type BoardElement, type NoteElement, type TextElement } from '@openartifactsai/whiteboard-core';
-import { ALREADY_BOLD_MESSAGE, markCoverage, markDisabledReason, markShortcutOf, richTextTargets, toggleMarkAcross, toggleMarkInText } from '../src/elements/mark-across.ts';
+import {
+  ALREADY_BOLD_MESSAGE,
+  markAcrossState,
+  markCoverage,
+  markDisabledReason,
+  markShortcutOf,
+  markSomewhere,
+  richTextTargets,
+  toggleMarkAcross,
+  toggleMarkInText,
+} from '../src/elements/mark-across.ts';
 
 const note = (id: string, text: string): NoteElement => ({ type: 'note', id, x: 0, y: 0, w: 180, h: 180, color: 'yellow', text, tilt: 0 });
 const text = (id: string, words: string, size: TextElement['size'] = 'body'): TextElement => ({ type: 'text', id, x: 0, y: 0, text: words, size, color: 'ink' });
@@ -85,22 +95,41 @@ describe('toggleMarkInText', () => {
 });
 
 describe('toggleMarkAcross', () => {
-  it('turns the mark on unless the last item has it, skipping marked items', () => {
+  it('turns the mark on unless every item has it, skipping marked items', () => {
     const result = toggleMarkAcross([note('n1', '**done**'), note('n2', 'todo')], 'bold');
     assert.deepEqual([...result.texts], [['n2', '**todo**']]);
     assert.equal(result.cut, false);
   });
 
-  it('turns the mark off everywhere when the last item has it', () => {
+  it('turns the mark on when only the last item has it', () => {
     const result = toggleMarkAcross([note('n1', 'half **bold**'), note('n2', '**all**')], 'bold');
+    assert.deepEqual([...result.texts], [['n1', '**half** **bold**']]);
+  });
+
+  it('turns the mark off everywhere when every item has it', () => {
+    const result = toggleMarkAcross([note('n1', '**one**'), note('n2', '**two**'), note('n3', '')], 'bold');
     assert.deepEqual([...result.texts], [
-      ['n1', 'half bold'],
-      ['n2', 'all'],
+      ['n1', 'one'],
+      ['n2', 'two'],
     ]);
   });
 
   it('passes over items without words', () => {
     const result = toggleMarkAcross([note('n1', 'words'), note('n2', '')], 'italic');
     assert.deepEqual([...result.texts], [['n1', '*words*']]);
+  });
+});
+
+describe('markAcrossState', () => {
+  it('is pressed only when every item that can take the mark has it', () => {
+    assert.equal(markAcrossState([note('n1', '**a**'), note('n2', '**b**')], 'bold'), true);
+    assert.equal(markAcrossState([note('n1', '**a**'), note('n2', 'b')], 'bold'), false);
+    assert.equal(markAcrossState([note('n1', 'b'), note('n2', '**a**')], 'bold'), false);
+    assert.equal(markAcrossState([note('n1', ''), note('n2', '')], 'italic'), undefined);
+  });
+
+  it('tells a half-marked set from an unmarked one', () => {
+    assert.equal(markSomewhere([note('n1', 'a **b**'), note('n2', 'c')], 'bold'), true);
+    assert.equal(markSomewhere([note('n1', 'a *b*'), note('n2', 'c')], 'bold'), false);
   });
 });

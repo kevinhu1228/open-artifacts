@@ -45,6 +45,7 @@ import {
   type TextTransform,
 } from '@openartifactsai/whiteboard-core';
 import { storedLinkOf } from './links.ts';
+import { INVALID_WEB_ADDRESS_MESSAGE, isUnlikelyWebAddress } from '../lib/link-address.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Nodes                                                                    */
@@ -692,6 +693,7 @@ export function normalizeTextLinkUrl(input: string): string | null {
   const board = normalizeElementAnchor(stored) ?? normalizeArtifactAddress(stored);
   if (board !== undefined) return board;
   if (/^\s*(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i.test(input)) return null;
+  if (isUnlikelyWebAddress(input)) return null;
   const trimmed = input.trim();
   const withScheme = (/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase());
   if (!/^https?:\/\/\S+$/.test(withScheme) || withScheme.length > MAX_TEXT_LINK_CHARS) return null;
@@ -707,6 +709,6 @@ export function normalizeTextLinkUrl(input: string): string | null {
 }
 
 /** Told when the link field holds no web address. */
-export const INVALID_LINK_MESSAGE = 'Enter a web address or pick a section';
+export const INVALID_LINK_MESSAGE = INVALID_WEB_ADDRESS_MESSAGE;
 /** Told when a link would take the text over its limit. */
 export const LINK_TOO_LONG_MESSAGE = 'The text is too long to hold this link';

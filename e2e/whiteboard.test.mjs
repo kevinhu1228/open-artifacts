@@ -3036,6 +3036,124 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
+  describe('link checks and marks over several items', { skip: noBrowser }, () => {
+    let board, entry;
+    const byId = id => `document.querySelector('#wb-${id}')`;
+    const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const stored = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'), 'utf8'));
+    const selection = `JSON.stringify(window.__openArtifactsWhiteboard.state().selection)`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const barButton = label => `document.querySelector('[data-wb-bar="selection"] button[aria-label="${label}"]')`;
+
+    before(async () => {
+      board = tmpDir('whiteboard-links-marks');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const els = {
+        w: { type: 'note', x: 0, y: 0, w: 180, h: 180, color: 'yellow', text: 'Words', tilt: 0 },
+        b1: { type: 'note', x: 300, y: 0, w: 180, h: 180, color: 'yellow', text: '**Bold**', tilt: 0 },
+        b2: { type: 'note', x: 520, y: 0, w: 180, h: 180, color: 'yellow', text: 'Plain', tilt: 0 },
+        half: { type: 'note', x: 300, y: 600, w: 180, h: 180, color: 'yellow', text: '**half** done', tilt: 0 },
+        t: {
+          type: 'table', x: 0, y: 300, head: true, color: 'white',
+          cols: { c1: { at: 1, w: 140 }, c2: { at: 2, w: 120 } },
+          rows: { r1: { at: 1, c1: 'Region', c2: 'Q1' }, r2: { at: 2, c1: 'North', c2: '' } },
+        },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Links and marks', order: Object.keys(els) }));
+      for (const [id, el] of Object.entries(els)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      const { url } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+      const at = new URL(url);
+      at.searchParams.set('open_artifacts_bench', '1');
+      entry = at.href;
+    });
+    after(async () => { await run.run(['stop', board]); });
+
+    it('keeps a link field holding no web address open, with the problem under it', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('w'), 10000));
+        const w = await rectOf(p, 'w');
+        await p.click(w.x + w.w / 2, w.y + w.h / 2);
+        assert.ok(await p.waitFor(`${selection} === '["w"]'`, 5000));
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000), 'Return opens the note for typing');
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        await p.press('k', mod);
+        const field = `document.querySelector('input[aria-label="Link address"]')`;
+        assert.ok(await p.waitFor(field, 5000), 'the link key opens the link field');
+        await p.type('hello');
+        assert.equal(await p.evaluate(`${field}?.value`), 'hello', 'typing goes into the field');
+        await p.press('Enter');
+        const hint = `document.getElementById(${field}?.getAttribute('aria-describedby') ?? '')?.textContent`;
+        assert.ok(await p.waitFor(`${hint} === 'Enter a web address like https://example.com'`, 5000), `the problem shows under the field: ${await p.evaluate(hint)}`);
+        assert.equal(await p.evaluate(`${field}?.getAttribute('aria-invalid')`), 'true');
+        await p.evaluate(`${field}.select()`);
+        await p.type('example.com');
+        assert.equal(await p.evaluate(`${field}?.value`), 'example.com', 'the address is typed in');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`!${field}`, 5000), 'a web address closes the field');
+        await p.press('Escape');
+        assert.ok(await until(() => stored('w').text.includes('](https://example.com)')), `the words link to it: ${stored('w').text}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('bolds several notes unless all of them are bold already', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(`${byId('b1')} && ${byId('b2')}`, 10000));
+        const [b1, b2] = [await rectOf(p, 'b1'), await rectOf(p, 'b2')];
+        await p.click(b1.x + b1.w / 2, b1.y + b1.h / 2);
+        await p.click(b2.x + b2.w / 2, b2.y + b2.h / 2, { shift: true });
+        assert.ok(await p.waitFor(`JSON.parse(${selection}).length === 2`, 5000), 'both notes are selected');
+        assert.ok(await p.waitFor(`${barButton('Bold')}?.getAttribute('aria-pressed') === 'false'`, 5000), 'Bold shows unpressed while one note is plain');
+        await p.evaluate(`${barButton('Bold')}.click()`);
+        assert.ok(await until(() => stored('b1').text === '**Bold**' && stored('b2').text === '**Plain**'), `both bold: ${stored('b1').text} / ${stored('b2').text}`);
+        assert.ok(await p.waitFor(`${barButton('Bold')}?.getAttribute('aria-pressed') === 'true'`, 5000), 'then Bold shows pressed');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('bolds a typed selection that starts bold all over, keeping the selection', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('half'), 10000));
+        const box = await rectOf(p, 'half');
+        await p.click(box.x + box.w / 2, box.y + box.h / 2);
+        assert.ok(await p.waitFor(`${selection} === '["half"]'`, 5000));
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement?.isContentEditable === true`, 5000));
+        await p.press('a', { ...mod, commands: ['selectAll'] });
+        await p.press('b', mod);
+        const bolded = `[...document.activeElement.querySelectorAll('b,strong')].map(b => b.textContent).join('|')`;
+        assert.ok(await p.waitFor(`${bolded}.replace('|', '') === 'half done'`, 5000), `all of it bold: ${await p.evaluate(bolded)}`);
+        assert.equal(await p.evaluate(`document.getSelection().toString()`), 'half done', 'the selection is kept');
+        await p.press('b', mod);
+        assert.ok(await p.waitFor(`${bolded} === ''`, 5000), `then none of it: ${await p.evaluate(bolded)}`);
+        await p.press('Escape');
+        assert.ok(await until(() => stored('half').text === 'half done'), `stored: ${stored('half').text}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('bolds every cell with words of a selected table as one undo step', async () => {
+      const p = await browser.load(entry, { ready });
+      try {
+        assert.ok(await p.waitFor(byId('t'), 10000));
+        const t = await rectOf(p, 't');
+        await p.click(t.x + t.w - 6, t.y + t.h - 6);
+        assert.ok(await p.waitFor(`${selection} === '["t"]'`, 5000), `the table is selected: ${await p.evaluate(selection)}`);
+        await p.press('b', mod);
+        const cells = () => stored('t').rows;
+        assert.ok(await until(() => cells().r1.c1 === '**Region**' && cells().r2.c1 === '**North**' && cells().r1.c2 === '**Q1**'), `cells: ${JSON.stringify(cells())}`);
+        assert.ok(!cells().r2.c2, 'the empty cell stays empty');
+        await p.press('z', mod);
+        assert.ok(await until(() => cells().r1.c1 === 'Region' && cells().r2.c1 === 'North' && cells().r1.c2 === 'Q1'), `one undo takes it back: ${JSON.stringify(cells())}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
   describe('drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');

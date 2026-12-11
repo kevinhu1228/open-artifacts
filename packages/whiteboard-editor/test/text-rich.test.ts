@@ -245,6 +245,15 @@ test('web links typed into the link field', () => {
   assert.equal(normalizeTextLinkUrl('https://user:pw@example.com'), null);
   assert.equal(normalizeTextLinkUrl('https://example.com.'), null);
   assert.equal(normalizeTextLinkUrl('two words'), null);
+  // Text that cannot be an address is not given https://.
+  assert.equal(normalizeTextLinkUrl('hello'), null);
+  assert.equal(normalizeTextLinkUrl('me@example.com'), null);
+  assert.equal(normalizeTextLinkUrl('mailto@x.com/path'), null);
+  assert.equal(normalizeTextLinkUrl('localhost:3000'), 'https://localhost:3000');
+  assert.equal(normalizeTextLinkUrl('intranet/wiki'), 'https://intranet/wiki');
+  assert.equal(normalizeTextLinkUrl('docs.example.com/a?b'), 'https://docs.example.com/a?b');
+  // A section of the board still links as one.
+  assert.equal(normalizeTextLinkUrl('#element=n1'), '#element=n1');
   assert.equal(normalizeTextLinkUrl(''), null);
   assert.equal(normalizeTextLinkUrl(`https://example.com/${'a'.repeat(2048)}`), null);
   assert.equal(visibleLinkHref('https://a‮b'), 'https://a\uFFFDb');

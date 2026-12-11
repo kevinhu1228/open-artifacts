@@ -183,11 +183,102 @@ export function focusSelectionEditable(doc: Document = document): void {
   if (root && doc.activeElement !== root) root.focus({ preventScroll: true });
 }
 
-/** Toggles bold or italic on the selection (nothing when that mark is locked). */
+/** A stretch of one text node inside a selection, counted in characters from the start of its editing surface. */
+interface SelectedStretch {
+  start: number;
+  end: number;
+  /** Inside a chip (a mention, a link card) that is not typed in. */
+  chip: boolean;
+  /** Already has the mark being toggled. */
+  marked: boolean;
+}
+
+/** A text node a range covers by one character or more, and where in the editing surface that part lies. */
+interface CoveredText {
+  text: Node;
+  start: number;
+  end: number;
+}
+
+/** The text nodes a range covers by one character or more, in order. */
+function coveredTexts(root: HTMLElement, range: Range): CoveredText[] {
+  const texts: Node[] = [];
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  let offset = 0;
+  return texts.flatMap((text) => {
+    const size = text.nodeValue?.length ?? 0;
+    const at = offset;
+    offset += size;
+    if (!range.intersectsNode(text)) return [];
+    const head = text === range.startContainer ? range.startOffset : 0;
+    const tail = text === range.endContainer ? range.endOffset : size;
+    return tail > head ? [{ text, start: at + head, end: at + tail }] : [];
+  });
+}
+
+/** Whether a node sits in a chip (a mention, a link card) that is not typed in. */
+function inChip(node: Node): boolean {
+  return node.parentElement?.closest('[contenteditable="false"]') != null;
+}
+
+/** The text a range covers in an editing surface, one stretch per text node, in order. */
+function selectedStretches(root: HTMLElement, range: Range, markSelector: string): SelectedStretch[] {
+  return coveredTexts(root, range).map(({ text, start, end }) => ({ start, end, chip: inChip(text), marked: text.parentElement?.closest(markSelector) != null }));
+}
+
+/** The DOM point `chars` characters into an editing surface (at a seam, in the later text when `later`). */
+function pointAtChars(root: HTMLElement, chars: number, later: boolean): [Node, number] {
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = chars;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const length = (node.nodeValue ?? '').length;
+    if (later ? left < length : left <= length) return [node, left];
+    left -= length;
+  }
+  return [root, root.childNodes.length];
+}
+
+/**
+ * Toggles bold or italic on the selection (nothing when that mark is
+ * locked). When the selection starts on text that already has the mark,
+ * or on a chip, the browser would take the mark off; it starts instead
+ * from the first selected words without it, so a half-marked selection
+ * gets the mark all over. The selection is then put back as it was.
+ */
 export function toggleInlineStyle(style: 'bold' | 'italic', locks: MarkLocks, doc: Document = document): void {
   if (locks[style]) return;
   focusSelectionEditable(doc);
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed || root === null) {
+    runEditCommand(doc, style);
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  const stretches = selectedStretches(root, range, style === 'bold' ? BOLD_ELEMENT_SELECTOR : ITALIC_ELEMENT_SELECTOR);
+  const first = stretches[0];
+  const last = stretches[stretches.length - 1];
+  const from = stretches.find((stretch) => !stretch.chip && !stretch.marked) ?? stretches.find((stretch) => !stretch.chip);
+  if (first === undefined || last === undefined || from === undefined || from === first) {
+    runEditCommand(doc, style);
+    return;
+  }
+  const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  const select = (start: number, back: boolean): void => {
+    const span = doc.createRange();
+    span.setStart(...pointAtChars(root, start, true));
+    span.setEnd(...pointAtChars(root, last.end, false));
+    const chipAtStart = elementOf(span.startContainer)?.closest('[contenteditable="false"]');
+    const chipAtEnd = elementOf(span.endContainer)?.closest('[contenteditable="false"]');
+    if (chipAtStart) span.setStartBefore(chipAtStart);
+    if (chipAtEnd) span.setEndAfter(chipAtEnd);
+    if (back) selection.setBaseAndExtent(span.endContainer, span.endOffset, span.startContainer, span.startOffset);
+    else selection.setBaseAndExtent(span.startContainer, span.startOffset, span.endContainer, span.endOffset);
+  };
+  select(from.start, false);
   runEditCommand(doc, style);
+  select(first.start, backward);
 }
 
 /** What the selection shows: bold or italic all over, in a bulleted or numbered list. */
@@ -229,15 +320,18 @@ export function readSelectionFormat(doc: Document = document, locks?: MarkLocks)
     let ul = true;
     let ol = true;
     let sawText = false;
+    // Chips are not marked by typing: with other words selected, the marks go by those words.
+    const typed = new Set(coveredTexts(editable, range).flatMap(({ text }) => (inChip(text) ? [] : [text])));
     const walker = doc.createTreeWalker(editable, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       if (!range.intersectsNode(text)) continue;
       sawText = true;
       const parent = text.parentElement;
-      bold &&= !!parent?.closest(BOLD_ELEMENT_SELECTOR);
-      italic &&= !!parent?.closest(ITALIC_ELEMENT_SELECTOR);
       ul &&= !!parent?.closest('ul');
       ol &&= !!parent?.closest('ol');
+      if (typed.size > 0 && !typed.has(text)) continue;
+      bold &&= !!parent?.closest(BOLD_ELEMENT_SELECTOR);
+      italic &&= !!parent?.closest(ITALIC_ELEMENT_SELECTOR);
     }
     state.allBold ||= sawText && bold;
     state.allItalic ||= sawText && italic;
@@ -297,7 +391,7 @@ export function selectedListItem(root: HTMLElement): HTMLLIElement | undefined {
 export function needsWholeBulletToggle(root: HTMLElement): boolean {
   const selection = root.ownerDocument.getSelection();
   const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : undefined;
-  const closestList = (node: Node): Element | null => elementOf(node)?.closest('ul') ?? null;
+  const closestList = (node: Node): Element | null => elementOf(node)?.closest('ul,ol') ?? null;
   return (
     root.querySelector('[contenteditable="false"]') !== null ||
     (range?.collapsed === false && closestList(range.startContainer) !== null && closestList(range.commonAncestorContainer) === null)

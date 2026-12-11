@@ -377,6 +377,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     has: tables.has,
     typeCell: (...args) => (beforeTableEdit(), tables.typeCell(...args)),
     setCell: (...args) => (beforeTableEdit(), tables.setCell(...args)),
+    setCells: (...args) => (beforeTableEdit(), tables.setCells(...args)),
     addRow: (...args) => (beforeTableEdit(), tables.addRow(...args)),
     addCol: (...args) => (beforeTableEdit(), tables.addCol(...args)),
     removeRow: (...args) => (beforeTableEdit(), tables.removeRow(...args)),

@@ -22,7 +22,7 @@
  */
 
 import { Bold, Italic, Link2, List, LocateFixed } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_TEXT_PROFILE, MAX_TEXT_CHARS, anchorTitle, elementAnchor, elementAnchorId, textProfileForElement, type InlineToken } from '@openartifactsai/whiteboard-core';
 import { markCoverage, markDisabledReason, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
 import {
@@ -50,7 +50,7 @@ import {
   type EditorBlock,
 } from '../elements/rich-text.ts';
 import { isApplePlatform } from '../lib/tools.ts';
-import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
+import { LINK_EDIT_MESSAGES, announce } from '../services/announce.ts';
 import { titledSections } from '../services/navigation.ts';
 import { toggleSelectionMark } from '../services/text-marks.ts';
 import { selectionEditable, typeIntoWhole } from '../services/whole-text.ts';
@@ -99,10 +99,39 @@ function chordLabel(key: string, shift = false): string {
   return isApplePlatform() ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`;
 }
 
-/** Focuses and selects the link field when it appears. */
+/** Focuses and selects the link field when it appears, showing the start of the address. */
 function selectOnMount(input: HTMLInputElement | null): void {
-  input?.focus({ preventScroll: true });
-  input?.select();
+  if (input === null || input.dataset.opened !== undefined) return;
+  input.dataset.opened = '';
+  input.focus({ preventScroll: true });
+  input.select();
+  input.scrollLeft = 0;
+}
+
+/**
+ * While the link field shows a problem under it, lifts the bar holding it
+ * above an on-screen keyboard that would cover it (as far as the top of
+ * the page allows).
+ */
+function useBarAboveKeyboard(field: { readonly current: HTMLInputElement | null }, open: boolean): void {
+  useEffect(() => {
+    const bar = field.current?.closest<HTMLElement>('[data-wb-format-bar]');
+    const view = window.visualViewport;
+    if (!open || !bar || !view) return;
+    const place = (): void => {
+      bar.style.removeProperty('translate');
+      const box = bar.getBoundingClientRect();
+      const covered = box.bottom + 8 - (view.offsetTop + view.height);
+      const lift = Math.min(Math.max(0, covered), Math.max(0, box.top - 8));
+      if (lift > 0) bar.style.translate = `0 ${-lift}px`;
+    };
+    place();
+    view.addEventListener('resize', place);
+    return () => {
+      view.removeEventListener('resize', place);
+      bar.style.removeProperty('translate');
+    };
+  }, [field, open]);
 }
 
 /** The names of the mark buttons. */
@@ -190,7 +219,11 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
   const [, rerender] = useState(0);
   const bump = () => rerender((count) => count + 1);
   const [linking, setLinking] = useState<Linking | null>(null);
+  const hintId = useId();
   const field = useRef<HTMLInputElement | null>(null);
+  useBarAboveKeyboard(field, linking !== null && linking.bad !== '');
+  // Whether the last press while linking was outside the link field.
+  const pressedAway = useRef(false);
   const pickingSection = useRef(false);
   const elements = useBoard((state) => state.board.content.elements);
   const sections = useMemo(() => (linking === null ? [] : titledSections(elements)), [linking === null, elements]);
@@ -207,13 +240,20 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
 
   // Follow the selection and typing (pressed states, link labels). The
   // editor stops its keys from bubbling, so keys are heard on the way down.
+  // Typing in a field (the link field) is left alone: a render before the
+  // field's own change would put its old value back.
   useEffect(() => {
+    const onInput = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      bump();
+    };
     document.addEventListener('selectionchange', bump);
-    document.addEventListener('input', bump, true);
+    document.addEventListener('input', onInput, true);
     document.addEventListener('keyup', bump, true);
     return () => {
       document.removeEventListener('selectionchange', bump);
-      document.removeEventListener('input', bump, true);
+      document.removeEventListener('input', onInput, true);
       document.removeEventListener('keyup', bump, true);
     };
   }, []);
@@ -259,6 +299,15 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
   const isLinking = linking !== null;
   useEffect(() => {
     if (!isLinking) return;
+    pressedAway.current = false;
+    const onPress = (event: PointerEvent) => {
+      pressedAway.current = !(event.target instanceof Element && event.target.closest('[data-link-field]'));
+    };
+    document.addEventListener('pointerdown', onPress, true);
+    return () => document.removeEventListener('pointerdown', onPress, true);
+  }, [isLinking]);
+  useEffect(() => {
+    if (!isLinking) return;
     const onFocusIn = (event: FocusEvent) => {
       const target = linkingRef.current;
       if (target !== null && event.target === editableRootOfRange(target.range)) finishLinking();
@@ -288,14 +337,16 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
       const cap = Number(root?.dataset.cap) || MAX_TEXT_CHARS;
       const problem = href === null ? INVALID_LINK_MESSAGE : root !== null && [...serializeEditorText(root)].length + growth > cap ? LINK_TOO_LONG_MESSAGE : '';
       if (href !== null && problem === '') return finishLinking(href);
+      // The problem shows under the field; saving again while it shows says it.
       setLinking({ ...linking, bad: problem });
-      if (problem === LINK_TOO_LONG_MESSAGE && linking.bad !== problem) notify(problem);
-      else announce(problem);
+      if (linking.bad !== '') announce(problem);
     };
+    const saved = visibleLinkHref(linking.chips[0]?.dataset.href ?? '');
+    const unsaved = linking.url.trim() !== '' && linking.url.trim() !== saved.trim();
     return (
       <form
         data-link-field=""
-        className="flex items-center gap-1"
+        className="flex flex-wrap items-center gap-1"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -318,6 +369,8 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
             if (pickingSection.current || (next instanceof Element && next.closest('[data-link-field]'))) return;
             // Focus going back to the text is handled by the focusin listener above.
             if (next === editableRootOfRange(linking.range)) return;
+            // An address typed and not saved yet keeps the field open, unless a press outside took the focus.
+            if (unsaved && next !== null && !pressedAway.current) return;
             setLinking(null);
           }}
           onKeyDown={(event) => {
@@ -337,6 +390,7 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
           placeholder={sections.length > 0 ? 'Paste a link or pick a section' : 'Paste a link'}
           aria-label="Link address"
           aria-invalid={linking.bad !== '' ? true : undefined}
+          aria-describedby={linking.bad !== '' ? hintId : undefined}
           className="h-8 w-60 max-w-[calc(100vw-200px)] rounded-[8px] bg-chrome-field px-2 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent"
         />
         {sections.length > 0 ? (
@@ -368,15 +422,15 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
             ))}
           </ChromeMenu>
         ) : null}
-        {linking.bad !== '' ? (
-          <span role="status" className="max-w-40 truncate px-1 text-[12px] text-chrome-muted">
-            {linking.bad}
-          </span>
-        ) : null}
         {linking.chips.length > 0 ? (
           <ChromeButton size="lg" onClick={() => finishLinking(null)}>
             Remove
           </ChromeButton>
+        ) : null}
+        {linking.bad !== '' ? (
+          <p id={hintId} className="basis-full px-1 text-[12px] text-chrome-muted">
+            {linking.bad}
+          </p>
         ) : null}
       </form>
     );

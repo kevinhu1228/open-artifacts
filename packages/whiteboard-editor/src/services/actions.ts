@@ -110,6 +110,7 @@ import { maybeSession } from './session.ts';
 import { STYLE_MESSAGES } from '../lib/style-menu.ts';
 import { steppedTextPx } from '../lib/text-size-step.ts';
 import { flushTableCell, tableEditor } from './table-edits.ts';
+import { INVALID_WEB_ADDRESS_MESSAGE, isUnlikelyWebAddress } from '../lib/link-address.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Who, what and whether                                                    */
@@ -675,7 +676,17 @@ export function resetArrowRoute(): boolean {
 }
 
 /** Told when a picture's link is not one it can follow. */
-export const NOT_A_LINK_MESSAGE = 'That address is not a link';
+export const NOT_A_LINK_MESSAGE = INVALID_WEB_ADDRESS_MESSAGE;
+
+/** The link a picture keeps for a typed address (`undefined` when it cannot be one). */
+export function imageLinkOf(typed: string): string | undefined {
+  const trimmed = typed.trim();
+  const board = normalizeImageHref(storedLinkOf(trimmed));
+  if (board !== undefined) return board;
+  const schemed = /^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith('#');
+  if (!schemed && isUnlikelyWebAddress(trimmed)) return undefined;
+  return normalizeHttpUrl(schemed ? trimmed : 'https://' + trimmed);
+}
 
 /**
  * Sets, changes or removes the link of the selected image (`null` or
@@ -689,7 +700,7 @@ export function setImageLink(id: ElementId, href: string | null): boolean {
   if (isElementLocked(image)) return refuse(LOCKED_MESSAGE);
   const trimmed = href?.trim() ?? '';
   const next =
-    trimmed === '' ? undefined : (normalizeImageHref(storedLinkOf(trimmed)) ?? normalizeHttpUrl(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('#') ? trimmed : 'https://' + trimmed));
+    trimmed === '' ? undefined : imageLinkOf(trimmed);
   if (trimmed !== '' && next === undefined) return refuse(NOT_A_LINK_MESSAGE);
   if (next === image.href) {
     announce(LINK_EDIT_MESSAGES.kept);

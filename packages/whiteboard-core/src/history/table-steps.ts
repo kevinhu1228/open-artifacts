@@ -173,6 +173,8 @@ export interface TableEditor {
    * nothing on refusal. Returns whether the cell now holds `text`.
    */
   setCell(id: ElementId, row: string, col: string, text: string, before?: string, alternate?: string, quiet?: boolean): boolean;
+  /** Changes several cells from their text to another as one step (cells changed meanwhile are left alone). */
+  setCells(id: ElementId, cells: readonly (readonly [row: string, col: string, from: string, to: string])[]): boolean;
   /** Adds an empty row at `index`; returns its key, or `undefined` when refused. */
   addRow(id: ElementId, index: number): string | undefined;
   /** Adds an empty column at `index`; returns its key, or `undefined` when refused. */
@@ -266,6 +268,12 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
         seedUndo(id, 'Edit cell', setCellsWhereUnchanged([[row, col, previous, now]]), setCellsWhereUnchanged([[row, col, now, previous]]));
       }
       return previous !== now && now === text;
+    },
+
+    setCells(id, cells) {
+      if (cells.length === 0) return false;
+      const back = cells.map(([row, col, from, to]) => [row, col, to, from] as const);
+      return applyAndSeed(id, 'Edit cell', setCellsWhereUnchanged(cells), setCellsWhereUnchanged(back));
     },
 
     addRow(id, index) {

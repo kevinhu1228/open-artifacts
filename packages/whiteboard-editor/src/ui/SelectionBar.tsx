@@ -31,8 +31,8 @@
  * bar, the keyboard and the context menu refuse and announce alike.
  */
 
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Check, CircleDot, Crop, Ellipsis, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
-import { forwardRef, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
+import { forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
   INK_COLOR_NAMES,
@@ -88,7 +88,8 @@ import { linkDisplayUrl } from '../elements/links.ts';
 import { copyElementLink, openLink } from '../services/link-card.ts';
 import { COPY_LINK_LABELS } from '../lib/link-place.ts';
 import { PICTURE_LINK_KEY_EVENT } from '../services/keyboard.ts';
-import { isRichTextItem, type RichTextItem } from '../elements/mark-across.ts';
+import { isRichTextItem, markAcrossState, markSomewhere, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
+import { tableCellItems, toggleSelectedItemsMark, toggleTableMark } from '../services/text-marks.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { colorName } from '../lib/color-names.ts';
 import { TABLE_HEAT_LABELS, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
@@ -109,6 +110,8 @@ import {
   setBlockKind,
   setFillColor,
   setImageAlt,
+  imageLinkOf,
+  NOT_A_LINK_MESSAGE,
   setImageLink,
   setShapeBorder,
   setShapeFill,
@@ -467,6 +470,39 @@ function paintTextColor(color: InkColor): boolean {
 function shortcutLabel(key: string, options: { mod?: boolean; shift?: boolean; alt?: boolean } = {}): string {
   if (isApplePlatform()) return (options.alt ? '⌥' : '') + (options.shift ? '⇧' : '') + (options.mod ? '⌘' : '') + key;
   return (options.mod ? 'Ctrl+' : '') + (options.alt ? 'Alt+' : '') + (options.shift ? 'Shift+' : '') + key;
+}
+
+/** Narrower than this, the bar leaves bold and italic for several items to the keys. */
+const SEVERAL_MARKS_MIN_WIDTH = 520;
+
+/**
+ * Bold and italic for what is selected when it is not typed in: several
+ * items' texts, or a table's cells. A table half marked shows them half
+ * pressed. Nothing to mark: no buttons.
+ */
+function severalMarkButtons(selected: readonly BoardElement[], side: ChromeSide): ReactNode[] {
+  const [only] = selected;
+  const table = selected.length === 1 && only?.type === 'table' ? only : undefined;
+  if (table === undefined && selected.length < 2) return [];
+  const items: RichTextItem[] = table !== undefined ? tableCellItems(table) : selected.filter(isRichTextItem);
+  return (['bold', 'italic'] as const satisfies readonly TextMark[]).flatMap((mark) => {
+    const state = markAcrossState(items, mark);
+    if (state === undefined) return [];
+    const mixed = table !== undefined && state === false && markSomewhere(items, mark);
+    const name = mark === 'bold' ? 'Bold' : 'Italic';
+    return [
+      <ToolButton
+        key={`several-${mark}`}
+        label={name}
+        tipSide={side}
+        shortcut={shortcutLabel(mark === 'bold' ? 'B' : 'I', { mod: true })}
+        icon={mark === 'bold' ? <Bold aria-hidden="true" /> : <Italic aria-hidden="true" />}
+        pressed={state}
+        {...(mixed ? { 'aria-pressed': 'mixed' as const } : {})}
+        onClick={() => (table !== undefined ? toggleTableMark(table.id, mark) : toggleSelectedItemsMark(mark))}
+      />,
+    ];
+  });
 }
 
 /** A block kind's name. */
@@ -1014,11 +1050,14 @@ function ArrowEndPicker({ end, current, side }: SideProps & { end: 'start' | 'en
 function PictureLinkButton({ image, side }: SideProps & { image: ImageElement }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [bad, setBad] = useState(false);
+  const hintId = useId();
   const href = image.href;
   useEffect(() => {
     // ⇧⌘U with the picture selected.
     const onKey = (): void => {
       setDraft(href ?? '');
+      setBad(false);
       setOpen(true);
     };
     document.addEventListener(PICTURE_LINK_KEY_EVENT, onKey);
@@ -1029,7 +1068,10 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) setDraft(image.href ?? '');
+        if (next) {
+          setDraft(image.href ?? '');
+          setBad(false);
+        }
       }}
       side={side}
       label="Picture link"
@@ -1046,9 +1088,15 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
       }
     >
       <form
-        className="flex items-center gap-1"
+        className="flex flex-wrap items-center gap-1"
         onSubmit={(event) => {
           event.preventDefault();
+          // A typed address that is no link stays in the field, the problem shown under it (said again on a second try).
+          if (draft.trim() !== '' && imageLinkOf(draft) === undefined) {
+            if (bad) announce(NOT_A_LINK_MESSAGE);
+            setBad(true);
+            return;
+          }
           setImageLink(image.id, draft);
           setOpen(false);
         }}
@@ -1059,7 +1107,18 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
           autoComplete="off"
           spellCheck={false}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setBad(false);
+          }}
+          ref={(input) => {
+            if (input === null || input.dataset.opened !== undefined) return;
+            input.dataset.opened = '';
+            input.select();
+            input.scrollLeft = 0;
+          }}
+          aria-invalid={bad ? true : undefined}
+          aria-describedby={bad ? hintId : undefined}
           placeholder="Paste a link"
           aria-label="Link address"
           className="h-8 w-60 max-w-[calc(100vw-200px)] rounded-[8px] bg-chrome-field px-2 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent"
@@ -1077,6 +1136,11 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
           >
             Remove
           </ChromeButton>
+        ) : null}
+        {bad ? (
+          <p id={hintId} className="basis-full px-1 text-[12px] text-chrome-muted">
+            {NOT_A_LINK_MESSAGE}
+          </p>
         ) : null}
       </form>
     </ChromePopover>
@@ -1471,10 +1535,11 @@ export function SelectionBar(): ReactNode {
           model.allLocked ? null : <AltTextButton key="alt-text" image={model.image} side={side} />,
         ]
       : [];
+    const markButtons = viewWidth >= SEVERAL_MARKS_MIN_WIDTH && !model.allLocked ? severalMarkButtons(selected, side) : [];
     content = withDividers([
       [videoControl],
       [kindControl],
-      model.text ? [sizeControl, textColorControl, alignControl] : [],
+      [sizeControl, ...markButtons, textColorControl, alignControl],
       [
         fillControl,
         model.arrowEnds ? <ArrowEndPicker key="start" end="start" current={model.arrowEnds.start} side={side} /> : null,
