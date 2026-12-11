@@ -876,6 +876,41 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('a picture on its own line aligns from its bar and takes a caption that the agent reads', T, async () => {
+    const root = path.join(tmpDir('docs-caption'), 'caption');
+    const source = path.join(tmpDir('docs-caption-src'), 'caption.md');
+    fs.writeFileSync(source, '# Caption\n\nAbove the picture.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Caption'])).lids.f;
+    const picture = path.join(path.dirname(source), 'blue.png');
+    fs.writeFileSync(picture, png([30, 60, 200], { width: 160, height: 80 }));
+    const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+    assert.ok(blob, 'the picture is uploaded');
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: `![Blue](blob/${blob})\n\nBelow the picture.` } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const inFrame = body => `(document => ${body})(document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument)`;
+    const menuItem = words => `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
+    try {
+      const page = await browser.load(url, { ready: textIn('Below the picture.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('.doc-media img')`), 10000), 'the picture shows');
+      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="image-align"]')`);
+      await clickInEditor(page, menuItem('Align center'));
+      assert.ok(await page.waitFor(inFrame(`document.querySelector('.doc-media')?.dataset.align === 'center'`), 5000), 'the picture is centred');
+      await clickInEditor(page, `document.querySelector('[data-testid="image-caption"][aria-label="Add caption"]')`);
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('.doc-figure .doc-caption-empty[data-placeholder="Write a caption"]')`), 5000), 'an empty caption waits under the picture');
+      await page.type('Blue band');
+      assert.ok(await until(async () => /<figure[^]*align='center'[^]*Blue band<\/t><\/paragraph><\/figure>/.test((await ctx.cli.run(['read', root, tab, '--view'])).stdout), 10000),
+        'the agent reads the centred picture with its caption in one figure');
+      await clickInEditor(page, `document.querySelector('.doc-media')`);
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('[data-testid="image-caption"][aria-label="Edit caption"]')`), 5000), 'a captioned picture offers Edit caption');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a table wider than the page starts at the text and scrolls into the space left of it; one that fits does not move', T, async () => {
     const root = path.join(tmpDir('docs-lead'), 'lead');
     const row = cells => `| ${cells.join(' | ')} |`;

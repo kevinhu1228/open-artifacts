@@ -33,6 +33,7 @@ import {
 import { leaveText } from './focus-keys.ts';
 import { foldPlugin, toggleFoldHere } from './fold.ts';
 import { FOOTNOTE_CHORD, footnoteCommand, footnotesPlugin } from './footnotes.ts';
+import { backspaceEmptyCaption, captionsPlugin } from '../images/captions.ts';
 import { flipToggleHere, keepInToggleBody, outdentInToggle, toggleEnter, togglesPlugin } from './toggles.ts';
 import { docInputRules } from './input-rules.ts';
 import { schema } from './schema.ts';
@@ -146,6 +147,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Shift-Enter': splitCodeBlock,
     'Shift-Enter': hardBreak,
     Enter: enter,
+    Backspace: backspaceEmptyCaption,
     Tab: chainCommands(titleToBody, goToNextCell(1), keepInToggleBody, indent, paragraphIndentCommand(1), () => true),
     'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), keepInToggleBody, outdentInToggle, outdent, paragraphIndentCommand(-1), () => true),
     'Mod-]': chainCommands(keepInToggleBody, indent, paragraphIndentCommand(1)),
@@ -175,6 +177,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
   if (options.writable) {
     plugins.unshift(columnResizing({ cellMinWidth: 48, defaultCellMinWidth: 48, View: FitTableView }));
     plugins.push(emptyLineHint('Type / for more'));
+    plugins.push(captionsPlugin());
   }
   plugins.push(tableEditing({ allowTableNodeSelection: true }));
   return plugins;

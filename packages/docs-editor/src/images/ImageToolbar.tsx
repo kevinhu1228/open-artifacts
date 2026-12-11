@@ -1,12 +1,18 @@
-/** The bar over a selected picture: Replace, Crop, and a menu to copy or download it, describe it, size it or remove it. */
-import { Card, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton } from '@openartifactsai/editor-kit/react';
-import { assertMayExport, saveFile } from '@openartifactsai/editor-kit';
-import { Copy, Crop, Download, Ellipsis, ImageUp, Maximize2, Trash2, Type } from 'lucide-react';
+/**
+ * The bar over a selected picture: Replace, Crop, Align and its caption for writers, then Comment and React, then a menu
+ * to copy or download it, describe it, caption it, size it or remove it.
+ */
+import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton } from '@openartifactsai/editor-kit/react';
+import { announce, assertMayExport, saveFile } from '@openartifactsai/editor-kit';
+import { AlignCenter, AlignLeft, AlignRight, Captions, ChevronDown, Copy, Crop, Download, Ellipsis, ImageUp, Maximize2, Trash2, Type } from 'lucide-react';
 import { type FocusEvent, type MouseEvent, type ReactNode, useEffect, useState } from 'react';
+import { type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
+import { useEditor } from '../editor/format.ts';
 import { session } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';
 import { mayExportDoc } from '../topbar/export.ts';
-import { copyImage, deleteImage, downloadImage, findTarget, openAltText, setImageSize, startCrop } from './actions.ts';
+import { type ImageAlign, IMAGE_ALIGNS, copyImage, deleteImage, downloadImage, findTarget, imageAlignOf, onPicture, openAltText, setImageAlign, setImageSize, startCrop } from './actions.ts';
+import { CAPTION_WORDS, addCaption, captionAction, editCaption, removeCaption } from './captions.ts';
 import { IMAGE_SIZES, sizeOf } from './geometry.ts';
 import { type ImageTarget, getImages } from './store.ts';
 import { canAddImages, replaceImage } from './upload.ts';
@@ -26,6 +32,11 @@ async function saveImage(name: string, data: Blob): Promise<void> {
   await saveFile(downloads, name, data);
 }
 
+const ALIGN_ICONS: Record<ImageAlign, typeof AlignLeft> = { left: AlignLeft, center: AlignCenter, right: AlignRight };
+
+/** Comment and React, as the selection toolbar offers them, for the picture. */
+const PICTURE_ACTIONS: readonly SelectionActionKey[] = ['comment', 'react'];
+
 function downloadSelected(target: ImageTarget): void {
   const { project, activeTab } = getDocs();
   void downloadImage(target, project?.files.find(file => file.id === activeTab)?.name, saveImage);
@@ -34,9 +45,19 @@ function downloadSelected(target: ImageTarget): void {
 export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageTarget; box: MediaBox; writable: boolean; onMenu: (open: boolean) => void }): ReactNode {
   const [menuOpen, setMenuOpen] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
+  const [alignOpen, setAlignOpen] = useState(false);
+  useEditor(each => each.state);
+  const actions = useSelectionActions(each => each.actions);
   const found = findTarget(target);
   const node = found?.node ?? null;
   const size = sizeOf(node?.attrs.width);
+  const align = imageAlignOf(node);
+  const AlignIcon = ALIGN_ICONS[align];
+  const caption = writable && found ? captionAction(found.view.state, found.pos) : null;
+  const offered = PICTURE_ACTIONS.flatMap(key => {
+    const action = actions[key];
+    return action?.available() ? [{ key, action }] : [];
+  });
   const below = box.top < BAR_HEIGHT + GAP;
   const style = {
     left: box.left + box.width / 2,
@@ -45,9 +66,9 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
   };
   // The bar stays up while its menu is open or a part of it has the keyboard, as the editor then doesn't.
   useEffect(() => {
-    onMenu(menuOpen || focusWithin);
+    onMenu(menuOpen || alignOpen || focusWithin);
     return () => onMenu(false);
-  }, [menuOpen, focusWithin, onMenu]);
+  }, [menuOpen, alignOpen, focusWithin, onMenu]);
   const openMenu = (open: boolean) => {
     setMenuOpen(open);
     if (open) return;
@@ -76,6 +97,53 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
           <TipButton tip="Crop" aria-label="Crop image" square onClick={() => startCrop(target)}>
             <Crop className="size-4" strokeWidth={1.75} />
           </TipButton>
+          <ChromeMenu
+            open={alignOpen}
+            onOpenChange={setAlignOpen}
+            mark="data-image-bar"
+            tip={{ label: 'Align' }}
+            trigger={
+              <ChromeButton aria-label="Align" className="gap-0 pl-1.5 pr-0.5" pressed={alignOpen} data-testid="image-align">
+                <AlignIcon className="size-4" strokeWidth={1.75} />
+                <ChevronDown className="size-3" strokeWidth={1.75} />
+              </ChromeButton>
+            }
+          >
+            {IMAGE_ALIGNS.map(each => {
+              const Icon = ALIGN_ICONS[each.value];
+              return (
+                <ChromeMenuItem key={each.value} icon={<Icon className="size-4" />} checked={align === each.value} checkAt="end" onSelect={() => setImageAlign(target, each.value)}>
+                  {each.label}
+                </ChromeMenuItem>
+              );
+            })}
+          </ChromeMenu>
+          {caption ? (
+            <TipButton
+              tip={caption === 'add' ? CAPTION_WORDS.add : CAPTION_WORDS.edit}
+              aria-label={caption === 'add' ? CAPTION_WORDS.add : CAPTION_WORDS.edit}
+              square
+              data-testid="image-caption"
+              onClick={() => {
+                if (onPicture(target, caption === 'add' ? addCaption : editCaption) && caption === 'add') announce(CAPTION_WORDS.placeholder);
+              }}
+            >
+              <Captions className="size-4" strokeWidth={1.75} />
+            </TipButton>
+          ) : null}
+          <ChromeDivider />
+        </>
+      ) : null}
+      {offered.length ? (
+        <>
+          {offered.map(({ key, action }) => {
+            const Icon = action.icon;
+            return (
+              <TipButton key={key} tip={action.label} shortcut={action.shortcut} aria-label={action.label} square onClick={event => action.run(event.currentTarget)}>
+                <Icon className="size-4" />
+              </TipButton>
+            );
+          })}
           <ChromeDivider />
         </>
       ) : null}
@@ -103,6 +171,11 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
             <ChromeMenuItem icon={<Type className="size-4" />} onSelect={() => openAltText(target)}>
               Edit alt text
             </ChromeMenuItem>
+            {caption === 'edit' ? (
+              <ChromeMenuItem icon={<Captions className="size-4" />} onSelect={() => onPicture(target, removeCaption) && announce(CAPTION_WORDS.removed)}>
+                {CAPTION_WORDS.remove}
+              </ChromeMenuItem>
+            ) : null}
             <ChromeSubmenu label="Set image size" icon={<Maximize2 className="size-4" />} mark="data-image-bar">
               {IMAGE_SIZES.map(item => (
                 <ChromeMenuItem key={item.width} checked={size === item.width} onSelect={() => setImageSize(target, item.width)}>

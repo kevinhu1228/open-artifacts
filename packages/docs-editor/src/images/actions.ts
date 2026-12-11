@@ -2,7 +2,7 @@
 import { announce } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import type { Attrs, Node as PMNode } from 'prosemirror-model';
-import { NodeSelection, Selection } from 'prosemirror-state';
+import { type Command, NodeSelection, Selection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { selectedMedia } from '../editor/commands.ts';
 import { currentView, useEditor } from '../editor/format.ts';
@@ -62,6 +62,41 @@ export function setImageSize(target: ImageTarget, size: ImageSize): void {
   if (found.node.attrs.width !== size) update(found.view, found.pos, { width: size });
   announce(`Image size set to ${sizeLabel(size)}`);
   found.view.focus();
+}
+
+/** Where a picture sits on its line; left is the default and is stored as no value. */
+export type ImageAlign = 'left' | 'center' | 'right';
+
+export const IMAGE_ALIGNS: ReadonlyArray<{ value: ImageAlign; label: string }> = [
+  { value: 'left', label: 'Align left' },
+  { value: 'center', label: 'Align center' },
+  { value: 'right', label: 'Align right' },
+];
+
+export function imageAlignOf(node: PMNode | null | undefined): ImageAlign {
+  const align = node?.attrs.align;
+  return align === 'center' || align === 'right' ? align : 'left';
+}
+
+export function setImageAlign(target: ImageTarget, align: ImageAlign): void {
+  const found = findTarget(target);
+  if (!found) return;
+  if (imageAlignOf(found.node) !== align) {
+    update(found.view, found.pos, { align: align === 'left' ? null : align });
+    if (imageAlignOf(found.view.state.doc.nodeAt(found.pos)) !== align) return;
+  }
+  announce(IMAGE_ALIGNS.find(each => each.value === align)!.label);
+  found.view.focus();
+}
+
+/** Runs a caption command on the picture a tool was opened on; answers whether the doc changed. */
+export function onPicture(target: ImageTarget, command: (pos: number) => Command): boolean {
+  const found = findTarget(target);
+  if (!found) return false;
+  const before = found.view.state.doc;
+  const done = command(found.pos)(found.view.state, found.view.dispatch, found.view);
+  if (done) found.view.focus();
+  return done && !found.view.state.doc.eq(before);
 }
 
 export function resizeImage(target: ImageTarget, width: number): void {

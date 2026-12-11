@@ -139,6 +139,9 @@ class MediaView implements NodeView {
     this.img.alt = (attrs.alt as string | null) ?? '';
     const width = attrs.width as string | number | null;
     this.dom.dataset.size = typeof width === 'string' ? width : '';
+    const align = attrs.align as string | null;
+    if (align === 'center' || align === 'right') this.dom.dataset.align = align;
+    else delete this.dom.dataset.align;
     const crop = cropOf(attrs.crop);
     const dims = attrs.dims as { w?: number; h?: number } | null;
     this.dom.style.width = typeof width === 'number' ? `${width}px` : crop && !width && dims?.w ? `${Math.round(dims.w * crop.w)}px` : '';

@@ -147,6 +147,9 @@ back to the default. A value outside these is refused with `bad_op`, naming the 
 what you were asked to. The page
 shows all of them; of the exports, Word, PDF and HTML keep them and Markdown doesn't.
 
+A picture is set through a `chars` target that names its `<media>` id at both ends:
+`"attrs": {"align": "center"}` (or `"right"`; `null` puts it back on the left). Its caption follows it.
+
 ## Guards
 
 Replacing or deleting **whole blocks** needs proof you saw them as they are: `ifRev` (the rev of your last read or

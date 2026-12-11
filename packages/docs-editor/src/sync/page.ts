@@ -46,7 +46,7 @@ export const TEXT_BLOCKS = new Set(['paragraph', 'codeBlock']);
 export const ATOMS = new Set<string>(['hardBreak', 'mention', 'date', 'dropdown', 'media', 'footnote']);
 
 /** The attrs a picture keeps on the page; any others stay on the server as they are. */
-export const MEDIA_ATTRS = ['blob', 'src', 'url', 'alt', 'name', 'mime', 'dims', 'crop', 'width'] as const;
+export const MEDIA_ATTRS = ['blob', 'src', 'url', 'alt', 'name', 'mime', 'dims', 'crop', 'width', 'align'] as const;
 
 const isRecord = (value: unknown): value is PageAttrs => typeof value === 'object' && value !== null && !Array.isArray(value);
 const present = (value: unknown) => value !== null && value !== undefined;

@@ -730,6 +730,18 @@
   border-radius: 4px;
 }
 
+/* A picture set to the centre or the right stands on its own line there; the words beside it stay where they were. */
+.doc-text .doc-media[data-align] {
+  display: block;
+  width: fit-content;
+}
+.doc-text .doc-media[data-align="center"] {
+  margin-inline: auto;
+}
+.doc-text .doc-media[data-align="right"] {
+  margin-inline-start: auto;
+}
+
 .doc-text .doc-media[data-size="small"] {
   width: 33.333%;
 }
@@ -1310,10 +1322,25 @@ img.ProseMirror-separator {
   border-inline-color: transparent;
 }
 
-/* A figure: its picture centred, the caption under it in smaller, quieter text. */
+/* A figure: its picture, the caption under it in smaller, quieter text, both on the picture's side. */
 .doc-text .doc-figure {
   margin: 1em 0;
+}
+
+.doc-text .doc-figure:has(> p:first-child .doc-media[data-align="center"]) > :not(:first-child) {
   text-align: center;
+}
+
+.doc-text .doc-figure:has(> p:first-child .doc-media[data-align="right"]) > :not(:first-child) {
+  text-align: right;
+}
+
+.ProseMirror[contenteditable="true"] .doc-caption-empty::before {
+  content: attr(data-placeholder);
+  float: inline-start;
+  height: 0;
+  color: var(--doc-muted);
+  pointer-events: none;
 }
 
 .doc-text .doc-figure > p {
