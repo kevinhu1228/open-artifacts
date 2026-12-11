@@ -8,7 +8,7 @@
  * Play keeps its icon longest.
  */
 
-import { Download, Maximize2, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Download, Fullscreen, Maximize2, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { BoardEntry } from '@openartifactsai/design-core';
 import { cn, toast } from '@openartifactsai/ui';
@@ -17,6 +17,7 @@ import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, Tip } from '@openartif
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { openScreen } from '../services/prototype.ts';
+import { announce } from '../services/announce.ts';
 import { session } from '../services/session.ts';
 import { boardApi } from '../services/frames.ts';
 import { exportAllPdf, exportAllPng, exportCanvasZip, exportHtmlZip, exportPdf, exportPng, exportSelectedPdf, pageArtboards, pageOfBoard, pngOptions, type ExportOutcome } from '../services/export.ts';
@@ -56,9 +57,20 @@ export function expandOrPlay(path: string): void {
   const { canvas, readOnly } = useDocument.getState();
   const entry = canvas.boards[path];
   if (!entry) return;
-  if (playsInPrototype(entry, !readOnly)) openScreen(path);
-  else useView.getState().focus(path);
+  if (playsInPrototype(entry, !readOnly)) {
+    openScreen(path);
+    announce(EDITOR_HIDDEN.playing);
+  } else {
+    useView.getState().focus(path);
+    announce(EDITOR_HIDDEN.stepping);
+  }
 }
+
+/** Said as the editor gives way to one artboard. */
+export const EDITOR_HIDDEN = {
+  stepping: 'The editor is hidden. Use the left and right arrow keys to move between artboards. To bring the editor back, press Esc or exit full screen.',
+  playing: 'The editor is hidden and the prototype is playing. To bring the editor back, press Esc or exit full screen.',
+} as const;
 
 export function BoardActions({ path, entry, title, problem, tweakable }: { path: string; entry: BoardEntry; title: string; problem: BoardProblem | null; tweakable: boolean }): ReactNode {
   const playing = useView((s) => s.playing);
@@ -66,7 +78,7 @@ export function BoardActions({ path, entry, title, problem, tweakable }: { path:
   const tweaksOpen = useView((s) => s.panel === 'tweaks' && s.panelOpen && s.selection.kind === 'objects' && s.selection.boards.length === 1 && s.selection.boards[0] === path && s.selection.notes.length === 0);
   const editable = !readOnly;
   const play = boardPlay(path, entry, playing, editable);
-  const expand = play === null;
+  const expand = play === null || play === 'play';
   const beforeTweaks = problem ? 1 : 0;
   const beforeExpand = beforeTweaks + (tweakable ? 1 : 0);
   const beforeDownload = beforeExpand + (expand ? 1 : 0);
@@ -120,7 +132,13 @@ export function BoardActions({ path, entry, title, problem, tweakable }: { path:
           </span>
         </Tip>
       ) : null}
-      {expand ? (
+      {expand && play === 'play' ? (
+        <Tip label="Play full screen">
+          <button type="button" data-board-action="expand" aria-label={`Play ${title} full screen`} onClick={() => expandOrPlay(path)} className={cn(ICON_BUTTON, HIDE_TWEAKS)}>
+            <Fullscreen className="size-3" />
+          </button>
+        </Tip>
+      ) : expand ? (
         <Tip label="Open full window">
           <button type="button" data-board-action="expand" aria-label={`Open artboard ${title} full window`} onClick={() => expandOrPlay(path)} className={cn(ICON_BUTTON, NARROW[beforeExpand])}>
             <Maximize2 className="size-3" />
@@ -138,19 +156,11 @@ export function BoardActions({ path, entry, title, problem, tweakable }: { path:
         </Tip>
       ) : null}
       {play === 'play' ? (
-        <ChromeMenu
-          align="end"
-          className="min-w-[160px]"
-          trigger={
-            <button type="button" data-board-action="play" aria-label={`Play prototype ${title}`} className={cn(PLAY_BUTTON, 'gap-0.5 pl-[3px] hover:bg-hover', HIDE_PLAY)}>
-              <Play className="size-2.5 shrink-0" />
-              <span className="@max-[5.25rem]/hdr:hidden">Play</span>
-            </button>
-          }
-        >
-          <ChromeMenuItem onSelect={() => useView.getState().play(path)}>Play on canvas</ChromeMenuItem>
-          <ChromeMenuItem onSelect={() => expandOrPlay(path)}>Play full screen</ChromeMenuItem>
-        </ChromeMenu>
+        <Tip label="Play on canvas">
+          <button type="button" data-board-action="play" aria-label={`Play ${title} on canvas`} onClick={() => useView.getState().play(path)} className={cn(ICON_BUTTON, HIDE_PLAY)}>
+            <Play className="size-3" />
+          </button>
+        </Tip>
       ) : play !== null ? (
         <button
           type="button"

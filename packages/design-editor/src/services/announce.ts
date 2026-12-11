@@ -52,7 +52,7 @@ export function describeSelection(selection: Selection): string {
 let started = false;
 
 /** Announces selection and page changes. */
-const TOOL_NAMES: Partial<Record<string, string>> = { hand: 'Hand', board: 'Artboard', sticky: 'Note', title: 'Text', rect: 'Rectangle', oval: 'Oval', line: 'Line', arrow: 'Arrow', pen: 'Pencil', path: 'Pen. Click to add points, drag for curves, Enter to finish', image: 'Image. Click where the image goes' };
+const TOOL_NAMES: Partial<Record<string, string>> = { hand: 'Hand', board: 'Artboard', sticky: 'Note', title: 'Text', rect: 'Rectangle', oval: 'Ellipse', line: 'Line', arrow: 'Arrow', pen: 'Pencil', path: 'Pen. Click to add points, drag for curves, Enter to finish', image: 'Image. Click where the image goes' };
 
 export function startAnnouncer(): void {
   if (started) return;

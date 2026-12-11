@@ -151,6 +151,7 @@ function NoteEditor({ id, note, style }: { id: string; note: CanvasNote; style: 
   return (
     <textarea
       ref={ref}
+      aria-label={note.kind === 'title1' ? 'Edit title text' : !note.kind || note.kind === 'sticky' ? 'Edit note text' : undefined}
       value={draft}
       onChange={(event) => {
         setDraft(event.target.value);
@@ -236,6 +237,13 @@ export const NoteView = memo(function NoteView({ id, note, bare = false }: NoteV
     measure();
     return () => observer.disconnect();
   }, [note.kind, note.maxW, note.maxH, editing]);
+  // A sticky whose words run past its height scrolls: it says so, and takes focus to be scrolled from the keyboard.
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const el = outer.current;
+    const sticky = !note.kind || note.kind === 'sticky';
+    setScrolls(Boolean(el && sticky && !editing && el.scrollHeight > el.clientHeight + 1));
+  }, [note.text, note.w, note.h, note.size, note.kind, editing]);
   const textStyle: CSSProperties = {
     fontSize,
     lineHeight: 1.35,
@@ -328,6 +336,9 @@ export const NoteView = memo(function NoteView({ id, note, bare = false }: NoteV
       ref={outer}
       data-note={id}
       data-sticky-scroll=""
+      tabIndex={scrolls ? 0 : undefined}
+      role={scrolls ? 'region' : undefined}
+      aria-label={scrolls ? 'Note, scrolls' : undefined}
       className={cn('absolute rounded-sm p-3', !editing && 'touch-none', bare ? 'pointer-events-none' : 'shadow-[0_1px_2px_rgba(0,0,0,0.12),0_4px_12px_rgba(0,0,0,0.06)]')}
       style={{ ...position, width: note.w ?? 240, minHeight: note.h ?? 80, maxHeight: editing ? undefined : Math.max(note.h ?? 80, Math.round((note.w ?? 240) * 4 / 3)), overflowY: 'auto', background: bare ? undefined : noteColor(note.fill, 'sticky', DEFAULT_STICKY) }}
     >

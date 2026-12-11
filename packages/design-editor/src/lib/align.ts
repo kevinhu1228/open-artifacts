@@ -35,6 +35,12 @@ export const alignShortcut = (action: AlignAction): string => `⌥${alignInfo(ac
 export const ALREADY_ALIGNED = 'Already aligned';
 /** Refused: the elements are not placed with offsets. `position` / `absolute` name the Position row and its option. */
 export const notPositionedMessage = (position: string, absolute: string): string => `Nothing moved. Set ${position} to ${absolute} on these elements to line them up.`;
+/** The strip's popup of align actions. */
+export const ALIGN_ITEMS = 'Align items';
+/** Why the strip's popup is off: the elements are not placed with offsets. */
+export const notAlignedTogetherMessage = (position: string, absolute: string): string => `Set ${position} to ${absolute} on these elements to line them up.`;
+/** The popup's name, with why it is off when it is. */
+export const alignItemsTip = (refused: string | null): string => (refused === null ? ALIGN_ITEMS : `${ALIGN_ITEMS}. ${refused}`);
 /** Refused: a box between them and the artboard turns, flips or stretches them. */
 export const TRANSFORMED_MESSAGE = 'One or more of these is inside something rotated, flipped or stretched, so nothing moved.';
 
@@ -84,6 +90,43 @@ export function alignOffsets(boxes: readonly AlignBox[], action: AlignAction): {
         return { dx: 0, dy: tenth(bottom - (b.top + b.height)) };
     }
   });
+}
+
+/** The two spacing actions: even gaps along one axis. */
+export type DistributeAxis = 'x' | 'y';
+
+/** Name and announcement of each spacing action. */
+export const DISTRIBUTE: Record<DistributeAxis, { label: string; done: string }> = {
+  x: { label: 'Distribute horizontally', done: 'Distributed horizontally' },
+  y: { label: 'Distribute vertically', done: 'Distributed vertically' },
+};
+
+/** Spacing needs this many boxes: the first and last stay, the ones between move. */
+export const DISTRIBUTE_MIN = 3;
+
+/**
+ * How far each box moves (rounded to 0.1px) so the gaps between them along
+ * `axis` are equal: boxes are taken in the order of their centres, the
+ * outermost two stay where they are. Fewer than three boxes stay put.
+ */
+export function distributeOffsets(boxes: readonly AlignBox[], axis: DistributeAxis): { dx: number; dy: number }[] {
+  const start = (b: AlignBox) => (axis === 'x' ? b.left : b.top);
+  const size = (b: AlignBox) => (axis === 'x' ? b.width : b.height);
+  const none = boxes.map(() => ({ dx: 0, dy: 0 }));
+  if (boxes.length < DISTRIBUTE_MIN) return none;
+  const order = boxes.map((_, index) => index).sort((a, b) => start(boxes[a]!) + size(boxes[a]!) / 2 - (start(boxes[b]!) + size(boxes[b]!) / 2));
+  const first = boxes[order[0]!]!;
+  const last = boxes[order[order.length - 1]!]!;
+  const used = boxes.reduce((sum, b) => sum + size(b), 0);
+  const gap = (start(last) + size(last) - start(first) - used) / (boxes.length - 1);
+  let next = start(first) + size(first) + gap;
+  for (const index of order.slice(1, -1)) {
+    const box = boxes[index]!;
+    const shift = tenth(next - start(box));
+    none[index] = axis === 'x' ? { dx: shift, dy: 0 } : { dx: 0, dy: shift };
+    next += size(box) + gap;
+  }
+  return none;
 }
 
 /** True when nothing would move. */

@@ -46,6 +46,13 @@ export interface BoardError {
 }
 
 /** Events the runtime reports. */
+/** Words highlighted while editing text: the text, how many characters come before it, and whether the element's text changed since the edit began. */
+export interface PickedText {
+  text: string;
+  at: number;
+  typed: boolean;
+}
+
 export type BoardEvent =
   /** First render finished. */
   | { type: 'booted'; size: BoardSize }
@@ -66,7 +73,7 @@ export type BoardEvent =
   | { type: 'text-cancel'; tid: number }
   /** The formatting at the caret while editing text (`active` false when editing stopped). */
   | { type: 'text-state'; active: false }
-  | { type: 'text-state'; active: true; tid: number; plain: boolean; formats: TextFormats }
+  | { type: 'text-state'; active: true; tid: number; plain: boolean; formats: TextFormats; words?: PickedText }
   /** The text being edited lost focus (the editor decides whether that ends the edit). */
   | { type: 'text-blur' }
   /**

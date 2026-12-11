@@ -59,7 +59,7 @@ import { flipTransform } from '../lib/transform.ts';
 import { layerOf } from '../lib/lone-shape.ts';
 import { pinnedAxes } from '../lib/drag-axis.ts';
 import { stackMessage, stacksUp, type StackOrder } from '../lib/stacking.ts';
-import { ALREADY_ALIGNED, alignInfo, alignOffsets, isAligned, notPositionedMessage, parentAlign, TRANSFORMED_MESSAGE, type AlignAction, type AlignBox, type AlignSubject, type ParentAlign } from '../lib/align.ts';
+import { ALREADY_ALIGNED, alignInfo, alignOffsets, DISTRIBUTE, DISTRIBUTE_MIN, distributeOffsets, isAligned, notPositionedMessage, parentAlign, TRANSFORMED_MESSAGE, type AlignAction, type AlignBox, type AlignSubject, type DistributeAxis, type ParentAlign } from '../lib/align.ts';
 import { stepChangesNothing, useDocument, type HistoryEntry } from '../state/document.ts';
 import { pagesOfMove } from '../lib/board-arrange.ts';
 import { NO_SELECTION, useView, type ElementSelection } from '../state/view.ts';
@@ -967,6 +967,22 @@ export function runAlign(action: AlignAction): boolean {
  * stretched box; announces when nothing needs to move.
  */
 export function alignSelection(action: AlignAction): boolean {
+  return moveSelectionTogether((boxes) => alignOffsets(boxes, action), alignInfo(action).done);
+}
+
+/**
+ * Spaces three or more positioned elements evenly along `axis`, the
+ * outermost two staying put, as one undo step; the same refusals as
+ * {@link alignSelection}.
+ */
+export function distributeSelection(axis: DistributeAxis): boolean {
+  const selected = selectedElements();
+  if (!selected || selected.elements.length < DISTRIBUTE_MIN) return false;
+  return moveSelectionTogether((boxes) => distributeOffsets(boxes, axis), DISTRIBUTE[axis].done);
+}
+
+/** Moves each selected element by the offset `plan` gives its box, then announces `done`. */
+function moveSelectionTogether(plan: (boxes: AlignBox[]) => { dx: number; dy: number }[], done: string): boolean {
   const selected = selectedElements();
   if (!selected || useDocument.getState().readOnly) return false;
   if (selected.elements.some(isElementLocked)) {
@@ -987,7 +1003,7 @@ export function alignSelection(action: AlignAction): boolean {
     toast.add({ title: TRANSFORMED_MESSAGE });
     return false;
   }
-  const offsets = alignOffsets(boxes as AlignBox[], action);
+  const offsets = plan(boxes as AlignBox[]);
   if (isAligned(offsets)) {
     announce(ALREADY_ALIGNED);
     return false;
@@ -1013,7 +1029,7 @@ export function alignSelection(action: AlignAction): boolean {
     return [{ target: addressIn(selected.model, element), patch }];
   });
   if (!edits.length || !edit(selected.board, { kind: 'styles', edits })) return false;
-  announce(alignInfo(action).done);
+  announce(done);
   return true;
 }
 

@@ -518,7 +518,7 @@ export function boardName(path: string, entry: BoardEntry | undefined): string {
 export function noteName(note: CanvasNote | undefined): string {
   if (!note) return 'Deleted note';
   const text = note.text?.trim().replace(/\s+/g, ' ');
-  const kind = note.kind === 'title1' ? 'Text' : note.kind === 'rect' ? 'Rectangle' : note.kind === 'oval' ? 'Oval' : note.kind === 'pen' ? 'Drawing' : note.kind === 'line' ? 'Line' : note.kind === 'arrow' ? 'Arrow' : note.kind === 'image' ? 'Image' : note.kind === 'link' ? 'Link' : 'Sticky';
+  const kind = note.kind === 'title1' ? 'Text' : note.kind === 'rect' ? 'Rectangle' : note.kind === 'oval' ? 'Ellipse' : note.kind === 'pen' ? 'Drawing' : note.kind === 'line' ? 'Line' : note.kind === 'arrow' ? 'Arrow' : note.kind === 'image' ? 'Image' : note.kind === 'link' ? 'Link' : 'Sticky';
   return text ? `${kind} "${text.length > 30 ? `${text.slice(0, 29)}…` : text}"` : kind;
 }
 

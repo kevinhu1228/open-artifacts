@@ -10,7 +10,7 @@
 
 
 import { TID_ATTRIBUTE } from '../render.ts';
-import type { BoardEvent, BoardRect, ImportTextTargetSpec, TextEditOptions, TextEditTarget, TextFormat, TextFormats } from '../protocol.ts';
+import type { BoardEvent, BoardRect, ImportTextTargetSpec, PickedText, TextEditOptions, TextEditTarget, TextFormat, TextFormats } from '../protocol.ts';
 import { focusElement } from './focus-guard.ts';
 
 /** Marks the element being edited (styled by {@link ensureStyle}). */
@@ -87,6 +87,8 @@ interface Session {
   saved: Node[];
   /** The content when the edit started: an unchanged edit reports nothing. */
   startHtml: string;
+  /** The element's text when the edit started: highlighted words are only reported until it changes. */
+  startText: string;
   /** Where the text is written when a hole shows it. */
   target: TextEditTarget | null;
   /** The element's own `contenteditable`, restored after. */
@@ -610,6 +612,7 @@ export class TextEditor {
       tid,
       saved,
       startHtml: element.innerHTML,
+      startText: element.textContent ?? '',
       target,
       ownEditable: element.getAttribute('contenteditable'),
       aria: [],
@@ -668,6 +671,7 @@ export class TextEditor {
       tid,
       saved: [],
       startHtml: field.innerHTML,
+      startText: field.textContent ?? '',
       target: { kind: 'import', key: found.key, words: found.words },
       ownEditable: null,
       aria: [],
@@ -1017,7 +1021,22 @@ export class TextEditor {
       formats.link = link !== null;
       formats.underline = link ? (getComputedStyle(link).textDecorationLine || '').includes('underline') : query('underline');
     }
-    this.report({ type: 'text-state', active: true, tid: session.tid, plain, formats });
+    const words = TextEditor.pickedText(session);
+    this.report({ type: 'text-state', active: true, tid: session.tid, plain, formats, ...(words ? { words } : {}) });
+  }
+
+  /** The words highlighted inside the element being edited, if any. */
+  private static pickedText(session: Session): PickedText | null {
+    const range = session.range;
+    const element = session.element;
+    if (!range || range.collapsed || !element.contains(range.startContainer)) return null;
+    const text = range.toString();
+    if (!text.trim()) return null;
+    const before = document.createRange();
+    before.selectNodeContents(element);
+    before.setEnd(range.startContainer, range.startOffset);
+    const at = before.toString().replace(/\s+/g, ' ').trimStart().length;
+    return { text: text.slice(0, 2000), at, typed: (element.textContent ?? '') !== session.startText };
   }
 
   /** The link at the selection inside the edited element. */

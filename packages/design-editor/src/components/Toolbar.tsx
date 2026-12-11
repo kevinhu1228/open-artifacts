@@ -30,13 +30,15 @@ import {
   Undo2,
 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { boardsOnPage } from '@openartifactsai/design-core';
-import { Button, CommitInput, ConfirmDialog, Dialog, cn, isComposingKey } from '@openartifactsai/ui';
+import { MAX_PAGES, boardsOnPage } from '@openartifactsai/design-core';
+import { CommitInput, ConfirmDialog, cn, isComposingKey } from '@openartifactsai/ui';
+import { duplicatePage, TOO_MANY_PAGES } from '../services/arrange.ts';
 import { useDocument, type SaveState } from '../state/document.ts';
 import { PEN_WEIGHTS, useView, type PenStyle, type Tool } from '../state/view.ts';
 import { useAgent } from '../services/agent.ts';
 import { session } from '../services/session.ts';
 import { addBoardFromKeyboard, addPage, deletePage, movePage, redo, renamePage, stepPage, undo } from '../services/commands.ts';
+import { addFromKeyboard } from '../services/board-draw.ts';
 import { leaveCommentMode, toggleCommentMode } from '../services/collab.ts';
 import { canComment, useComments } from '../services/comments.ts';
 import { announce } from '../services/announce.ts';
@@ -199,7 +201,7 @@ function PagePill() {
               }} />}
               <div ref={drag.listRef} className="relative max-h-[min(30rem,60vh)] overflow-y-auto">
               {list.map((p, i) => (
-                <div key={p.id || 'implicit'} data-page-row="" className={cn('group flex items-center gap-0.5', drag.dragged === p.id && 'opacity-50')}>
+                <div key={p.id || 'implicit'} data-page-row="" className={cn('group relative flex items-center gap-0.5', drag.dragged === p.id && 'opacity-50')}>
                   <button
                     type="button"
                     // The name, and how many artboards the page holds, for screen readers.
@@ -221,6 +223,7 @@ function PagePill() {
                     </span>
                     <span className="truncate">{p.name}</span>
                   </button>
+                  {renaming === p.id ? <PageNameField id={p.id} name={p.name} onDone={() => setRenaming(null)} /> : null}
                   {readOnly || !p.id ? null : (
                     <ChromeMenu
                       align="end"
@@ -234,32 +237,25 @@ function PagePill() {
                         </button>
                       }
                     >
+                      <ChromeMenuItem onSelect={() => setRenaming(p.id)}>Rename page</ChromeMenuItem>
                       <ChromeMenuItem
+                        disabled={pages.length >= MAX_PAGES}
+                        title={pages.length >= MAX_PAGES ? TOO_MANY_PAGES : undefined}
                         onSelect={() => {
                           setOpen(false);
-                          setRenaming(p.id);
+                          duplicatePage(p.id);
                         }}
                       >
-                        Rename
+                        Duplicate page
                       </ChromeMenuItem>
                       {pages.length > 1 ? (
                         <>
-                          <ChromeMenuItem
-                            disabled={i === 0}
-                            title={i === 0 ? 'This is already the first page.' : undefined}
-                            onSelect={() => stepPage(p.id, -1)}
-                          >
-                            Move up
-                          </ChromeMenuItem>
-                          <ChromeMenuItem
-                            disabled={i === pages.length - 1}
-                            title={i === pages.length - 1 ? 'This is already the last page.' : undefined}
-                            onSelect={() => stepPage(p.id, 1)}
-                          >
-                            Move down
-                          </ChromeMenuItem>
+                          <ChromeMenuSeparator />
+                          {i > 0 ? <ChromeMenuItem onSelect={() => stepPage(p.id, -1)}>Move up</ChromeMenuItem> : null}
+                          {i < pages.length - 1 ? <ChromeMenuItem onSelect={() => stepPage(p.id, 1)}>Move down</ChromeMenuItem> : null}
                         </>
                       ) : null}
+                      <ChromeMenuSeparator />
                       <ChromeMenuItem
                         danger
                         disabled={pages.length <= 1}
@@ -269,7 +265,7 @@ function PagePill() {
                           remove(p.id);
                         }}
                       >
-                        Delete
+                        Delete page
                       </ChromeMenuItem>
                     </ChromeMenu>
                   )}
@@ -298,7 +294,6 @@ function PagePill() {
         </Popover.Portal>
       </Popover.Root>
 
-      <RenameDialog id={renaming} onClose={() => setRenaming(null)} />
       <ConfirmDialog
         open={confirmDelete !== null}
         onOpenChange={(next) => !next && setConfirmDelete(null)}
@@ -408,41 +403,34 @@ function usePageRowDrag(ids: string[], enabled: boolean, open: boolean) {
   };
 }
 
-/** Rename a page. */
-function RenameDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const page = useDocument((s) => s.canvas.pages.find((p) => p.id === id));
-  const [name, setName] = useState('');
-  useEffect(() => setName(page?.name ?? ''), [id]); // seed the draft when the dialog opens
-  const commit = (): void => {
-    if (id) renamePage(id, name);
-    onClose();
+/** A page's name, edited in its row: Enter or leaving the field saves, Escape keeps the old name. */
+function PageNameField({ id, name, onDone }: { id: string; name: string; onDone: () => void }) {
+  const done = useRef(false);
+  const finish = (value: string | null): void => {
+    if (done.current) return;
+    done.current = true;
+    if (value !== null && value.trim() && value.trim() !== name) renamePage(id, value);
+    onDone();
   };
   return (
-    <Dialog
-      open={id !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+    <input
+      autoFocus
+      aria-label="Page name"
+      defaultValue={name}
+      maxLength={80}
+      className="absolute inset-y-0 left-8 right-8 rounded-[6px] border border-chrome-accent bg-chrome px-1.5 text-[14px] outline-none"
+      onFocus={(event) => event.currentTarget.select()}
+      onBlur={(event) => finish(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (isComposingKey(event.nativeEvent)) return;
+        if (event.key === 'Enter') finish(event.currentTarget.value);
+        else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(null);
+        }
       }}
-      title="Rename page"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={commit}>
-            Rename
-          </Button>
-        </>
-      }
-    >
-      <input
-        autoFocus
-        className="h-8 w-full rounded-control border border-line bg-surface-2 px-2 text-[13px] outline-none focus:border-accent"
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !isComposingKey(event.nativeEvent)) commit();
-        }}
-      />
-    </Dialog>
+    />
   );
 }
 
@@ -668,7 +656,7 @@ const CREATE: ToolSpec[] = [
 ];
 const SHAPES: ToolSpec[] = [
   { tool: 'rect', label: 'Rectangle', key: 'R', icon: <RectIcon /> },
-  { tool: 'oval', label: 'Oval', key: 'O', icon: <OvalIcon /> },
+  { tool: 'oval', label: 'Ellipse', key: 'O', icon: <OvalIcon /> },
   { tool: 'arrow', label: 'Arrow', key: '⇧L', icon: <ArrowIcon /> },
   { tool: 'line', label: 'Line', key: 'L', icon: <LineIcon /> },
 ];
@@ -699,12 +687,13 @@ function ToolButton({ spec, children, optionsFor = [] }: { spec: ToolSpec; child
           pressed={active}
           aria-label={spec.label}
           onClick={() => pick(spec.tool)}
-          onKeyDown={spec.tool === 'board' ? (event) => {
-            // Enter places an artboard right away; Space and clicks pick the tool to draw one.
+          onKeyDown={spec.tool === 'board' || spec.tool === 'sticky' || spec.tool === 'title' ? (event) => {
+            // Enter places an artboard, a note or a text right away; Space and clicks pick the tool to draw one.
             if (event.key !== 'Enter' || event.repeat || isComposingKey(event.nativeEvent)) return;
             event.preventDefault();
             event.stopPropagation(); // not also a canvas shortcut
-            addBoardFromKeyboard();
+            if (spec.tool === 'sticky' || spec.tool === 'title') addFromKeyboard(spec.tool);
+            else addBoardFromKeyboard();
           } : undefined}
         >
           {spec.icon}

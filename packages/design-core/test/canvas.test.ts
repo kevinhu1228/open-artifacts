@@ -173,6 +173,48 @@ describe('view context', () => {
     assert.equal(record.framesInView, null);
   });
 
+  it('sends up to 60 selected elements, says how many there are, and fits the record in 3 KB', () => {
+    const base = { mode: 'canvas' as const, page: null, visible: [], selectedBoards: [], errored: [], dirty: false };
+    const many = (count: number) => Array.from({ length: count }, (_, i) => ({ board: 'Main.dc.html', tid: i + 1, path: [0], kind: 'other' as const }));
+    const sixty = buildViewContext({ ...base, selectedElements: many(60) });
+    assert.equal(sixty.selected.length, 60);
+    assert.equal(sixty.selectedCount, undefined);
+    assert.equal(validateViewContext(sixty), sixty);
+    const more = buildViewContext({ ...base, selectedElements: many(61) });
+    assert.equal(more.selected.length, 60);
+    assert.equal(more.selected[0], 'Main.dc.html#2:0');
+    assert.equal(more.selectedCount, 61);
+    assert.ok(validateViewContext(more));
+    // Long board names push the record past 3 KB: the selection drops to its last 20.
+    const long = 'A'.repeat(70) + '.dc.html';
+    const big = buildViewContext({ ...base, selectedElements: many(40).map((e) => ({ ...e, board: long })) });
+    assert.equal(big.selected.length, 20);
+    assert.equal(big.selectedCount, 40);
+    assert.ok(new TextEncoder().encode(JSON.stringify(big)).length <= 3072);
+    assert.ok(validateViewContext(big));
+  });
+
+  it('lists the selected canvas items and the highlighted words', () => {
+    const base = { mode: 'canvas' as const, page: null, visible: [], selectedBoards: [], errored: [], dirty: false };
+    const notes = Array.from({ length: 22 }, (_, i) => `n${i}`);
+    const record = buildViewContext({ ...base, selectedElements: [], selectedNotes: [...notes, 'not an id!'] });
+    assert.deepEqual(record.selectedNotes, notes.slice(-20));
+    assert.equal(record.selectedNotesCount, 22);
+    assert.ok(validateViewContext(record));
+    const one = [{ board: 'Main.dc.html', tid: 3, path: [0], kind: 'text' as const }];
+    const words = buildViewContext({ ...base, selectedElements: one, words: { text: '  big\n  sale ', at: 7 } });
+    assert.equal(words.words, 'big sale');
+    assert.equal(words.wordsAt, 7);
+    const joined = buildViewContext({ ...base, selectedElements: one, words: { text: 'hi\u200d \u2764\ufe0f', at: 0 } });
+    assert.equal(joined.words, 'hi \u2764', 'joiners and variation selectors are left out');
+    assert.ok(validateViewContext(words));
+    const long = buildViewContext({ ...base, selectedElements: one, words: { text: 'a'.repeat(30) + 'b'.repeat(40), at: 0 } });
+    assert.equal(long.words, `${'a'.repeat(28)} … ${'b'.repeat(28)}`);
+    // Words go with exactly one selected element, never in the focused view.
+    assert.equal(buildViewContext({ ...base, selectedElements: [...one, { ...one[0]!, tid: 4 }], words: { text: 'x', at: 0 } }).words, undefined);
+    assert.equal(validateViewContext({ ...record, selectedNotes: ['bad id'] }), null);
+  });
+
   it('says which page and which part of the canvas is in view', () => {
     const record = buildViewContext({
       mode: 'canvas',

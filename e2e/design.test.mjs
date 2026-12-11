@@ -37,12 +37,11 @@ async function ctrlWheelZoom(page, from, to, x = 720, y = 450) {
 const titleAction = (file, action) => `document.querySelector('[data-board-title="${file}"] [data-board-action="${action}"]')`;
 /** The artboard's EDIT (or STOP) control: shown while it plays. */
 const playingShown = file => `(${titleAction(file, 'play')})?.textContent.trim().match(/^(Edit|Stop)$/) != null`;
-/** Opens the artboard title's PLAY menu and picks `item` ('Play on canvas' or 'Play full screen'). */
+/** Plays the artboard from its title: `item` 'Play on canvas' (the play button) or 'Play full screen' (the expand button). */
 async function playFromTitle(page, file, item = 'Play on canvas') {
-  await page.evaluate(`${titleAction(file, 'play')}.click()`);
-  const row = `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === ${JSON.stringify(item)})`;
-  assert.ok(await page.waitFor(row), `the PLAY menu offers ${item}`);
-  await page.evaluate(`${row}.click()`);
+  const button = titleAction(file, item === 'Play full screen' ? 'expand' : 'play');
+  assert.ok(await page.waitFor(button), `the title offers ${item}`);
+  await page.evaluate(`${button}.click()`);
 }
 
 // In the page: `__record(w, h, name)` makes a one-second webm; `__clip` is a 160 × 90 one; `__drop(files, x, y)` drops
@@ -736,16 +735,13 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: titleAction('Static.dc.html', 'export') });
       try {
         const actions = file => page.evaluate(`[...document.querySelectorAll('[data-board-title="${file}"] [data-board-action]')].map(b => b.dataset.boardAction).join()`);
-        assert.equal(await actions('Main.dc.html'), 'tweaks,export,reset,play', 'an interactive artboard offers Tweaks, Export, Reset prototype and PLAY');
+        assert.equal(await actions('Main.dc.html'), 'tweaks,expand,export,reset,play', 'an interactive artboard offers Tweaks, Play full screen, Export, Reset prototype and Play on canvas');
         assert.equal(await page.evaluate(`${titleAction('Main.dc.html', 'reset')}.getAttribute('aria-label')`), 'Reset prototype Start');
+        assert.equal(await page.evaluate(`${titleAction('Main.dc.html', 'expand')}.getAttribute('aria-label')`), 'Play Start full screen');
+        assert.equal(await page.evaluate(`${titleAction('Main.dc.html', 'play')}.getAttribute('aria-label')`), 'Play Start on canvas');
         assert.equal(await actions('Static.dc.html'), 'tweaks,expand,export', 'a still one opens full window instead of playing');
-        assert.equal(await page.evaluate(`${titleAction('Main.dc.html', 'play')}.textContent.trim()`), 'Play');
-
-        await page.evaluate(`${titleAction('Main.dc.html', 'play')}.click()`);
+        assert.equal(await page.evaluate(`${titleAction('Static.dc.html', 'expand')}.getAttribute('aria-label')`), 'Open artboard Static full window');
         const rows = `[...document.querySelectorAll('[role=menuitem]')].map(el => el.textContent.trim())`;
-        assert.ok(await page.waitFor(`${rows}.length === 2`), 'the PLAY menu opened');
-        assert.deepEqual(await page.evaluate(rows), ['Play on canvas', 'Play full screen']);
-        await page.press('Escape');
 
         await playFromTitle(page, 'Main.dc.html');
         assert.ok(await page.waitFor(playingShown('Main.dc.html')), 'playing turns PLAY into EDIT');
@@ -757,9 +753,9 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`!(${playingShown('Main.dc.html')}) && !!document.querySelector('[data-board-title="Main.dc.html"]').closest('[data-gesture-bound]')`), 'EDIT stops it and selects the artboard');
 
         await page.evaluate(`${titleAction('Static.dc.html', 'export')}.click()`);
-        assert.ok(await page.waitFor(`${rows}.length === 8`), 'the Export menu opened');
-        assert.deepEqual((await page.evaluate(rows)).map(row => row.replace(/(\.\w+\))[\s\S]*$/, '$1').replace(/(PNG \d×)[\s\S]*$/, '$1')),
-          ['PNG 1×', 'PNG 2×', 'PDF (.pdf)', 'HTML (.zip)', 'All artboards (.pdf)', 'All artboards (.png)', 'Selected artboards (.pdf)', 'Entire project (.zip)']);
+        assert.ok(await page.waitFor(`${rows}.length === 7`), 'the Export menu opened');
+        assert.deepEqual((await page.evaluate(rows)).map(row => row.replace(/^(PNG \d×|PDF|HTML|All artboards|Entire project)[\s\S]*?(\(\.[\w .]+\))?$/, (_, name, format) => format ? `${name} ${format}` : name)),
+          ['PNG 1×', 'PNG 2×', 'PDF (.pdf)', 'HTML (.zip)', 'All artboards (.pdf)', 'All artboards (.png in a .zip)', 'Entire project (.zip)']);
         await page.press('Escape');
 
         await clickOn(page, titleAction('Static.dc.html', 'expand'), 'Open full window');
@@ -770,6 +766,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await playFromTitle(page, 'Main.dc.html', 'Play full screen');
         assert.ok(await page.waitFor(`document.querySelector('[data-testid="dc-view"] [data-view="prototype"]')?.getAttribute('aria-checked') === 'true'`), 'Play full screen opens Prototype view');
         assert.ok(await page.waitFor(`!!document.querySelector('button[aria-label^="Screen: Start."]')`), 'on this artboard');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=status][aria-live]')].some(el => el.textContent.includes('The editor is hidden and the prototype is playing.'))`, 5000), 'it says the editor is hidden');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
@@ -1005,6 +1002,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(WEB_FONT_LOADED, 20000), 'the artboard loaded its web font');
         await clickOn(page, titleAction('Main.dc.html', 'expand'), 'Open full window');
         assert.ok(await page.waitFor(buttonNamed('Back to canvas')), 'the focused view opened');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=status][aria-live]')].some(el => el.textContent.includes('Use the left and right arrow keys to move between artboards.'))`, 5000), 'it says the editor is hidden');
         return page;
       };
 
@@ -1977,7 +1975,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await until(() => canvasOf(root).notes.r?.css?.['border-radius'] === '12px', 10000), 'the radius is written');
 
         await clickOn(page, row('Round shape'), 'the oval’s row');
-        assert.ok(await page.waitFor(`document.querySelector('[data-reason="radius"]')?.textContent === 'An oval is always round'`, 5000), 'an oval has no radius to set');
+        assert.ok(await page.waitFor(`document.querySelector('[data-reason="radius"]')?.textContent === 'An ellipse is always round'`, 5000), 'an oval has no radius to set');
 
         // A new rectangle takes the radius set last.
         const box = await noteBox(page, 'o');
@@ -2170,7 +2168,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       try {
         await clickOn(page, `document.querySelector('button[aria-label^="Pages:"]')`, 'the Pages menu');
         await clickOn(page, buttonNamed('Actions for Two'), 'the page’s actions');
-        await clickOn(page, buttonNamed('Delete'), 'Delete');
+        await clickOn(page, buttonNamed('Delete page'), 'Delete page');
         await page.press('Enter');
         assert.ok(await page.waitFor(textIn('Delete page “Two”?'), 3000), 'the dialog closed on the early Enter');
         await new Promise(resolve => setTimeout(resolve, 800));
@@ -2187,6 +2185,57 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await until(() => pages() === 'one,three', 10000), `a later Enter did not delete: ${pages()}`);
         await new Promise(resolve => setTimeout(resolve, 800));
         assert.equal(pages(), 'one,three', 'the held Enter went on to delete more');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    it('Duplicate page copies the artboards and notes onto a new page after it, links between the copies follow, and one undo takes it all back', T, async () => {
+      const linked = (ctx_, root) => {
+        copyFixture('design', root);
+        const main = path.join(root, BOARD);
+        const source = fs.readFileSync(main, 'utf8');
+        fs.writeFileSync(path.join(root, 'project', 'Cart.dc.html'), source.replace(/<h1[^>]*>[^<]*<\/h1>/, '<h1>Cart</h1><a href="Main.dc.html">Back</a>'));
+        fs.writeFileSync(main, source.replace('</h1>', '</h1><a href="Cart.dc.html">View cart</a>'));
+        const file = path.join(root, 'project', 'canvas.json');
+        const canvas = JSON.parse(fs.readFileSync(file, 'utf8'));
+        canvas.pages = [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }];
+        canvas.boards['Main.dc.html'].page = 'one';
+        canvas.boards['Cart.dc.html'] = { x: 960, y: 0, w: 880, h: 560, page: 'one' };
+        canvas.order = ['Main.dc.html', 'Cart.dc.html'];
+        canvas.notes = { n1: { x: 0, y: 640, text: 'Check the copy', page: 'one' } };
+        fs.writeFileSync(file, JSON.stringify(canvas));
+      };
+      const { root, url } = await ctx.openNew('page-duplicate', linked);
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      const status = phrase => `[...document.querySelectorAll('[role=status][aria-live]')].some(el => el.textContent.includes(${JSON.stringify(phrase)}))`;
+      const pill = `document.querySelector('button[aria-label^="Pages:"]')`;
+      try {
+        await clickOn(page, pill, 'the Pages menu');
+        await clickOn(page, buttonNamed('Actions for One'), 'the page’s actions');
+        const items = `[...document.querySelectorAll('[role=menuitem]')].map(el => el.textContent.trim()).join()`;
+        assert.ok(await page.waitFor(`${items} === 'Rename page,Duplicate page,Move down,Delete page'`, 5000), `the page menu: ${await page.evaluate(items)}`);
+        await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === 'Duplicate page')`, 'Duplicate page');
+        assert.ok(await until(() => canvasOf(root).pages.length === 3, 10000), `a page was added: ${JSON.stringify(canvasOf(root).pages)}`);
+        const canvas = canvasOf(root);
+        const copy = canvas.pages[1];
+        assert.equal(copy.name, 'One copy', 'named after the source, right after it');
+        assert.equal(canvas.pages[2].id, 'two');
+        const copies = Object.entries(canvas.boards).filter(([, b]) => b.page === copy.id).map(([name]) => name).sort();
+        assert.equal(copies.length, 2, `both artboards were copied: ${copies}`);
+        const cartCopy = copies.find(name => name.startsWith('Cart'));
+        const mainCopy = copies.find(name => name.startsWith('Main'));
+        assert.ok(cartCopy !== 'Cart.dc.html' && mainCopy !== 'Main.dc.html', 'the copies are new files');
+        assert.match(fs.readFileSync(path.join(root, 'project', mainCopy), 'utf8'), new RegExp(`href="${cartCopy.replace('.', '\\.')}"`), 'the copied link points at the copied artboard');
+        assert.match(fs.readFileSync(path.join(root, 'project', cartCopy), 'utf8'), new RegExp(`href="${mainCopy.replace('.', '\\.')}"`), 'and back');
+        assert.equal(Object.values(canvas.notes).filter(n => n.page === copy.id).length, 1, 'the note was copied');
+        assert.ok(await page.waitFor(`${pill}?.textContent.trim().endsWith('One copy')`, 3000), 'the new page is shown');
+        assert.ok(await page.waitFor(status('Page “One” duplicated'), 5000), 'the copy is announced');
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('z', mod);
+        assert.ok(await until(() => canvasOf(root).pages.map(p => p.id).join() === 'one,two', 10000), `one ⌘Z took the page away: ${canvasOf(root).pages.map(p => p.id)}`);
+        assert.deepEqual(Object.keys(canvasOf(root).boards).sort(), ['Cart.dc.html', 'Main.dc.html'], 'and its artboards');
+        assert.deepEqual(Object.keys(canvasOf(root).notes), ['n1'], 'and its note');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
@@ -2249,6 +2298,48 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await page.press('Enter');
         assert.ok(await until(() => Object.keys(canvasOf(root).boards).length === before + 1, 10000), `no artboard added: ${JSON.stringify(canvasOf(root).boards)}`);
         assert.ok(await page.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Artboard name'`, 5000), `focus is on ${await page.evaluate(`document.activeElement?.outerHTML.slice(0, 120)`)}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    it('a sticky whose words run past its height is a "Note, scrolls" region that takes focus; a short one is not', T, async () => {
+      const { url } = await ctx.openNew('note-scrolls', (_ctx, root) => {
+        copyFixture('design', root);
+        const file = path.join(root, 'project', 'canvas.json');
+        const canvas = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const long = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a note that keeps going.`).join(' ');
+        canvas.notes = { ...canvas.notes, long: { x: 0, y: 900, w: 260, h: 120, text: long }, short: { x: 300, y: 900, w: 260, h: 120, text: 'Short' } };
+        fs.writeFileSync(file, JSON.stringify(canvas));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const region = id => `[...document.querySelectorAll('[data-note="${id}"]')].some(el => el.getAttribute('role') === 'region' && el.getAttribute('aria-label') === 'Note, scrolls' && el.tabIndex === 0)`;
+      try {
+        assert.ok(await page.waitFor(region('long'), 5000), 'the long note is a region that takes focus');
+        assert.equal(await page.evaluate(region('short')), false, 'the short note is not');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    it('Enter on the Note tool places a note in the middle of the view, and on the Text tool a text in the artboard there; each says so', T, async () => {
+      const { root, url } = await ctx.openNew('note-enter');
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const status = phrase => `[...document.querySelectorAll('[role=status][aria-live]')].some(el => el.textContent.includes(${JSON.stringify(phrase)}))`;
+      try {
+        await page.evaluate(`(${buttonNamed('Note')}).focus()`);
+        await page.press('Enter');
+        assert.ok(await until(() => Object.keys(canvasOf(root).notes).length === 1, 10000), `no note added: ${JSON.stringify(canvasOf(root).notes)}`);
+        assert.ok(await page.waitFor(status('Note added. Type your text.'), 5000), 'the note is announced');
+        assert.ok(await page.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Edit note text'`, 5000), `the note takes the typing: ${await page.evaluate('document.activeElement?.outerHTML.slice(0, 120)')}`);
+        await page.type('Hi');
+        await page.press('Escape');
+        await page.press('Escape');
+        assert.ok(await until(() => Object.values(canvasOf(root).notes)[0]?.text === 'Hi', 10000), `typed into it: ${JSON.stringify(canvasOf(root).notes)}`);
+        const before = fs.readFileSync(path.join(root, BOARD), 'utf8');
+        await page.evaluate(`(${buttonNamed('Text')}).focus()`);
+        await page.press('Enter');
+        assert.ok(await page.waitFor(status('Text added. Type your text.'), 5000), 'the text is announced');
+        assert.ok(await until(() => fs.readFileSync(path.join(root, BOARD), 'utf8') !== before, 10000), 'the text went into the artboard under the middle of the view');
+        assert.equal(Object.keys(canvasOf(root).notes).length, 1, 'not as a note on the canvas');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
@@ -4110,6 +4201,54 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await page.press('a', { alt: true });
         assert.ok(await page.waitFor(textIn('Nothing moved. Set Position to Absolute on these elements to line them up.'), 5000), 'elements in the flow are refused');
         assert.equal(text(), before, 'and nothing changed');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    it('Distribute vertically spaces three boxes evenly as one undo step; a second press says they are already aligned', T, async () => {
+      const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div style="position: relative; width: 880px; height: 560px">
+        <div id="a" style="position: absolute; left: 100px; top: 40px; width: 80px; height: 40px; background-color: rgb(200, 0, 0)"></div>
+        <div id="b" style="position: absolute; left: 300px; top: 100px; width: 80px; height: 60px; background-color: rgb(0, 160, 0)"></div>
+        <div id="c" style="position: absolute; left: 500px; top: 300px; width: 80px; height: 40px; background-color: rgb(0, 0, 200)"></div>
+      </div></x-dc>`;
+      const { root, url } = await ctx.openNew('distribute', (_ctx, root) => {
+        copyFixture('design', root);
+        fs.writeFileSync(path.join(root, BOARD), fs.readFileSync(path.join(root, BOARD), 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#c')`, settle: 800 });
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      const text = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const top = id => Number(new RegExp(`id="${id}" style="[^"]*top: (-?[\\d.]+)px`).exec(text())?.[1]);
+      const status = phrase => `window === top && [...document.querySelectorAll('[role=status][aria-live]')].some(el => el.textContent.includes(${JSON.stringify(phrase)}))`;
+      const distribute = `document.querySelector('[role=group][aria-label="Align items"] [aria-label="Distribute vertically"]')`;
+      try {
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#a')));
+        assert.ok(await page.waitFor(buttonNamed('Lock')), 'the first box is selected');
+        await page.press('\\', mod);
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#b')), { shift: true });
+        assert.ok(await page.waitFor(`window === top && document.querySelector('[role=group][aria-label="Align items"]') && !(${distribute})`, 5000), 'two boxes offer no spacing');
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#c')), { shift: true });
+        assert.ok(await page.waitFor(`window === top && Boolean(${distribute})`, 5000), `three boxes offer it: ${await page.evaluate(`[...document.querySelectorAll('[role=group][aria-label="Align items"] [aria-label]')].map(b => b.getAttribute('aria-label')).join()`)}`);
+        await clickOn(page, distribute, 'Distribute vertically');
+        // Span 40..340, sizes 140: gap (300 - 140) / 2 = 80, so the middle box sits at 40 + 40 + 80.
+        assert.ok(await until(() => top('b') === 160, 10000), `the middle box moved to 160: ${top('b')}`);
+        assert.deepEqual([top('a'), top('c')], [40, 300], 'the ends stayed');
+        assert.ok(await page.waitFor(status('Distributed vertically'), 5000), 'the spacing is announced');
+        await clickOn(page, distribute, 'Distribute vertically');
+        assert.ok(await page.waitFor(status('Already aligned'), 5000), 'a second press changes nothing');
+        await page.evaluate(`document.querySelector('[data-canvas-surface]').focus()`);
+        await page.press('z', mod);
+        assert.ok(await until(() => top('b') === 100, 10000), `one ⌘Z put it back: ${top('b')}`);
+
+        // The strip (shown with the panel closed) offers the same in a popup.
+        await page.press('\\', mod);
+        const popupGroup = `[...document.querySelectorAll('[role=group][aria-label="Align items"]')].find(g => g.closest('[role=dialog]'))`;
+        await clickOn(page, `document.querySelector('[data-selection-bar] button[aria-label="Align items"]')`, 'Align items on the strip');
+        assert.ok(await page.waitFor(`(${popupGroup})?.querySelectorAll('button').length === 8`, 5000), 'six align buttons and two spacing ones');
+        assert.equal(await page.evaluate(`(${popupGroup}).querySelector('[aria-label="Align top"]') !== null`), true);
+        await clickOn(page, `(${popupGroup}).querySelector('[aria-label="Align top"]')`, 'Align top');
+        assert.ok(await until(() => top('b') === 40 && top('c') === 40, 10000), `Align top lined them up: ${top('b')} ${top('c')}`);
+        assert.ok(await page.waitFor(`!(${popupGroup})`, 3000), 'the popup closed');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });

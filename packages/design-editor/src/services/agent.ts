@@ -19,7 +19,7 @@ import { session } from './session.ts';
 import { visibleBoards, visibleRect } from './viewport.ts';
 import { errorsKey, fixRequest, type BoardProblem } from '../lib/board-errors.ts';
 import { designSelectionSnapshot } from '../lib/selection-snapshot.ts';
-import { elementGroupsOf, selectedBoardsOf } from '../lib/selection.ts';
+import { elementGroupsOf, selectedBoardsOf, selectedNotesOf } from '../lib/selection.ts';
 
 /** Live agent status. */
 export const useAgent = create<{
@@ -63,6 +63,14 @@ export function selectedElements(): SelectedElement[] {
   return out;
 }
 
+/** The highlighted words, while the one selected element is the one they were picked in. */
+function pickedWordsIn(view: ReturnType<typeof useView.getState>): { text: string; at: number } | null {
+  const words = view.pickedWords;
+  const { selection } = view;
+  if (!words || selection.kind !== 'elements' || selection.board !== words.board || selection.items.length !== 1 || selection.items[0]!.tid !== words.tid) return null;
+  return { text: words.text, at: words.at };
+}
+
 /** The view context of this viewer right now. */
 export function currentViewContext(): DesignViewContext {
   const view = useView.getState();
@@ -84,6 +92,8 @@ export function currentViewContext(): DesignViewContext {
     pageNumber: page ? doc.canvas.pages.indexOf(page) + 1 : null,
     framesInView: framesInView(placed, focusedBoard ?? visibleRect(view.camera), looking),
     selectedElements: selectedElements(),
+    selectedNotes: selectedNotesOf(view.selection),
+    words: pickedWordsIn(view),
     errored,
     dirty: isDirty(doc),
     edits: doc.edits,
@@ -112,7 +122,8 @@ export function startPresence(): void {
       state.mode !== previous.mode ||
       state.focused !== previous.focused ||
       state.frames !== previous.frames ||
-      state.camera !== previous.camera
+      state.camera !== previous.camera ||
+      state.pickedWords !== previous.pickedWords
     ) {
       publish();
     }

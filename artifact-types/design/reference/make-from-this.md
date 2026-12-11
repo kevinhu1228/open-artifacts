@@ -42,7 +42,7 @@ Open **Share › Export** in the global frame shell to choose the file format an
 - **Canva and other tools that import files**: **PDF** (or every artboard of the page) or **PNG** for a
   picture. Canva imports a PDF as pages it can edit, swapping fonts it lacks. Never hand an import tool the
   canvas's local url: it is on this machine only.
-- An artboard's HTML (**HTML (.zip)** or **single file**) is what to give a developer or another page.
+- An artboard's HTML (**HTML**, a .zip, or **single file**) is what to give a developer or another page.
 
 ## A page at another width
 

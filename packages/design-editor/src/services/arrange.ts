@@ -3,10 +3,12 @@
  * menu's Move submenu). Each is one undo step.
  */
 
-import { MAX_PAGES, freshId, pageOf, unlockedObjects, type Canvas, type CanvasNote, type CanvasPage } from '@openartifactsai/design-core';
+import { MAX_PAGES, addNoteCopies, freshId, pageOf, unlockedObjects, withoutLock, type Canvas, type CanvasNote, type CanvasPage } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { applyArrangement, canTidy, moveToPage, tidyBoards } from '../lib/board-arrange.ts';
+import { freeBoardName } from '../lib/frame.ts';
+import { pageCopyName, retargetCopy } from '../lib/page-copy.ts';
 import { noteRect } from '../lib/scene.ts';
 import { measuredNoteSize } from './engine.ts';
 import { toast } from '@openartifactsai/ui';
@@ -98,4 +100,48 @@ export function moveSelectionToPage(pageId: string | null): void {
   zoomToFit();
   const count = boards.length + notes.length;
   toast.add({ title: `Moved ${count} ${count === 1 ? 'item' : 'items'} to “${page.name}”.` });
+}
+
+/**
+ * Copies page `pageId` with its artboards and notes, in their places, to a
+ * new page right after it (named `… copy`), as one undo step; links and
+ * imports between the copied artboards point at the copies. Then shows
+ * the new page and says so.
+ */
+export function duplicatePage(pageId: string): void {
+  const doc = useDocument.getState();
+  if (doc.readOnly) return;
+  const refusal = newPageRefusal();
+  if (refusal) {
+    toast.add({ title: refusal });
+    return;
+  }
+  const pages = pagesOf(doc.canvas);
+  const source = pages.find((page) => page.id === pageId);
+  if (!source) return;
+  const page: CanvasPage = { id: freshId('p', pages.map((known) => known.id)), name: pageCopyName(source.name, pages.map((known) => known.name)) };
+  const onSource = (item: { page?: string }): boolean => (doc.canvas.pages.length ? pageOf(doc.canvas, item) === pageId : true);
+  const boards = doc.canvas.order.filter((path) => onSource(doc.canvas.boards[path]!) && typeof doc.boards[path]?.source === 'string');
+  const taken = new Set([...Object.keys(doc.boards), ...Object.keys(doc.canvas.boards)]);
+  const renames = new Map<string, string>();
+  for (const path of boards) {
+    const name = freeBoardName(path.replace(/\.dc\.html$/, '').replace(/^.*\//, ''), taken);
+    taken.add(name);
+    renames.set(path, name);
+  }
+  const notes = Object.entries(doc.canvas.notes).filter(([, note]) => onSource(note)).map(([, note]) => note);
+  doc.transact(() => {
+    const at = pages.indexOf(source) + 1;
+    useDocument.getState().updateCanvas((canvas) => ({ ...canvas, pages: [...pages.slice(0, at), page, ...pages.slice(at)] }), 'Duplicate page');
+    for (const path of boards) {
+      const copy = renames.get(path)!;
+      const current = useDocument.getState();
+      const text = current.boards[path]?.source;
+      if (typeof text !== 'string') continue;
+      current.createBoard(copy, retargetCopy(text, path, copy, renames), { ...withoutLock(current.canvas.boards[path]!), page: page.id });
+    }
+    if (notes.length) useDocument.getState().updateCanvas((canvas) => addNoteCopies(canvas, notes, (note) => ({ ...withoutLock(note), page: page.id })).canvas);
+  });
+  useView.getState().setPage(page.id);
+  announce(`Page “${source.name}” duplicated`);
 }

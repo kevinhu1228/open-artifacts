@@ -48,7 +48,11 @@ export function textEditEvent(board: string, event: BoardEvent): boolean {
   switch (event.type) {
     case 'text-state':
       if (view.textEdit?.board !== board) return true;
-      if (event.active) view.patchTextEdit({ tid: event.tid, plain: event.plain, formats: event.formats });
+      if (event.active) {
+        view.patchTextEdit({ tid: event.tid, plain: event.plain, formats: event.formats });
+        const words = event.words;
+        view.setPickedWords(words && !words.typed ? { board, tid: event.tid, text: words.text, at: words.at } : null);
+      }
       return true;
     case 'link-edit':
       if (view.textEdit?.board === board) view.patchTextEdit({ link: { href: event.href, collapsed: event.collapsed, host: event.host === true, rect: event.rect } });

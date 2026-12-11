@@ -26,6 +26,8 @@ import {
   AlignLeft,
   AlignRight,
   AlignStartHorizontal,
+  AlignHorizontalSpaceBetween,
+  AlignVerticalSpaceBetween,
   AlignStartVertical,
   Ban,
   Blend,
@@ -69,10 +71,10 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
 import { templateOf } from '../services/agent.ts';
-import { alignMode, anyElementLocked, edit, mixedComputed, runAlign, styleMixed, styleSelection, updateBoard } from '../services/commands.ts';
+import { alignMode, anyElementLocked, distributeSelection, edit, mixedComputed, runAlign, styleMixed, styleSelection, updateBoard } from '../services/commands.ts';
 import { rememberRadius } from '../services/radius-memory.ts';
 import { fitPatch, hasCssBorder, NOTE_RECT_RADIUS, shapeFill } from '../lib/note-look.ts';
-import { ALIGN_ACTIONS, alignShortcut, alignTip, type AlignAction } from '../lib/align.ts';
+import { ALIGN_ACTIONS, alignShortcut, alignTip, DISTRIBUTE, DISTRIBUTE_MIN, type AlignAction, type DistributeAxis } from '../lib/align.ts';
 import { mixedElementKinds, mixedPaintValues, noteFillValues, paintMixed } from '../services/paint.ts';
 import { changedBy, GUIDES_DIFFER, mixedRoles, MIXED_ACROSS, POSITION_ACROSS, positionBlocked, radiiAfter, radiusSaid, READ_SETTLE_MS, SIZED_BY_CONTENT, sharedGuides, sharedValue, typedChange } from '../lib/mixed-panel.ts';
 import { announce } from '../services/announce.ts';
@@ -478,7 +480,7 @@ const ALIGN_ICONS: Record<AlignAction, ReactNode> = {
  * selection up inside its parent. Each action also has its ⌥-letter.
  */
 function AlignRow({ ctx }: { ctx: ElementContext }) {
-  useView((s) => s.selection);
+  const selection = useView((s) => s.selection);
   useView((s) => s.layoutTick);
   useDocument((s) => s.boards[ctx.board]?.source);
   const blocked = ctx.lockedWhy ?? (ctx.locked && !useDocument.getState().readOnly ? 'This element’s style comes from code' : null);
@@ -503,9 +505,21 @@ function AlignRow({ ctx }: { ctx: ElementContext }) {
           </PTipButton>
         );
       })}
+      {mode.kind === 'each-other' && !ctx.locked && !useDocument.getState().readOnly && selection.kind === 'elements' && selection.items.length >= DISTRIBUTE_MIN
+        ? (['x', 'y'] as const).map((axis) => (
+            <PTipButton key={axis} tip={DISTRIBUTE[axis].label} label={DISTRIBUTE[axis].label} pressed={false} disabled={false} onClick={() => distributeSelection(axis)}>
+              {DISTRIBUTE_ICONS[axis]}
+            </PTipButton>
+          ))
+        : null}
     </div>
   );
 }
+
+const DISTRIBUTE_ICONS: Record<DistributeAxis, ReactNode> = {
+  x: <AlignHorizontalSpaceBetween {...ICON} />,
+  y: <AlignVerticalSpaceBetween {...ICON} />,
+};
 
 function LayoutSection({ ctx }: { ctx: ElementContext }) {
   const display = ctx.inline.display ?? ctx.computed.display ?? 'block';
@@ -1498,7 +1512,7 @@ export const NOTE_REASONS = {
   sticky: 'A note grows with its text, then scrolls when out of space',
   title: 'A title is as wide and tall as its text, up to its max width and height',
   link: 'A link card is always this size',
-  oval: 'An oval is always round',
+  oval: 'An ellipse is always round',
   outsideImage: 'A canvas picture shows an uploaded file or a project image, not an outside address.',
 } as const;
 

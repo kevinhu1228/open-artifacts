@@ -73,6 +73,8 @@ export interface ViewState {
   peek: string | null;
   /** In-place text editing. */
   textEdit: TextEditState | null;
+  /** Words highlighted in an element while editing its text, kept after the edit ends until the selection moves; dropped once the text changes. */
+  pickedWords: { board: string; tid: number; text: string; at: number } | null;
   /** The note whose text is being edited. */
   noteEdit: string | null;
   /** The image or video note being cropped (services/note-crop.ts holds the draft). */
@@ -145,6 +147,7 @@ export interface ViewActions {
   requestFocus(target: string | null): void;
   setPeek(peek: string | null): void;
   setTextEdit(edit: ViewState['textEdit']): void;
+  setPickedWords(words: ViewState['pickedWords']): void;
   /** Updates the text edit in progress (nothing when none is). */
   patchTextEdit(patch: Partial<TextEditState>): void;
   setNoteEdit(id: string | null): void;
@@ -188,6 +191,12 @@ function storedToolbarTop(): boolean {
 /** In Prototype view the screen plays while the properties panel is closed. */
 const screenPlaying = (screen: ScreenView | null, panelOpen: boolean): string | null => (screen && !panelOpen ? screen.file : null);
 
+/** Highlighted words outlive a selection change only when the same one element stays selected. */
+function keepsPickedWords(words: ViewState['pickedWords'], selection: Selection): boolean {
+  if (!words) return true;
+  return selection.kind === 'elements' && selection.board === words.board && selection.items.length === 1 && selection.items[0]!.tid === words.tid;
+}
+
 export const useView = create<ViewState & ViewActions>()((set, get) => ({
   camera: { x: 0, y: 0, zoom: 1 },
   page: null,
@@ -199,6 +208,7 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
   focusRequest: null,
   peek: null,
   textEdit: null,
+  pickedWords: null,
   noteEdit: null,
   noteCrop: null,
   renamingBoard: null,
@@ -250,6 +260,7 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
       noteEdit: null,
       ...(opens ? { panel: 'properties' as const, panelOpen: true } : {}),
       ...(get().crop ? { crop: null } : {}),
+      ...(keepsPickedWords(get().pickedWords, next) ? {} : { pickedWords: null }),
     });
   },
   setHover(hover) {
@@ -273,6 +284,11 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
   },
   setTextEdit(textEdit) {
     set({ textEdit });
+  },
+  setPickedWords(pickedWords) {
+    const current = get().pickedWords;
+    if (current === pickedWords || (current && pickedWords && JSON.stringify(current) === JSON.stringify(pickedWords))) return;
+    set({ pickedWords });
   },
   patchTextEdit(patch) {
     const { textEdit } = get();

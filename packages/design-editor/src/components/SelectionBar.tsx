@@ -15,9 +15,17 @@
 import { Popover } from '@base-ui/react/popover';
 import {
   AlignCenter,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceBetween,
   AlignJustify,
   AlignLeft,
   AlignRight,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceBetween,
   Ban,
   Bold,
   Check,
@@ -52,7 +60,8 @@ import { useView, type ElementSelection } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
 import { templateOf } from '../services/agent.ts';
 import { useCoarsePointer } from '../services/pointer.ts';
-import { attributeSelection, deleteSelection, detachSelection, duplicateSelection, edit, detachSelectionRefusal, editSelectedComponent, selectedComponentPath, startTextEdit, styleSelection } from '../services/commands.ts';
+import { alignMode, attributeSelection, deleteSelection, detachSelection, distributeSelection, duplicateSelection, edit, detachSelectionRefusal, editSelectedComponent, runAlign, selectedComponentPath, startTextEdit, styleSelection } from '../services/commands.ts';
+import { ALIGN_ACTIONS, ALIGN_ITEMS, alignActionOfKey, alignItemsTip, alignShortcut, DISTRIBUTE, DISTRIBUTE_MIN, notAlignedTogetherMessage, type AlignAction, type DistributeAxis } from '../lib/align.ts';
 import { rememberRadius } from '../services/radius-memory.ts';
 import { crossFileActionLabel, paintRoles, selectionCounts, type MixedSelection, type PaintRole } from '../lib/selection.ts';
 import { KEEP_TEXT_EDIT, applyEditedTextLink, cancelEditedTextLink, commitTextEdit, formatEditedText } from '../services/text-edit.ts';
@@ -61,6 +70,7 @@ import { parseScaleInput } from '../lib/scale.ts';
 import { BAR_MARGIN, barLeft, barLimit } from '../lib/bar-place.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, FoldDivider, FoldGroup, FoldToolbar, MOD, Tip, TipButton, TipGroup, useFolded } from '@openartifactsai/editor-kit/react';
 import { toggleSelectionLock, useDeleteLockedWhy, useLockedWhy, useSelectionLock } from '../services/locks.ts';
+import { LOCKED_REASON } from '../lib/locks.ts';
 import { PColor, PIconButton, PInput, PSegments, PSelect, isTransparent, roundPx, toHex, withoutUnit } from './fields.tsx';
 import { BorderAlignButton } from './BorderAlign.tsx';
 import { readAlignment, SIDES_NEED_INSIDE } from '../lib/border-align.ts';
@@ -918,6 +928,75 @@ function CropButton({ ctx, board, item, single }: { ctx: StripContext; board: st
 const IMPORTS = new Set(['dc-import', 'x-import']);
 
 /** Locks or unlocks the selection (⌘L), in a group of its own; a divider follows unless `last`. */
+const ALIGN_GLYPHS: Record<AlignAction, ReactNode> = {
+  left: <AlignStartVertical {...ICON} />,
+  hcenter: <AlignCenterVertical {...ICON} />,
+  right: <AlignEndVertical {...ICON} />,
+  top: <AlignStartHorizontal {...ICON} />,
+  vcenter: <AlignCenterHorizontal {...ICON} />,
+  bottom: <AlignEndHorizontal {...ICON} />,
+};
+
+const DISTRIBUTE_GLYPHS: Record<DistributeAxis, ReactNode> = {
+  x: <AlignHorizontalSpaceBetween {...ICON} />,
+  y: <AlignVerticalSpaceBetween {...ICON} />,
+};
+
+/**
+ * Lining several elements up from the strip: a popup of the six align
+ * actions (and spacing, for three or more), each with its ⌥-letter, which
+ * also works while the popup is open. Off, saying why, when the elements
+ * are locked or not placed with offsets.
+ */
+function AlignItemsPopup({ count }: { count: number }) {
+  useView((s) => s.layoutTick);
+  useDocument((s) => s.boards);
+  const lock = useSelectionLock();
+  const refused = lock.locked ? LOCKED_REASON : alignMode()?.kind === 'each-other' ? null : notAlignedTogetherMessage('Position', 'Absolute');
+  return (
+    <Group>
+      <StripPopup tip={alignItemsTip(refused)} trigger={ALIGN_GLYPHS.left} disabled={refused !== null} width="w-max">
+        {(close) => (
+          <div
+            role="group"
+            aria-label={ALIGN_ITEMS}
+            className="flex items-center gap-3"
+            onKeyDown={(event) => {
+              const action = alignActionOfKey({ key: event.key, code: event.code, alt: event.altKey, ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey });
+              if (!action) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.repeat) return;
+              close();
+              runAlign(action);
+            }}
+          >
+            {(['x', 'y'] as const).map((axis) => (
+              <span key={axis} className="flex items-center gap-1">
+                {ALIGN_ACTIONS.filter((info) => info.axis === axis).map(({ action, label }) => (
+                  <StripButton key={action} tip={`${label} (${alignShortcut(action)})`} aria-label={label} onClick={() => (close(), runAlign(action))}>
+                    {ALIGN_GLYPHS[action]}
+                  </StripButton>
+                ))}
+              </span>
+            ))}
+            {count >= DISTRIBUTE_MIN ? (
+              <span className="flex items-center gap-1">
+                {(['x', 'y'] as const).map((axis) => (
+                  <StripButton key={axis} tip={DISTRIBUTE[axis].label} onClick={() => (close(), distributeSelection(axis))}>
+                    {DISTRIBUTE_GLYPHS[axis]}
+                  </StripButton>
+                ))}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </StripPopup>
+      <FoldDivider />
+    </Group>
+  );
+}
+
 function LockButton({ readOnly, last = false }: { readOnly: boolean; last?: boolean }) {
   const lock = useSelectionLock();
   if (!lock.lockable) return null;
@@ -1771,6 +1850,7 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
   const format = (verb: TextFormat, whole: () => void) => (editing ? formatEditedText(verb) : whole());
   const listValue = formats?.ol ? 'number' : formats?.ul ? 'bullet' : 'none';
   const top = barTop(box);
+  const aligning = items.length > 1 && !scaling && !editing && !readOnly;
 
   return (
     <div
@@ -1787,6 +1867,7 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
     >
       <TipGroup>
         <FoldToolbar aria-label="Selection" data-focus-region="selection" rowClassName="gap-1 p-1" fold foldKey={key} placed={barSide(box)} limit={place.limit}>
+          {aligning ? <AlignItemsPopup count={items.length} /> : null}
           {scaling || editing ? null : <LockButton readOnly={readOnly} />}
           {scaling ? (
             <ScaleStrip />

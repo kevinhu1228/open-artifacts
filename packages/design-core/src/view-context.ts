@@ -17,8 +17,14 @@ export const VIEW_LIMITS = {
   visibleArtboards: 20,
   selectedArtboards: 20,
   erroredArtboards: 10,
-  selected: 20,
+  /** Selected element ids sent at most; past it, `selectedCount` says how many. */
+  selected: 60,
+  /** The cap on `selected` (and on `selectedNotes`) when the whole record would be too big. */
+  selectedCapped: 20,
+  selectedNotes: 20,
   selection: 5,
+  /** The record's size limit, in UTF-8 bytes of its JSON. */
+  bytes: 3072,
   label: 60,
   fixRequest: 1800,
 } as const;
@@ -49,7 +55,25 @@ export interface DesignViewContext {
   /** The viewer may receive shader guidance. */
   shaders?: true;
   selected: string[];
+  /** How many elements are selected, when `selected` lists fewer. */
+  selectedCount?: number;
+  /** Ids of the canvas's own notes, titles, shapes and pictures that are selected. */
+  selectedNotes?: string[];
+  /** How many of those are selected, when `selectedNotes` lists fewer. */
+  selectedNotesCount?: number;
+  /** The words highlighted inside the one selected element, cut short. */
+  words?: string;
+  /** How many characters of that element come before `words`. */
+  wordsAt?: number;
   selection?: SelectionLabel[];
+}
+
+/** Words the viewer highlighted inside one element. */
+export interface PickedWords {
+  /** The highlighted text as drawn. */
+  text: string;
+  /** Characters of the element's text before it, white space runs counted as one. */
+  at: number;
 }
 
 /** One selected element, as the editor knows it. */
@@ -81,6 +105,10 @@ export interface ViewContextInput {
   dirty: boolean;
   edits?: number;
   shaders?: boolean;
+  /** The canvas items (notes, titles, shapes, pictures) selected, by canvas id. */
+  selectedNotes?: readonly string[];
+  /** Words highlighted inside the one selected element, when they have not typed since. */
+  words?: PickedWords | null;
 }
 
 /** Encodes paths, dropping ones the grammar cannot express, and caps the count. */
@@ -137,8 +165,9 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
   const elements = focused ? [] : input.selectedElements;
   const addressed = elements
     .map((element) => ({ element, id: formatAddress(element.board, element.tid, element.path) }))
-    .filter((entry): entry is { element: SelectedElement; id: string } => entry.id !== null)
-    .slice(-VIEW_LIMITS.selected);
+    .filter((entry): entry is { element: SelectedElement; id: string } => entry.id !== null);
+  const total = addressed.length;
+  addressed.splice(0, Math.max(0, total - VIEW_LIMITS.selected));
 
   const holding = elements.map((element) => element.board);
   const record: DesignViewContext = {
@@ -151,6 +180,7 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
     dirty: input.dirty,
     selected: addressed.map((entry) => entry.id),
   };
+  if (total > VIEW_LIMITS.selected) record.selectedCount = total;
   if (input.page) record.pageName = clip(input.page.name, VIEW_LIMITS.label);
   if (input.errored.length) {
     record.erroredArtboards = encodeList(input.errored.map((error) => error.board), VIEW_LIMITS.erroredArtboards);
@@ -158,13 +188,62 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
   }
   if (typeof input.edits === 'number') record.edits = input.edits;
   if (input.shaders) record.shaders = true;
+  const notes = focused ? [] : (input.selectedNotes ?? []).filter((id) => NOTE_ID.test(id));
+  if (notes.length) {
+    record.selectedNotes = notes.slice(-VIEW_LIMITS.selectedNotes);
+    if (notes.length > VIEW_LIMITS.selectedNotes) record.selectedNotesCount = notes.length;
+  }
+  const words = input.words && addressed.length === 1 ? pickedWordsText(input.words.text) : '';
+  if (words && input.words) {
+    record.words = words;
+    record.wordsAt = input.words.at;
+  }
   if (addressed.length) {
     record.selection = addressed.slice(-VIEW_LIMITS.selection).map(({ element, id }) => {
       const label = element.label ? clip(element.label, VIEW_LIMITS.label) : undefined;
       return label ? { id, kind: element.kind, label } : { id, kind: element.kind };
     });
   }
-  return record;
+  return fitViewContext(record);
+}
+
+/** Canvas item ids the record carries. */
+const NOTE_ID = /^[\w-]{1,64}$/;
+
+/** Zero-width joiners and variation selectors: they shape how a character is drawn, not what it says. */
+const invisible = (code: number): boolean =>
+  code === 0x200c || code === 0x200d || code === 0x180f || (code >= 0x180b && code <= 0x180d) || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xe0100 && code <= 0xe01ef);
+
+/** Highlighted words as sent: invisible joiners dropped, white space runs as one space, a long run as its start and end around ` … `. */
+export function pickedWordsText(text: string): string {
+  const visible = [...text].filter((char) => !invisible(char.codePointAt(0)!)).join('');
+  const chars = [...visible.split(/\s+/).filter(Boolean).join(' ')];
+  if (chars.length <= VIEW_LIMITS.label) return chars.join('');
+  const half = Math.floor((VIEW_LIMITS.label - 3) / 2);
+  return `${chars.slice(0, half).join('').trimEnd()} … ${chars.slice(-half).join('').trimStart()}`;
+}
+
+const fits = (record: DesignViewContext): boolean => new TextEncoder().encode(JSON.stringify(record)).length <= VIEW_LIMITS.bytes;
+
+/**
+ * Keeps the record within {@link VIEW_LIMITS.bytes}: first the selection
+ * cut to its last {@link VIEW_LIMITS.selectedCapped} (with `selectedCount`),
+ * then without the words people wrote (names, labels, highlighted words),
+ * then without the edit count.
+ */
+function fitViewContext(record: DesignViewContext): DesignViewContext {
+  if (fits(record)) return record;
+  const capped: DesignViewContext = { ...record };
+  if (record.selected.length > VIEW_LIMITS.selectedCapped) {
+    capped.selected = record.selected.slice(-VIEW_LIMITS.selectedCapped);
+    capped.selectedCount = record.selectedCount ?? record.selected.length;
+    if (record.selection) capped.selection = record.selection.filter((entry) => capped.selected.includes(entry.id));
+  }
+  if (fits(capped)) return capped;
+  const { pageName: _name, firstError: _error, selection: _labels, words: _words, wordsAt: _at, ...lean } = capped;
+  if (fits(lean)) return lean;
+  const { edits: _edits, ...leanest } = lean;
+  return leanest;
 }
 
 const KINDS = new Set<ElementKind>(['text', 'image', 'shape', 'line', 'other']);
@@ -197,6 +276,10 @@ export function validateViewContext(value: unknown): DesignViewContext | null {
   if (record.edits !== undefined && !(typeof record.edits === 'number' && Number.isInteger(record.edits) && record.edits >= 0)) return null;
   if (record.shaders !== undefined && record.shaders !== true) return null;
   if (!isStringList(record.selected, VIEW_LIMITS.selected, ADDRESS_PATTERN)) return null;
+  const isCount = (value: unknown): boolean => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+  if (!isCount(record.selectedCount) || !isCount(record.selectedNotesCount) || !isCount(record.wordsAt)) return null;
+  if (record.selectedNotes !== undefined && !isStringList(record.selectedNotes, VIEW_LIMITS.selectedNotes, NOTE_ID)) return null;
+  if (record.words !== undefined && (typeof record.words !== 'string' || record.words.length > 80)) return null;
   if (record.selection !== undefined) {
     const selected = record.selected as string[];
     if (!Array.isArray(record.selection) || record.selection.length > VIEW_LIMITS.selection) return null;

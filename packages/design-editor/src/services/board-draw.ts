@@ -33,7 +33,7 @@ import { useDocument } from '../state/document.ts';
 import { NO_SELECTION, useView, type ElementSelection } from '../state/view.ts';
 import { templateOf } from './agent.ts';
 import { announce } from './announce.ts';
-import { edit, startTextEdit, tryEdit } from './commands.ts';
+import { addNote, edit, startTextEdit, tryEdit, viewportCenter } from './commands.ts';
 import { boardApi, frameOf } from './frames.ts';
 import { refuseLocked } from './locks.ts';
 import { idMaker } from './paste-into.ts';
@@ -265,4 +265,43 @@ export function drawPenInBoard(board: string, stroke: BoardStroke, pen: { width:
     return false;
   }
   return place(board, landing, html, PATH_FAILED) !== null;
+}
+
+/** Said once a note or text picked with Enter is in place. */
+export const KEYBOARD_ADDED = { sticky: 'Note added. Type your text.', title: 'Text added. Type your text.' } as const;
+
+/** A sticky note's width as it is placed. */
+const STICKY_WIDTH = 240;
+
+/** The topmost artboard on the current page holding a world point. */
+function boardAtPoint(point: { x: number; y: number }): string | null {
+  const { canvas } = useDocument.getState();
+  const first = canvas.pages[0]?.id ?? null;
+  const page = useView.getState().page ?? first;
+  for (const path of [...canvas.order].reverse()) {
+    const entry = canvas.boards[path];
+    if (!entry || (entry.page ?? first) !== page) continue;
+    if (point.x >= entry.x && point.x <= entry.x + entry.w && point.y >= entry.y && point.y <= entry.y + entry.h) return path;
+  }
+  return null;
+}
+
+/**
+ * The Note or Text tool picked with Enter: it goes in the middle of the
+ * view at once, ready to type in (a text over an artboard goes into it),
+ * and the Select tool comes back.
+ */
+export function addFromKeyboard(tool: 'sticky' | 'title'): boolean {
+  if (useDocument.getState().readOnly) return false;
+  const center = viewportCenter();
+  useView.getState().setTool('select');
+  const board = tool === 'title' ? boardAtPoint(center) : null;
+  if (board && drawsInside(board)) {
+    const entry = useDocument.getState().canvas.boards[board]!;
+    if (!drawInBoard(board, { tool: 'text', press: { x: Math.round(center.x - entry.x), y: Math.round(center.y - entry.y) }, box: null })) return false;
+  } else if (!addNote(tool === 'title' ? 'title1' : 'sticky', tool === 'sticky' ? { x: center.x - STICKY_WIDTH / 2, y: center.y } : center)) {
+    return false;
+  }
+  announce(KEYBOARD_ADDED[tool]);
+  return true;
 }
