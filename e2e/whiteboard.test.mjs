@@ -1524,9 +1524,9 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
       await p.clickTimes(...await p.evaluate(center(cellAt('r2', 'c1'))), 2);
       assert.ok(await p.waitFor(at(`${cellAt('r2', 'c1')} [contenteditable=true]`), 3000));
-      assert.ok(await p.waitFor(at('button[aria-label="Cell color"]'), 3000));
-      await p.evaluate(`${at('button[aria-label="Cell color"]')}.click()`);
-      const green = '[role=radiogroup][aria-label="Cell color"] [aria-label="Green"]';
+      assert.ok(await p.waitFor(at('[data-wb-bar="selection"] button[aria-label="Fill color"]'), 3000));
+      await p.evaluate(`${at('[data-wb-bar="selection"] button[aria-label="Fill color"]')}.click()`);
+      const green = '[role=group][aria-label="Fill color"] button[aria-label="Green"]';
       assert.ok(await p.waitFor(at(green), 3000));
       await p.evaluate(`${at(green)}.click()`);
       assert.ok(await until(() => saved().fills?.r2?.c1 === 'green'), 'the picked cell color is saved');
@@ -1548,7 +1548,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const at = selector => `document.querySelector('${selector}')`;
     const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
     const fillButton = '[data-wb-bar="selection"] button[aria-label="Fill color"]';
-    const swatches = group => `[...document.querySelectorAll('[role=radiogroup][aria-label="${group}"] [role=radio]')].map(b => [b.getAttribute('aria-label'), getComputedStyle(b.firstElementChild).backgroundColor])`;
+    const swatches = group => `[...document.querySelectorAll('[role=group][aria-label="${group}"] button[data-swatch]:not([data-swatch=none])')].map(b => [b.getAttribute('aria-label'), getComputedStyle(b.firstElementChild).backgroundColor])`;
     const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
     const p = await browser.load(boardUrl, { ready });
     try {
@@ -1557,33 +1557,116 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="n"]')));
       assert.ok(await p.waitFor(at(fillButton), 5000));
       await p.evaluate(`${at(fillButton)}.click()`);
-      assert.ok(await p.waitFor(`document.querySelectorAll('[role=radiogroup][aria-label="Fill color"] [role=radio]').length === 9`, 3000));
+      assert.ok(await p.waitFor(`document.querySelectorAll('[role=group][aria-label="Fill color"] button[data-swatch]').length === 9`, 3000));
       const noteSwatches = await p.evaluate(swatches('Fill color'));
       assert.deepEqual(noteSwatches.map(([label]) => label), ['Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
       assert.deepEqual(noteSwatches[0], ['Gray', 'rgb(194, 194, 194)']);
-      assert.equal(await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Orange"]')}.getAttribute('aria-checked')`), 'true', 'peach is the palette orange');
-      await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Red"]')}.click()`);
+      assert.equal(await p.evaluate(`${at('[role=group][aria-label="Fill color"] [aria-label="Orange"]')}.getAttribute('aria-pressed')`), 'true', 'peach is the palette orange');
+      await p.evaluate(`${at('[role=group][aria-label="Fill color"] [aria-label="Red"]')}.click()`);
       assert.ok(await until(() => saved('n').color === '#f49090'), 'Red is stored as its hex');
 
       await p.press('Escape');
       await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="s"]')));
-      assert.ok(await p.waitFor(`${at(fillButton)} && !${at('[role=radiogroup][aria-label="Fill color"]')}`, 5000));
+      assert.ok(await p.waitFor(`${at(fillButton)} && !${at('[role=group][aria-label="Fill color"]')}`, 5000));
       await p.evaluate(`${at(fillButton)}.click()`);
-      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Fill color"]'), 3000));
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Fill color"]'), 3000));
       const shapeSwatches = await p.evaluate(swatches('Fill color'));
       assert.deepEqual(shapeSwatches.find(([label]) => label === 'Orange'), ['Orange', 'rgb(241, 138, 89)'], 'a shape selection shows the shape shades');
-      assert.equal(await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Gray"]')}.getAttribute('aria-checked')`), 'true', 'white is the palette gray');
-      await p.evaluate(`${at('[role=radiogroup][aria-label="Fill color"] [aria-label="Teal"]')}.click()`);
+      assert.equal(await p.evaluate(`${at('[role=group][aria-label="Fill color"] [aria-label="Gray"]')}.getAttribute('aria-pressed')`), 'true', 'white is the palette gray');
+      await p.evaluate(`${at('[role=group][aria-label="Fill color"] [aria-label="Teal"]')}.click()`);
       assert.ok(await until(() => saved('s').color === '#77ddc7'));
 
       await p.press('Escape');
       await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="t"] [data-wb-row="r2"][data-wb-col="c2"]')));
-      const headerButton = '[data-wb-bar="selection"] button[aria-label="Header color"]';
+      const headerButton = '[data-wb-bar="selection"] button[aria-label="Header fill"]';
       assert.ok(await p.waitFor(at(headerButton), 5000));
       await p.evaluate(`${at(headerButton)}.click()`);
-      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Header color"]'), 3000));
-      const headSwatches = await p.evaluate(swatches('Header color'));
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Header fill"]'), 3000));
+      const headSwatches = await p.evaluate(swatches('Header fill'));
       assert.deepEqual(headSwatches.find(([label]) => label === 'Blue'), ['Blue', 'rgb(204, 227, 253)'], 'a table selection shows the header shades');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); await run.run(['stop', board]); }
+  });
+
+  it('colors a mixed selection from popovers: halves for a mix, a custom page, a Border color row with None, a line color and thickness of their own', { skip: noBrowser, timeout: 90000 }, async () => {
+    const board = tmpDir('whiteboard-color-popovers');
+    const elements = {
+      n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'peach', text: 'Note', tilt: 0 },
+      s: { type: 'shape', kind: 'rect', x: 260, y: 0, w: 160, h: 100, color: 'white', text: 'Shape', stroke: 'blue' },
+      tx: { type: 'text', x: 520, y: 40, text: 'Words', color: 'ink' },
+      t: { type: 'table', x: 0, y: 260, color: 'blue', cols: { c1: { at: 1 } }, rows: { r1: { at: 1, c1: 'Cell' } } },
+      a: { type: 'arrow', from: [300, 300], to: [520, 360], head: 'end', color: 'red' },
+      k: { type: 'stroke', x: 620, y: 260, points: [0, 0, 40, 30, 80, 10, 120, 60], color: 'purple', width: 4 },
+    };
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Colors', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+    const saved = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json')));
+    const at = selector => `document.querySelector('${selector}')`;
+    const barButton = label => `[data-wb-bar="selection"] button[aria-label="${label}"]`;
+    const pointOf = id => p.evaluate(`(() => {
+      const hit = document.querySelector('#wb-${id} .wb-hit');
+      if (hit) { const at = hit.getPointAtLength(hit.getTotalLength() / 2); const m = hit.getScreenCTM(); return [at.x * m.a + at.y * m.c + m.e, at.x * m.b + at.y * m.d + m.f]; }
+      const r = document.querySelector('.wb-elements [data-wb-id="${id}"]').getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + Math.min(r.height / 2, 24)];
+    })()`);
+    const selected = ids => `JSON.stringify([...window.__openArtifactsWhiteboard.state().selection].sort()) === ${JSON.stringify(JSON.stringify([...ids].sort()))}`;
+    const select = async (...ids) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await p.press('Escape');
+        await p.press('Escape');
+        for (const [i, id] of ids.entries()) await p.click(...await pointOf(id), { shift: i > 0 });
+        if (await p.waitFor(`${selected(ids)} && document.querySelectorAll('[data-wb-bar="selection"] button').length > 0`, 3000)) return;
+      }
+      assert.fail(`could not select ${ids.join(', ')}`);
+    };
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+    try {
+      assert.ok(await p.waitFor(at('.wb-elements [data-wb-id="k"]'), 10000));
+
+      // A note and a shape: the fill says Mixed, and a custom color goes to both.
+      await select('n', 's');
+      assert.ok(await p.waitFor(at(barButton('Fill color')), 5000));
+      assert.equal(await p.evaluate(`${at(barButton('Fill color'))}.getAttribute('aria-description')`), 'Mixed');
+      assert.match(await p.evaluate(`getComputedStyle(${at(barButton('Fill color'))}.querySelector('[data-swatch-chip]')).backgroundImage`), /linear-gradient/, 'a mix shows two halves');
+      await p.evaluate(`${at(barButton('Fill color'))}.click()`);
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Fill color"]'), 3000));
+      assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('[role=tab]')].map(t => t.textContent)`), ['Colors', 'Custom']);
+      await p.evaluate(`[...document.querySelectorAll('[role=tab]')].find(t => t.textContent === 'Custom').click()`);
+      assert.ok(await p.waitFor(`[...document.querySelectorAll('[role=tab]')].find(t => t.textContent === 'Custom').hasAttribute('data-active')`, 3000));
+      await p.press('Escape');
+
+      // A shape's border: None in the Border color row takes the border off.
+      await select('s');
+      await p.evaluate(`${at(barButton('Border'))}.click()`);
+      assert.ok(await p.waitFor(`[...document.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Border color: Blue')`, 3000), 'the row says the border color');
+      await p.evaluate(`[...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Border color: Blue').click()`);
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Border color"] button[aria-label="None"]'), 3000));
+      await p.evaluate(`${at('[role=group][aria-label="Border color"] button[aria-label="None"]')}.click()`);
+      assert.ok(await until(() => saved('s').stroke === undefined), 'None removes the border');
+      await p.press('Escape');
+      await p.press('Escape');
+
+      // A text and a table: the text color is a box with an A, and goes to the table's text too.
+      await select('tx', 't');
+      assert.ok(await p.waitFor(at(barButton('Text color')), 5000));
+      assert.ok(await p.evaluate(`Boolean(${at(barButton('Text color'))}.querySelector('svg path'))`), 'the trigger shows the A glyph');
+      await p.evaluate(`${at(barButton('Text color'))}.click()`);
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Text color"] button[aria-label="Red"]'), 3000));
+      await p.evaluate(`${at('[role=group][aria-label="Text color"] button[aria-label="Red"]')}.click()`);
+      assert.ok(await until(() => saved('tx').color === '#dc3c3d' && saved('t').ink === '#dc3c3d'), 'the text and the table take the color');
+      await p.press('Escape');
+
+      // An arrow: its line color has a button of its own; a drawing beside it gets a thickness button.
+      await select('a');
+      assert.ok(await p.waitFor(at(barButton('Line color')), 5000));
+      await p.evaluate(`${at(barButton('Line'))}.click()`);
+      assert.ok(await p.waitFor(at('input[aria-label="Line thickness"]'), 3000), 'the Line popover has the thickness');
+      await p.press('Escape');
+      await select('k', 'a');
+      assert.ok(await p.waitFor(at(barButton('Line thickness')), 5000));
+      assert.equal(await p.evaluate(`Boolean(${at(barButton('Line color'))})`), false);
       assert.deepEqual(p.problems, []);
     } finally { await p.close(); await run.run(['stop', board]); }
   });
@@ -1604,7 +1687,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
     const words = id => `getComputedStyle(${at(`.wb-elements [data-wb-id="${id}"]`)}).color`;
     const colorButton = '[data-wb-bar="selection"] button[aria-label="Text color"]';
-    const swatch = label => `[role=radiogroup][aria-label="Text color"] [aria-label="${label}"]`;
+    const swatch = label => `[role=group][aria-label="Text color"] [aria-label="${label}"]`;
     const paintOf = label => `getComputedStyle(${at(swatch(label))}.firstElementChild).backgroundColor`;
     const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
     const p = await browser.load(boardUrl, { ready });
@@ -1616,10 +1699,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="tx"]')));
       assert.ok(await p.waitFor(at(colorButton), 5000));
       await p.evaluate(`${at(colorButton)}.click()`);
-      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Text color"]'), 3000));
-      const labels = await p.evaluate(`[...document.querySelectorAll('[role=radiogroup][aria-label="Text color"] [role=radio]')].map(b => b.getAttribute('aria-label'))`);
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Text color"]'), 3000));
+      const labels = await p.evaluate(`[...document.querySelectorAll('[role=group][aria-label="Text color"] button[data-swatch]')].map(b => b.getAttribute('aria-label'))`);
       assert.deepEqual(labels, ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
-      assert.equal(await p.evaluate(`${at(swatch('Orange'))}.getAttribute('aria-checked')`), 'true', 'terracotta is the orange tone');
+      assert.equal(await p.evaluate(`${at(swatch('Orange'))}.getAttribute('aria-pressed')`), 'true', 'terracotta is the orange tone');
       assert.equal(await p.evaluate(paintOf('Orange')), 'rgb(165, 69, 24)', 'the swatch shows the color as the text draws it');
       await p.evaluate(`${at(swatch('Red'))}.click()`);
       assert.ok(await until(() => saved('tx').color === '#dc3c3d'), 'Red is stored as its tone hex');
@@ -1629,8 +1712,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="tn"]')));
       assert.ok(await p.waitFor(at(colorButton), 5000));
       await p.evaluate(`${at(colorButton)}.click()`);
-      assert.ok(await p.waitFor(at('[role=radiogroup][aria-label="Text color"]'), 3000));
-      assert.equal(await p.evaluate(`${at(swatch('Blue'))}.getAttribute('aria-checked')`), 'true');
+      assert.ok(await p.waitFor(at('[role=group][aria-label="Text color"]'), 3000));
+      assert.equal(await p.evaluate(`${at(swatch('Blue'))}.getAttribute('aria-pressed')`), 'true');
       assert.equal(await p.evaluate(paintOf('Blue')), await p.evaluate(words('tn')), 'on a note the swatch takes the note into account too');
       await p.press('Escape');
 

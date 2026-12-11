@@ -31,12 +31,17 @@
  * bar, the keyboard and the context menu refuse and announce alike.
  */
 
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
 import { forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
+  ARROW_STROKE,
   FILL_TONE_STORED,
   FILL_TONES,
+  MAX_ARROW_WEIGHT,
+  MAX_PEN_WIDTH,
+  blockColorHex,
+  inkColorHex,
   DEFAULT_TEXT_STYLE,
   SHAPE_KIND_LABELS,
   TEXT_SIZE_PIXEL_RANGE,
@@ -99,7 +104,6 @@ import { PICTURE_LINK_KEY_EVENT } from '../services/keyboard.ts';
 import { isRichTextItem, markAcrossState, markSomewhere, type RichTextItem, type TextMark } from '../elements/mark-across.ts';
 import { tableCellItems, toggleSelectedItemsMark, toggleTableMark } from '../services/text-marks.ts';
 import { boardToScreen } from '../lib/camera.ts';
-import { colorName } from '../lib/color-names.ts';
 import { tableHeadColors, textInkColor } from '../export/look.ts';
 import { useElementView } from '../elements/view-state.ts';
 import { TABLE_HEAT_LABELS, heatColorFor, heatRampGradient, heatRefusal, takesRowHeat } from '../lib/table-heat.ts';
@@ -128,8 +132,11 @@ import {
   setTableHeader,
   setTextAlign,
   setTextSize,
+  setLineThickness,
+  LINE_THICKNESS_LABEL,
   toggleLockSelection,
 } from '../services/actions.ts';
+import { ColorPopover, TextColorChip, hexOf, type ColorRow } from './ColorPopover.tsx';
 import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
 import { pickTableHeatColor, setTableCellFill, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
@@ -141,7 +148,7 @@ import { openCropFields } from '../services/size-fields.ts';
 import { useTableHeat } from '../state/table-heat.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, SwatchRow, Tip, TipGroup, ToolButton, type ChromeButtonProps, type ChromeSide, type Swatch } from './chrome.tsx';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromePopover, Tip, TipGroup, ToolButton, type ChromeButtonProps, type ChromeSide, type Swatch } from './chrome.tsx';
 import { layeredDrawing, usePickedLayer } from '../services/drawing-layers.ts';
 import { LayerToolbar, LayersMenuButton } from './LayerBar.tsx';
 import { screenScene, usePickedScreenPart } from '../services/screen-parts.ts';
@@ -226,15 +233,11 @@ function selectionBounds(selected: readonly BoardElement[], byId: ElementsById, 
 /* What the selection offers                                                */
 /* ------------------------------------------------------------------------ */
 
-/** The swatch name of "none" (no fill, no header row). */
-const NONE = 'none';
-/** A checkerboard: no paint. */
+/** A checkerboard: no paint (behind a picture that may be see-through). */
 const NONE_PAINT: CSSProperties = {
   backgroundImage: 'conic-gradient(#d4d4d8 25%, #fff 0 50%, #d4d4d8 0 75%, #fff 0)',
   backgroundSize: '8px 8px',
 };
-/** A slashed circle: the "none" swatch in a row. */
-const NONE_SWATCH = 'linear-gradient(135deg, transparent 45%, #e5484d 45%, #e5484d 55%, transparent 55%)';
 
 /** The one value every entry shares, else `undefined`. */
 function sameValue<T>(values: readonly T[]): T | undefined {
@@ -287,17 +290,34 @@ function commonLineColor(elements: readonly BoardElement[]): string | undefined 
   return common;
 }
 
+/** How thick a line draws, px: an arrow's weight, a drawing's pen (to a tenth); nothing for other items. */
+function lineThicknessOf(element: BoardElement): number | undefined {
+  if (element.type === 'stroke') return Math.round(element.width * 10) / 10;
+  return element.type === 'arrow' ? (element.weight ?? ARROW_STROKE.width) : undefined;
+}
+
 /** What a line control works on: shape borders (arrows too), arrow lines, or drawing ink. */
 type StrokeKind = 'border' | 'line' | 'ink';
 
 /** A line style in the line popovers: a missing border, or an arrow's line style. */
 type LineStyle = 'none' | ArrowLineStyle;
 
-/** A line control: its kind, the line style shared (`none`, `solid`, `dashed`, `flowing`) and the color. */
+/** A line control: its kind, the line style shared (`none`, `solid`, `dashed`, `flowing`), the color, the items it colors and their own colors. */
 interface StrokeModel {
   kind: StrokeKind;
   style: LineStyle | undefined;
   color: string | undefined;
+  targets: readonly ElementId[];
+  /** Each item's line color (`undefined`: a shape without a border). */
+  colors: readonly (string | undefined)[];
+}
+
+/** A line thickness control: the thickness shared (`undefined`: mixed), the first one, the most it takes and the items it works on. */
+interface ThicknessModel {
+  value: number | undefined;
+  first: number;
+  max: number;
+  targets: readonly ElementId[];
 }
 
 /** What the bar shows for a selection. */
@@ -316,8 +336,8 @@ interface BarModel {
     chip: string;
     align: TextAlign | undefined;
   } | undefined;
-  /** The free texts the text color works on, and the color they share. */
-  textColor: { current: string | undefined; texts: readonly TextElement[] } | undefined;
+  /** The free texts and tables (their ink) the text color works on, the color they share, and whether other kinds are selected too. */
+  textColor: { current: string | undefined; texts: readonly TextElement[]; tables: readonly TableElement[]; amongOthers: boolean } | undefined;
   fill:
     | {
         label: string;
@@ -326,9 +346,14 @@ interface BarModel {
         /** How the swatches are painted. */
         look: FillLook;
         none: { kind: 'shape' | 'table'; on: boolean } | undefined;
+        /** The items the fill works on, and their fills as drawn (`null`: hollow or without header). */
+        targets: readonly ElementId[];
+        drawn: (scheme: ColorScheme) => readonly (string | null)[];
       }
     | undefined;
   stroke: StrokeModel | undefined;
+  /** Line thickness of drawings and arrows: a control of its own for drawings (arrows alongside), in the Line popover for arrows alone. */
+  thickness: ThicknessModel | undefined;
   arrowEnds: { start: ArrowHeadKind | undefined; end: ArrowHeadKind | undefined } | undefined;
   /** The one selected picture or video (to crop and link). */
   image: ImageElement | undefined;
@@ -354,7 +379,11 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
     items.length > 0 && nonArrows.every((element) => (textsToo && element.type === 'text') || items.includes(element));
 
   const fillable = selected.filter((element) => element.type === 'note' || element.type === 'shape' || element.type === 'container' || element.type === 'table');
-  const strokable = selected.filter((element) => element.type === 'stroke' || element.type === 'arrow' || element.type === 'shape');
+  // Among other fillable items, tables without a header row and sections take no fill.
+  const headed = fillable.some((element) => element.type !== 'table') ? fillable.filter((element) => element.type !== 'table' || element.head) : fillable;
+  const filled = headed.some((element) => element.type !== 'container') ? headed.filter((element) => element.type !== 'container') : headed;
+  // Drawings and arrows take a line color only when nothing fillable is selected.
+  const strokable = selected.filter((element) => element.type === 'shape' || ((element.type === 'stroke' || element.type === 'arrow') && fillable.length === 0));
   const shapes = selected.filter((element) => element.type === 'shape');
   const arrows = selected.filter((element) => element.type === 'arrow');
   const tables = selected.filter((element) => element.type === 'table');
@@ -364,7 +393,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
   const richTargets = selected.filter((element) => isRichTextItem(element) || element.type === 'table');
   const only = selected.length === 1 ? selected[0] : undefined;
 
-  const textShown = richTargets.length > 0 && nonArrows.every((element) => isRichTextItem(element) || element.type === 'table');
+  const textShown = richTargets.length > 0;
   const sizes = richTargets.map(storedTextSize);
   const size = sameValue(sizes);
   const px = sameValue(sizes.map((value) => (value === undefined ? DEFAULT_TEXT_STYLE.px : textStyleForSize(value).px)));
@@ -377,16 +406,23 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
           ? TEXT_SIZE_STYLES.small.label
           : 'Mixed';
 
-  const hollow = shapes.some((shape) => shape.type === 'shape' && shape.hollow === true);
-  const allHollow = shapes.length > 0 && shapes.length === fillable.length && shapes.every((shape) => shape.type === 'shape' && shape.hollow === true);
-  const onlyTables = tables.length > 0 && tables.length === fillable.length;
-  const sharedFill = sameValue(fillable.map(fillColorOf));
-  const fillShown = sharedFill !== undefined && !hollow && tables.every((table) => table.type === 'table' && table.head);
+  const filledShapes = filled.filter((element) => element.type === 'shape');
+  const filledTables = filled.filter((element) => element.type === 'table');
+  const hollow = filledShapes.some((shape) => shape.type === 'shape' && shape.hollow === true);
+  const allHollow = filledShapes.length > 0 && filledShapes.length === filled.length && filledShapes.every((shape) => shape.type === 'shape' && shape.hollow === true);
+  const onlyTables = filledTables.length > 0 && filledTables.length === filled.length;
+  const sharedFill = sameValue(filled.map(fillColorOf));
+  const fillShown = sharedFill !== undefined && !hollow && filledTables.every((table) => table.type === 'table' && table.head);
+  const fillLook: FillLook = onlyTables ? 'table' : filledShapes.length + filledTables.length === filled.length ? 'shape' : 'note';
+  const textInks = [...texts.map((text) => text.color), ...tables.map((table) => (table.type === 'table' ? (table.ink ?? 'ink') : 'ink'))];
+  const lineWidths = strokable.map(lineThicknessOf).filter((width): width is number => width !== undefined);
+  const lineWidth = sameValue(lineWidths);
 
+  const lineArrows = strokable.filter((element) => element.type === 'arrow');
   const strokeKind: StrokeKind =
-    shapes.length > 0 && shapes.length + arrows.length === strokable.length ? 'border' : arrows.length > 0 && arrows.length === strokable.length ? 'line' : 'ink';
+    shapes.length > 0 && shapes.length + lineArrows.length === strokable.length ? 'border' : lineArrows.length > 0 && lineArrows.length === strokable.length ? 'line' : 'ink';
   const strokeless = shapes.filter((shape) => shape.type === 'shape' && shape.stroke === undefined).length;
-  const lineStyle = sameValue(arrows.map((arrow) => (arrow.type === 'arrow' ? arrowLineStyle(arrow) : 'solid')));
+  const lineStyle = sameValue(lineArrows.map((arrow) => (arrow.type === 'arrow' ? arrowLineStyle(arrow) : 'solid')));
   const strokeStyle: StrokeModel['style'] =
     strokeKind === 'border'
       ? strokeless === shapes.length
@@ -400,25 +436,66 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
     editable,
     allLocked,
     textItem: only !== undefined && isRichTextItem(only) ? only : undefined,
-    kind: kindable.length > 0 && nonArrows.every(isKindChangeable) ? { current: sameValue(kindable.map(blockKindOf)) } : undefined,
+    // Shapes and texts change kind while nothing with text of its own (a note, a table) is selected.
+    kind: kindable.length > 0 && selected.every((element) => isKindChangeable(element) || (!isRichTextItem(element) && element.type !== 'table')) ? { current: sameValue(kindable.map(blockKindOf)) } : undefined,
     text: textShown ? { size, px, chip, align: sameValue(richTargets.map(textAlignOf)) } : undefined,
-    textColor: styleableBy(texts, false) ? { current: sameValue(texts.map((text) => text.color)), texts } : undefined,
-    fill: styleableBy(fillable, true)
-      ? {
-          label: onlyTables ? 'Header color' : 'Fill color',
-          current: fillShown ? sharedFill : undefined,
-          look: onlyTables ? 'table' : shapes.length + tables.length === fillable.length ? 'shape' : 'note',
-          none:
-            shapes.length > 0 && shapes.length === fillable.length
-              ? { kind: 'shape', on: allHollow }
-              : onlyTables
-                ? { kind: 'table', on: tables.every((table) => table.type === 'table' && !table.head) }
-                : undefined,
-        }
-      : undefined,
-    stroke: styleableBy(strokable, strokeKind !== 'ink')
-      ? { kind: strokeKind, style: strokeStyle, color: strokeKind === 'border' ? commonLineColor(shapes) : commonLineColor(strokable) }
-      : undefined,
+    textColor:
+      texts.length + tables.length > 0
+        ? {
+            current: sameValue(textInks),
+            texts,
+            tables: tables.filter((table): table is TableElement => table.type === 'table'),
+            amongOthers: arrows.length > 0 || fillable.length + strokable.length > 0,
+          }
+        : undefined,
+    fill:
+      filled.length > 0
+        ? {
+            label: onlyTables ? 'Header fill' : 'Fill color',
+            current: fillShown ? sharedFill : undefined,
+            look: fillLook,
+            none:
+              filledShapes.length > 0 && filledShapes.length === filled.length
+                ? { kind: 'shape', on: allHollow }
+                : onlyTables
+                  ? { kind: 'table', on: filledTables.every((table) => table.type === 'table' && !table.head) }
+                  : undefined,
+            targets: filled.map((element) => element.id),
+            drawn: (scheme) =>
+              filled.map((element) =>
+                element.type === 'shape'
+                  ? element.hollow === true
+                    ? null
+                    : shapeFillForColor(element.color)
+                  : element.type === 'table'
+                    ? element.head
+                      ? tableHeadColors(element, scheme).fill
+                      : null
+                    : element.type === 'note' || element.type === 'container'
+                      ? noteFillColor(element.color)
+                      : null,
+              ),
+          }
+        : undefined,
+    stroke:
+      strokable.length > 0
+        ? {
+            kind: strokeKind,
+            style: strokeStyle,
+            color: strokeKind === 'border' ? commonLineColor(shapes) : commonLineColor(strokable),
+            targets: strokable.map((element) => element.id),
+            colors: (strokeKind === 'border' ? shapes : strokable).map((element) => commonLineColor([element])),
+          }
+        : undefined,
+    thickness:
+      strokeKind !== 'border' && strokable.length > 0 && strokable.every((element) => element.type === 'stroke' || element.type === 'arrow') && lineWidths.length > 0
+        ? {
+            value: lineWidth,
+            first: lineWidths[0]!,
+            max: lineArrows.length > 0 ? MAX_ARROW_WEIGHT : MAX_PEN_WIDTH,
+            targets: strokable.map((element) => element.id),
+          }
+        : undefined,
     arrowEnds:
       arrows.length > 0 && arrows.length === selected.length
         ? {
@@ -443,9 +520,9 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
  * drawings (`ink` leaves shapes without a border alone; `strokeless`
  * outlines only those, in ink).
  */
-function paintLines(color: InkColor, kind: StrokeKind, strokeless = false): boolean {
+function paintLines(color: InkColor, kind: StrokeKind, strokeless = false, among?: readonly ElementId[]): boolean {
   if (!ensureEditable()) return false;
-  const ids = withoutLockedIds(boardElements(), selectedIds());
+  const ids = withoutLockedIds(boardElements(), among === undefined ? selectedIds() : new Set(among));
   if (ids.size === 0) return refuse(LOCKED_MESSAGE);
   const changed = patchElements(
     ids,
@@ -467,12 +544,28 @@ function paintLines(color: InkColor, kind: StrokeKind, strokeless = false): bool
   return changed;
 }
 
-/** Colors the text of the unlocked free texts selected (arrows alongside keep their color). */
+/**
+ * Colors the text of the unlocked free texts and tables selected (a table's
+ * ink; the plain ink clears it); arrows alongside keep their color.
+ */
 function paintTextColor(color: InkColor): boolean {
   if (!ensureEditable()) return false;
   const ids = withoutLockedIds(boardElements(), selectedIds());
   if (ids.size === 0) return refuse(LOCKED_MESSAGE);
-  const changed = patchElements(ids, (element) => (element.type === 'text' && element.color !== color ? { ...element, color } : element), { label: 'Text color' });
+  const changed = patchElements(
+    ids,
+    (element) => {
+      if (element.type === 'text') return element.color !== color ? { ...element, color } : element;
+      if (element.type !== 'table') return element;
+      if (color === 'ink') {
+        if (element.ink === undefined) return element;
+        const { ink: _ink, ...rest } = element;
+        return rest;
+      }
+      return element.ink !== color ? { ...element, ink: color } : element;
+    },
+    { label: 'Text color' },
+  );
   if (changed) announce(colorUpdatedMessage('text'));
   return changed;
 }
@@ -611,21 +704,21 @@ function BlockKindIcon({ kind }: { kind: BlockKind }) {
 }
 
 /** The ink swatches around the current ink, each painted by `drawn` (themed when left out). */
-function useInkSwatches(current: string | undefined, drawn?: (ink: string) => string): Swatch[] {
+function useInkSwatches(current: string | undefined, drawn?: (ink: string) => string): ColorRow[] {
   const scheme = useColorScheme();
   const added = useBoard((state) => state.board.content.inks);
   return useMemo(() => inkSwatches(current, added, drawn ?? ((ink) => themedInkColor(ink, scheme))), [current, added, drawn, scheme]);
 }
 
 /** The plain ink and the nine tones, then the board's own inks; a swatch's name is the ink it stands for. */
-function inkSwatches(current: string | undefined, added: readonly BoardInk[] | undefined, drawn: (ink: string) => string): Swatch[] {
+function inkSwatches(current: string | undefined, added: readonly BoardInk[] | undefined, drawn: (ink: string) => string): ColorRow[] {
   const palette = inkPalette(current);
   const shown = new Set(palette.map((entry) => entry.ink.toLowerCase()));
   return [
     ...palette.map(({ ink, tone }) => ({ name: ink, value: drawn(ink), label: tone === undefined ? DEFAULT_INK_LABEL : capitalizeFirstLetter(tone) })),
     ...(added ?? [])
       .filter((entry) => !shown.has(inkSwatchName(entry.color)))
-      .map((entry) => ({ name: entry.color, value: drawn(entry.color), label: colorName(entry.color) ?? entry.color.toUpperCase() })),
+      .map((entry) => ({ name: entry.color, value: drawn(entry.color), label: entry.color.toUpperCase(), code: inkColorHex(entry.color) })),
   ];
 }
 
@@ -674,66 +767,16 @@ interface SideProps {
   side: ChromeSide;
 }
 
-/** A small rounded chip of a color: dashed when mixed, a checkerboard for none, an optional letter on it. */
-function ColorChip({ paint, none = false, mark }: { paint: string | undefined; none?: boolean; mark?: ReactNode }) {
-  const style: CSSProperties = paint !== undefined ? { background: paint } : none ? NONE_PAINT : {};
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex size-4 items-center justify-center rounded-[4px] border border-black/25 dark:border-white/30 ${paint === undefined && !none ? 'border-dashed' : ''}`}
-      style={style}
-    >
-      {mark}
-    </span>
-  );
+/** A color picked on a Custom page as a fill that draws as picked: a palette color's code is nudged off it (it would draw as the palette color). */
+function ownFill(hex: string, drawn: (stored: string) => string): string {
+  if (drawn(hex).toLowerCase() === hex) return hex;
+  const last = Number.parseInt(hex.slice(-1), 16);
+  return hex.slice(0, -1) + (last ^ 1).toString(16);
 }
 
-/** A color button: a chip that opens a row of swatches (an optional "None" first); a pick closes it. */
-function ColorSwatchButton({
-  label,
-  side,
-  swatches,
-  current,
-  paint,
-  none,
-  mark,
-  onPick,
-}: SideProps & {
-  label: string;
-  swatches: readonly Swatch[];
-  /** The swatch name every item shares. */
-  current: string | undefined;
-  /** The chip's paint (`undefined`: mixed or none). */
-  paint: string | undefined;
-  none?: { on: boolean; onPick: () => void } | undefined;
-  mark?: ReactNode;
-  onPick: (name: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const rows = useMemo<Swatch[]>(() => (none ? [{ name: NONE, value: NONE_SWATCH, label: 'None' }, ...swatches] : [...swatches]), [none, swatches]);
-  return (
-    <ChromePopover
-      open={open}
-      onOpenChange={setOpen}
-      side={side}
-      label={label}
-      className="p-1.5"
-      trigger={<ToolButton label={label} tipSide={side} icon={<ColorChip paint={paint} none={none?.on === true} mark={mark} />} />}
-    >
-      <SwatchRow
-        label={label}
-        swatches={rows}
-        current={none?.on === true ? NONE : current}
-        onPick={(name) => {
-          setOpen(false);
-          if (name === NONE) none?.onPick();
-          else onPick(name);
-        }}
-        size={18}
-        className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"
-      />
-    </ChromePopover>
-  );
+/** A stored ink as `#rrggbb` (lower case). */
+function inkCode(ink: string): string {
+  return inkColorHex(ink).toLowerCase();
 }
 
 /** The kind picker: every shape outline and Text. */
@@ -890,6 +933,16 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
   );
 }
 
+/** A menu trigger's face with a small down caret after it. */
+function CaretFace({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex items-center">
+      {children}
+      <ChevronDown aria-hidden="true" data-caret="" className="-ml-0.5 !size-3 opacity-70" />
+    </span>
+  );
+}
+
 /** The text alignment menu. */
 function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | undefined }) {
   const name = current === undefined ? 'Alignment: mixed' : `Alignment: ${TEXT_ALIGN_LABELS[current]}`;
@@ -899,8 +952,8 @@ function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | und
       align="center"
       tip={{ label: name, side }}
       trigger={
-        <ChromeButton square size="xl" aria-label={name}>
-          {TEXT_ALIGN_ICONS[current ?? 'left']}
+        <ChromeButton size="xl" aria-label={name} className="px-1.5">
+          <CaretFace>{TEXT_ALIGN_ICONS[current ?? 'left']}</CaretFace>
         </ChromeButton>
       }
     >
@@ -916,41 +969,53 @@ function TextAlignMenu({ current, side }: SideProps & { current: TextAlign | und
 /** Text color (free text): a chip with a T on it; each color is shown as the texts would draw it. */
 function TextColorButton({ textColor, side }: SideProps & { textColor: NonNullable<BarModel['textColor']> }) {
   const scheme = useColorScheme();
-  const { current, texts } = textColor;
+  const { current, texts, tables, amongOthers } = textColor;
   const backdrops = useElementView((state) => state.backdrops);
-  const shared = useMemo(() => sharedTextBackdrop(texts.map((text) => backdrops.get(text.id))), [texts, backdrops]);
-  const size = texts[0]?.size;
+  const shared = useMemo(() => sharedTextBackdrop([...texts.map((text) => backdrops.get(text.id)), ...tables.map(() => undefined)]), [texts, tables, backdrops]);
+  const size = texts[0]?.size ?? tables[0]?.size ?? 'body';
   const drawn = useMemo(() => (ink: string) => textInkColor({ color: ink, size }, shared, scheme), [size, shared, scheme]);
   const swatches = useInkSwatches(current, drawn);
-  const painted = new Set(texts.map((text) => drawn(text.color)));
-  const paint = painted.size === 1 ? [...painted][0] : undefined;
+  const painted = [...new Set([...texts.map((text) => drawn(text.color)), ...tables.map((table) => drawn(table.ink ?? 'ink'))])];
+  const paint = painted.length === 1 ? painted[0] : undefined;
   return (
-    <ColorSwatchButton
+    <ColorPopover
       label="Text color"
       side={side}
-      swatches={swatches}
+      rows={swatches}
       current={currentInkSwatch(current)}
       paint={paint}
-      mark={<span className={`text-[11px] font-semibold leading-none ${paint === undefined ? '' : 'text-white mix-blend-difference'}`}>T</span>}
+      code={current === undefined ? undefined : inkCode(current)}
+      mixed={painted}
+      custom={{ start: inkCode('ink'), onPick: (hex) => paintTextColor(hex as InkColor) }}
+      glyph={amongOthers ? <TextColorChip paint={paint} /> : undefined}
       onPick={(name) => paintTextColor(toneInkFor(name) as InkColor)}
     />
   );
 }
 
-/** Fill color (Header color for tables), with None for shapes (hollow) and tables (no header row). */
+/** Fill color (Header fill for tables), with None for shapes (hollow) and tables (no header row). */
 function FillButton({ fill, side }: SideProps & { fill: NonNullable<BarModel['fill']> }) {
   const none = fill.none;
   const scheme = useColorScheme();
   const swatches = useMemo(() => fillSwatches((stored) => drawnFill(fill.look, stored, scheme)), [fill.look, scheme]);
+  const drawn = (stored: string): string => drawnFill(fill.look, stored as FillColor, scheme);
+  // The picker shows a header's own color, and a note's or shape's as drawn.
+  const seen = fill.current === undefined ? undefined : fill.look === 'table' ? blockColorHex(fill.current).toLowerCase() : hexOf(drawn(fill.current));
   return (
-    <ColorSwatchButton
+    <ColorPopover
       label={fill.label}
       side={side}
-      swatches={swatches}
+      rows={swatches}
       current={fillSwatchName(fill.current)}
-      paint={fill.current === undefined ? undefined : drawnFill(fill.look, fill.current as FillColor, scheme)}
+      paint={fill.current === undefined ? undefined : drawn(fill.current)}
+      code={seen}
+      mixed={fill.drawn(scheme)}
       none={none ? { on: none.on, onPick: () => (none.kind === 'shape' ? setShapeFill('none') : setTableHeader(null)) } : undefined}
-      onPick={(name) => setFillColor(name as FillColor)}
+      custom={{
+        start: hexOf(noteFillColor('yellow')) ?? '#fff3b0',
+        onPick: (hex) => setFillColor((fill.look === 'table' ? hex : ownFill(hex, drawn)) as FillColor, fill.targets),
+      }}
+      onPick={(name) => setFillColor(name as FillColor, fill.targets)}
     />
   );
 }
@@ -980,58 +1045,52 @@ function HeatToggle({ table, axis, line }: { table: TableElement; axis: TableAxi
 /**
  * Cell color, for the table cell being typed into: its fill (None clears
  * it; the header row takes none), heat map toggles for its column and row
- * (no row heat map on the header row), and the color of a heat map that
- * covers it.
+ * (no row heat map on the header row) under the colors; with a heat map
+ * over the cell, the colors are the heat map's.
  */
 function CellColorButton({ table, row, col, side }: SideProps & { table: TableElement; row: string; col: string }) {
-  const [open, setOpen] = useState(false);
   const scheme = useColorScheme();
   const fill = tableCellFill(table, row, col);
   const rowHeat = takesRowHeat(table, row);
   const heatAxis: TableAxis | undefined = table.heat?.cols?.[col] !== undefined ? 'cols' : rowHeat && table.heat?.rows?.[row] !== undefined ? 'rows' : undefined;
   const heatLine = heatAxis === 'cols' ? col : row;
+  const heat = heatAxis === undefined ? undefined : table.heat?.[heatAxis]?.[heatLine];
   const cellSwatches = useMemo(() => fillSwatches((stored) => tableFillPaint(stored, scheme).fill), [scheme]);
-  const withNone = useMemo<Swatch[]>(() => [{ name: NONE, value: NONE_SWATCH, label: 'None' }, ...cellSwatches], [cellSwatches]);
+  const heatSwatches = useMemo(() => fillSwatches((stored) => shapeFillForColor(stored)), []);
+  const toggles = (
+    <div role="group" aria-label="Heat map" className="mt-1 flex flex-col border-t border-chrome-line pt-1">
+      <HeatToggle table={table} axis="cols" line={col} />
+      {rowHeat ? <HeatToggle table={table} axis="rows" line={row} /> : null}
+    </div>
+  );
+  if (heatAxis !== undefined && heat !== undefined) {
+    return (
+      <ColorPopover
+        label="Heat map color"
+        side={side}
+        rows={heatSwatches}
+        current={fillSwatchName(heat)}
+        paint={shapeFillForColor(heat)}
+        code={blockColorHex(heat).toLowerCase()}
+        custom={{ start: hexOf(noteFillColor('yellow')) ?? '#fff3b0', onPick: (hex) => pickTableHeatColor(table.id, heatAxis, heatLine, hex as FillColor) }}
+        onPick={(name) => pickTableHeatColor(table.id, heatAxis, heatLine, name as FillColor)}
+        below={toggles}
+      />
+    );
+  }
   return (
-    <ChromePopover
-      open={open}
-      onOpenChange={setOpen}
+    <ColorPopover
+      label="Fill color"
       side={side}
-      label="Cell color"
-      className="flex flex-col gap-1 p-1.5"
-      trigger={<ToolButton label="Cell color" tipSide={side} icon={<ColorChip paint={fill === '' ? undefined : tableFillPaint(fill, scheme).fill} none={fill === ''} />} />}
-    >
-      {rowHeat ? (
-        <SwatchRow
-          label="Cell color"
-          swatches={withNone}
-          current={fill === '' ? NONE : fillSwatchName(fill)}
-          onPick={(name) => {
-            setOpen(false);
-            setTableCellFill(table.id, [{ row, col }], name === NONE ? '' : (name as FillColor));
-          }}
-          size={18}
-          className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"
-        />
-      ) : null}
-      <div role="group" aria-label="Heat map" className="flex flex-col">
-        <HeatToggle table={table} axis="cols" line={col} />
-        {rowHeat ? <HeatToggle table={table} axis="rows" line={row} /> : null}
-      </div>
-      {heatAxis !== undefined ? (
-        <>
-          <div className="px-1 pt-1 text-[12px] leading-4 text-chrome-muted">Heat map color</div>
-          <SwatchRow
-            label="Heat map color"
-            swatches={cellSwatches}
-            current={fillSwatchName(table.heat?.[heatAxis]?.[heatLine])}
-            onPick={(name) => pickTableHeatColor(table.id, heatAxis, heatLine, name as FillColor)}
-            size={18}
-            className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"
-          />
-        </>
-      ) : null}
-    </ChromePopover>
+      rows={rowHeat ? cellSwatches : []}
+      current={fill === '' ? undefined : fillSwatchName(fill)}
+      paint={fill === '' ? undefined : tableFillPaint(fill, scheme).fill}
+      code={fill === '' ? undefined : blockColorHex(fill).toLowerCase()}
+      none={rowHeat ? { on: fill === '', onPick: () => setTableCellFill(table.id, [{ row, col }], '') } : undefined}
+      custom={rowHeat ? { start: hexOf(noteFillColor('yellow')) ?? '#fff3b0', onPick: (hex) => setTableCellFill(table.id, [{ row, col }], hex as FillColor) } : undefined}
+      onPick={(name) => setTableCellFill(table.id, [{ row, col }], name as FillColor)}
+      below={toggles}
+    />
   );
 }
 
@@ -1040,19 +1099,109 @@ function InkButton({ stroke, side }: SideProps & { stroke: StrokeModel }) {
   const scheme = useColorScheme();
   const swatches = useInkSwatches(stroke.color);
   return (
-    <ColorSwatchButton
+    <ColorPopover
       label="Ink color"
       side={side}
-      swatches={swatches}
+      rows={swatches}
       current={currentInkSwatch(stroke.color)}
       paint={stroke.color === undefined ? undefined : themedInkColor(stroke.color, scheme)}
-      onPick={(name) => paintLines(toneInkFor(name) as InkColor, 'ink')}
+      code={stroke.color === undefined ? undefined : inkCode(stroke.color)}
+      mixed={stroke.colors.map((color) => (color === undefined ? null : themedInkColor(color, scheme)))}
+      custom={{ start: inkCode('ink'), onPick: (hex) => paintLines(hex as InkColor, 'ink', false, stroke.targets) }}
+      onPick={(name) => paintLines(toneInkFor(name) as InkColor, 'ink', false, stroke.targets)}
     />
   );
 }
 
-/** Border (shapes) or Line (arrows): the line style, then its color. */
-function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel }) {
+/** The color of arrows' lines, beside their Line popover. */
+function LineColorButton({ stroke, side }: SideProps & { stroke: StrokeModel }) {
+  const scheme = useColorScheme();
+  const swatches = useInkSwatches(stroke.color);
+  return (
+    <ColorPopover
+      label="Line color"
+      side={side}
+      rows={swatches}
+      current={currentInkSwatch(stroke.color)}
+      paint={stroke.color === undefined ? undefined : themedInkColor(stroke.color, scheme)}
+      code={stroke.color === undefined ? undefined : inkCode(stroke.color)}
+      mixed={stroke.colors.map((color) => (color === undefined ? null : themedInkColor(color, scheme)))}
+      custom={{ start: inkCode('ink'), onPick: (hex) => paintLines(hex as InkColor, 'line', false, stroke.targets) }}
+      onPick={(name) => paintLines(toneInkFor(name) as InkColor, 'line', false, stroke.targets)}
+    />
+  );
+}
+
+/**
+ * A line thickness field, px: live while scrubbed (one undo step), and a
+ * key step from a thickness between whole ones lands on the whole one.
+ */
+function ThicknessField({ thickness }: { thickness: ThicknessModel }) {
+  const typing = useRef(false);
+  const keyedWhileTyping = useRef(false);
+  const scrub = useRef<string | undefined>(undefined);
+  const from = thickness.value ?? thickness.first;
+  const stepped = (next: number): number => {
+    if (typing.current || keyedWhileTyping.current || Math.abs(Math.abs(next - from) - 1) > 1e-9) return next;
+    return next > from ? Math.floor(next) : Math.ceil(next);
+  };
+  return (
+    <div
+      className="w-28"
+      onInput={() => {
+        typing.current = true;
+      }}
+      onBlur={() => {
+        typing.current = false;
+      }}
+      onKeyDownCapture={() => {
+        keyedWhileTyping.current = typing.current;
+      }}
+      onPointerDownCapture={() => {
+        keyedWhileTyping.current = false;
+      }}
+    >
+      <ScrubNumberField
+        aria-label={LINE_THICKNESS_LABEL}
+        title={LINE_THICKNESS_LABEL}
+        label={<LineWeightIcon />}
+        unit="px"
+        value={thickness.value ?? null}
+        mixed={thickness.value === undefined}
+        min={1}
+        max={thickness.max}
+        step={1}
+        precision={1}
+        onChange={(value) => {
+          scrub.current ??= `line-thickness:${Date.now()}`;
+          setLineThickness(value, thickness.targets, scrub.current);
+        }}
+        onCommit={(value) => {
+          const key = scrub.current;
+          scrub.current = undefined;
+          setLineThickness(key === undefined ? stepped(value) : value, thickness.targets, key);
+        }}
+      />
+    </div>
+  );
+}
+
+/** Line thickness of drawings (arrows alongside), as a button of its own. */
+function ThicknessButton({ thickness, side }: SideProps & { thickness: ThicknessModel }) {
+  return (
+    <ChromePopover side={side} label={LINE_THICKNESS_LABEL} className="p-2" trigger={<ToolButton label={LINE_THICKNESS_LABEL} tipSide={side} icon={<LineWeightIcon />} />}>
+      <ThicknessField thickness={thickness} />
+    </ChromePopover>
+  );
+}
+
+/**
+ * Border (shapes): None or Solid, and a Border color row (None removes the
+ * border). Line (arrows): the line style and the thickness; their color
+ * has a button of its own.
+ */
+function LineStylePopover({ stroke, thickness, side }: SideProps & { stroke: StrokeModel; thickness: ThicknessModel | undefined }) {
+  const scheme = useColorScheme();
   const swatches = useInkSwatches(stroke.color);
   const border = stroke.kind === 'border';
   const name = border ? 'Border' : 'Line';
@@ -1060,7 +1209,7 @@ function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel })
   const pickStyle = (style: LineStyle): void => {
     if (!border) setArrowLineStyle(style === 'none' ? 'solid' : style);
     else if (style === 'none') setShapeBorder(null);
-    else paintLines('ink', 'border', true);
+    else paintLines('ink', 'border', true, stroke.targets);
   };
   return (
     <ChromePopover side={side} label={name} className="flex flex-col gap-1.5 p-1.5" trigger={<ToolButton label={name} tipSide={side} icon={<LineWeightIcon />} />}>
@@ -1080,14 +1229,23 @@ function LineStylePopover({ stroke, side }: SideProps & { stroke: StrokeModel })
           </ChromeButton>
         ))}
       </div>
-      <SwatchRow
-        label={border ? 'Border color' : 'Line color'}
-        swatches={swatches}
-        current={currentInkSwatch(stroke.color)}
-        onPick={(color) => paintLines((border && color === stroke.color ? color : toneInkFor(color)) as InkColor, stroke.kind)}
-        size={18}
-        className="max-w-[min(420px,calc(100vw-48px))] overflow-x-auto"
-      />
+      {border ? (
+        <ColorPopover
+          row
+          label="Border color"
+          side={side}
+          rows={swatches}
+          current={stroke.style === 'none' ? undefined : currentInkSwatch(stroke.color)}
+          paint={stroke.color === undefined ? undefined : themedInkColor(stroke.color, scheme)}
+          code={stroke.color === undefined ? undefined : inkCode(stroke.color)}
+          mixed={stroke.colors.map((color) => (color === undefined ? null : themedInkColor(color, scheme)))}
+          none={{ on: stroke.style === 'none', onPick: () => setShapeBorder(null) }}
+          custom={{ start: inkCode(stroke.color ?? 'ink'), onPick: (hex) => paintLines(hex as InkColor, 'border', false, stroke.targets) }}
+          onPick={(color) => paintLines((color === stroke.color ? color : toneInkFor(color)) as InkColor, 'border', false, stroke.targets)}
+        />
+      ) : thickness !== undefined ? (
+        <ThicknessField thickness={thickness} />
+      ) : null}
     </ChromePopover>
   );
 }
@@ -1101,8 +1259,10 @@ function ArrowEndPicker({ end, current, side }: SideProps & { end: 'start' | 'en
       align="center"
       tip={{ label, side }}
       trigger={
-        <ChromeButton square size="xl" aria-label={label}>
-          <ArrowHeadIcon kind={current} end={end} />
+        <ChromeButton size="xl" aria-label={label} className="px-1.5">
+          <CaretFace>
+            <ArrowHeadIcon kind={current} end={end} />
+          </CaretFace>
         </ChromeButton>
       }
     >
@@ -1334,9 +1494,13 @@ function AlignItemsPopover({ side, refused }: SideProps & { refused: string | un
           label="Align items"
           tip={refused === undefined ? 'Align items' : `Align items. ${refused}`}
           tipSide={side}
-          icon={<AlignStartVertical aria-hidden="true" />}
+          icon={
+            <CaretFace>
+              <AlignStartVertical aria-hidden="true" />
+            </CaretFace>
+          }
           aria-disabled={refused !== undefined || undefined}
-          className="aria-disabled:opacity-40"
+          className="aria-disabled:opacity-40 w-auto px-1.5"
         />
       }
     >
@@ -1486,8 +1650,14 @@ export function SelectionBar(): ReactNode {
   const cellColorControl =
     cellTable !== undefined && editing?.kind === 'cell' ? <CellColorButton key="cell-color" table={cellTable} row={editing.row} col={editing.col} side={side} /> : null;
   const strokeControl = model.stroke ? (
-    model.stroke.kind === 'ink' ? <InkButton key="stroke" stroke={model.stroke} side={side} /> : <LineStylePopover key="stroke" stroke={model.stroke} side={side} />
+    model.stroke.kind === 'ink' ? (
+      <InkButton key="stroke" stroke={model.stroke} side={side} />
+    ) : (
+      <LineStylePopover key="stroke" stroke={model.stroke} thickness={model.stroke.kind === 'line' ? model.thickness : undefined} side={side} />
+    )
   ) : null;
+  const lineColorControl = model.stroke?.kind === 'line' ? <LineColorButton key="line-color" stroke={model.stroke} side={side} /> : null;
+  const thicknessControl = model.stroke?.kind === 'ink' && model.thickness !== undefined ? <ThicknessButton key="thickness" thickness={model.thickness} side={side} /> : null;
   const lockControl = typing ? null : (
     <ToolButton
       key="lock"
@@ -1571,7 +1741,7 @@ export function SelectionBar(): ReactNode {
     content = (
       <FormatBar side={side} cell={cell} {...(typing ? {} : { whole: model.textItem })}>
         {({ marks, bullets }) =>
-          withDividers([[kindControl], [sizeControl, textColorControl, ...marks], [bullets, alignControl], [fillControl, cellColorControl, strokeControl, lockControl], actions])
+          withDividers([[kindControl], [sizeControl, textColorControl, ...marks], [bullets, alignControl], [fillControl, cellColorControl, lineColorControl, strokeControl, thicknessControl, lockControl], actions])
         }
       </FormatBar>
     );
@@ -1611,8 +1781,10 @@ export function SelectionBar(): ReactNode {
       [sizeControl, ...markButtons, textColorControl, alignControl],
       [
         fillControl,
+        lineColorControl,
         model.arrowEnds ? <ArrowEndPicker key="start" end="start" current={model.arrowEnds.start} side={side} /> : null,
         strokeControl,
+        thicknessControl,
         model.arrowEnds ? <ArrowEndPicker key="end" end="end" current={model.arrowEnds.end} side={side} /> : null,
         styleControl,
         ...imageControls,

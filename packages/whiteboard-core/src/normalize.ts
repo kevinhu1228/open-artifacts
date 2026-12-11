@@ -29,6 +29,7 @@ import {
   MAX_ARROW_BOW,
   MAX_ARROW_JOG,
   MAX_ARROW_WEIGHT,
+  MAX_PEN_WIDTH,
   MAX_AUTHOR_ID_CHARS,
   MAX_BARE_CLAIMS,
   MAX_BOARD_ELEMENTS,
@@ -382,7 +383,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       }
       if (points.length < 2) return undefined;
       const widths = normalizeStrokeWidths(input.widths, points.length / 2);
-      return { type: 'stroke', id, x, y, points, color: ink(input.color), width: clampFiniteNumber(input.width, 1, 40) ?? 4, ...(widths !== undefined ? { widths } : {}) };
+      return { type: 'stroke', id, x, y, points, color: ink(input.color), width: clampFiniteNumber(input.width, 1, MAX_PEN_WIDTH) ?? 4, ...(widths !== undefined ? { widths } : {}) };
     }
     case 'shape': {
       const stroke = typeof input.stroke === 'string' ? ink(input.stroke) : undefined;

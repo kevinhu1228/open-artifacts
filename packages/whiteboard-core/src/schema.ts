@@ -54,6 +54,8 @@ export const MAX_ARROW_JOG = 2000;
 export const MAX_ARROW_BOW = 1.5;
 /** Thickest arrow line (`weight`, units). */
 export const MAX_ARROW_WEIGHT = 6;
+/** The widest a drawing's pen gets. */
+export const MAX_PEN_WIDTH = 40;
 /** Most characters of an embed's HTML; longer markup is cut. */
 export const MAX_HTML_CHARS = 16_384;
 /** Most characters of an embed's saved state (JSON text). */

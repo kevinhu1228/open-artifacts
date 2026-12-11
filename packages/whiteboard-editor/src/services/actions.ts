@@ -14,6 +14,8 @@
 import {
   ARROW_HEAD_KINDS,
   DUPLICATE_OFFSET,
+  MAX_ARROW_WEIGHT,
+  MAX_PEN_WIDTH,
   GROUPING_REFUSALS,
   MAX_BOARD_ELEMENTS,
   TABLE_LIMITS,
@@ -75,6 +77,7 @@ import {
   textStyleForSize,
 } from '@openartifactsai/whiteboard-core';
 import type { LayerMove } from '../lib/tools.ts';
+import { boxForTextSize, type TextSizeBoxes } from '../lib/text-size-boxes.ts';
 import { blockKindOf, isKindChangeable, setKindForElements, setShapeFillMode, type BlockKind } from '../selection/kind-change.ts';
 import { changeBoard, useBoard, type ChangeOptions } from '../state/board.ts';
 import { storedLinkOf } from '../elements/links.ts';
@@ -477,29 +480,38 @@ export function selectAll(): boolean {
 /* Style                                                                    */
 /* ------------------------------------------------------------------------ */
 
-/** Applies a style patch to the unlocked selection; announces `said` when something changed. */
-function restyle(patch: (element: BoardElement) => BoardElement, label: string, said: string): boolean {
+/** Applies a style patch to the unlocked selection (or to `among` of it); announces `said` when something changed. */
+function restyle(patch: (element: BoardElement) => BoardElement, label: string, said: string, among?: Iterable<ElementId>): boolean {
   if (!ensureEditable()) return false;
-  const ids = withoutLockedIds(boardElements(), selectedIds());
-  if (ids.size === 0) return refuse(selectedIds().size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
+  const wanted = among === undefined ? selectedIds() : new Set(among);
+  const ids = withoutLockedIds(boardElements(), wanted);
+  if (ids.size === 0) return refuse(wanted.size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
   const changed = patchElements(ids, patch, { label });
   if (changed) announce(said);
   return changed;
 }
 
-/** Sets the fill of notes, shapes, sections and table headers (a hollow shape fills again). */
-export function setFillColor(color: FillColor): boolean {
+/**
+ * Sets the fill of notes, shapes, sections and table headers (of the
+ * selection, or of `among` it): a hollow shape fills again, and notes and
+ * shapes drop their own text color so their text fits the new fill.
+ */
+export function setFillColor(color: FillColor, among?: Iterable<ElementId>): boolean {
   return restyle(
     (element) => {
       switch (element.type) {
-        case 'note':
         case 'container':
           return element.color === color ? element : { ...element, color };
+        case 'note': {
+          if (element.color === color && element.ink === undefined) return element;
+          const { ink: _ink, ...rest } = element;
+          return { ...rest, color };
+        }
         case 'table':
           return element.color === color && element.head ? element : { ...element, color, head: true };
         case 'shape': {
-          if (element.color === color && element.hollow !== true) return element;
-          const { hollow: _hollow, ...filled } = element;
+          if (element.color === color && element.hollow !== true && element.ink === undefined) return element;
+          const { hollow: _hollow, ink: _ink, ...filled } = element;
           return { ...filled, color };
         }
         default:
@@ -508,6 +520,7 @@ export function setFillColor(color: FillColor): boolean {
     },
     'Fill color',
     colorUpdatedMessage('fill'),
+    among,
   );
 }
 
@@ -578,13 +591,49 @@ export function setShapeFill(mode: 'fill' | 'none'): boolean {
   return changed;
 }
 
-/** Sets the text size of notes, shapes, texts and tables. */
+/** The boxes notes and shapes had before their text size changed (see `boxForTextSize`). */
+const textSizeBoxes: TextSizeBoxes = new Map();
+
+/** Sets the text size of notes, shapes, texts and tables; a note or shape takes the box that fits it (or the one it had at that size). */
 export function setTextSize(size: BoardTextSize): boolean {
   return restyle(
-    (element) =>
-      (element.type === 'note' || element.type === 'shape' || element.type === 'text' || element.type === 'table') && element.size !== size ? { ...element, size } : element,
+    (element) => {
+      if (element.type === 'text' || element.type === 'table') return element.size !== size ? { ...element, size } : element;
+      if (element.type !== 'note' && element.type !== 'shape') return element;
+      if (element.size === size) return element;
+      return { ...element, size, ...boxForTextSize(element, size, textSizeBoxes) };
+    },
     'Text size',
     textSizeMessage(size),
+  );
+}
+
+/** What is said and kept as the undo label when a line thickness changes. */
+export const LINE_THICKNESS_LABEL = 'Line thickness';
+
+/**
+ * Sets the thickness of the selected arrows (their weight) and drawings
+ * (their pen width), of the selection or of `among` it. Changes with the
+ * same `coalesce` key make one undo step (a scrub).
+ */
+export function setLineThickness(width: number, among?: Iterable<ElementId>, coalesce?: string): boolean {
+  if (!ensureEditable()) return false;
+  const ids = withoutLockedIds(boardElements(), among === undefined ? selectedIds() : new Set(among));
+  if (ids.size === 0) return false;
+  return patchElements(
+    ids,
+    (element) => {
+      if (element.type === 'arrow') {
+        const weight = Math.max(1, Math.min(MAX_ARROW_WEIGHT, width));
+        return element.weight === weight ? element : { ...element, weight };
+      }
+      if (element.type === 'stroke') {
+        const pen = Math.max(1, Math.min(MAX_PEN_WIDTH, width));
+        return element.width === pen ? element : { ...element, width: pen };
+      }
+      return element;
+    },
+    { label: LINE_THICKNESS_LABEL, ...(coalesce !== undefined ? { coalesce } : {}) },
   );
 }
 
