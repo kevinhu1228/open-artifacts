@@ -4,7 +4,7 @@
  * of the open tab hangs, and who can be @mentioned.
  */
 import type { AgentStatus, CommentThread, JsonRecord } from '@openartifactsai/runtime';
-import { createComments, type CommentsController } from '@openartifactsai/editor-kit';
+import { announce, createComments, type CommentsController } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { create } from 'zustand';
 import { maybeSession } from '../app/session.ts';
@@ -14,6 +14,9 @@ import { AGENT_KEY, type MentionCandidate } from './mentions.ts';
 
 /** The pseudo thread id of the composer's words, while a new thread is written. */
 export const NEW_THREAD = '__new';
+
+/** The pseudo thread ids of unsent comments set aside start with this, then the draft's key. */
+export const ASIDE = '__aside:';
 
 /** Which threads the list shows; `mine`: the open ones the viewer wrote in or is @mentioned in. */
 export type CommentFilter = 'open' | 'mine' | 'resolved' | 'all';
@@ -71,8 +74,18 @@ export interface PickerSpot {
   height: number;
 }
 
+/** A new comment with words in it, set aside when another was started: it waits by its words to be reopened. */
+export interface AsideDraft {
+  key: string;
+  composer: Composer;
+}
+
 export interface CommentUiState {
   composer: Composer | null;
+  /** Unsent comments set aside, oldest first. */
+  asides: AsideDraft[];
+  /** Counts each new comment opened (or set aside one opened again): its box takes the focus each time. */
+  composerOpened: number;
   /** The message whose text is being changed. */
   editing: { thread: string; message: string } | null;
   filter: CommentFilter;
@@ -90,6 +103,8 @@ export interface CommentUiState {
 
 export const useCommentUi = create<CommentUiState>(() => ({
   composer: null,
+  asides: [],
+  composerOpened: 0,
   editing: null,
   filter: 'open',
   scope: 'tab',
@@ -119,6 +134,13 @@ export const canAskAgent = (): boolean => {
   const current = maybeSession();
   const agent = useCommentUi.getState().agent;
   return !!current?.agent && current.canAsk && (agent?.available ?? false);
+};
+
+/** An agent is there, but sending it a comment takes edit access the viewer does not have. */
+export const agentNeedsEditAccess = (): boolean => {
+  const current = maybeSession();
+  const agent = useCommentUi.getState().agent;
+  return !!current?.agent && !current.canAsk && !current.canEdit && (agent?.available ?? false);
 };
 
 export const agentName = (): string => useCommentUi.getState().agent?.name || 'Agent';
@@ -151,10 +173,37 @@ export function threadById(id: string): CommentThread | undefined {
   return docComments.store.getState().threads.find(thread => thread.id === id);
 }
 
-/** Opens a thread's card (`place`: which of its places was clicked). */
+let asidesMade = 0;
+
+/** Sets the composer aside, when it holds words, as an unsent comment by its words; `quiet` leaves it unannounced. */
+export function setComposerAside(quiet = false): void {
+  const { composer, asides } = useCommentUi.getState();
+  if (!composer?.text.trim()) return;
+  asidesMade += 1;
+  setCommentUi({ composer: null, asides: [...asides, { key: `${Date.now().toString(36)}-${asidesMade}`, composer }] });
+  if (!quiet) announce('Unsent comment kept. Reopen it from the comments.');
+}
+
+/** Opens a thread's card (`place`: which of its places was clicked). A comment being written is set aside. */
 export function setActive(id: string | null, place: string | null = null): void {
+  if (id) setComposerAside();
   docComments.store.getState().setActive(id);
   setCommentUi({ activePlace: id ? place : null, ...(id ? { composer: null } : {}) });
+}
+
+/** Opens an unsent comment again; the one being written, if it holds words, takes its place aside. */
+export function reopenAside(key: string): void {
+  const aside = useCommentUi.getState().asides.find(each => each.key === key);
+  if (!aside) return;
+  setComposerAside(true);
+  docComments.store.getState().setActive(null);
+  setCommentUi(state => ({ asides: state.asides.filter(each => each.key !== key), composer: aside.composer, composerOpened: state.composerOpened + 1, activePlace: null, editing: null }));
+}
+
+/** Throws an unsent comment away. */
+export function discardAside(key: string): void {
+  setCommentUi(state => ({ asides: state.asides.filter(each => each.key !== key) }));
+  announce('Unsent comment discarded.');
 }
 
 /** Who a comment can @mention: the agent (for those who may ask it), then the people who took part or are here. */

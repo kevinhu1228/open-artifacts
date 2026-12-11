@@ -266,6 +266,47 @@ describe(TYPE, { skip: skip() }, () => {
         await browser.close();
       }
     });
+
+    it('sets a comment with words in it aside when another is started; its card opens it again, and Discard throws it away', { ...T, skip: chromeSkip() }, async () => {
+      const { root, browser, page } = await openDoc('Aside');
+      const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+      const card = `${WORDS}?.querySelector('[data-aside-draft] button[aria-label^="Your unsent comment"]')`;
+      // The margin cards slide into place after a card comes or goes: click one once they have stopped and nothing covers it.
+      const clear = sel => `(() => { const el = ${WORDS}?.querySelector('${sel}'); const r = el?.getBoundingClientRect(); return !!r?.width && el.contains(el.ownerDocument.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`;
+      const settle = async sel => {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        assert.ok(await page.waitFor(clear(sel), 3000), `${sel} is covered`);
+      };
+      try {
+        const focused = `${WORDS}?.activeElement === ${composerBox}`;
+        await pickWord(page, 'Delivery');
+        await page.press('m', { ...mod, alt: true });
+        assert.ok(await page.waitFor(`!!${composerBox} && ${focused}`, 3000), 'the new comment did not take the focus');
+        await page.type('First thought');
+        await pickWord(page, 'review');
+        await page.press('m', { ...mod, alt: true });
+        assert.ok(await page.waitFor(`${card}?.getAttribute('aria-label') === 'Your unsent comment: First thought'`, 3000), 'the first comment was not set aside');
+        assert.ok(await page.waitFor(`(${WORDS}?.body?.innerText || '').includes('Unsent comment')`, 2000));
+        assert.equal(await page.evaluate(`${composerBox}?.value`), '');
+        assert.match(await page.evaluate(`[...(${WORDS}?.querySelectorAll('[data-comment^="__aside:"]') ?? [])].map(el => el.textContent).join('')`), /Delivery/);
+        assert.ok(await page.waitFor(focused, 3000), 'the second new comment did not take the focus');
+        await page.type('Second thought');
+        await settle('[data-aside-draft] button[aria-label^="Your unsent comment"]');
+        await clickInEditor(page, `document.querySelector('[data-aside-draft] button[aria-label^="Your unsent comment"]')`);
+        assert.ok(await page.waitFor(`${composerBox}?.value === 'First thought'`, 3000), 'the card did not open the comment again');
+        assert.ok(await page.waitFor(focused, 3000), 'the comment opened again did not take the focus');
+        assert.match((await ctx.cli.run(['read', root, (await tabs(root))[0].id, '--markdown'])).stdout, /Delivery date and review date are both open/);
+        assert.equal(await page.evaluate(marked), 'Delivery');
+        assert.ok(await page.waitFor(`${card}?.getAttribute('aria-label') === 'Your unsent comment: Second thought'`, 3000), 'the comment being written was not set aside in its turn');
+        await settle('[data-aside-draft] button[aria-label="Discard"]');
+        await clickInEditor(page, `document.querySelector('[data-aside-draft] button[aria-label="Discard"]')`);
+        assert.ok(await page.waitFor(`!${card}`, 3000), 'Discard left the card');
+        assert.deepEqual((await ctx.cli.json(['comments', root, '--json'])).threads, []);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+      }
+    });
   });
 
   it('exports from the shell and duplicates the live document under an independent identity', { ...T, skip: chromeSkip() }, async () => {
@@ -2212,7 +2253,7 @@ describe(`${TYPE} in Chrome: the oldest version, copies of versions, a page relo
       // What a page whose saving stopped leaves behind for the next load of the same tab.
       await page.evaluate(`sessionStorage.setItem(${JSON.stringify(`open-artifacts.docs.left-unsaved.${doc}.${tab}`)}, String(Date.now()))`);
       await page.evaluate('setTimeout(() => location.reload(), 0)');
-      assert.ok(await page.waitFor(`${notice}?.textContent.includes('Check that nothing is missing')`, 8000), 'no warning after the reload');
+      assert.ok(await page.waitFor(`${notice}?.textContent.includes('If anything is missing, Version history may have it')`, 8000), 'no warning after the reload');
       await clickInEditor(page, `document.querySelector('[data-testid="reload-notice"] button[aria-label="Dismiss"]')`);
       assert.ok(await page.waitFor(`!${notice}`, 3000), 'the warning did not close');
       await page.evaluate('setTimeout(() => location.reload(), 0)');
@@ -2890,28 +2931,41 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       // A doc of one unnamed tab keeps only ☰ on its card; the name folds out on hover or focus.
       assert.equal((await page.evaluateAll(`document.querySelector('[data-doc-page-card="tabs"] [data-card-fold]')?.dataset.cardFold`)).find(Boolean), 'shut-at-rest');
       const tools = (await page.evaluateAll(`[...(${FOOT}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`)).find(list => list?.length) ?? [];
-      assert.deepEqual(tools.filter(name => name !== 'Image'), ['Font', 'Table', 'Checklist', 'Dropdown', 'More']);
+      assert.deepEqual(tools.filter(name => name !== 'Image'), ['Table', 'Checklist', 'Dropdown', 'More']);
 
-      // More: the count, the blocks without a button of their own, and the page's width.
+      // More: the count, the blocks without a button of their own, the doc's fonts and the page's width.
       await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'First words here.')`);
       await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
       assert.ok(await until(async () => (await items()).length > 0, 5000), 'More did not open');
       assert.ok(await page.waitFor(`document.querySelector('[data-doc-word-count]')`, 3000), 'More has no word count');
-      assert.deepEqual(await items(), ['Bulleted list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table of contents', 'Date', 'Make page wide']);
+      assert.deepEqual(await items(), ['Bulleted list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table of contents', 'Date', 'Font stylesSerif, Sans', 'Make page wide']);
       const rows = (await page.evaluateAll(`[...document.querySelectorAll('[role=menu] [role^=menuitem], [role=menu] [role=separator]')].map(row => row.getAttribute('role') === 'separator' ? '—' : row.textContent.trim())`)).find(list => list?.length) ?? [];
-      assert.deepEqual(rows, ['—', 'Bulleted list', 'Numbered list', '—', 'Quote', 'Code block', 'Divider', 'Table of contents', '—', 'Date', '—', 'Make page wide']);
+      assert.deepEqual(rows, ['—', 'Bulleted list', 'Numbered list', '—', 'Quote', 'Code block', 'Divider', 'Table of contents', '—', 'Date', '—', 'Font stylesSerif, Sans', 'Make page wide']);
       await clickInEditor(page, named('Make page wide'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-page')?.dataset.width === 'wide'`, 5000), 'Make page wide did not widen the page');
       assert.ok(await until(async () => (await items()).length === 0, 5000), 'More did not close');
 
-      // The zoom: its steps and Find and replace; a step draws the text bigger.
+      // The zoom: − and + beside it, Fit to width and 100%, the zoom keys, the page width, Undo and Redo, Find and
+      // replace, the shortcuts; + draws the text bigger and the menu stays open, and ⌘= zooms on.
       await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom"]')`);
       assert.ok(await until(async () => (await items()).length > 0, 5000), 'the zoom menu did not open');
-      const zoomItems = await items();
-      assert.deepEqual(zoomItems.slice(0, 8), ['Fit', '50%', '75%', '90%', '100%', '125%', '150%', '200%']);
-      assert.ok(zoomItems[8]?.startsWith('Find and replace'), `zoom menu: ${zoomItems}`);
-      await clickInEditor(page, named('150%'));
-      assert.ok(await page.waitFor(`document.querySelector('[data-doc-zoom]')?.style.zoom === '1.5' && document.querySelector('[data-testid="doc-zoom"]')?.textContent === '150%'`, 5000), 'the zoom did not change');
+      const zoomItems = (await items()).filter(Boolean).map(item => item.replace(/[⌘⇧⌥].*$|Ctrl\+.*$/, '').trim());
+      assert.deepEqual(zoomItems, ['Fit to width', '100%', 'Zoom shortcuts enlarge everything', 'Make page wideChanges it for everyone', 'Undo', 'Redo', 'Find and replace', 'Keyboard shortcuts']);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom-in"]')`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="doc-zoom-now"]')?.textContent === '125%'`, 5000), '+ did not zoom in');
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom-in"]')`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-zoom]')?.style.zoom === '1.5' && document.querySelector('[data-testid="doc-zoom"]')?.textContent.startsWith('150%')`, 5000), 'the zoom did not change');
+      await page.press('Escape');
+      assert.ok(await until(async () => (await items()).length === 0, 5000), 'the zoom menu did not close');
+      await page.press('=', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="doc-zoom"]')?.textContent.startsWith('200%')`, 5000), '⌘= did not zoom in');
+      await page.press('0', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="doc-zoom"]')?.textContent.startsWith('100%')`, 5000), '⌘0 did not reset the zoom');
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom"]')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom-in"]')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-zoom-in"]')`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-zoom]')?.style.zoom === '1.5'`, 5000), 'the zoom is not back at 150%');
+      await page.press('Escape');
       // A table's room is set in the text's own pixels: the page does not scroll sideways.
       assert.ok(await page.waitFor(`(m => m.scrollWidth <= m.clientWidth)(document.querySelector('[data-doc-scroll]'))`, 5000), 'the zoomed page scrolls sideways');
       assert.ok(await until(async () => (await items()).length === 0, 5000), 'the zoom menu did not close');
@@ -2931,6 +2985,105 @@ describe(`${TYPE} in Chrome: the cards over the page and the toolbar at its foot
       await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'More words.')`);
       await page.press('Escape');
       assert.ok(await page.waitFor(`document.activeElement?.closest('[data-doc-foot]')`, 5000), 'Escape did not reach the foot toolbar');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('the selection toolbar sets a typed size, superscript, line spacing, alignment and a paragraph indent; Font styles sets one font for all', T, async () => {
+    const root = path.join(tmpDir('docs-styles'), 'styles');
+    const source = path.join(tmpDir('docs-styles-src'), 'styles.md');
+    fs.writeFileSync(source, ['# Styles', '', 'First words here.', '', '## Part', '', 'More words.', ''].join('\n'));
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Styles']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    try {
+      const page = await browser.load(url, { ready: textIn('First words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      const FIRST = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('First'))`;
+      const named = text => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(text)}))`;
+      const menus = async () => Math.max(0, ...(await page.evaluateAll(`document.querySelectorAll('[role=menu]').length`)).filter(n => typeof n === 'number'));
+      const select = words =>
+        page.evaluateAll(`(() => {
+          const p = ${FIRST};
+          const node = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+          const at = node ? node.data.indexOf(${JSON.stringify(words)}) : -1;
+          if (at < 0) return null;
+          p.closest('[contenteditable]')?.focus();
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + ${JSON.stringify(words)}.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return true;
+        })()`);
+      const pick = async (trigger, row) => {
+        await clickInEditor(page, trigger);
+        assert.ok(await page.waitFor(`(${named(row)}) && (${named(row)}).getAttribute('aria-disabled') !== 'true'`, 5000), `${row} did not show`);
+        await clickInEditor(page, named(row));
+      };
+      // Escape shuts one level at a time: a submenu, then its menu.
+      const closeMenus = async () => {
+        for (let tries = 0; tries < 3 && (await menus()) > 0; tries++) {
+          await page.press('Escape');
+          await until(async () => (await menus()) === 0, 1000);
+        }
+        assert.equal(await menus(), 0, 'a menu did not close');
+      };
+
+      // The style button shows the style and its size; Custom takes a typed size.
+      assert.ok(await until(() => select('words'), 5000), 'could not select the words');
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="selbar-style"]')?.textContent.startsWith('Body')`, 5000), 'no style button on the selection toolbar');
+      await clickInEditor(page, `document.querySelector('[data-testid="selbar-style"]')`);
+      await clickInEditor(page, `[...document.querySelectorAll('[role=menuitemradio]')].find(item => item.textContent === 'Custom')`);
+      assert.ok(await page.waitFor(`document.querySelector('[role=menu] input[aria-label="Size"]')`, 5000), 'Custom has no size field');
+      await clickInEditor(page, `document.querySelector('[role=menu] input[aria-label="Size"]')`);
+      await page.type('18');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`(${FIRST})?.querySelector('[data-font-size="18"]')?.textContent === 'words'`, 5000), 'the typed size was not set');
+      assert.ok(await until(async () => (await menus()) === 0, 5000), 'Enter did not close the menu');
+      assert.ok(await until(() => select('words'), 5000), 'could not select the words');
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="selbar-style"]')?.textContent.includes('18')`, 5000), 'the style button does not show the new size');
+      await clickInEditor(page, `document.querySelector('[data-testid="selbar-style"]')`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=menuitemradio]')].some(item => item.textContent === 'Custom')`, 5000), 'the style menu did not open again');
+      await clickInEditor(page, `[...document.querySelectorAll('[role=menuitemradio]')].find(item => item.textContent === 'Custom')`);
+      assert.ok(await page.waitFor(`document.querySelector('[role=menu] input[aria-label="Size"]')`, 5000), 'Custom has no size field the second time');
+      await clickInEditor(page, `document.querySelector('[role=menu] input[aria-label="Size"]')`);
+      await page.type('x');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`document.querySelector('[role=menu] input[aria-label="Size"]')?.getAttribute('aria-invalid') === 'true' && document.querySelector('[role=menu]')?.textContent.includes('Type a size from 1 to 400')`, 5000), 'a size that is not a number was taken');
+      await closeMenus();
+
+      // Superscript is behind underline's arrow.
+      assert.ok(await until(() => select('First'), 5000), 'could not select the first word');
+      await clickInEditor(page, `document.querySelector('[data-testid="selbar-more-marks"]')`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=menu]')].length === 1 && document.querySelector('[role=menu]').textContent.includes('Strikethrough')`, 5000), 'the marks menu did not open alone: ' + (await page.evaluateAll(`[...document.querySelectorAll('[role=menu]')].map(m => m.textContent).join(' | ')`)).join());
+      assert.deepEqual(
+        ((await page.evaluateAll(`[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(item => item.textContent.replace(/[⌘⇧⌥].*$|Ctrl\\+.*$/, '').trim())`)).find(list => list?.length) ?? []),
+        ['Underline', 'Strikethrough', 'Superscript', 'Subscript'],
+      );
+      await clickInEditor(page, named('Superscript'));
+      assert.ok(await page.waitFor(`(${FIRST})?.querySelector('sup')?.textContent === 'First'`, 5000), 'Superscript did not raise the word');
+
+      // Line spacing, then alignment and the paragraph's indent.
+      assert.ok(await until(() => select('here'), 5000), 'could not select the words');
+      await pick(`document.querySelector('[data-testid="selbar-spacing"]')`, 'Double');
+      assert.ok(await page.waitFor(`(${FIRST})?.style.lineHeight === '2'`, 5000), 'Double did not set the line spacing');
+      assert.ok(await until(() => select('here'), 5000), 'could not select the words');
+      await pick(`document.querySelector('[data-testid="selbar-align"]')`, 'Align center');
+      assert.ok(await page.waitFor(`(${FIRST})?.style.textAlign === 'center'`, 5000), 'Align center did not center the paragraph');
+      assert.ok(await until(() => select('here'), 5000), 'could not select the words');
+      await pick(`document.querySelector('[data-testid="selbar-align"]')`, 'Increase indent');
+      assert.ok(await page.waitFor(`parseFloat(getComputedStyle(${FIRST}).paddingInlineStart) > 0`, 5000), 'Increase indent did not indent the paragraph');
+
+      // Font styles in More: All sets the headings' and the body's font together.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'More words.')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
+      await clickInEditor(page, `document.querySelector('[data-testid="doc-font-row"]')`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=menuitemradio]')].map(item => item.textContent).join() === 'All,Headings,Body'`, 5000), 'Font styles has no All, Headings and Body');
+      await clickInEditor(page, named('Georgia'));
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="doc-font-row"]')?.textContent.endsWith('Georgia')`, 5000), 'All did not set one font');
+      await closeMenus();
       assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);

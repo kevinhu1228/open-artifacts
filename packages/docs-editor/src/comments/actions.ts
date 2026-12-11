@@ -38,6 +38,7 @@ import {
   myName,
   putThread,
   setActive,
+  setComposerAside,
   setCommentUi,
   threadById,
   useCommentUi,
@@ -214,7 +215,8 @@ function openComposer(composer: Picked): boolean {
   }
   showMargin();
   docComments.store.getState().setActive(null);
-  setCommentUi({ composer, activePlace: null, editing: null });
+  setComposerAside();
+  setCommentUi(state => ({ composer, composerOpened: state.composerOpened + 1, activePlace: null, editing: null }));
   return true;
 }
 

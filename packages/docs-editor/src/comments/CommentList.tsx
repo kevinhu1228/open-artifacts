@@ -11,6 +11,7 @@ import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
 import { revealThread } from './actions.ts';
 import { closeCommentList } from './list-view.ts';
+import { AsideCard } from './AsideCard.tsx';
 import { NewThreadCard } from './NewThreadCard.tsx';
 import { lookedAt, useNewestOnTab } from './reads.ts';
 import { type CommentFilter, type CommentScope, docComments, myName, setCommentUi, useCommentUi, useThreads } from './store.ts';
@@ -68,6 +69,7 @@ export function CommentList(): ReactNode {
   const files = useDocs(state => state.project?.files);
   const activeTab = useDocs(state => state.activeTab);
   const writing = useCommentUi(state => !!state.composer && state.composer.anchor.tab === activeTab);
+  const asides = useCommentUi(state => state.asides);
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (writing && list.current) list.current.scrollTop = 0;
@@ -186,7 +188,10 @@ export function CommentList(): ReactNode {
       </div>
       <div ref={list} className="flex min-h-0 flex-1 flex-col divide-y divide-chrome-line overflow-y-auto pb-6">
         {writing && <NewThreadCard flat />}
-        {groups.length === 0 && !writing ? (
+        {asides.map(aside => (
+          <AsideCard key={aside.key} aside={aside} flat />
+        ))}
+        {groups.length === 0 && !writing && !asides.length ? (
           <div className="py-10 text-center text-[13px] text-chrome-muted">{EMPTY_FILTER[filter]}</div>
         ) : (
           groups.map(group => (

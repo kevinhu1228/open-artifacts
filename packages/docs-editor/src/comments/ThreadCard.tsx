@@ -7,11 +7,11 @@ import { CircleCheck, UserRound } from 'lucide-react';
 import { type ReactNode, type Ref, type RefCallback, useCallback, useEffect, useState } from 'react';
 import { assignableIn, mentionsAgent, pressReactionThread, reply, replyGoesToAgent } from './actions.ts';
 import { type AssignStep, assignNoteText, assignSteps, assignedLabel } from './assign.ts';
-import { Composer, Initial, type SendBoxSpec, useAssignBox } from './Composer.tsx';
+import { Composer, EDITORS_ONLY_SEND_BOX, Initial, type SendBoxSpec, useAssignBox } from './Composer.tsx';
 import { Message } from './Message.tsx';
 import { commentDate, commentTime } from './time.ts';
 import { seen, useUnread } from './reads.ts';
-import { type Hold, agentName, canAskAgent, canComment, canRemoveAny, docComments, myName, setActive, useCommentUi } from './store.ts';
+import { type Hold, agentName, agentNeedsEditAccess, canAskAgent, canComment, canRemoveAny, docComments, myName, setActive, useCommentUi } from './store.ts';
 import { canDeleteThread, isOwn, reactionCount, resolvedWords } from './threads.ts';
 import { unreadIsReply } from './unread.ts';
 import { workingThreadOf } from '../presence/places.ts';
@@ -61,7 +61,7 @@ function AgentProgress({ thread }: { thread: CommentThread }): ReactNode {
     <div className="flex items-start gap-1.5 text-[12px] text-chrome-muted" role="status">
       <Initial name={name} agent size="md" />
       <div className="min-w-0 flex-1">
-        <span className="block truncate">{status === 'pending' && !taken ? queuedNote({ name, ...(agent?.wakesIdle !== undefined ? { wakesIdle: agent.wakesIdle } : {}) }) : thread.agent?.drafted ? draftedText(name).label : 'Working…'}</span>
+        <span className="block truncate">{status === 'pending' && !taken ? (agent?.busy ? `Queued while ${name} is busy` : queuedNote({ name, ...(agent?.wakesIdle !== undefined ? { wakesIdle: agent.wakesIdle } : {}) })) : thread.agent?.drafted ? draftedText(name).label : 'Working…'}</span>
         {session ? (
           <span data-agent-session="" title={session.tip} className="block truncate text-[11px] opacity-80">
             {session.text}
@@ -79,11 +79,15 @@ function ReplyBox({ thread }: { thread: CommentThread }): ReactNode {
   // The person's own "Send to agent" for this reply; until they set it, the box says where the reply would go.
   const [choice, setChoice] = useState<boolean | null>(null);
   useCommentUi(state => state.agent);
-  const setDraft = (text: string) => docComments.store.getState().setReply(thread.id, { text, send: false });
+  // The draft keeps where it would go, for Resolve's choices on the card.
+  const goesToAgent = (text: string, own: boolean | null) => canAskAgent() && (mentionsAgent(text) || (own ?? replyGoesToAgent(thread, text)));
+  const setDraft = (text: string) => docComments.store.getState().setReply(thread.id, { text, send: goesToAgent(text, choice) });
+  const choose = (send: boolean) => {
+    setChoice(send);
+    docComments.store.getState().setReply(thread.id, { text: draft, send: goesToAgent(draft, send) });
+  };
   const locked = mentionsAgent(draft);
-  const sendBox: SendBoxSpec | undefined = canAskAgent()
-    ? { checked: locked || (choice ?? replyGoesToAgent(thread, draft)), locked, onChange: setChoice }
-    : undefined;
+  const sendBox: SendBoxSpec | undefined = canAskAgent() ? { checked: goesToAgent(draft, choice), locked, onChange: choose } : agentNeedsEditAccess() ? EDITORS_ONLY_SEND_BOX : undefined;
   const assignBox = useAssignBox(sendBox?.checked ? null : assignableIn(draft));
   return (
     <div className="mt-3" onClick={event => event.stopPropagation()}>
@@ -211,6 +215,7 @@ function useSeenCard(id: string, news: boolean, cardRef: Ref<HTMLDivElement> | u
 export function ThreadCard({ thread, hold, open, inList = false, elsewhere = false, tabName, removablePlace, cardRef, onOpen }: ThreadCardProps): ReactNode {
   const news = useUnread(thread) > 0;
   const ref = useSeenCard(thread.id, news, cardRef);
+  const unsaved = useCommentUi(state => state.editing?.thread === thread.id);
   const [rootStep, ...steps] = assignSteps(thread);
   if (!rootStep) return null;
   const root = rootStep.message;
@@ -225,7 +230,7 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
     <div
       ref={ref}
       role="article"
-      aria-label={`Comment by ${root.author.name}${thread.label ? ` on “${thread.label}”` : ''}${resolved ? '. Resolved.' : ''}${assigned ? `. ${assigned}.` : ''}${unread}`}
+      aria-label={`Comment by ${root.author.name}${thread.label ? ` on “${thread.label}”` : ''}${resolved ? '. Resolved.' : ''}${assigned ? `. ${assigned}.` : ''}${unsaved ? '. Unsaved edit.' : ''}${unread}`}
       aria-description={elsewhere && !open ? 'Enter opens this comment in its tab. The Up and Down arrows move between comments.' : undefined}
       data-comment-card={thread.id}
       data-unread={news ? '' : undefined}
@@ -296,6 +301,11 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
       {!open && replies ? (
         <div className="mt-2 pl-[30px] text-[12px] font-medium text-chrome-muted">
           {replies === 1 ? '1 reply' : `${replies} replies`}
+        </div>
+      ) : null}
+      {!open && unsaved ? (
+        <div className="mt-2 pl-[30px] text-[12px] text-chrome-muted" data-unsaved-edit="">
+          Unsaved edit
         </div>
       ) : null}
       {open ? (

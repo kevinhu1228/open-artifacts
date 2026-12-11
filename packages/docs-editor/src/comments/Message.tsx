@@ -4,14 +4,14 @@ import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSu
 import { ConfirmDialog, cn } from '@openartifactsai/ui';
 import { Check, Ellipsis, RotateCcw } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { assignThread, copyLink, editMessage, remove, removePlace, resolve } from './actions.ts';
+import { assignThread, copyLink, editMessage, remove, removePlace, reply, resolve } from './actions.ts';
 import { assignCandidates, assigneeOf } from './assign.ts';
 import { Composer, Initial, useMentionCandidates } from './Composer.tsx';
 import { hasMarkdown, inlineOnly, parseCommentMarkdown } from './markdown.ts';
 import { MarkdownBlocks, MarkdownInline, MentionChip } from './markdown-view.tsx';
 import { splitMentions } from './mentions.ts';
 import { ReactionButton, ReactionPills } from './Reactions.tsx';
-import { canComment, canRemoveAny, myName, setCommentUi, useCommentUi } from './store.ts';
+import { canComment, canRemoveAny, docComments, myName, setCommentUi, useCommentUi } from './store.ts';
 import { canDeleteMessage, canDeleteThread, canEditMessage, isReactionThread } from './threads.ts';
 import { commentDate, commentTime } from './time.ts';
 
@@ -180,19 +180,7 @@ export function Message({ thread, message, root, open, removablePlace }: Message
                 </ChromeButton>
               </Tip>
             ) : (
-              <Tip label="Resolve" side="top">
-                <ChromeButton
-                  square
-                  aria-label="Resolve"
-                  className="size-6 text-chrome-muted hover:text-chrome-accent"
-                  onClick={event => {
-                    event.stopPropagation();
-                    void resolve(thread.id, true);
-                  }}
-                >
-                  <Check className="size-4" />
-                </ChromeButton>
-              </Tip>
+              <ResolveButton thread={thread} />
             )
           ) : null}
         </div>
@@ -237,5 +225,45 @@ export function Message({ thread, message, root, open, removablePlace }: Message
         onConfirm={stopEditing}
       />
     </div>
+  );
+}
+
+/**
+ * Resolve on a thread's first message. With a reply typed and not sent it asks first: the reply can go too (and the
+ * thread stays open when the reply goes to the agent, which will answer), or the thread is resolved and the reply kept.
+ */
+function ResolveButton({ thread }: { thread: CommentThread }): ReactNode {
+  const pending = docComments.store(state => state.replies[thread.id]);
+  const [open, setOpen] = useState(false);
+  const button = (
+    <ChromeButton
+      square
+      aria-label="Resolve"
+      className="size-6 text-chrome-muted hover:text-chrome-accent"
+      onClick={event => {
+        event.stopPropagation();
+        if (!pending?.text.trim()) void resolve(thread.id, true);
+      }}
+    >
+      <Check className="size-4" />
+    </ChromeButton>
+  );
+  if (!pending?.text.trim()) {
+    return (
+      <Tip label="Resolve" side="top">
+        {button}
+      </Tip>
+    );
+  }
+  const { text, send } = pending;
+  return (
+    <ChromeMenu open={open} onOpenChange={setOpen} trigger={button} side="top" align="end" tip={{ label: 'Resolve' }}>
+      {send ? (
+        <ChromeMenuItem onSelect={() => void reply(thread.id, text, true)}>Send and keep open</ChromeMenuItem>
+      ) : (
+        <ChromeMenuItem onSelect={() => void reply(thread.id, text, false).then(sent => (sent ? resolve(thread.id, true) : undefined))}>Send and resolve</ChromeMenuItem>
+      )}
+      <ChromeMenuItem onSelect={() => void resolve(thread.id, true)}>Resolve without sending</ChromeMenuItem>
+    </ChromeMenu>
   );
 }

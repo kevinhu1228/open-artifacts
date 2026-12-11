@@ -34,6 +34,7 @@ import { leaveText } from './focus-keys.ts';
 import { foldPlugin, toggleFoldHere } from './fold.ts';
 import { docInputRules } from './input-rules.ts';
 import { schema } from './schema.ts';
+import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
 import { FitTableView } from '../tables/view.ts';
 
 const { nodes } = schema;
@@ -142,10 +143,11 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Shift-Enter': splitCodeBlock,
     'Shift-Enter': hardBreak,
     Enter: enter,
-    Tab: chainCommands(titleToBody, goToNextCell(1), indent, () => true),
-    'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), outdent, () => true),
-    'Mod-]': indent,
-    'Mod-[': outdent,
+    Tab: chainCommands(titleToBody, goToNextCell(1), indent, paragraphIndentCommand(1), () => true),
+    'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), outdent, paragraphIndentCommand(-1), () => true),
+    'Mod-]': chainCommands(indent, paragraphIndentCommand(1)),
+    'Mod-[': chainCommands(outdent, paragraphIndentCommand(-1)),
+    ...STYLE_KEYS,
     'Mod-f': action(() => actions.find('find')),
     'Mod-Shift-h': action(() => actions.find('replace')),
     'Mod-/': action(actions.shortcuts),

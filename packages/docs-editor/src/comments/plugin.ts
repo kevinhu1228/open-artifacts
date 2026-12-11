@@ -13,7 +13,7 @@ import { useDocs } from '../app/store.ts';
 import { type DocAnchor, anchorRanges, serializeAnchor, withPlace } from './anchor.ts';
 import { idsOfRange, rangeOfBlock, rangeOfIds, textUnits, unitRange, unitsCovering } from './anchor-map.ts';
 import { isReactionThread } from './threads.ts';
-import { type Hold, NEW_THREAD, canComment, docComments, setActive, setCommentUi, threadById, useCommentUi } from './store.ts';
+import { ASIDE, type Hold, NEW_THREAD, canComment, docComments, setActive, setCommentUi, threadById, useCommentUi } from './store.ts';
 
 /** One marked range of a thread (or of the composer, {@link NEW_THREAD}). */
 export interface MarkedRange {
@@ -112,14 +112,17 @@ function recordCopy(view: EditorView): void {
   const units = textUnits(view.state.doc, from, to);
   const hits: Clip['hits'] = [];
   for (const range of state.ranges) {
-    if (range.kind !== 'words' || range.id === NEW_THREAD || range.from < from || range.to > to) continue;
+    if (range.kind !== 'words' || isDraft(range.id) || range.from < from || range.to > to) continue;
     const covered = unitsCovering(units, range.from, range.to);
     if (covered && !hits.some(hit => hit.thread === range.id && hit.start === covered[0])) hits.push({ thread: range.id, start: covered[0], end: covered[1] });
   }
   clip = { tab: state.tab, text: units.text, hits };
 }
 
-/** The threads that hang on a tab (and the composer's words), as the margin shows them. */
+/** Marks of comments not posted yet: the composer's, and those set aside. */
+const isDraft = (id: string): boolean => id === NEW_THREAD || id.startsWith(ASIDE);
+
+/** The threads that hang on a tab (and the words of comments being written), as the margin shows them. */
 function anchorsOf(tab: string): Array<{ id: string; anchor: DocAnchor; visible: boolean; light?: boolean }> {
   const { threads, active } = docComments.store.getState();
   const out: Array<{ id: string; anchor: DocAnchor; visible: boolean; light?: boolean }> = [];
@@ -127,8 +130,9 @@ function anchorsOf(tab: string): Array<{ id: string; anchor: DocAnchor; visible:
     const anchor = docComments.anchorOf(thread);
     if (anchor.tab === tab) out.push({ id: thread.id, anchor, visible: thread.status === 'open' || thread.id === active, light: isReactionThread(thread) });
   }
-  const composer = useCommentUi.getState().composer;
+  const { composer, asides } = useCommentUi.getState();
   if (composer && composer.anchor.tab === tab) out.push({ id: NEW_THREAD, anchor: composer.anchor, visible: true });
+  for (const aside of asides) if (aside.composer.anchor.tab === tab) out.push({ id: `${ASIDE}${aside.key}`, anchor: aside.composer.anchor, visible: true });
   return out;
 }
 
@@ -152,7 +156,7 @@ class CommentsView {
     const tab = this.tab;
     if (tab) queueMicrotask(() => !this.destroyed && view.dispatch(view.state.tr.setMeta(commentsKey, { type: 'tab', tab } satisfies CommentsMeta)));
     this.stops.push(docComments.store.subscribe((next, before) => (next.threads !== before.threads || next.active !== before.active) && this.schedule()));
-    this.stops.push(useCommentUi.subscribe((next, before) => next.composer !== before.composer && this.schedule()));
+    this.stops.push(useCommentUi.subscribe((next, before) => (next.composer !== before.composer || next.asides !== before.asides) && this.schedule()));
     this.stops.push(useDocs.subscribe((next, before) => next.comments !== before.comments && this.schedule()));
     try {
       this.stops.push(docClient().onShadow(shadowTab => shadowTab === this.tab && this.schedule()));
@@ -212,7 +216,7 @@ class CommentsView {
             if (inStep) lost = true;
           }
         }
-        if (lost && id !== NEW_THREAD) this.reanchor(id, anchor, found);
+        if (lost && !isDraft(id)) this.reanchor(id, anchor, found);
       } else if (anchor.kind === 'cell' || anchor.kind === 'block') {
         const at = rangeOfBlock(doc, anchor.kind === 'cell' ? anchor.cell : anchor.block);
         if (at && (anchor.kind === 'cell') === (at.node.type.name === 'cell')) found.push({ id, place: null, kind: anchor.kind, from: at.from, to: at.to });
@@ -297,7 +301,7 @@ export function rangeAt(state: EditorState, pos: number): MarkedRange | null {
   const ranges = commentsKey.getState(state)?.ranges ?? [];
   let best: MarkedRange | null = null;
   for (const range of ranges) {
-    if (range.id === NEW_THREAD || pos < range.from || pos > range.to) continue;
+    if (isDraft(range.id) || pos < range.from || pos > range.to) continue;
     if (!best || range.to - range.from < best.to - best.from) best = range;
   }
   return best;

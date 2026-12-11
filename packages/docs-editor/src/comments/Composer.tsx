@@ -28,7 +28,12 @@ export interface SendBoxSpec {
   locked?: boolean;
   /** A checked box shows the `@agent` tag in front of the text (a new comment). */
   tag?: boolean;
+  /** The viewer cannot send comments to the agent: unchecked and disabled, and says why. */
+  editorsOnly?: boolean;
 }
+
+/** The send box of a viewer who may comment but not send to the agent. */
+export const EDITORS_ONLY_SEND_BOX: SendBoxSpec = { checked: false, onChange: () => {}, editorsOnly: true };
 
 /** "Assign to {who}": the text @mentions one person, and does not go to the agent. */
 export interface AssignBoxSpec {
@@ -62,7 +67,7 @@ const COUNT_FROM = COMMENT_TEXT_MAX - 500;
 export function Composer({ value, onChange, onSubmit, onCancel, label, placeholder, submitLabel, busy = false, autoFocus = false, compact = false, sendBox, assignBox }: ComposerProps): ReactNode {
   const field = useRef<HTMLTextAreaElement>(null);
   const tagRef = useRef<HTMLSpanElement>(null);
-  const tagged = !!sendBox?.tag && sendBox.checked && !sendBox.locked;
+  const tagged = !!sendBox?.tag && sendBox.checked && !sendBox.locked && !sendBox.editorsOnly;
   const [tagWidth, setTagWidth] = useState(0);
   const candidates = useMentionCandidates();
   const [caret, setCaret] = useState(value.length);
@@ -296,7 +301,7 @@ function AssignBox({ box, disabled }: { box: AssignBoxSpec; disabled: boolean })
 function SendBox({ box, disabled }: { box: SendBoxSpec; disabled: boolean }): ReactNode {
   const name = agentName();
   const control = (
-    <label className={cn('mr-auto flex h-6 min-w-0 items-center gap-1.5 text-[12px] text-chrome-muted select-none', box.locked || disabled ? 'cursor-default' : 'cursor-pointer hover:text-chrome-fg')}
+    <label className={cn('mr-auto flex h-6 min-w-0 items-center gap-1.5 text-[12px] text-chrome-muted select-none', box.locked || box.editorsOnly || disabled ? 'cursor-default' : 'cursor-pointer hover:text-chrome-fg')}
       // The text box keeps the focus (a reply box hides its buttons without it).
       onMouseDown={event => event.preventDefault()}
       data-send-to-agent=""
@@ -305,14 +310,14 @@ function SendBox({ box, disabled }: { box: SendBoxSpec; disabled: boolean }): Re
         type="checkbox"
         className="size-3.5 shrink-0 accent-[var(--color-chrome-accent)]"
         checked={box.checked}
-        disabled={disabled || box.locked}
+        disabled={disabled || box.locked || box.editorsOnly}
         onChange={event => box.onChange(event.target.checked)}
       />
       <span className="truncate">Send to {name}</span>
     </label>
   );
-  return box.locked ? (
-    <Tip label={`Your comment mentions @${name}. Remove the mention to uncheck.`} side="bottom">
+  return box.editorsOnly || box.locked ? (
+    <Tip label={box.editorsOnly ? `Only people with edit access can send a comment to ${name}.` : `Your comment mentions @${name}. Remove the mention to uncheck.`} side="bottom">
       {control}
     </Tip>
   ) : (

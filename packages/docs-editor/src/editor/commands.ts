@@ -78,7 +78,7 @@ export const toggleStrike = toggleMark(marks.strike!);
 export const toggleCode = toggleMark(marks.code!);
 
 /** Sets (or, with null, clears) a mark that carries a value over the selection, or for what is typed next. */
-function setValueMark(type: MarkType, attrs: Attrs | null): Command {
+export function setValueMark(type: MarkType, attrs: Attrs | null): Command {
   return (state, dispatch) => {
     const { from, to, empty } = state.selection;
     if (!dispatch) return true;

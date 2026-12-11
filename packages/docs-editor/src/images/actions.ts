@@ -56,7 +56,7 @@ function update(view: EditorView, pos: number, attrs: Attrs): void {
 export function setImageSize(target: ImageTarget, size: ImageSize): void {
   const found = findTarget(target);
   if (!found) {
-    toast.add({ title: 'Couldn’t set the image size. The image was changed or deleted.' });
+    toast.add({ title: 'Couldn’t set the image size. The image was changed or removed.' });
     return;
   }
   if (found.node.attrs.width !== size) update(found.view, found.pos, { width: size });
@@ -78,7 +78,7 @@ export function deleteImage(target: ImageTarget): void {
   tr.setSelection(Selection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size))));
   view.dispatch(tr.scrollIntoView());
   view.focus();
-  announce('Image deleted');
+  announce('Image removed');
 }
 
 export function openAltText(target: ImageTarget): void {
@@ -93,7 +93,7 @@ export function saveAltText(target: ImageTarget, text: string): boolean {
   if (!alt) return false;
   const found = findTarget(target);
   if (!found) {
-    toast.add({ title: 'Couldn’t save alt text. The image was deleted.' });
+    toast.add({ title: 'Couldn’t save alt text. The image was removed.' });
     return true;
   }
   if (found.node.attrs.alt !== alt) update(found.view, found.pos, { alt: alt.slice(0, ALT_MAX) });

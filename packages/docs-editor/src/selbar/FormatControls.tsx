@@ -1,4 +1,4 @@
-/** The selection toolbar's formatting: text style, marks, colour and highlight, lists, indent and link. */
+/** The selection toolbar's formatting: text style and size, marks, colour and highlight, lists, spacing, alignment and indent, and link. */
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, type ChromeSide, ToolButton } from '@openartifactsai/editor-kit/react';
 import {
   Bold,
@@ -36,15 +36,9 @@ import { type FormatState, runOnEditor } from '../editor/format.ts';
 import { TEXT_COLORS, type TextColor } from '../editor/schema.ts';
 import { formatChord } from './chords.ts';
 import { startLinkEdit } from './links.ts';
+import { AlignMenu, SpacingMenu, StyleMenu, UnderlineControls } from './StyleControls.tsx';
 
 const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
-
-const STYLES: ReadonlyArray<{ style: BlockStyle; label: string; short: string; chord: string; className: string }> = [
-  { style: 'paragraph', label: 'Text', short: 'Text', chord: 'Mod-Alt-0', className: '' },
-  { style: 'h1', label: 'Heading 1', short: 'H1', chord: 'Mod-Alt-1', className: 'text-[17px] font-semibold' },
-  { style: 'h2', label: 'Heading 2', short: 'H2', chord: 'Mod-Alt-2', className: 'text-[15px] font-semibold' },
-  { style: 'h3', label: 'Heading 3', short: 'H3', chord: 'Mod-Alt-3', className: 'font-semibold' },
-];
 
 const MARKS: ReadonlyArray<{ key: 'bold' | 'italic' | 'underline' | 'strike' | 'code'; label: string; chord: string; icon: ReactNode; command: Command }> = [
   { key: 'bold', label: 'Bold', chord: 'Mod-b', icon: <Bold {...ICON} />, command: toggleBold },
@@ -69,29 +63,6 @@ export interface MenuHold {
 }
 
 const run = (command: Command) => () => void runOnEditor(command);
-
-function TextStyleMenu({ format, hold }: { format: FormatState; hold: MenuHold }): ReactNode {
-  const current = STYLES.find(item => item.style === format.block);
-  const shown = current?.label ?? (format.block?.startsWith('h') ? `Heading ${format.block.slice(1)}` : 'Text');
-  return (
-    <ChromeMenu
-      tip={{ label: 'Text style', side: hold.side }}
-      onOpenChange={open => hold.onMenu('style', open)}
-      trigger={
-        <ChromeButton aria-label={`${shown}, text style`} className="gap-0.5 pl-2 pr-1">
-          <span className="min-w-[4.5rem] truncate text-left">{shown}</span>
-          <ChevronDown className="size-4 shrink-0 text-chrome-muted" strokeWidth={1.5} />
-        </ChromeButton>
-      }
-    >
-      {STYLES.map(item => (
-        <ChromeMenuItem key={item.style} checked={item.style === format.block} shortcut={formatChord(item.chord)} onSelect={run(setBlockStyle(item.style))}>
-          <span className={item.className}>{item.label}</span>
-        </ChromeMenuItem>
-      ))}
-    </ChromeMenu>
-  );
-}
 
 function ColorSwatch({ color }: { color: TextColor | null }): ReactNode {
   return (
@@ -172,37 +143,40 @@ export interface FormatControlsProps {
   divider: ReactNode;
 }
 
-export function IndentControls({ hold, canIndent, canOutdent }: Pick<FormatControlsProps, 'hold' | 'canIndent' | 'canOutdent'>): ReactNode {
-  return (
-    <>
-      <ToolButton size="md" tipSide={hold.side} label="Decrease indent" shortcut={formatChord('Mod-[')} icon={<IndentDecrease {...ICON} />} disabled={!canOutdent} onClick={run(outdent)} />
-      <ToolButton size="md" tipSide={hold.side} label="Increase indent" shortcut={formatChord('Mod-]')} icon={<IndentIncrease {...ICON} />} disabled={!canIndent} onClick={run(indent)} />
-    </>
-  );
-}
-
-/** Text style (not in a table), the marks and colour, the list kind and the link. */
+/** Text style (not in a table), the marks and colour, the list kind, spacing and alignment, and the link. */
 export function FormatControls({ format, hold, inList, canIndent, canOutdent, divider }: FormatControlsProps): ReactNode {
+  const mark = (key: (typeof MARKS)[number]['key']) => {
+    const item = MARKS.find(each => each.key === key)!;
+    return (
+      <ToolButton
+        key={key}
+        size="md"
+        tipSide={hold.side}
+        label={item.label}
+        shortcut={formatChord(item.chord)}
+        icon={item.icon}
+        pressed={format[key]}
+        onClick={run(item.command)}
+      />
+    );
+  };
   return (
     <>
-      {inList ? <IndentControls hold={hold} canIndent={canIndent} canOutdent={canOutdent} /> : null}
-      {!format.inTable ? <TextStyleMenu format={format} hold={hold} /> : null}
-      {inList || !format.inTable ? divider : null}
-      {MARKS.map(mark => (
-        <ToolButton
-          key={mark.key}
-          size="md"
-          tipSide={hold.side}
-          label={mark.label}
-          shortcut={formatChord(mark.chord)}
-          icon={mark.icon}
-          pressed={format[mark.key]}
-          onClick={run(mark.command)}
-        />
-      ))}
+      {!format.inTable ? (
+        <>
+          <StyleMenu format={format} hold={hold} />
+          {divider}
+        </>
+      ) : null}
+      {mark('bold')}
+      {mark('italic')}
+      <UnderlineControls format={format} hold={hold} />
+      {mark('code')}
       <ColorMenu format={format} hold={hold} />
       {divider}
       <ListMenu format={format} hold={hold} />
+      <SpacingMenu hold={hold} />
+      <AlignMenu hold={hold} inList={inList} canIndent={canIndent} canOutdent={canOutdent} listIndent={indent} listOutdent={outdent} />
       {divider}
       <ToolButton size="md" tipSide={hold.side} label="Link" shortcut={formatChord('Mod-k')} icon={<Link2 {...ICON} />} pressed={format.link !== null} onClick={() => void startLinkEdit()} />
     </>

@@ -14,6 +14,8 @@ describe('chords', () => {
   it('shows chords for the platform', () => {
     assert.equal(formatChord('Mod-Alt-m', true), '⌘⌥M');
     assert.equal(formatChord('Mod-Alt-m', false), 'Ctrl+Alt+M');
+    assert.equal(formatChord('Shift-Tab', true), '⇧⇥');
+    assert.equal(formatChord('Tab', false), 'Tab');
     assert.equal(formatChord('Mod-Shift-8', false), 'Ctrl+Shift+8');
     assert.equal(formatChord('Mod-]', true), '⌘]');
     assert.equal(formatChord('Mod-Alt-Enter', true), '⌘⌥↵');

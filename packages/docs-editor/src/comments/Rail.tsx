@@ -19,10 +19,11 @@ import { marginFloor } from '../margin/floor.ts';
 import { type MarkerRow, markerRows, stackCards } from '../margin/stack.ts';
 import { CommentList } from './CommentList.tsx';
 import { cancelComposer } from './actions.ts';
+import { AsideCard } from './AsideCard.tsx';
 import { NewThreadCard } from './NewThreadCard.tsx';
 import { useAnyUnread } from './reads.ts';
 import { type MarkedRange, liveRanges, rangesOf } from './plugin.ts';
-import { type Hold, NEW_THREAD, docComments, setActive, useCommentUi, useThreads } from './store.ts';
+import { ASIDE, type AsideDraft, type Hold, NEW_THREAD, docComments, reopenAside, setActive, useCommentUi, useThreads } from './store.ts';
 import { ReactionChip, ThreadCard } from './ThreadCard.tsx';
 import { isReactionThread } from './threads.ts';
 
@@ -95,12 +96,14 @@ interface MarginItem {
   id: string;
   thread: CommentThread | null;
   card?: ColumnCard;
+  aside?: AsideDraft;
 }
 
 function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const threads = useThreads(state => state.threads);
   const active = useThreads(state => state.active);
   const composer = useCommentUi(state => state.composer);
+  const asides = useCommentUi(state => state.asides);
   const activePlace = useCommentUi(state => state.activePlace);
   const holds = useCommentUi(state => (state.placed.tab === tab ? state.placed.holds : null));
   const editor = useEditor(useShallow(state => ({ view: state.view, state: state.state, tab: state.tab })));
@@ -122,9 +125,10 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
       out.push({ id: thread.id, thread });
     }
     if (composer && composer.anchor.tab === tab) out.push({ id: NEW_THREAD, thread: null });
+    for (const aside of asides) if (aside.composer.anchor.tab === tab) out.push({ id: `${ASIDE}${aside.key}`, thread: null, aside });
     for (const feed of Object.values(feeds)) for (const card of feed.cards) out.push({ id: card.id, thread: null, card });
     return out;
-  }, [ready, threads, holds, active, composer, tab, feeds]);
+  }, [ready, threads, holds, active, composer, asides, tab, feeds]);
 
   const layer = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLDivElement>());
@@ -276,7 +280,9 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const openItem = (id: string, open: boolean) => {
     const item = byId.get(id);
     if (item?.card) item.card.select(open);
-    else if (item?.thread) setActive(open ? id : null);
+    else if (item?.aside) {
+      if (open) reopenAside(item.aside.key);
+    } else if (item?.thread) setActive(open ? id : null);
   };
   // A marker opens the first of its cards, then the next; on its only card, open, it closes it. A reaction is pressed
   // where it shows.
@@ -324,6 +330,8 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
                 item.card.render(open)
               ) : item.thread ? (
                 <MarginCard thread={item.thread} hold={holds?.[item.id]} open={open} place={activePlace} />
+              ) : item.aside ? (
+                <AsideCard aside={item.aside} />
               ) : (
                 <NewThreadCard />
               )}
@@ -354,7 +362,8 @@ function Marker({ row, items, open, onChoose }: { row: MarkerRow; items: Readonl
   // A card that names itself (a folded section's suggestions) says so when nothing else shares its line.
   const own = ids.length === 1 ? items.get(ids[0]!)?.card?.label?.() : undefined;
   const news = useAnyUnread(ids);
-  const name = `${own ?? `${label} on this line`}${news ? ', new activity' : ''}`;
+  const unsaved = useCommentUi(state => !!state.editing && ids.includes(state.editing.thread));
+  const name = `${own ?? `${label} on this line`}${news ? ', new activity' : ''}${unsaved ? ', unsaved edit' : ''}`;
   return (
     <div className="absolute right-3 flex items-center gap-1" style={{ top: row.top, height: MARKER_HEIGHT }} data-margin-marker={row.ids.join(' ')}>
       {reactions.map(thread => (

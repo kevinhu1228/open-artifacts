@@ -13,6 +13,8 @@ export interface FormatState {
   code: boolean;
   highlight: boolean;
   textColor: TextColor | null;
+  /** The font set on the text at the selection's start; null when it has the doc's font. */
+  font: string | null;
   block: BlockStyle | null;
   list: ListKind | null;
   link: { from: number; to: number; href: string } | null;
@@ -32,6 +34,7 @@ export function readFormat(state: EditorState): FormatState {
     code: markActive(state, marks.code!),
     highlight: markActive(state, marks.highlight!),
     textColor: (markAttr(state, marks.textColor!, 'color') as TextColor | null) ?? null,
+    font: (markAttr(state, marks.fontFamily!, 'font') as string | null) ?? null,
     block: blockStyle(state),
     list: listKind(state),
     link: linkAt(state),

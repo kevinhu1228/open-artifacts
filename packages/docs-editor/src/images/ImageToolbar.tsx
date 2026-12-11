@@ -1,4 +1,4 @@
-/** The bar over a selected picture: Crop, and a menu to copy or download it, describe it, size it, replace it or delete it. */
+/** The bar over a selected picture: Replace, Crop, and a menu to copy or download it, describe it, size it or remove it. */
 import { Card, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton } from '@openartifactsai/editor-kit/react';
 import { assertMayExport, saveFile } from '@openartifactsai/editor-kit';
 import { Copy, Crop, Download, Ellipsis, ImageUp, Maximize2, Trash2, Type } from 'lucide-react';
@@ -68,6 +68,11 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
       }} onBlur={leave} data-image-bar="">
       {writable ? (
         <>
+          {canAddImages() ? (
+            <TipButton tip="Replace image" aria-label="Replace image" square onClick={() => void replaceImage(found?.pos ?? target.pos)}>
+              <ImageUp className="size-4" strokeWidth={1.75} />
+            </TipButton>
+          ) : null}
           <TipButton tip="Crop" aria-label="Crop image" square onClick={() => startCrop(target)}>
             <Crop className="size-4" strokeWidth={1.75} />
           </TipButton>
@@ -105,14 +110,9 @@ export function ImageToolbar({ target, box, writable, onMenu }: { target: ImageT
                 </ChromeMenuItem>
               ))}
             </ChromeSubmenu>
-            {canAddImages() ? (
-              <ChromeMenuItem icon={<ImageUp className="size-4" />} onSelect={() => void replaceImage(found?.pos ?? target.pos)}>
-                Replace image
-              </ChromeMenuItem>
-            ) : null}
             <ChromeMenuSeparator />
             <ChromeMenuItem danger icon={<Trash2 className="size-4" />} onSelect={() => deleteImage(target)}>
-              Delete image
+              Remove image
             </ChromeMenuItem>
           </>
         ) : null}

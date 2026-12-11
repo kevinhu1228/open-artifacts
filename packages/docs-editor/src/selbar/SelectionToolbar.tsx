@@ -148,6 +148,10 @@ function SelectionBar({ view, state, offered, formatting, onMenu, onFocusChange,
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusChange(false);
       }}
     >
+      {formatting ? (
+        <FormatControls format={format} hold={hold} inList={inList} canIndent={indent(state)} canOutdent={outdent(state)} divider={divider} />
+      ) : null}
+      {formatting && offered.length ? divider : null}
       {offered.map(({ key, action }) => {
         const Icon = action.icon;
         return (
@@ -164,12 +168,6 @@ function SelectionBar({ view, state, offered, formatting, onMenu, onFocusChange,
           />
         );
       })}
-      {formatting ? (
-        <>
-          {offered.length ? divider : null}
-          <FormatControls format={format} hold={hold} inList={inList} canIndent={indent(state)} canOutdent={outdent(state)} divider={divider} />
-        </>
-      ) : null}
     </Card>
   );
 }

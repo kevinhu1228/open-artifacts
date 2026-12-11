@@ -1,6 +1,6 @@
 /**
  * The insert tools at the foot of the page: a table, a picture, a checklist and a dropdown, then More with the doc's
- * word count, the rest of the slash menu's blocks, and the page's width.
+ * word count, the rest of the slash menu's blocks, the doc's fonts and the page's width.
  */
 import { announce } from '@openartifactsai/editor-kit';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ToolButton } from '@openartifactsai/editor-kit/react';
@@ -9,6 +9,7 @@ import { Fragment, type ReactNode } from 'react';
 import { useDisplay, useDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { writeDisplay } from '../page/display.ts';
+import { FontStylesSubmenu } from '../page/FontControl.tsx';
 import { WordCount } from '../topbar/DocMenu.tsx';
 import { ItemIcon } from './icons.tsx';
 import { useCanPickImage } from './image.ts';
@@ -55,6 +56,7 @@ export function InsertBar(): ReactNode {
         <WordCount />
         <MoreItems />
         <ChromeMenuSeparator />
+        <FontStylesSubmenu />
         <PageWidthItem />
       </ChromeMenu>
     </div>

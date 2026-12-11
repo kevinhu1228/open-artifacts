@@ -81,7 +81,8 @@ describe('edits the server won’t take', () => {
     assert.match(droppedNotice('hi').description, /^“hi” couldn’t be saved: the text it went into had changed\.$/);
     assert.equal(rescueWords('asking', true).title, 'Some text isn’t saved');
     assert.equal(rescueWords('restored', true).body, 'Your text is saved again. Reload the page to keep editing.');
-    assert.match(rescueWords('refused', true).body, /wasn’t changed\. .* To try again, use “Restore the document…” at the top of the page\.$/);
+    assert.match(rescueWords('refused', true).body, /wasn’t changed\. .* To try again, close this dialog, then choose “Save document” at the top of the page\.$/);
+    assert.equal(rescueWords('asking', false, true).who, 'People who can edit or comment will see what you save, but people with view-only access may not be able to open the document.');
     assert.doesNotMatch(rescueWords('refused', false).body, /To try again/);
     assert.match(rescueWords('changed_since', true).body, /^Something changed while you were deciding/);
   });

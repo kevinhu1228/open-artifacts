@@ -13,9 +13,32 @@ interface ZoomState {
   zoom: Zoom;
   /** The factor "fit" works out to for the space the page has now. */
   fit: number;
+  /** ⌘= ⌘- ⌘0 are the browser's (they enlarge everything), not the page's zoom. Kept in this browser. */
+  keysLeft: boolean;
 }
 
-export const useZoom = create<ZoomState>()(() => ({ zoom: 100, fit: 1 }));
+const KEYS_LEFT = 'open-artifacts.docs.zoom-keys-left';
+
+function rememberedKeysLeft(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(KEYS_LEFT) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export const useZoom = create<ZoomState>()(() => ({ zoom: 100, fit: 1, keysLeft: rememberedKeysLeft() }));
+
+/** Leaves the zoom keys to the browser (`true`), or has them zoom the page. */
+export function setZoomKeysLeft(keysLeft: boolean): void {
+  useZoom.setState({ keysLeft });
+  try {
+    if (keysLeft) globalThis.localStorage?.setItem(KEYS_LEFT, '1');
+    else globalThis.localStorage?.removeItem(KEYS_LEFT);
+  } catch {
+    // Not kept: the choice lasts while the page is open.
+  }
+}
 
 export function setZoom(zoom: Zoom): void {
   useZoom.setState({ zoom });
@@ -54,3 +77,41 @@ export function watchFit(scroller: HTMLElement, page: HTMLElement): () => void {
   observer.observe(page);
   return () => observer.disconnect();
 }
+
+/** The step after `percent` going in or out; `undefined` past the last one. Pure. */
+export function zoomStep(percent: number, direction: 'in' | 'out'): number | undefined {
+  return direction === 'in' ? ZOOM_STEPS.find(step => step > percent) : ZOOM_STEPS.findLast(step => step < percent);
+}
+
+export interface ZoomKeyPress {
+  key: string;
+  code?: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+}
+
+/**
+ * What a key press asks of the zoom at `percent`: ⌘= or ⌘+ in, ⌘- out, ⌘0 back to 100% (at 100% it stays the
+ * browser's). Ctrl on other systems. Pure.
+ */
+export function zoomKeyOf(event: ZoomKeyPress, percent: number): 'in' | 'out' | 'reset' | null {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return null;
+  if (event.key === '=' || event.key === '+') return 'in';
+  if (event.key === '-') return 'out';
+  // A layout whose 0 key types something else still has the digit row's 0.
+  const zero = event.key === '0' || (event.code === 'Digit0' && event.key.length === 1 && event.key > '~');
+  return zero && percent !== 100 ? 'reset' : null;
+}
+
+/** The percent the page is drawn at. */
+export const zoomPercent = (zoom: Zoom, fit: number): number => Math.round(zoomFactor(zoom, fit) * 100);
+
+/** Zooms one step in or out, or back to 100%; returns the zoom it ends at, `undefined` at an end. */
+export function zoomBy(direction: 'in' | 'out' | 'reset'): number | undefined {
+  const { zoom, fit } = useZoom.getState();
+  const next = direction === 'reset' ? 100 : zoomStep(zoomPercent(zoom, fit), direction);
+  if (next !== undefined) setZoom(next);
+  return next;
+}
+
