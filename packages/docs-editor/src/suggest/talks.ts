@@ -5,7 +5,8 @@
 import { proposalParts } from '@openartifactsai/docs-core';
 import type { DocAnchor, TalkGone } from '../comments/anchor.ts';
 import { PLAIN, closedTalkLine, withTalkClosed } from './talk-line.ts';
-import { docComments } from '../comments/store.ts';
+import { agentName, docComments } from '../comments/store.ts';
+import { onAgentWithdrew } from '../app/doc-client.ts';
 import { usePeopleNames } from '../app/people.ts';
 import { getDocs, useDocs } from '../app/store.ts';
 import { useOpenSuggestions } from './model.ts';
@@ -26,13 +27,15 @@ export function useClosedTalkLine(anchor: DocAnchor): string | null {
   if (!talk) return null;
   // Open again (a version restored, the agent took the decision back): pending wins over what was kept.
   if (pending === true) return null;
-  if (talk.closed) return closedTalkLine(talk.closed, talk.closed.by && talk.closed.by === me?.id ? me.name : named);
+  if (talk.closed) return closedTalkLine(talk.closed, talk.closed.by === AGENT ? agentName() : talk.closed.by && talk.closed.by === me?.id ? me.name : named);
   return pending === false ? PLAIN.closed : null;
 }
 
-async function markTalks(ids: readonly string[], gone: TalkGone | null): Promise<void> {
+/** Who withdrew a talk's suggestion when the agent did: its name is read when the line is shown. */
+const AGENT = 'agent';
+
+async function markTalks(ids: readonly string[], gone: TalkGone | null, by = getDocs().me?.id): Promise<void> {
   const wanted = new Set(ids);
-  const by = getDocs().me?.id;
   for (const thread of docComments.store.getState().threads) {
     const anchor = docComments.anchorOf(thread);
     if (!anchor.talk || !wanted.has(anchor.talk.suggestion)) continue;
@@ -46,3 +49,8 @@ export const closeTalks = (ids: readonly string[], verdict: Verdict): Promise<vo
 
 /** The talks on suggestions open again (their decision taken back) are open talks again. */
 export const reopenTalks = (ids: readonly string[]): Promise<void> => markTalks(ids, null);
+
+/** The talks on suggestions the agent withdrew say so. */
+export function watchAgentWithdrawals(): () => void {
+  return onAgentWithdrew(ids => void markTalks(ids, 'withdrawn', AGENT));
+}

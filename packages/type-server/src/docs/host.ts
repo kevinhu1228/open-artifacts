@@ -94,6 +94,16 @@ function dateStyleOf(value: unknown): DateStyle {
   };
 }
 
+/** The suggestions an agent's call withdrew, from the `decided` of its answers. */
+function withdrawnIn(body: unknown, depth = 0): string[] {
+  if (depth > 6 || typeof body !== 'object' || body === null) return [];
+  if (Array.isArray(body)) return body.flatMap(item => withdrawnIn(item, depth + 1));
+  const record = body as Record<string, unknown>;
+  const decided = record.decided as { suggestId?: unknown; verdict?: unknown } | undefined;
+  const own = decided && decided.verdict === 'withdraw' && typeof decided.suggestId === 'string' ? [decided.suggestId] : [];
+  return [...own, ...Object.entries(record).flatMap(([key, value]) => (key === 'decided' ? [] : withdrawnIn(value, depth + 1)))];
+}
+
 const deny = (reason: string, detail: string, extra: { index?: number; data?: DocJsonObject } = {}): DocCallAnswer => ({ verdict: 'deny', reason, detail, ...extra });
 
 /** What a tab's chips show, for {@link chipCount}: the doc's names, and the dates as the asking page writes them. */
@@ -578,7 +588,14 @@ export class DocHost {
     const before = new Map(this.store.tabIds().map((tabId) => [tabId, this.store.doc(tabId)] as const));
     const outcome = runCall(this.store, call, this.options.owner);
     const base = namedRev(call);
-    if (outcome.changes) this.announce(outcome.changes, { by: 'agent', touched: touchedBlocks(before, this.store, outcome.changes.tabs ?? []), ...(base !== undefined ? { base } : {}) });
+    const withdrawn = withdrawnIn(outcome.body);
+    if (outcome.changes)
+      this.announce(outcome.changes, {
+        by: 'agent',
+        touched: touchedBlocks(before, this.store, outcome.changes.tabs ?? []),
+        ...(base !== undefined ? { base } : {}),
+        ...(withdrawn.length ? { withdrawn } : {}),
+      });
     return outcome;
   }
 
@@ -595,7 +612,7 @@ export class DocHost {
   }
 
   /** Tells the open pages what changed (an import, an agent's call, a restore, a page's write). */
-  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]>; base?: number }): void {
+  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]>; base?: number; withdrawn?: string[] }): void {
     for (const tabId of changes.tabs ?? []) {
       let rev: number;
       try {
@@ -614,6 +631,7 @@ export class DocHost {
           ...(source.opId ? { opId: source.opId } : {}),
           ...(blocks?.length ? { blocks } : {}),
           ...(source.base !== undefined ? { base: source.base } : {}),
+          ...(source.withdrawn?.length ? { withdrawn: source.withdrawn } : {}),
         },
         source.except,
       );

@@ -1,9 +1,10 @@
 /**
  * Suggesting mode in the text: the person's own edits are written as suggestions of theirs instead of changes. Typing,
  * Backspace and Delete, Enter, formatting, paste and cut are each worked out as ops (typing.ts) and written to the tab's
- * sync, which shows them in the editor at once; the editor's own change never goes through. Whatever else would change
- * the text (a table's shape, a picture, a block's kind) is refused with a line saying so. Others' writes, the binding's
- * patches and the editor's own fix-ups pass untouched.
+ * sync, which shows them in the editor at once; the editor's own change never goes through. A quote, list or caption
+ * put round blocks or taken off them, and a picture's crop, size or alignment, are suggested too (planShape,
+ * planSettings). Whatever else would change the text (a table's shape, a block's kind) is refused with a line saying
+ * so. Others' writes, the binding's patches and the editor's own fix-ups pass untouched.
  *
  * An input method composes in the text as usual; once it is done, what it wrote is taken back and written as a
  * suggestion. Undo takes back the person's last suggestion still open (it is withdrawn); Redo brings it back.
@@ -36,6 +37,8 @@ import {
   planFormat,
   planInsert,
   planRemove,
+  planSettings,
+  planShape,
   textContent,
 } from './typing.ts';
 
@@ -286,8 +289,10 @@ function letThrough(tr: Transaction, state: EditorState): boolean {
   const open = openOf(view);
   if (!open) return true;
   const intent = intentOf(tr);
+  const shaped = intent.kind === 'refuse' ? (planSettings(contextOf(state, open), tr) ?? planShape(contextOf(state, open), tr)) : null;
   let plan: Plan | null;
-  if (intent.kind === 'refuse') plan = { kind: 'refuse', why: intent.why };
+  if (shaped) plan = shaped;
+  else if (intent.kind === 'refuse') plan = { kind: 'refuse', why: intent.why };
   else {
     const ctx = contextOf(state, open);
     if (intent.kind === 'format') plan = planFormat(ctx, intent.ranges, intent.add, intent.remove);

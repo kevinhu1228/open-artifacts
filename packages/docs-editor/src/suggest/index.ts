@@ -14,6 +14,7 @@ import { suggestingPlugin } from './in-doc.ts';
 import { SuggestModeControl } from './ModeControl.tsx';
 import { unfoldSuggestion } from './folded.ts';
 import { watchFocusedCard } from './focused-card.ts';
+import { watchAgentWithdrawals } from './talks.ts';
 import { refreshOpenSuggestions, useOpenSuggestions } from './model.ts';
 import { showUi, suggestPlugins } from './plugin.ts';
 import { getSuggest, useSuggest } from './store.ts';
@@ -34,7 +35,10 @@ fillSlot('float', 'suggestion-float', SuggestionFloat, 20);
 fillSlot('float', 'decision-notice', DecisionNotice, 30);
 fillSlot('pageBar', 'suggest-mode', SuggestModeControl, 90);
 
-if (typeof document !== 'undefined') watchFocusedCard();
+if (typeof document !== 'undefined') {
+  watchFocusedCard();
+  watchAgentWithdrawals();
+}
 
 // The suggestion the text outlines: the card under the pointer, else the words under it, else the looked-at one.
 let drawing = false;
@@ -45,12 +49,12 @@ function drawHighlight(): void {
     drawing = false;
     const view = currentView();
     if (!view) return;
-    const { hoveredCard, hoveredText } = getSuggest();
-    showUi(view, { highlight: hoveredCard ?? hoveredText ?? getDocs().focusedSuggestion });
+    const { hoveredCard, hoveredText, hoveredChoice } = getSuggest();
+    showUi(view, { highlight: hoveredChoice?.join(' ') || (hoveredCard ?? hoveredText ?? getDocs().focusedSuggestion) });
   });
 }
 useSuggest.subscribe((state, before) => {
-  if (state.hoveredCard !== before.hoveredCard || state.hoveredText !== before.hoveredText) drawHighlight();
+  if (state.hoveredCard !== before.hoveredCard || state.hoveredText !== before.hoveredText || state.hoveredChoice !== before.hoveredChoice) drawHighlight();
 });
 useDocs.subscribe((state, before) => {
   if (state.focusedSuggestion !== before.focusedSuggestion) drawHighlight();

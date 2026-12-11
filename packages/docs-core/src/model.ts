@@ -77,11 +77,12 @@ export const textColorOf = (value: unknown): string | undefined => {
 /**
  * A part of an open suggestion: words or blocks proposed to go in (`ins`, not in the doc yet), or words or blocks in the
  * doc proposed to go (`del`). Every item of a suggested block carries it too: a block proposed whole has all its words
- * proposed with it, which is how the page tells a new paragraph from a new paragraph break.
+ * proposed with it, which is how the page tells a new paragraph from a new paragraph break. The person's own
+ * suggestions hold more kinds (see ProposalOp).
  */
 export interface Proposal {
   id: string;
-  op: 'ins' | 'del' | 'join' | `fmt:${string}`;
+  op: 'ins' | 'del' | 'join' | 'wrap' | 'unwrap' | `fmt:${string}` | `set:${string}`;
 }
 /** An open suggestion: who laid it (the person's address) and when; `via: 'agent'` = an agent laid it. */
 export interface SuggestionInfo {
@@ -298,6 +299,8 @@ export function committed(doc: DocState): DocState {
         return [];
       }
       if (block.suggest?.op === 'ins') return [];
+      // A quote, list or caption proposed round blocks already there: they stand as they did, outside it.
+      if (block.suggest?.op === 'wrap') return keep(block.type === 'list' ? (block.children ?? []).flatMap(item => item.children ?? []) : (block.children ?? []));
       const { suggest: _suggest, ...out } = block;
       if (block.inline) {
         out.inline = kept(block.inline);
@@ -593,7 +596,7 @@ export function blockXml(block: Block, options: XmlOptions = {}, around?: Propos
   // A suggested block is named once, at the top of what it adds or strikes (the page counts every block that carries it
   // as one more block on the card); the words inside carry it all the way down.
   if (block.suggest && !sameProposal(block.suggest, around))
-    Object.assign(attrs, form === 'page' ? { suggestId: block.suggest.id, suggestOp: block.suggest.op } : { suggest: block.suggest.op, s: block.suggest.id });
+    Object.assign(attrs, form === 'page' ? { suggestId: block.suggest.id, suggestOp: block.suggest.op } : proposalBlockAttrs(block.suggest));
   const open = `<${block.type}${attrString(attrs)}`;
   const inside = block.suggest ?? around;
   if (block.inline) {
@@ -701,9 +704,11 @@ export const docFromDisk = (disk: DiskDoc): DocState => ({ rev: disk.rev, blocks
 // -- what a part of a suggestion does --
 
 /**
- * Beyond `ins` and `del`, the person's own suggestions hold two more kinds of part: a block proposed to join the text
- * block before it (`join`, a paragraph break taken out), and words whose formatting is proposed to change
- * (`fmt:+bold -italic`, see format-changes.ts).
+ * Beyond `ins` and `del`, the person's own suggestions hold more kinds of part: a block proposed to join the text block
+ * before it (`join`, a paragraph break taken out); words whose formatting is proposed to change (`fmt:+bold -italic`,
+ * see format-changes.ts); a quote, list or caption proposed round blocks already there (`wrap`, on the container: its
+ * blocks stand outside it until it is accepted) or proposed to go while its blocks stay (`unwrap`); and a picture whose
+ * settings are proposed to change (`set:{"align":"center"}`, see settings.ts).
  */
 export type ProposalOp = Proposal['op'];
 
@@ -722,11 +727,21 @@ export function isBreak(block: Block): boolean {
 }
 
 /**
+ * How an agent's view names a suggestion on a block: its op, except a setting change, which reads `suggest='attr'` with
+ * the new values in `proposed`.
+ */
+export function proposalBlockAttrs(suggest: Proposal): Record<string, string> {
+  if (suggest.op.startsWith('set:')) return { suggest: 'attr', s: suggest.id, proposed: suggest.op.slice('set:'.length) };
+  return { suggest: suggest.op, s: suggest.id };
+}
+
+/**
  * The element an agent's view wraps a suggestion's words in: `<ins s='…'>`, `<del s='…'>`, or for a format change
  * `<fmt s='…' change='+bold -italic'>`. Answers the opening and the closing tag.
  */
 export function proposalTags(suggest: Proposal): [string, string] {
   const s = escapeAttr(suggest.id);
   if (isFormatProposal(suggest)) return [`<fmt s='${s}' change='${escapeAttr(suggest.op.slice('fmt:'.length))}'>`, '</fmt>'];
+  if (suggest.op.startsWith('set:')) return [`<attr s='${s}' proposed='${escapeAttr(suggest.op.slice('set:'.length))}'>`, '</attr>'];
   return [`<${suggest.op} s='${s}'>`, `</${suggest.op}>`];
 }

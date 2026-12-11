@@ -18,6 +18,7 @@ import { announce } from '@openartifactsai/editor-kit';
 
 /** What the page tells the plugin to draw. */
 export interface SuggestUi {
+  /** The suggestions the text outlines: one id, or several apart by spaces. */
   highlight: string | null;
 }
 
@@ -30,7 +31,7 @@ interface SuggestPluginState extends SuggestUi {
   marks: DecorationSet;
 }
 
-const SUGGEST_MARKS = new Set([schema.marks.suggestIns, schema.marks.suggestDel, schema.marks.suggestFormat]);
+const SUGGEST_MARKS = new Set([schema.marks.suggestIns, schema.marks.suggestDel, schema.marks.suggestFormat, schema.marks.suggestSetting]);
 
 /** Said when an undo or redo put back words whose suggestion the doc no longer has. */
 export const UNDO_LEFT_SUGGESTED = 'Undo restored the saved text, but not the suggested text.';
@@ -71,10 +72,12 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
   });
   const tr = state.tr;
   const added: Array<[number, number]> = [];
+  const shaped: number[] = [];
   state.doc.descendants((node, pos) => {
     if (!inside(pos, node.nodeSize)) return true;
     const id = node.attrs.suggestId;
-    if (typeof id === 'string' && id && !(node.attrs.suggestOp === 'ins' && open.has(id))) tr.setNodeMarkup(pos, undefined, { ...node.attrs, suggestId: null, suggestOp: null });
+    if (typeof id === 'string' && id && node.attrs.suggestOp === 'wrap' && !open.has(id)) shaped.push(pos);
+    if (typeof id === 'string' && id && !((node.attrs.suggestOp === 'ins' || node.attrs.suggestOp === 'wrap') && open.has(id))) tr.setNodeMarkup(pos, undefined, { ...node.attrs, suggestId: null, suggestOp: null });
     for (const mark of node.marks) {
       if (!SUGGEST_MARKS.has(mark.type)) continue;
       if (mark.type === schema.marks.suggestIns) {
@@ -85,6 +88,18 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
   });
   const merged = added.sort((a, b) => b[0] - a[0]).filter((range, at, all) => at === 0 || range[1] <= all[at - 1]![0]);
   for (const [from, to] of merged) tr.delete(from, to);
+  // A quote, list or caption a gone suggestion put round its blocks goes again; the blocks stay.
+  for (const pos of shaped.reverse()) {
+    const at = tr.mapping.mapResult(pos, 1);
+    const node = at.deleted ? null : tr.doc.nodeAt(at.pos);
+    if (!node || node.attrs.suggestOp) continue;
+    const inner: PMNode[] = [];
+    node.forEach(child => {
+      if (child.type.name === 'listItem') child.forEach(grand => void inner.push(grand));
+      else inner.push(child);
+    });
+    tr.replaceWith(at.pos, at.pos + node.nodeSize, inner);
+  }
   return tr.docChanged ? tr : null;
 }
 
@@ -143,8 +158,8 @@ function signsOf(doc: PMNode): DecorationSet {
 
 function marksOf(doc: PMNode, ui: SuggestUi): DecorationSet {
   const decorations: Decoration[] = [];
-  if (ui.highlight)
-    for (const range of rangesOf(doc, ui.highlight))
+  for (const id of ui.highlight?.split(' ') ?? [])
+    for (const range of rangesOf(doc, id))
       decorations.push(
         range.block ? Decoration.node(range.from, range.to, { class: 'doc-suggest-focused' }) : Decoration.inline(range.from, range.to, { class: 'doc-suggest-focused' }),
       );

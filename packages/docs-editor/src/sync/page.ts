@@ -24,11 +24,14 @@ export interface PageNode {
 export const SUGGEST_INS = 'suggestIns';
 export const SUGGEST_DEL = 'suggestDel';
 export const SUGGEST_FORMAT = 'suggestFormat';
+export const SUGGEST_SETTING = 'suggestSetting';
 const FORMAT_PREFIX = 'fmt:';
+const SETTING_PREFIX = 'set:';
 
 /** A suggestion's mark on the page: an addition, a strike, or a format change with its `change`. */
 function suggestMark(suggest: Proposal): PageMark {
   if (suggest.op.startsWith(FORMAT_PREFIX)) return { type: SUGGEST_FORMAT, attrs: { suggestId: suggest.id, change: suggest.op.slice(FORMAT_PREFIX.length) } };
+  if (suggest.op.startsWith(SETTING_PREFIX)) return { type: SUGGEST_SETTING, attrs: { suggestId: suggest.id, change: suggest.op.slice(SETTING_PREFIX.length) } };
   return { type: suggest.op === 'ins' ? SUGGEST_INS : SUGGEST_DEL, attrs: { suggestId: suggest.id } };
 }
 
@@ -39,6 +42,7 @@ function proposalOfMark(mark: PageMark): Proposal | null {
   if (mark.type === SUGGEST_INS) return { id, op: 'ins' };
   if (mark.type === SUGGEST_DEL) return { id, op: 'del' };
   if (mark.type === SUGGEST_FORMAT && typeof mark.attrs?.change === 'string' && mark.attrs.change) return { id, op: `${FORMAT_PREFIX}${mark.attrs.change}` };
+  if (mark.type === SUGGEST_SETTING && typeof mark.attrs?.change === 'string' && mark.attrs.change) return { id, op: `${SETTING_PREFIX}${mark.attrs.change}` };
   return null;
 }
 
@@ -194,7 +198,7 @@ export function marksFromPage(marks: readonly PageMark[] | undefined): { marks?:
   let out: Marks | undefined;
   let suggest: Proposal | undefined;
   for (const mark of marks ?? []) {
-    if (mark.type === SUGGEST_INS || mark.type === SUGGEST_DEL || mark.type === SUGGEST_FORMAT) {
+    if (mark.type === SUGGEST_INS || mark.type === SUGGEST_DEL || mark.type === SUGGEST_FORMAT || mark.type === SUGGEST_SETTING) {
       suggest = proposalOfMark(mark) ?? suggest;
       continue;
     }

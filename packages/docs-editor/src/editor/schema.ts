@@ -11,7 +11,7 @@ import { MEDIA_ATTRS } from '../sync/page.ts';
 
 const blockAttrs = { bid: { default: null }, suggestId: { default: null }, suggestOp: { default: null } };
 
-const SUGGESTION_MARKS = new Set(['suggestIns', 'suggestDel', 'suggestFormat']);
+const SUGGESTION_MARKS = new Set(['suggestIns', 'suggestDel', 'suggestFormat', 'suggestSetting']);
 /** A mark that shows a suggestion, not formatting of the words. */
 export const isSuggestionMark = (mark: Mark): boolean => SUGGESTION_MARKS.has(mark.type.name);
 
@@ -406,21 +406,28 @@ const marks: Record<string, MarkSpec> = {
   suggestIns: {
     attrs: { suggestId: {} },
     inclusive: true,
-    excludes: 'suggestDel suggestFormat',
+    excludes: 'suggestDel suggestFormat suggestSetting',
     toDOM: (mark: Mark) => ['ins', { class: 'doc-suggest doc-suggest-ins', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
   suggestDel: {
     attrs: { suggestId: {} },
     inclusive: false,
-    excludes: 'suggestIns suggestFormat',
+    excludes: 'suggestIns suggestFormat suggestSetting',
     toDOM: (mark: Mark) => ['del', { class: 'doc-suggest doc-suggest-del', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
   /** Words whose look a suggestion changes (`change` as the model spells it: `+bold -italic`): drawn as they would look. */
   suggestFormat: {
     attrs: { suggestId: {}, change: {} },
     inclusive: false,
-    excludes: 'suggestIns suggestDel',
+    excludes: 'suggestIns suggestDel suggestSetting',
     toDOM: (mark: Mark) => ['span', { class: 'doc-suggest doc-suggest-fmt', 'data-suggest-id': mark.attrs.suggestId, ...formatPreviewAttrs(String(mark.attrs.change)) }, 0],
+  },
+  /** A picture whose crop, size or alignment a suggestion changes (`change` as the model spells it): drawn as it is. */
+  suggestSetting: {
+    attrs: { suggestId: {}, change: {} },
+    inclusive: false,
+    excludes: 'suggestIns suggestDel suggestFormat',
+    toDOM: (mark: Mark) => ['span', { class: 'doc-suggest doc-suggest-set', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
 };
 

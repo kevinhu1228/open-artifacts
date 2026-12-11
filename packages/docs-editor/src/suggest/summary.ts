@@ -9,6 +9,7 @@ import {
   MARK_ORDER,
   marksWithChanges,
   readFormatChanges,
+  readSettingChanges,
   type AtomType,
   type Block,
   type DocState,
@@ -63,9 +64,12 @@ export function quote(text: string): string {
 
 // ---- the parts of a suggestion ---------------------------------------------------------------------------------
 
-/** A block the suggestion adds or takes away whole (its children go with it), or joins to the text block before. */
+/**
+ * A block the suggestion adds or takes away whole (its children go with it), joins to the text block before, or puts
+ * round blocks already there (`wrap`) or takes off them while they stay (`unwrap`).
+ */
 export interface BlockPart {
-  op: 'ins' | 'del' | 'join';
+  op: 'ins' | 'del' | 'join' | 'wrap' | 'unwrap';
   name: BlockName;
   text: string;
   /** A paragraph break: an added block whose words were already in the doc (they moved into it). */
@@ -74,13 +78,17 @@ export interface BlockPart {
   listKind?: string;
   /** A footnote's note. */
   footnote?: boolean;
+  /** A figure's caption lines: whether any has words, and whether they are all added by the suggestion. */
+  caption?: { words: boolean; added: boolean };
 }
 
 /** Words and atoms next to each other in one block, all added, all struck, or all restyled by one change. */
 export interface InlineRun {
-  op: 'ins' | 'del' | 'fmt';
-  /** A restyle's change, as the model spells it (`fmt:+bold`). */
+  op: 'ins' | 'del' | 'fmt' | 'set';
+  /** A restyle's or a setting's change, as the model spells it (`fmt:+bold`, `set:{"align":"center"}`). */
   change?: string;
+  /** A picture's attrs as they stand, for a setting. */
+  attrs?: Record<string, unknown>;
   block: string;
   text: string;
   chars: number;
@@ -107,6 +115,7 @@ export type BlockName =
   | 'cell'
   | 'divider'
   | 'embed'
+  | 'figure'
   | 'block';
 
 const PLURAL: Record<BlockName, string> = {
@@ -122,6 +131,7 @@ const PLURAL: Record<BlockName, string> = {
   cell: 'cells',
   divider: 'dividers',
   embed: 'embeds',
+  figure: 'figures',
   block: 'blocks',
 };
 
@@ -152,6 +162,8 @@ export function blockName(block: Block): BlockName {
       return 'divider';
     case 'embed':
       return 'embed';
+    case 'figure':
+      return 'figure';
     default:
       return 'block';
   }
@@ -173,17 +185,28 @@ export function suggestionParts(doc: DocState, id: string): SuggestionParts {
         const inline = block.inline ?? [];
         const listKind = typeof block.attrs?.kind === 'string' ? block.attrs.kind : undefined;
         const heading = headingOf(block);
+        const shaped = block.suggest.op === 'wrap' || block.suggest.op === 'unwrap';
+        const captions = block.type === 'figure' ? (block.children ?? []).slice(1) : [];
         const part: BlockPart = {
-          op: block.suggest.op === 'del' || block.suggest.op === 'join' ? block.suggest.op : 'ins',
+          op: block.suggest.op === 'del' || block.suggest.op === 'join' || shaped ? (block.suggest.op as BlockPart['op']) : 'ins',
           name: blockName(block),
           text: textOf(block),
           isBreak: inline.length > 0 && isBreak(block),
           ...(heading ? { heading } : {}),
           ...(listKind ? { listKind } : {}),
           ...(block.type === 'paragraph' && block.attrs?.footnote !== undefined ? { footnote: true } : {}),
+          ...(block.type === 'figure'
+            ? { caption: { words: captions.some(line => !!textOf(line).trim()), added: captions.length > 0 && captions.every(line => line.suggest?.id === id && line.suggest.op === 'ins') } }
+            : {}),
         };
-        parts.blocks.push(part);
-        // A block added or struck whole carries its words with it; the words of a break or a join are the doc's own.
+        // A list's new items carry the list's wrap: the list names them.
+        if (!(shaped && block.type === 'listItem')) parts.blocks.push(part);
+        // A block added or struck whole carries its words with it; the words of a break or a join are the doc's own,
+        // and so are the blocks a quote, list or caption is put round or taken off.
+        if (shaped) {
+          if (block.children) visit(block.children);
+          continue;
+        }
         if (part.op !== 'join' && !part.isBreak) continue;
       }
       let run: InlineRun | null = null;
@@ -195,7 +218,16 @@ export function suggestionParts(doc: DocState, id: string): SuggestionParts {
         }
         if (!run || (run.change ?? run.op) !== held) {
           const restyle = held.startsWith('fmt:');
-          run = { op: restyle ? 'fmt' : (held as 'ins' | 'del'), ...(restyle ? { change: held } : {}), block: block.id, text: '', chars: 0, atoms: [] };
+          const setting = held.startsWith('set:');
+          run = {
+            op: restyle ? 'fmt' : setting ? 'set' : (held as 'ins' | 'del'),
+            ...(restyle || setting ? { change: held } : {}),
+            ...(setting && isAtom(item) ? { attrs: item.attrs ?? {} } : {}),
+            block: block.id,
+            text: '',
+            chars: 0,
+            atoms: [],
+          };
           if (item.marks) run.marks = item.marks;
           parts.runs.push(run);
         }
@@ -304,11 +336,52 @@ function andThen(first: Sentence, next: Sentence): Sentence {
 }
 
 function runSentence(runs: InlineRun[]): Sentence {
-  const edits = runs.filter(run => run.op !== 'fmt');
+  const edits = runs.filter(run => run.op === 'ins' || run.op === 'del');
   const restyles = new Map<string, InlineRun[]>();
-  for (const run of runs) if (run.change) restyles.set(run.change, [...(restyles.get(run.change) ?? []), run]);
-  const sentences = [...(edits.length ? [editSentence(edits)] : []), ...[...restyles.values()].map(restyleSentence)];
-  return sentences.reduce(andThen);
+  for (const run of runs) if (run.op === 'fmt' && run.change) restyles.set(run.change, [...(restyles.get(run.change) ?? []), run]);
+  const settings = runs.filter(run => run.op === 'set').map(settingSentence);
+  const sentences = [...(edits.length ? [editSentence(edits)] : []), ...[...restyles.values()].map(restyleSentence), ...settings];
+  return sentences.length ? sentences.reduce(andThen) : words(UNRECOGNISED);
+}
+
+const ALIGN_WORDS: Record<string, string> = { center: 'Center', right: 'Right' };
+const alignWord = (value: unknown): string | undefined => (value == null || value === 'left' ? 'Left' : typeof value === 'string' ? ALIGN_WORDS[value] : undefined);
+const SIZE_WORDS: Record<string, string> = { small: 'Small', medium: 'Medium', large: 'Large', full: 'Extra large' };
+const sizeWord = (value: unknown): string | undefined =>
+  typeof value === 'string' ? SIZE_WORDS[value] : typeof value === 'number' && Number.isFinite(value) && value > 0 ? `${Math.round(value)} px wide` : undefined;
+const percent = (value: number) => `${Math.round(value * 1e4) / 100}%`;
+
+function cropWords(value: unknown): string | null | undefined {
+  if (value == null) return null;
+  if (typeof value !== 'object') return undefined;
+  const { x, y, w, h } = value as Record<string, unknown>;
+  const parts = [x, y, w, h];
+  if (!parts.every(part => typeof part === 'number' && Number.isFinite(part) && part >= 0 && part <= 1)) return undefined;
+  return `${percent(w as number)} × ${percent(h as number)}, from ${percent(x as number)} across and ${percent(y as number)} down`;
+}
+
+/** A picture's crop, size or alignment proposed: named by what each setting becomes. */
+function settingSentence(run: InlineRun): Sentence {
+  const changes = readSettingChanges(run.change) ?? {};
+  const was = run.attrs ?? {};
+  const said: string[] = [];
+  if ('align' in changes) {
+    const [before, after] = [alignWord(was.align), alignWord(changes.align)];
+    if (before && after) said.push(`Image alignment: ${before} → ${after}`);
+  }
+  if ('crop' in changes) {
+    const crop = cropWords(changes.crop);
+    if (crop === null) said.push('Remove image crop');
+    else if (crop) said.push(`Crop image to ${crop}`);
+  }
+  if ('width' in changes) {
+    if (changes.width == null) said.push('Original image size');
+    else {
+      const [before, after] = [sizeWord(was.width), sizeWord(changes.width)];
+      if (after) said.push(before ? `Image size: ${before} → ${after}` : `Image size: ${after}`);
+    }
+  }
+  return words(said.length ? said.join(', ') : 'Change image');
 }
 
 /** Words a format change restyles: named by what the change makes of them. */
@@ -415,9 +488,39 @@ function blockSentence(parts: BlockPart[]): Sentence {
   return [{ text: `${phrase('Add', added)}, ${phrase('Delete', struck)}` }, ...tail];
 }
 
+/** A quote, list or caption put round blocks or taken off them. */
+function shapeSentence(parts: BlockPart[]): Sentence {
+  const wraps = parts.filter(part => part.op === 'wrap');
+  const unwraps = parts.filter(part => part.op === 'unwrap');
+  const all = (list: BlockPart[], name: BlockName) => list.length > 0 && list.every(part => part.name === name);
+  const said: string[] = [];
+  // A caption area: the lines under the picture are new. Make caption: lines already there go under it.
+  if (all(wraps, 'figure')) said.push(wraps.every(part => part.caption?.added || !part.caption?.words) ? 'Add caption area' : 'Make caption');
+  else if (wraps.length && wraps.every(part => part.name === 'quote' || part.name === 'list')) {
+    if (wraps.some(part => part.name === 'quote')) said.push('Make quote');
+    if (wraps.some(part => part.name === 'list')) said.push('Make list');
+  } else if (wraps.length) said.push(phrase('Add', wraps));
+  if (all(unwraps, 'figure')) said.push(unwraps.some(part => part.caption?.words) ? 'Detach caption' : 'Remove caption area');
+  else if (all(unwraps, 'quote')) said.push('Remove quote');
+  else if (all(unwraps, 'list')) said.push('Remove list');
+  else if (unwraps.length) said.push(phrase('Delete', unwraps));
+  return words(`Format: ${said.join(', ')}`);
+}
+
 // ---- the sentence ----------------------------------------------------------------------------------------------
 
 export function describeParts(parts: SuggestionParts): Sentence {
+  if (parts.blocks.some(part => part.op === 'wrap' || part.op === 'unwrap')) {
+    const shaped = parts.blocks.filter(part => part.op === 'wrap' || part.op === 'unwrap');
+    // The empty caption lines added with a caption area are part of it.
+    const rest = parts.blocks.filter(part => !shaped.includes(part) && !(part.op === 'ins' && !part.text && shaped.some(each => each.name === 'figure')));
+    const others = describePlain({ blocks: rest, runs: parts.runs });
+    return rest.length || parts.runs.length ? andThen(shapeSentence(shaped), others) : shapeSentence(shaped);
+  }
+  return describePlain(parts);
+}
+
+function describePlain(parts: SuggestionParts): Sentence {
   const { blocks, runs } = parts;
   if (!blocks.length && !runs.length) return words(UNRECOGNISED);
   // A footnote goes in or out whole: its number and its note.

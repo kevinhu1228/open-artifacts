@@ -25,6 +25,14 @@ export function onTakenText(listener: TakenListener): () => void {
   return () => takenListeners.delete(listener);
 }
 
+const withdrawnListeners = new Set<(ids: readonly string[]) => void>();
+
+/** Hears the suggestions an agent's write withdrew. */
+export function onAgentWithdrew(listener: (ids: readonly string[]) => void): () => void {
+  withdrawnListeners.add(listener);
+  return () => withdrawnListeners.delete(listener);
+}
+
 /** Words the person typed this recently are ones an agent's write may not have seen. */
 const JUST_TYPED_MS = 5 * 60_000;
 
@@ -183,6 +191,7 @@ export class DocClient {
     switch (frame.kind) {
       case 'tab': {
         if (frame.by === 'agent') markTabChanged(frame.tab);
+        if (frame.by === 'agent' && frame.withdrawn?.length) for (const listener of withdrawnListeners) listener(frame.withdrawn);
         const open = this.open.get(frame.tab);
         // The person's own words in the blocks an agent's write names, to see once it is read whether it took them out.
         // A frame already read is in the shadow: its words are gone from it by now.

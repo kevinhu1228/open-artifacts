@@ -24,13 +24,17 @@ suggestions", "so I can review"); otherwise write directly.
   Suggesting mode in the page: leave it to them, and write around it as around any open suggestion. `read <root> <tab> --suggestions` lists the same
   as JSON; add `--at <rev>` for the ones a kept version held (the newest one at or before that rev), who made them
   and when.
-- The person's own suggestions can hold three more kinds of part, which yours can't: words they restyle, shown as
+- The person's own suggestions can hold more kinds of part, which yours can't: words they restyle, shown as
   `<fmt s='sg_…' change='+bold -italic'>…</fmt>` (the words keep their look until it is accepted; `change` names
   each mark put on with `+`, taken off with `-`, and a link, highlight or text colour as `+link=<url>`,
   `+highlight=green`, `+textColor=red`); a new paragraph break, shown as an added (`suggest='ins'`) block holding
   words with no `<ins>` (they were in the doc already: rejected, they go back onto the end of the paragraph before;
   the outline keeps such a block); and a break taken out, a block with `suggest='join'` (accepted, its words go onto the end of
-  the paragraph before, and a list item takes the items after it along).
+  the paragraph before, and a list item takes the items after it along); a quote, list or caption put round blocks
+  already there, a container with `suggest='wrap'` (rejected, it goes and its blocks stay); one of those to be taken
+  off, `suggest='unwrap'` (accepted, the same); and a picture's new alignment, size or crop, shown as
+  `<attr s='sg_…' proposed='{"align":"center"}'>…</attr>` round the picture (it keeps its current look until accepted).
+  To change a block's shape yourself, replace it with the new markdown.
 - Until the person accepts it, it is not in the doc as it reads: `--markdown` and `export` keep the struck words and
   leave out the added ones.
 - Accepting and rejecting are the person's (`decide_needs_a_person`). Take back your own with `{"op": "decide",

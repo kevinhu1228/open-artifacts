@@ -4,23 +4,24 @@
  * proposes the change instead of making it). Typed words are an addition; deleted words stay, struck; words of the
  * person's own still-open addition go outright. Enter inside a paragraph suggests a paragraph break, Backspace at a
  * paragraph's start suggests taking the break before it out, and formatting waits on the words as a format change.
- * One burst at one place is one suggestion: it joins the person's suggestion right beside it, else it starts a new one.
+ * Putting a quote, list or caption round blocks (or taking one off) suggests the new shape, and a picture's new
+ * alignment, size or crop waits on the picture as a setting. One burst at one place is one suggestion: it joins the person's suggestion right beside it, else it starts a new one.
  *
  * Every plan is worked out before anything is written, so a refusal changes nothing. What the model can't hold as a
- * suggestion yet (a list item split in two, tables, pictures) is refused with a line to show.
+ * suggestion yet (a list item split in two, tables, new pictures) is refused with a line to show.
  */
 import { type Block, type DocState, type Inline, type Proposal, findBlock, isText, walk } from '@openartifactsai/docs-core';
 import type { Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
 import type { EditorState, Transaction } from 'prosemirror-state';
-import { AddMarkStep, RemoveMarkStep, ReplaceStep } from 'prosemirror-transform';
+import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from 'prosemirror-transform';
 import { isSuggestionMark, schema } from '../editor/schema.ts';
 
 type Json = Record<string, unknown>;
 
 export const REFUSALS = {
   notYet: 'That change can’t be made as a suggestion yet.',
-  uploads: 'Images and files can’t be added as a suggestion.',
-  uploadsLeftOut: 'Images and files can’t be added as a suggestion, so they were left out. Your text was kept.',
+  uploads: 'Images and files couldn’t be added. To suggest them, upload them.',
+  uploadsLeftOut: 'Images and files were left out. To suggest them, upload them.',
   itemBreak: 'A list item can’t be split in two as a suggestion yet.',
   flattened: 'The line breaks in that paste can’t be kept in a suggestion, so the pasted text stays in this line, joined together.',
   peer: 'That’s someone else’s suggestion: to remove it, reject it from its card or ask an editor.',
@@ -419,7 +420,7 @@ export interface Flattened {
 }
 
 /** A pasted slice as one line of inline content: blocks and line breaks joined (by a space; in code, a new line). */
-export function flattenSlice(slice: Slice, code: boolean): Flattened {
+export function flattenSlice(slice: Slice, code: boolean, media = false): Flattened {
   const content: Json[] = [];
   let joined = false;
   let leftOut = false;
@@ -437,7 +438,7 @@ export function flattenSlice(slice: Slice, code: boolean): Flattened {
       else if (child.type === schema.nodes.hardBreak) {
         joined = true;
         push(gap);
-      } else if (child.type === schema.nodes.media) leftOut = true;
+      } else if (child.type === schema.nodes.media && !media) leftOut = true;
       else if (!code) content.push({ ...(child.toJSON() as Json), marks: undefined });
     });
   };
@@ -448,7 +449,7 @@ export function flattenSlice(slice: Slice, code: boolean): Flattened {
         push(gap);
       }
       inlineOf(node);
-    } else if (node.type === schema.nodes.media) leftOut = true;
+    } else if (node.type === schema.nodes.media && !media) leftOut = true;
     else if (node.isLeaf) {
       if (!node.isInline) return;
       inlineOf({ forEach: (f: (child: PMNode) => void) => f(node) } as unknown as PMNode);
@@ -484,11 +485,15 @@ function formatIntent(tr: Transaction): Intent | null {
   return { kind: 'format', ranges: [...ranges.values()], add: [...add.values()], remove: [...remove.values()] };
 }
 
+/** Marks a transaction that puts in pictures the person uploaded with the file picker: in Suggesting they are suggested. */
+export const UPLOADED = 'docSuggestUploaded';
+
 export function intentOf(tr: Transaction): Intent {
   const formatting = formatIntent(tr);
   if (formatting) return formatting;
   const step = tr.steps.length === 1 ? tr.steps[0] : null;
-  const pictures = tr.steps.some(each => each instanceof ReplaceStep && sliceHas((each as unknown as { slice: Slice }).slice, schema.nodes.media!));
+  const uploaded = tr.getMeta(UPLOADED) === true;
+  const pictures = !uploaded && tr.steps.some(each => each instanceof ReplaceStep && sliceHas((each as unknown as { slice: Slice }).slice, schema.nodes.media!));
   if (!step || step.constructor !== ReplaceStep) return { kind: 'refuse', why: pictures ? REFUSALS.uploads : REFUSALS.notYet };
   const { from, to, slice } = step as unknown as { from: number; to: number; slice: Slice };
   const $from = tr.before.resolve(from);
@@ -498,7 +503,7 @@ export function intentOf(tr: Transaction): Intent {
   if (!$from.parent.isTextblock || !$from.sameParent($to) || slice.openStart !== slice.openEnd) return { kind: 'refuse', why: REFUSALS.notYet };
   if (pictures) return { kind: 'refuse', why: REFUSALS.uploads };
   if (!slice.content.size) return { kind: 'remove', from, to };
-  const flat = flattenSlice(slice, $from.parent.type === schema.nodes.codeBlock);
+  const flat = flattenSlice(slice, $from.parent.type === schema.nodes.codeBlock, uploaded);
   if (flat.joined) return { kind: 'refuse', why: REFUSALS.notYet };
   return { kind: 'insert', from, to, content: flat.content };
 }
@@ -534,4 +539,143 @@ export function planFootnote(ctx: PlanContext, pos: number, key: number, place: 
     suggest: inserted.id,
   };
   return { kind: 'write', ops: [...inserted.ops, note], id: inserted.id, caret: { bid: noteId!, after: null } };
+}
+
+// ---- a quote, list or caption put round blocks or taken off them, and a picture's settings ----------------------
+
+const SHAPES = new Set(['blockquote', 'figure', 'list']);
+const bidIn = (node: PMNode): string | null => (typeof node.attrs.bid === 'string' && node.attrs.bid ? node.attrs.bid : null);
+
+interface Placed {
+  node: PMNode;
+  /** The nearest block above with an id (null at the top). */
+  parent: string | null;
+  /** A block above made by this edit (no id yet). */
+  inNew: PMNode | null;
+}
+
+/** Every block of a doc with an id, and the new blocks (no id), with where each stands. */
+function placesOf(doc: PMNode): { byId: Map<string, Placed>; fresh: Placed[] } {
+  const byId = new Map<string, Placed>();
+  const fresh: Placed[] = [];
+  const visit = (node: PMNode, parent: string | null, inNew: PMNode | null) => {
+    node.forEach(child => {
+      if (!child.isBlock) return;
+      const bid = bidIn(child);
+      const placed = { node: child, parent, inNew };
+      if (bid) byId.set(bid, placed);
+      else fresh.push(placed);
+      if (!child.isTextblock) visit(child, bid ?? parent, bid ? inNew : (inNew ?? child));
+    });
+  };
+  visit(doc, null, null);
+  return { byId, fresh };
+}
+
+/** A text block's words and marks, without its suggestion attrs: what a change of shape leaves alone. */
+const wordsOf = (node: PMNode) => JSON.stringify(node.content.toJSON() ?? null);
+
+/**
+ * An edit that only puts a quote, list or caption round blocks, or takes one off (the quote and list buttons, Add and
+ * Remove caption), as a suggestion: the container carries it, its blocks stay where they are in the doc. Null when the
+ * edit is something else.
+ */
+export function planShape(ctx: PlanContext, tr: Transaction): Plan | null {
+  const before = placesOf(tr.before);
+  const after = placesOf(tr.doc);
+  // Nothing taken out but containers, and no words changed.
+  for (const [bid, was] of before.byId) {
+    const now = after.byId.get(bid);
+    if (!now) {
+      if (!SHAPES.has(was.node.type.name) && was.node.type !== schema.nodes.listItem) return null;
+      continue;
+    }
+    if (now.node.type !== was.node.type) return null;
+    if (was.node.isTextblock && wordsOf(was.node) !== wordsOf(now.node)) return null;
+  }
+  const gone = [...before.byId].filter(([bid]) => !after.byId.has(bid)).map(([bid, placed]) => ({ bid, ...placed }));
+  const made = after.fresh;
+  if (!gone.length && !made.length) return null;
+  const wrapping = made.length > 0 && !gone.length;
+  const unwrapping = gone.length > 0 && !made.length;
+  if (!wrapping && !unwrapping) return refuse(REFUSALS.notYet);
+  if (unwrapping) {
+    const tops = gone.filter(each => !gone.some(other => other.bid === each.parent));
+    const container = tops[0]!;
+    if (tops.length !== 1 || !SHAPES.has(container.node.type.name)) return refuse(REFUSALS.notYet);
+    const block = findBlock(ctx.shadow, container.bid)?.block;
+    if (!block) return refuse(REFUSALS.notYet);
+    if (block.suggest && !ctx.mine(block.suggest.id)) return refuse(REFUSALS.peer);
+    const id = block.suggest && ctx.mine(block.suggest.id) ? block.suggest.id : ctx.fresh();
+    return { kind: 'write', ops: [{ op: 'unwrap', target: blocks(container.bid), suggest: id }], id, caret: { stay: true } };
+  }
+  // The new container, and an empty caption line or a list's items made with it.
+  const tops = made.filter(each => !each.inNew);
+  const wrapper = tops[0];
+  if (tops.length !== 1 || !wrapper || !SHAPES.has(wrapper.node.type.name)) return refuse(REFUSALS.notYet);
+  const extra = made.filter(each => each !== wrapper);
+  const isList = wrapper.node.type === schema.nodes.list;
+  const lines = extra.filter(each => each.node.isTextblock);
+  if (extra.some(each => !each.node.isTextblock && !(isList && each.node.type === schema.nodes.listItem))) return refuse(REFUSALS.notYet);
+  if (lines.some(each => each.node.content.size || wrapper.node.type !== schema.nodes.figure)) return refuse(REFUSALS.notYet);
+  // The blocks it holds, as they stood: siblings, in order.
+  const members: string[] = [];
+  wrapper.node.forEach(child => {
+    const held = isList && child.type === schema.nodes.listItem && !bidIn(child) ? child.firstChild : child;
+    const bid = held ? bidIn(held) : null;
+    if (bid) members.push(bid);
+  });
+  if (!members.length || members.some(bid => before.byId.get(bid)?.parent !== wrapper.parent)) return refuse(REFUSALS.notYet);
+  const held = members.map(bid => findBlock(ctx.shadow, bid)?.block);
+  if (held.some(block => !block)) return refuse(REFUSALS.notYet);
+  if (held.some(block => block!.suggest && !ctx.mine(block!.suggest.id))) return refuse(REFUSALS.peer);
+  const id = held.map(block => (block!.suggest ? ownOf(ctx, block!.suggest) : null)).find(Boolean) ?? ctx.fresh();
+  const items = isList ? members.filter(bid => findBlock(ctx.shadow, bid)?.block.type !== 'listItem').length : 0;
+  const ids = ctx.take(1 + items + lines.length);
+  const into = isList ? { type: 'list', kind: String(wrapper.node.attrs.kind ?? 'bullet') } : { type: wrapper.node.type.name };
+  const ops: Json[] = [{ op: 'wrap', target: blocks(...members), in: into, ids: { from: ids[0], count: 1 + items }, suggest: id }];
+  if (lines.length)
+    ops.push({
+      op: 'insert',
+      target: blocks(ids[0]!),
+      side: 'end',
+      ids: { from: ids[1 + items], count: lines.length },
+      with: { as: 'blocks', from: { kind: 'blocks', content: lines.map(() => ({ type: 'paragraph' })) } },
+      suggest: id,
+    });
+  const caret: Caret = lines.length ? { bid: ids[1 + items]!, after: null } : { stay: true };
+  return { kind: 'write', ops, id, caret };
+}
+
+/**
+ * An edit that only changes pictures' crop, size or alignment (the picture's toolbar, its crop, its handles), as a
+ * suggestion: the picture keeps them until it is accepted. Null when the edit is something else.
+ */
+export function planSettings(ctx: PlanContext, tr: Transaction): Plan | null {
+  if (tr.before.content.size !== tr.doc.content.size || tr.before.eq(tr.doc)) return null;
+  const changed: Array<{ pos: number; attrs: Json }> = [];
+  const replay = new Transform(tr.before);
+  tr.before.descendants((node, pos) => {
+    if (node.type !== schema.nodes.media) return true;
+    const now = tr.doc.nodeAt(pos);
+    if (now?.type !== schema.nodes.media || JSON.stringify(now.attrs) === JSON.stringify(node.attrs)) return false;
+    const differs = ([key, value]: [string, unknown]) => JSON.stringify(value) !== JSON.stringify(node.attrs[key]);
+    changed.push({ pos, attrs: Object.fromEntries(Object.entries(now.attrs).filter(differs)) });
+    replay.setNodeMarkup(pos, undefined, now.attrs, node.marks);
+    return false;
+  });
+  if (!changed.length || !replay.doc.eq(tr.doc)) return null;
+  const ops: Json[] = [];
+  let id: string | null = null;
+  for (const { pos, attrs } of changed) {
+    const place = textPlace(ctx, pos);
+    const item = place ? place.block.inline![index(place, pos)] : undefined;
+    if (!place || !item || !('atom' in item) || item.atom !== 'media') return refuse(REFUSALS.notYet);
+    if (Object.keys(attrs).some(key => !['align', 'crop', 'dims', 'width'].includes(key))) return refuse(REFUSALS.notYet);
+    if (closedBlock(ctx, place.block) || (item.suggest && !ctx.mine(item.suggest.id))) return refuse(REFUSALS.peer);
+    id ??= ownOf(ctx, item.suggest) ?? ownBlock(ctx, place.block);
+    ops.push({ op: 'set', target: chars(item.id), attrs });
+  }
+  const suggestion = id ?? ctx.fresh();
+  return { kind: 'write', ops: ops.map(op => ({ ...op, suggest: suggestion })), id: suggestion, caret: { stay: true } };
 }

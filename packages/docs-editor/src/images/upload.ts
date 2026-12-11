@@ -13,6 +13,9 @@ import { schema } from '../editor/schema.ts';
 import { addedMessage, firstOfMessage, isVideoType, judgeImageFile, MAX_IMAGE_FILES, type MediaRefusal, PICK_TYPES, pixelDims, placeholderBox, refusalMessages, VIDEO_TYPES } from './geometry.ts';
 import { addPending, liveUploads, markReplacing, pendingPos, removePending } from './pending.ts';
 import { dropPlace } from './place.ts';
+import { useSuggestMode } from '../suggest/mode.ts';
+import { showNotice } from '../suggest/store.ts';
+import { REFUSALS, UPLOADED } from '../suggest/typing.ts';
 
 const { nodes } = schema;
 
@@ -134,10 +137,17 @@ const failMessage = (error: unknown) => (error instanceof Error && error.message
  * Uploads `files` and puts each picture in where the selection is (or at `at`), in the order given. While they
  * upload a box holds each one's place; one that fails is left out and a toast says why.
  */
-export function addImageFiles(view: EditorView, files: readonly File[], at?: number): boolean {
+export function addImageFiles(view: EditorView, files: readonly File[], at?: number, picked = false): boolean {
   if (!canAddImages()) {
     toast.add({ title: 'You can’t add images to this doc' });
     return false;
+  }
+  // In Suggesting, only what the person uploads with the file picker goes in, as a suggestion of theirs, where the
+  // caret is in a line; pasted or dropped files are refused.
+  const suggesting = useSuggestMode.getState().suggesting;
+  if (suggesting && (!picked || !view.state.selection.$to.parent.inlineContent || view.state.selection.$to.parent.type === nodes.codeBlock)) {
+    showNotice(picked ? REFUSALS.notYet : REFUSALS.uploads);
+    return true;
   }
   if (files.length > MAX_IMAGE_FILES) toast.add({ title: firstOfMessage(files.length) });
   const { taken, refused } = verdicts(files.slice(0, MAX_IMAGE_FILES));
@@ -147,7 +157,7 @@ export function addImageFiles(view: EditorView, files: readonly File[], at?: num
   if (!tab) return false;
 
   const tr = view.state.tr;
-  const pos = at === undefined ? inlinePlace(tr) : dropPlace(tr, at);
+  const pos = suggesting ? tr.selection.to : at === undefined ? inlinePlace(tr) : dropPlace(tr, at);
   const room = view.dom.clientWidth || 640;
   const ids = taken.map(() => nextId());
   for (const id of ids) liveUploads.add(id);
@@ -181,6 +191,7 @@ export function addImageFiles(view: EditorView, files: readonly File[], at?: num
         if (!live || place === null) continue;
         const done = removePending(live.state.tr, [id]);
         insertMediaAt(done, place, nodes.media!.create(mediaAttrs(record, file, dims)));
+        if (suggesting) done.setMeta(UPLOADED, true);
         live.dispatch(done);
         added.push(file);
       } catch {
@@ -231,7 +242,7 @@ export async function pickImage(kind: MediaKind = 'image'): Promise<void> {
   const files = await chooseFiles(true, kind);
   const live = tab ? viewOf(tab) : null;
   if (!files.length || !live) return;
-  addImageFiles(live, files);
+  addImageFiles(live, files, undefined, true);
   live.focus();
 }
 

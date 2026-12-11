@@ -185,6 +185,8 @@ export interface DocTabFrame {
   blocks?: string[];
   /** The rev an agent's write named as the one it read (its `ifRev`): what the page wrote after it went unseen. */
   base?: number;
+  /** The suggestions an agent's write withdrew. */
+  withdrawn?: string[];
 }
 
 /** The doc's name, tabs or display record changed. */

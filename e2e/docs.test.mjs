@@ -20,13 +20,22 @@ const COMMENTS_BUTTON = `document.querySelector('[data-comments-button] button[a
 const SOURCE = ['# Plan', '', 'Intro words with a [link](https://example.com).', '', '## Goals', '', '- One', '- Two', '', '| Owner | Task |', '| --- | --- |', '| Ana | Design |', ''].join('\n');
 
 async function clickInEditor(page, element) {
-  let point;
-  assert.ok(await until(async () => (point = await page.evaluate(`(() => {
+  const where = () => page.evaluate(`(() => {
     const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
     const rect = (document => (${element})?.getBoundingClientRect())(frame.contentDocument);
     const outer = frame.getBoundingClientRect();
     return rect?.width ? [outer.x + rect.x + rect.width / 2, outer.y + rect.y + rect.height / 2] : null;
-  })()`))), 'Missing editor control: ' + element);
+  })()`);
+  // A menu that is still opening moves under the pointer: click once the control has stopped where it is.
+  let point = null;
+  assert.ok(
+    await until(async () => {
+      const before = point;
+      point = await where();
+      return !!point && !!before && point[0] === before[0] && point[1] === before[1];
+    }),
+    'Missing editor control: ' + element,
+  );
   await page.click(...point);
 }
 
@@ -1446,8 +1455,49 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await page.waitFor(item('Accept suggestions'), 5000), 'the menu does not ask whose');
       await clickInEditor(page, item('Accept suggestions'));
       assert.ok(await page.waitFor(`${item('Yours')}?.textContent.includes('1') && ${item('Everyone’s')}?.textContent.includes('2')`, 5000), 'the choices are not Yours 1 and Everyone’s 2');
+      // The choice the menu is on lights up its suggestions in the text.
+      await page.evaluateAll(`${item('Yours')}?.focus()`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text .doc-suggest-focused')].map(node => node.textContent).join('').includes('Firm') && ![...document.querySelectorAll('.doc-text .doc-suggest-focused')].some(node => node.textContent.includes('Tuesday'))`, 5000), 'Yours does not light up only your suggestion');
       await clickInEditor(page, item('Yours'));
       assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 1 && document.querySelector('.doc-text')?.textContent.includes('Firm.')`, 10000), 'your suggestion was not accepted alone');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('in Suggesting, Quote on a line suggests the quote: its card says Make quote, and accepting it puts the line in a quote', T, async () => {
+    const root = path.join(tmpDir('docs-shape'), 'shape');
+    const source = path.join(tmpDir('docs-shape-src'), 'shape.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: textIn('We meet on'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'));
+        const text = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().collapse(text, 3);
+        return true;
+      })()`)).includes(true), 'no caret in The budget');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('b', { ...mod, shift: true });
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-card]')?.textContent.includes('Make quote')`, 10000), 'the quote did not become a suggestion');
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text blockquote[data-suggest-op="wrap"]')?.textContent === 'The budget is firm.'`, 3000), `the page does not show the suggested quote round the line: ${await page.evaluateAll(`document.querySelector('.doc-text blockquote')?.outerHTML`)}`);
+      // Until it is accepted, the export keeps the line as it was.
+      assert.doesNotMatch(await onDisk(), /> The budget/);
+      await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => /> The budget is firm\./.test(await onDisk()), 8000), `the accepted quote is not on disk: ${await onDisk()}`);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]') && !!document.querySelector('.doc-text blockquote') && !document.querySelector('.doc-text [data-suggest-op]')`, 5000), 'the page does not show a plain quote');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
@@ -3778,10 +3828,12 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       await clickInEditor(page, undo);
       assert.ok(await page.waitFor(`${suggestion} && !${line}`, 10000), 'Undo left the talk closed');
       assert.ok(await until(() => saved().closed === undefined, 5000), 'the thread still keeps the taken-back decision');
-      // Leaves the words as they were, and no open thread on them, for what comes next.
-      await clickOnTop(page, `${suggestion}.querySelector('p, div')`);
-      await clickOnTop(page, `${suggestion}.querySelector('button[aria-label="Reject suggestion"]')`);
-      assert.ok(await page.waitFor(`${line}?.textContent.trim() === 'Rejected by E2E'`, 10000), 'the talk does not say who rejected it');
+      // The agent withdraws its suggestion from the command line: the talk says so. This leaves the words as they were,
+      // and no open thread on them, for what comes next.
+      const open = JSON.parse((await ctx.cli.run(['read', ctx.root, ctx.tab, '--suggestions'])).stdout).suggestions.find(row => row.id === suggested.suggestId);
+      await ctx.cli.json(['update', ctx.root, JSON.stringify({ tab: ctx.tab, ops: [{ op: 'decide', suggestId: suggested.suggestId, verdict: 'withdraw', asOf: open.asOf }] })]);
+      assert.ok(await page.waitFor(`${line}?.textContent.trim() === 'Withdrawn by Agent'`, 10000), `the talk does not say the agent withdrew it: ${await page.evaluateAll(`${line}?.textContent`)}`);
+      assert.ok(await until(() => saved().closed?.gone === 'withdrawn', 5000), 'the thread does not keep the withdrawal');
       assert.equal((await ctx.cli.run(['comment-resolve', ctx.root, talk.id])).code, 0);
       assert.deepEqual(page.problems, []);
     } finally {

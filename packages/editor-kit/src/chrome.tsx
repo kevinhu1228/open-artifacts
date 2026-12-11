@@ -321,10 +321,12 @@ export interface ChromeMenuItemProps {
   danger?: boolean;
   icon?: ReactNode;
   title?: string;
+  /** Told when the row gets and loses the menu's highlight (pointer or keyboard). */
+  onHighlight?: (on: boolean) => void;
 }
 
 /** One menu row. A row that closes the menu keeps the rest of a double click from reaching what the menu uncovers. */
-export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, checkAt = 'start', disabled, danger, icon, title, description, reason, closeOnClick }: ChromeMenuItemProps): ReactNode {
+export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, checkAt = 'start', disabled, danger, icon, title, description, reason, closeOnClick, onHighlight }: ChromeMenuItemProps): ReactNode {
   const chord = menuChordParts(keys);
   const reasonId = useId();
   const atEnd = checkAt === 'end';
@@ -345,6 +347,7 @@ export function ChromeMenuItem({ children, onSelect, shortcut, keys, checked, ch
       }}
       closeOnClick={closeOnClick}
       title={title}
+      {...(onHighlight ? { onFocus: () => onHighlight(true), onBlur: () => onHighlight(false) } : {})}
       aria-describedby={reason === undefined ? undefined : reasonId}
       {...chord?.rowProps}
     >

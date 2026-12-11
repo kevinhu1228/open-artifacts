@@ -3,7 +3,8 @@
  * them. A decision is the page's own write through the tab's sync, so the text shows it at once.
  */
 import { announce } from '@openartifactsai/editor-kit';
-import { proposalIds, proposalParts, suggestionAsOf } from '@openartifactsai/docs-core';
+import { proposalIds, proposalParts, readSettingChanges, suggestionAsOf } from '@openartifactsai/docs-core';
+import { toast } from '@openartifactsai/ui';
 import { Selection } from 'prosemirror-state';
 import { docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';
@@ -22,6 +23,15 @@ const PAST: Record<Verdict, string> = { accept: 'accepted', reject: 'rejected', 
 const RUNNING: Record<Verdict, string> = { accept: 'Accepting…', reject: 'Rejecting…', withdraw: 'Withdrawing…' };
 
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Accepting a crop keeps the whole picture in the doc; only the view is cut. */
+export const CROP_ACCEPTED = 'People who can view this document can still get the part that was cropped out. To remove that part, open Crop on the image while editing, then click outside the image.';
+
+const cropsIn = (parts: ReturnType<typeof proposalParts>): boolean =>
+  parts.some(part => {
+    const changes = readSettingChanges(part.suggest?.op);
+    return changes !== null && changes.crop !== null && changes.crop !== undefined;
+  });
 
 /** One card's decision says what happened to it; several say how many. */
 function decidedLine(verdict: Verdict, count: number, many: boolean): string {
@@ -64,6 +74,7 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     const view = currentView();
     const editSerial = view && useEditor.getState().tab === tab ? editSerialOf(view.state) : -1;
     const next = focused && taken.includes(focused) ? neighbourOf(taken) : focused;
+    const crops = new Set(verdict === 'accept' ? taken.filter(id => cropsIn(proposalParts(shadow.blocks, id))) : []);
     markDecidedHere(taken);
     open.sync.write(taken.map(id => ({ op: 'decide', suggestId: id, verdict, asOf: suggestionAsOf(shadow.blocks, id) })));
     setSuggest({ last: { tab, ids: taken, verdict, editSerial }, hoveredCard: null, hoveredText: null });
@@ -75,14 +86,15 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     await open.sync.settled();
     // A suggestion that changed meanwhile is refused and stays open.
     const left = new Set(proposalIds(open.sync.shadow.blocks));
-    void closeTalks(taken.filter(id => !left.has(id)), verdict);
-    const stillOpen = taken.filter(id => left.has(id)).length;
+    const done = taken.filter(id => !left.has(id));
+    void closeTalks(done, verdict);
+    if (done.some(id => crops.has(id))) toast.add({ title: CROP_ACCEPTED });
+    const stillOpen = taken.length - done.length;
     if (!stillOpen) return;
-    const done = taken.length - stillOpen;
-    if (!done) {
+    if (!done.length) {
       if (getSuggest().last?.ids === taken) setSuggest({ last: null });
       showNotice(many ? sentences([decidedLine(verdict, 0, true), needsLook(stillOpen)]) : 'This suggestion changed. Have another look.');
-    } else showNotice(sentences([decidedLine(verdict, done, many), needsLook(stillOpen)]), true);
+    } else showNotice(sentences([decidedLine(verdict, done.length, many), needsLook(stillOpen)]), true);
   } catch (error) {
     showNotice(error instanceof Error ? `Couldn’t ${verdict}: ${error.message}` : `Couldn’t ${verdict}`);
   } finally {
@@ -123,7 +135,7 @@ function undoneIn(answer: Json, ids: ReadonlySet<string>): Undone[] {
 export async function undoLastDecision(): Promise<void> {
   const last = getSuggest().last;
   if (!last || getSuggest().busy || !getDocs().writable) return;
-  setSuggest({ busy: true, last: null });
+  setSuggest({ busy: true, restoring: true, last: null });
   showNotice('Undoing…');
   const ids = new Set(last.ids);
   const outcomes: Undone[] = [];
@@ -159,7 +171,7 @@ export async function undoLastDecision(): Promise<void> {
     showNotice(error instanceof Error ? `Couldn’t undo: ${error.message}` : 'Couldn’t undo');
   } finally {
     off();
-    setSuggest({ busy: false });
+    setSuggest({ busy: false, restoring: false });
   }
 }
 

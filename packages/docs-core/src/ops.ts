@@ -54,6 +54,7 @@ import {
   suggestionAsOf,
 } from './model.ts';
 import { changesBetween, FORMAT_CHANGE_MARKS, formatChangeOp, marksWithChanges, readFormatChanges } from './format-changes.ts';
+import { attrsWithSettings, readSettingChanges, settingChanges, settingOp } from './settings.ts';
 
 /** A style value a write can't have: a bad op, naming the attribute. */
 const styleRefusal = ({ message, law, attr }: StyleError) => new Refusal('bad_op', message, { law, attr });
@@ -1647,11 +1648,14 @@ class Writer {
 
   // -- the person's own suggestions: formatting, paragraph breaks, joins --
 
-  /** An op of the page in Suggesting mode: words in and out as an agent's are, and three changes only a person suggests. */
+  /** An op of the page in Suggesting mode: words in and out as an agent's are, and the changes only a person suggests. */
   private proposeOwn(): boolean {
     if (this.op.op === 'format') return this.proposeFormat();
     if (this.op.op === 'split') return this.proposeBreak();
     if (this.op.op === 'join') return this.proposeJoin();
+    if (this.op.op === 'wrap') return this.proposeWrap();
+    if (this.op.op === 'unwrap') return this.proposeUnwrap();
+    if (this.op.op === 'set' && this.target().kind === 'chars') return this.proposeSetting();
     if (this.op.op === 'delete' || this.op.op === 'replace') this.unstyleStruck();
     return this.propose(true);
   }
@@ -1683,7 +1687,7 @@ class Writer {
   /** A block words may be added to or struck in: plain, or this suggestion's own addition or join. */
   private openHost(block: Block): void {
     const held = block.suggest;
-    if (held && !(held.id === this.mine && (held.op === 'ins' || held.op === 'join'))) throw this.inSuggestion(block.id, held.id);
+    if (held && !(held.id === this.mine && (held.op === 'ins' || held.op === 'join' || held.op === 'wrap'))) throw this.inSuggestion(block.id, held.id);
   }
 
   /**
@@ -1784,6 +1788,104 @@ class Writer {
     return true;
   }
 
+  /** A block held by someone else's open suggestion, or struck: no quote, list or caption is proposed round or off it. */
+  private refuseHeld(block: Block): void {
+    this.refuseOthersIn([...walk([block])].map(place => place.block));
+    if (block.suggest?.op === 'del') throw new Refusal('op_not_proposable', `${block.id} is struck by this suggestion`);
+  }
+
+  /**
+   * A quote, list or caption proposed round sibling blocks (`wrap` with `suggest`): the new container (and a list's new
+   * items) carry the suggestion as `wrap`, and the blocks keep theirs. Rejected, the blocks stand where they did. Items
+   * of a list going under the item before them are not proposed.
+   */
+  private proposeWrap(): boolean {
+    const places = this.targetBlocks(this.target());
+    for (const place of places) {
+      this.refuseHeld(place.block);
+      if (place.block.type === 'listItem') throw new Refusal('op_not_proposable', 'a list item is not suggested into a list of its own; suggest the list or quote round whole blocks');
+    }
+    for (const place of places) if (place.parent?.suggest && place.parent.suggest.id !== this.mine) throw this.inSuggestion(place.parent.id, place.parent.suggest.id);
+    const name = String(isRecord(this.op.in) ? this.op.in.type : '');
+    if (!['blockquote', 'figure', 'list', 'bulletList', 'orderedList', 'taskList'].includes(name)) throw new Refusal('op_not_proposable', 'a suggestion wraps blocks in a quote, a list or a figure');
+    const changed = this.wrap();
+    const minted = new Set(this.ids.minted);
+    for (const { block } of walk(this.doc.blocks)) if (minted.has(block.id) && isContainer(block)) block.suggest = { id: this.mine, op: 'wrap' };
+    return changed;
+  }
+
+  /**
+   * A quote, list or caption proposed to go while its blocks stay (`unwrap` with `suggest`, naming the container): it
+   * carries the suggestion as `unwrap`. One this suggestion proposed itself goes at once, its blocks standing where they
+   * were. A list item lifted out of its list is not proposed.
+   */
+  private proposeUnwrap(): boolean {
+    const [place, ...more] = this.targetBlocks(this.target());
+    if (!place || more.length) throw new Refusal('bad_target', 'unwrap names one quote, list or figure');
+    const block = place.block;
+    if (!['blockquote', 'figure', 'list'].includes(block.type)) throw new Refusal('op_not_proposable', 'a suggestion takes off a whole quote, list or figure; a list item is not lifted out as a suggestion');
+    const held = block.suggest;
+    if (held && held.id !== this.mine) throw this.pending(block.id, held.id);
+    if (held?.op === 'unwrap') return false;
+    if (held?.op === 'wrap') {
+      // Never in the doc: it goes, and its blocks stand as they did.
+      this.lift(block);
+      return true;
+    }
+    if (held) throw new Refusal('op_not_proposable', `${block.id} is part of this suggestion`);
+    if (block.type === 'list') this.refuseOthersIn(block.children ?? []);
+    block.suggest = { id: this.mine, op: 'unwrap' };
+    return true;
+  }
+
+  /** Refuses when any of these blocks is part of someone else's open suggestion. */
+  private refuseOthersIn(blocks: readonly Block[]): void {
+    const other = blocks.find(each => each.suggest !== undefined && each.suggest.id !== this.mine);
+    if (other) throw this.pending(other.id, other.suggest!.id);
+  }
+
+  /** Takes a container out, its blocks (a list's items' blocks) standing in its place. */
+  private lift(block: Block): void {
+    const items = block.type === 'list' ? (block.children ?? []) : [];
+    const freed = items.length ? items.flatMap(item => item.children ?? []) : (block.children ?? []);
+    const where = findBlock(this.doc, block.id);
+    if (!where) return;
+    this.retired.push(block.id, ...items.map(item => item.id));
+    where.siblings.splice(where.index, 1, ...freed);
+    this.prune(where.parent);
+  }
+
+  /**
+   * A picture's crop, size or alignment proposed (`set` with `suggest`, on its char): the picture keeps its attrs and
+   * carries the new values until the suggestion is taken. One the suggestion itself adds takes them at once; values
+   * back to the picture's own drop the change.
+   */
+  private proposeSetting(): boolean {
+    const attrs = [this.op.attrs, this.op.set].find(isRecord);
+    if (!attrs) throw new Refusal('bad_op', 'set needs attrs');
+    const at = this.charRange(this.target())[0];
+    const item = at.item;
+    if (!(isAtom(item) && item.atom === 'media')) throw new Refusal('op_not_proposable', 'a suggested setting is a picture\'s crop, size or alignment');
+    const { type: _type, ...asked } = attrs;
+    const held = item.suggest;
+    if (held && held.id !== this.mine) throw this.pending(item.id, held.id);
+    if (held?.op === 'del') throw new Refusal('op_not_proposable', `${item.id} is struck by this suggestion`);
+    if (at.block.suggest && at.block.suggest.id !== this.mine) throw this.inSuggestion(at.block.id, at.block.suggest.id);
+    if (held?.op === 'ins') {
+      if (!settingChanges(item.attrs, asked)) throw new Refusal('op_not_proposable', 'a suggested setting is a picture\'s crop, size or alignment');
+      item.attrs = attrsWithSettings(item.attrs, asked);
+      return true;
+    }
+    const shown = attrsWithSettings(item.attrs, readSettingChanges(held?.op) ?? {});
+    const changes = settingChanges(item.attrs, { ...Object.fromEntries(Object.keys(readSettingChanges(held?.op) ?? {}).map(key => [key, shown[key] ?? null])), ...asked });
+    if (!changes) throw new Refusal('op_not_proposable', 'a suggested setting is a picture\'s crop, size or alignment');
+    const op = settingOp(changes);
+    if (op === (held?.op ?? null)) return false;
+    if (op) item.suggest = { id: this.mine, op };
+    else delete item.suggest;
+    return true;
+  }
+
   /** The text block right before this one, reading the tab in order. */
   private textBefore(id: string): Block | null {
     const texts = [...walk(this.doc.blocks)].map(place => place.block).filter(isText);
@@ -1807,6 +1909,11 @@ class Writer {
     const rejoin: Block[] = [];
     for (const { block, op, broke } of marked) {
       delete block.suggest;
+      if (op === 'wrap' || op === 'unwrap') {
+        // A list's new items carry the wrap too: they go with the list.
+        if ((op === 'wrap') !== accept && block.type !== 'listItem') this.lift(block);
+        continue;
+      }
       if (accept ? op === 'join' : broke) rejoin.push(block);
       else if (accept ? op === 'del' : op === 'ins') {
         const place = findBlock(this.doc, block.id);
@@ -1834,7 +1941,11 @@ class Writer {
       this.retired.push(word.id);
       return false;
     }
-    if (accept) restyle(word, marksWithChanges(word.marks, readFormatChanges(op) ?? []));
+    if (accept) {
+      const settings = readSettingChanges(op);
+      if (settings && isAtom(word)) word.attrs = attrsWithSettings(word.attrs, settings);
+      else restyle(word, marksWithChanges(word.marks, readFormatChanges(op) ?? []));
+    }
     return true;
   }
 }

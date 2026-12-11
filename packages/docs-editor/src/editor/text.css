@@ -861,6 +861,24 @@
   box-shadow: -3px 0 0 var(--doc-del);
 }
 
+/* A quote, list or caption proposed round blocks already there, or proposed to go: only its edge is marked. */
+.doc-text [data-suggest-op="wrap"] {
+  outline: 2px dashed color-mix(in srgb, var(--doc-ins) 60%, transparent);
+  outline-offset: 2px;
+}
+.doc-text [data-suggest-op="unwrap"] {
+  outline: 2px dashed color-mix(in srgb, var(--doc-del) 60%, transparent);
+  outline-offset: 2px;
+}
+
+/* A picture whose crop, size or alignment is proposed: drawn as it is, with a frame. */
+.doc-text .doc-suggest-set img,
+.doc-text .doc-suggest-set video,
+.doc-text .doc-suggest-set > * {
+  outline: 2px solid color-mix(in srgb, var(--doc-accent) 60%, transparent);
+  outline-offset: 2px;
+}
+
 /* Words a suggestion restyles, drawn as they would look. */
 .doc-text .doc-suggest-fmt {
   background: color-mix(in srgb, var(--doc-accent) 10%, transparent);
