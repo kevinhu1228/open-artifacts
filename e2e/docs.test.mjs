@@ -1143,6 +1143,36 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('with suggestions of different people, Accept suggestions asks whose: yours, or everyone’s', T, async () => {
+    const root = path.join(tmpDir('docs-whose'), 'whose');
+    const source = path.join(tmpDir('docs-whose-src'), 'whose.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    try {
+      const page = await browser.load(url, { ready: textIn('We meet on'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'))`);
+      await page.press('End');
+      await page.type(' Firm.');
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 2`, 10000), 'the typed words did not become a second suggestion');
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
+      assert.ok(await page.waitFor(item('Accept suggestions'), 5000), 'the menu does not ask whose');
+      await clickInEditor(page, item('Accept suggestions'));
+      assert.ok(await page.waitFor(`${item('Yours')}?.textContent.includes('1') && ${item('Everyone’s')}?.textContent.includes('2')`, 5000), 'the choices are not Yours 1 and Everyone’s 2');
+      await clickInEditor(page, item('Yours'));
+      assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 1 && document.querySelector('.doc-text')?.textContent.includes('Firm.')`, 10000), 'your suggestion was not accepted alone');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('Show suggestion cards hides the cards; Viewing shows the text without its suggestions or comments, read-only, and Editing brings the editor back', T, async () => {
     const root = path.join(tmpDir('docs-viewing'), 'viewing');
     const source = path.join(tmpDir('docs-viewing-src'), 'viewing.md');

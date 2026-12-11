@@ -1,9 +1,13 @@
 /** The mode menu in the page's top right card: Editing or Suggesting, and every open suggestion accepted or rejected at once. */
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator } from '@openartifactsai/editor-kit/react';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu } from '@openartifactsai/editor-kit/react';
 import { Check, ChevronDown, Eye, Pencil, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';
-import { decideAll } from './decide.ts';
+import { useEditor } from '../editor/format.ts';
+import { decide, decideAll } from './decide.ts';
+import { allLabel, type DecideChoice, decideChoices, WHOSE_WORDS } from './decide-choices.ts';
+import { suggestionsIn } from './positions.ts';
+import type { Verdict } from './store.ts';
 import { MODE_WORDS, setSuggesting, setViewing, useSuggestMode } from './mode.ts';
 import { useOpenSuggestions } from './model.ts';
 import { useSuggest } from './store.ts';
@@ -16,7 +20,11 @@ export function SuggestModeControl(): ReactNode {
   const ready = useDocs(state => state.phase.kind === 'ready');
   const suggesting = useSuggestMode(state => state.suggesting);
   const viewing = useSuggestMode(state => state.viewing);
-  const count = useOpenSuggestions(state => state.cards.length);
+  const cards = useOpenSuggestions(state => state.cards);
+  const tab = useOpenSuggestions(state => state.tab);
+  const count = cards.length;
+  const selected = useEditor(state => (state.view && !state.view.state.selection.empty ? suggestionsIn(state.view.state.doc, state.view.state.selection.from, state.view.state.selection.to).join(' ') : ''));
+  const choices = decideChoices(cards, selected ? selected.split(' ') : []);
   const busy = useSuggest(state => state.busy);
   // Someone who can't edit has nothing to switch: a commenter's page writes no suggestions.
   if (!writable || !ready) return null;
@@ -51,17 +59,37 @@ export function SuggestModeControl(): ReactNode {
           {MODE_WORDS.viewing}
         </ChromeMenuItem>
       </div>
-      {count > 0 && !viewing ? (
+      {count > 1 && !viewing ? (
         <>
           <ChromeMenuSeparator />
-          <ChromeMenuItem icon={<Check className={icon} strokeWidth={1.75} />} disabled={busy} onSelect={() => void decideAll('accept')}>
-            {`Accept all ${count}`}
-          </ChromeMenuItem>
-          <ChromeMenuItem icon={<X className={icon} strokeWidth={1.75} />} disabled={busy} onSelect={() => void decideAll('reject')}>
-            {`Reject all ${count}`}
-          </ChromeMenuItem>
+          {(['accept', 'reject'] as const).map(verdict => (
+            <DecideMany key={verdict} verdict={verdict} count={count} choices={choices} busy={busy} onPick={ids => tab && void decide(tab, ids, verdict)} />
+          ))}
         </>
       ) : null}
     </ChromeMenu>
+  );
+}
+
+function DecideMany({ verdict, count, choices, busy, onPick }: { verdict: Verdict; count: number; choices: DecideChoice[]; busy: boolean; onPick(ids: string[]): void }): ReactNode {
+  const glyph = verdict === 'accept' ? <Check className={icon} strokeWidth={1.75} /> : <X className={icon} strokeWidth={1.75} />;
+  if (!choices.length)
+    return (
+      <ChromeMenuItem icon={glyph} disabled={busy} onSelect={() => void decideAll(verdict)}>
+        {allLabel(verdict, count)}
+      </ChromeMenuItem>
+    );
+  return (
+    <ChromeSubmenu label={allLabel(verdict, null)} icon={glyph} disabled={busy}>
+      {choices.map((choice, index) => [
+        choice.whose === 'everyone' && index > 0 ? <ChromeMenuSeparator key={`${choice.whose}-line`} /> : null,
+        <ChromeMenuItem key={choice.whose} onSelect={() => onPick(choice.ids)}>
+          <span className="flex w-full items-center gap-4">
+            <span className="flex-1">{WHOSE_WORDS[choice.whose]}</span>
+            <span className="text-chrome-muted tabular-nums">{choice.ids.length}</span>
+          </span>
+        </ChromeMenuItem>,
+      ])}
+    </ChromeSubmenu>
   );
 }
