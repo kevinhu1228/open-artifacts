@@ -55,6 +55,8 @@ describe('aligning inside the parent', () => {
     assert.equal(parentAlign([subject({ inline: { transform: 'rotate(4deg)' } }), subject()], free).top.reason, 'The selected elements carry different transforms — align them one at a time');
     assert.equal(parentAlign([subject({ translated: true })], free).left.reason, 'This element is shifted with the translate property — remove it (Code) or align it by hand');
     assert.equal(parentAlign([subject({ parentDisplay: 'flex' })], free).left.reason, 'Placed by its parent — select the parent and use its Align');
+    // Positioned, it is out of the flex flow and lines up by its offsets.
+    assert.equal(parentAlign([subject({ parentDisplay: 'flex', position: 'absolute', inline: { position: 'absolute', width: '40px' } })], free).left.reason, null);
     assert.equal(parentAlign([subject({ inline: { width: '100px' } }), subject({ inline: { width: '100px' } })], free).left.reason, 'In-flow elements align one at a time — select one');
     assert.equal(parentAlign([subject()], free).hcenter.reason, 'give it a Fixed width first (an auto width would stretch edge to edge)');
     assert.equal(parentAlign([subject({ inline: { width: '100px' } })], free).top.reason, 'position it first (Absolute or Fixed) to align it vertically');

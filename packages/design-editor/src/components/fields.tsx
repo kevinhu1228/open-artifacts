@@ -446,6 +446,8 @@ export function PColor({
   const token = swatches?.find((swatch) => swatch.value === value);
   const literal = token?.color ?? resolved ?? /^\s*var\([^,]+,\s*([^)]+)\)\s*$/.exec(value)?.[1];
   const shown = literal ?? (value || placeholder || '');
+  // Only a color the browser paints: a word like Mixed would leave the last color in the swatch.
+  const paints = Boolean(shown) && !isTransparent(shown) && (typeof CSS === 'undefined' || CSS.supports('background', shown));
   const hex = toHex(literal ?? value) ?? toHex(placeholder) ?? '#000000';
   // A color from one variable reads as the variable's name; a fixed color typed over it replaces it.
   const named = token?.label ?? /^\s*var\(\s*--([\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(value)?.[1];
@@ -461,7 +463,7 @@ export function PColor({
         <span
           className="relative -ml-0.5 mr-0.5 block size-4 overflow-hidden rounded-[4px] shadow-[inset_0_0_0_1px_rgb(0_0_0/0.1)]"
           style={{
-            background: shown && !isTransparent(shown) ? shown : 'repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 8px 8px',
+            background: paints ? shown : 'repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 8px 8px',
           }}
         >
           <input

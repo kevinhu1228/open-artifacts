@@ -125,7 +125,8 @@ export function parentAlign(subjects: readonly AlignSubject[], options: { readOn
     if (many && subjects.some((s) => isPositioned(s.position) !== positioned)) return 'The selection mixes positioned and in-flow elements — align them one at a time';
     if (many && subjects.some((s) => (s.inline.transform ?? '') !== (i.transform ?? ''))) return 'The selected elements carry different transforms — align them one at a time';
     if (subjects.some((s) => s.translated)) return `This element is shifted with the translate property — remove it (${NAMES.advanced}) or align it by hand`;
-    if (subjects.some((s) => s.parentDisplay.includes('flex') || s.parentDisplay.includes('grid'))) return `Placed by its parent — select the parent and use its ${NAMES.align}`;
+    // A positioned element is out of its parent's flow: a flex or grid parent doesn't place it.
+    if (!positioned && subjects.some((s) => s.parentDisplay.includes('flex') || s.parentDisplay.includes('grid'))) return `Placed by its parent — select the parent and use its ${NAMES.align}`;
     if (many && !positioned) return 'In-flow elements align one at a time — select one';
     return reason;
   };

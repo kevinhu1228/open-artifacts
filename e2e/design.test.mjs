@@ -5254,6 +5254,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`${input('width')}?.placeholder === 'Mixed' && ${input('width')}.value === ''`, 5000), 'different widths read Mixed');
         assert.equal(await page.evaluate(`${input('height')}.value`), '30', 'the shared height shows');
         assert.equal(await page.evaluate(`${input('Fill')}.placeholder`), 'Mixed', 'different fills read Mixed');
+        // The swatch shows no color for Mixed, not the red it showed for the first box alone.
+        assert.ok(await page.waitFor(`${input('Fill picker')}?.parentElement.style.background.includes('repeating-conic-gradient')`, 5000), `the fill swatch shows no color: ${await page.evaluate(`${input('Fill picker')}?.parentElement.style.background`)}`);
         assert.equal(await page.evaluate(`${input('Corner radius')}.value`), '4', 'the shared radius shows');
         assert.equal(await page.evaluate(`${input('Border width')}.value`), '2', 'the shared border width shows');
         assert.equal(await page.evaluate(`${input('Border color')}.placeholder`), 'Mixed', 'different border colors read Mixed');
