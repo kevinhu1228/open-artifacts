@@ -14,11 +14,12 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { session } from './session.ts';
 import { tryEdit } from './commands.ts';
-import { boardApi } from './frames.ts';
+import { boardApi, frameOf } from './frames.ts';
 import { announce } from './announce.ts';
 import { currentViewContext, templateOf, useAgent } from './agent.ts';
 import { flush } from './sync.ts';
-import type { Address } from '../lib/ops.ts';
+import { applyOp, type Address } from '../lib/ops.ts';
+import { endTryOn, useTryOn } from '../state/try-on.ts';
 import { readOffers, readTools } from '../lib/tweaks/check.ts';
 import { builtinTweaks, type TweakSubject } from '../lib/tweaks/builtins.ts';
 import { canSplitLetters, canTakeTools, toolChildren, tweakItems, tweakSubject, type ToolsPlan } from '../lib/tweaks/apply.ts';
@@ -62,9 +63,35 @@ interface TweaksState {
   kept: Partial<Record<TweakSubject, Recipe[]>>;
   /** The description of each tweak by name: the file keeps none. */
   whys: Record<string, string>;
+  /** The tweak whose level and point controls get handles on the canvas (the one in use in the Tweaks tab). */
+  handles: { target: ToolTarget; name: string } | null;
+  /** The tweak the Tweaks tab opens on next (one picked beside the selection). */
+  opening: string | null;
+  /** Counts the drags of tweak values that have ended: the element is measured again after each. */
+  settled: number;
 }
 
-export const useTweaks = create<TweaksState>()(() => ({ pending: null, kept: {}, whys: {} }));
+export const useTweaks = create<TweaksState>()(() => ({ pending: null, kept: {}, whys: {}, handles: null, opening: null, settled: 0 }));
+
+/* ---------------------------------- drags --------------------------------- */
+
+let dragging = 0;
+let dragSerial = 0;
+
+/** Starts a drag of a tweak's value: its edits share the key returned, so the drag is one undo step. */
+export function startTweakDrag(): string {
+  dragging += 1;
+  return `tweak-drag-${++dragSerial}`;
+}
+
+/** A drag of a tweak's value has ended. */
+export function endTweakDrag(): void {
+  dragging = Math.max(0, dragging - 1);
+  useTweaks.setState((state) => ({ settled: state.settled + 1 }));
+}
+
+/** Whether a tweak's value is being dragged (re-measuring waits, or it would split the drag's undo step). */
+export const draggingTweak = (): boolean => dragging > 0;
 
 /** The element selected on its own, when there is one. */
 export function selectedToolTarget(): ToolTarget | null {
@@ -109,19 +136,77 @@ function measure(target: ToolTarget, element: HtmlElement, tools: readonly Appli
   return tidyBox({ w: info.rect.width, h: info.rect.height, unplaced: info.computed.left === 'auto', still: info.computed.position === 'static', kids });
 }
 
+/** A rule of the artboard's styles that reaches `span`s: it would style each letter of a split text. */
+const SPAN_RULE = /(?:^|[\s,>+~}])span\b[^{};]*\{/;
+
+/** Whether a drawn element lays out or paints its text in a way that letters moved one by one would break. */
+function breaksLetters(computed: Record<string, string> | undefined): boolean {
+  if (!computed) return false;
+  return /flex|grid/.test(computed.display ?? '') || computed['text-transform'] === 'capitalize' || computed['background-clip'] === 'text' || computed['-webkit-background-clip'] === 'text';
+}
+
+/**
+ * Whether the element's letters can be moved one by one as it is drawn now:
+ * what the source allows (`canSplitLetters`), and no flex or grid layout,
+ * capitalized words or text-clipped background on it or its words, nor a
+ * rule of the artboard's styles that would reach the letters.
+ */
+export function lettersSplitHere(target: ToolTarget, element: HtmlElement): boolean {
+  if (!canSplitLetters(element)) return false;
+  const api = boardApi(target.board);
+  const source = useDocument.getState().boards[target.board]?.source;
+  if (!api || !source) return true;
+  const model = templateOf(source);
+  const kids = toolChildren(element);
+  for (const node of [element, ...kids]) {
+    const tid = model.tidOf.get(node);
+    if (tid !== undefined && breaksLetters(api.inspect(tid)?.computed)) return false;
+  }
+  if (!kids.length) return true;
+  const styles = Array.from(frameOf(target.board)?.contentDocument?.querySelectorAll('style') ?? [], (style) => style.textContent ?? '').join('\n');
+  return !SPAN_RULE.test(styles);
+}
+
+/** The change to the element's tweaks as one edit. */
+function toolsOp(target: ToolTarget, plan: Omit<ToolsPlan, 'anchor'>) {
+  const element = toolElement(target);
+  const letters = element && !lettersSplitHere(target, element) ? { letters: false } : {};
+  return { kind: 'tools' as const, target: { tid: target.tid, path: target.path }, plan: { ...letters, ...plan, anchor: freshMark() } };
+}
+
 /** Writes the element's tweaks: an undo step (joined with others of the same `coalesce`), or none with `silent`. */
 function write(target: ToolTarget, plan: Omit<ToolsPlan, 'anchor'>, options: { silent?: boolean; coalesce?: string } = {}): boolean {
-  const op = { kind: 'tools' as const, target: { tid: target.tid, path: target.path }, plan: { ...plan, anchor: freshMark() } };
+  endTryOn();
+  const op = toolsOp(target, plan);
   if (options.silent) return Boolean(useDocument.getState().editBoard(target.board, op, { silent: true }));
   return tryEdit(target.board, op, options.coalesce ? { coalesce: options.coalesce } : {}).kind === 'done';
+}
+
+/** A new list of tweaks for the element, measured. */
+function measuredPlan(target: ToolTarget, element: HtmlElement, tools: AppliedTool[]): Omit<ToolsPlan, 'anchor'> {
+  const box = measure(target, element, tools);
+  return { tools, ...(box ? { box } : {}) };
 }
 
 /** Writes a new list of tweaks, measured first. */
 function writeTools(target: ToolTarget, tools: AppliedTool[], extra: Pick<ToolsPlan, 'offers'> = {}, coalesce?: string): boolean {
   const element = toolElement(target);
   if (!element) return false;
-  const box = measure(target, element, tools);
-  return write(target, { tools, ...(box ? { box } : {}), ...extra }, coalesce ? { coalesce } : {});
+  return write(target, { ...measuredPlan(target, element, tools), ...extra }, coalesce ? { coalesce } : {});
+}
+
+/**
+ * Shows a tweak on the element for a look, without writing it (a suggestion
+ * the pointer rests on). Nothing shows when the element is full or has it.
+ */
+export function tryOnRecipe(target: ToolTarget, recipe: Recipe): void {
+  const source = useDocument.getState().boards[target.board]?.source;
+  const element = toolElement(target);
+  if (!source || !element || !canTakeTools(element)) return;
+  const tools = toolsOn(element);
+  if (tools.length >= MAX_TOOLS || tools.some((tool) => tool.recipe.name === recipe.name)) return;
+  const result = applyOp(source, toolsOp(target, measuredPlan(target, element, [...tools, { recipe, values: settleValues(recipe.controls, {}) }])));
+  if (result && result.source !== source) useTryOn.setState({ tryOn: { board: target.board, base: source, source: result.source } });
 }
 
 /** Puts a tweak on the element (in place of one with the same name, keeping its values where they still fit). */
@@ -172,15 +257,18 @@ export function setToolValues(target: ToolTarget, index: number, values: Record<
   writeTools(target, next, {}, coalesce);
 }
 
-/** Draws the element's tweaks again where it now is, without an undo step (layers follow the layout). */
+/**
+ * Draws the element's tweaks again as it is now laid out (a fresh measure),
+ * without an undo step: layers and sizes follow the layout. Nothing is
+ * written when the drawing comes out the same.
+ */
 export function refreshTools(target: ToolTarget): void {
   const element = toolElement(target);
   if (!element || !canTakeTools(element)) return;
   const read = readTools(attributeValue(element, A.tools));
   if (!read.tools.length || !read.whole) return;
   const box = measure(target, element, read.tools);
-  if (!box || JSON.stringify(box) === JSON.stringify(readBox(attributeValue(element, A.box)))) return;
-  write(target, { box }, { silent: true });
+  write(target, box ? { box } : {}, { silent: true });
 }
 
 /* ---------------------------------- kept ---------------------------------- */
@@ -243,10 +331,10 @@ function fitted(recipe: Recipe, items: number): Recipe {
 }
 
 /** The tweaks offered for an element: kept, the canvas's own, then the agent's ideas, none already on it. */
-export function offeredTweaks(element: HtmlElement): Recipe[] {
+export function offeredTweaks(target: ToolTarget, element: HtmlElement): Recipe[] {
   const subject = tweakSubject(element);
   const applied = toolsOn(element);
-  const letters = canSplitLetters(element);
+  const letters = lettersSplitHere(target, element);
   const items = tweakItems(element);
   const seen = new Set<string>();
   const out: Recipe[] = [];
@@ -260,9 +348,9 @@ export function offeredTweaks(element: HtmlElement): Recipe[] {
 }
 
 /** Up to three tweaks to suggest beside the selection: kept ones, then the canvas's own. */
-export function suggestedTweaks(element: HtmlElement): Recipe[] {
+export function suggestedTweaks(target: ToolTarget, element: HtmlElement): Recipe[] {
   const subject = tweakSubject(element);
-  const letters = canSplitLetters(element);
+  const letters = lettersSplitHere(target, element);
   const seen = new Set<string>();
   const out: Recipe[] = [];
   for (const recipe of [...keptTweaks(subject), ...builtinTweaks(subject)]) {

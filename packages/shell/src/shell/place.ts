@@ -4,7 +4,7 @@
  */
 
 import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
-import { sheetPageFragment } from './model.ts';
+import { designPlaceFragment, sheetPageFragment } from './model.ts';
 
 /** The fragment a page message reports as its place, or null when it reports none. */
 export function placeOf(type: ShellBoot['type'], message: PageToShell): string | null {
@@ -39,4 +39,15 @@ export function gotoCommand(type: ShellBoot['type'], hash: unknown): ChromeComma
     return page ? { cmd: 'goto_sheet', page } : null;
   }
   return null;
+}
+
+/**
+ * The part of the Shell's address that a copied link carries: the place the
+ * artifact is at (a slide, a whiteboard element, a moment of a film…), as far
+ * as its type opens there. `''` when the fragment is no place of the type.
+ */
+export function sharedPlace(type: ShellBoot['type'] | undefined, fragment: string): string {
+  if (type === 'sheets') return sheetPageFragment(fragment);
+  if (type === 'design') return designPlaceFragment(fragment);
+  return type !== undefined && gotoCommand(type, fragment) !== null ? fragment : '';
 }

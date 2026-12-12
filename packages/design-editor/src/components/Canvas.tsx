@@ -99,6 +99,7 @@ import { elementsIn, selectedBoardsOf, selectedNotesOf, withBoardElements, withO
 import { isFragmentBoard, shiftBoard, shiftElement, shiftNotes } from '../services/selecting.ts';
 import { PictureBrush } from './PictureBrush.tsx';
 import { TableHandles } from './TableHandles.tsx';
+import { TweakHandles } from './TweakHandles.tsx';
 
 /** Resize handle directions. */
 export type Handle = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
@@ -1707,6 +1708,7 @@ export function Canvas() {
         <CropOverlay />
         <PictureBrush />
         <TableHandles />
+        <TweakHandles />
         <NoteCropOverlay />
         <UploadBoxes />
       </div>

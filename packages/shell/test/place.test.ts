@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { gotoCommand, placeOf } from '../src/shell/place.ts';
+import { gotoCommand, placeOf, sharedPlace } from '../src/shell/place.ts';
 
 describe('the place the host is told about', () => {
   it('takes the place a page reports for its own type', () => {
@@ -57,5 +57,29 @@ describe('the place the host is told about', () => {
     assert.equal(gotoCommand('whiteboard', '#element=a b'), null);
     assert.equal(gotoCommand('slides', '#element=e1'), null);
     assert.equal(gotoCommand('slides', '#slide-~' + 'a'.repeat(2000)), null);
+  });
+});
+
+describe('the place a copied link carries', () => {
+  it('keeps the place each type opens at', () => {
+    assert.equal(sharedPlace('slides', '#slide-~7'), '#slide-~7');
+    assert.equal(sharedPlace('docs', '#0123abcd-4567'), '#0123abcd-4567');
+    assert.equal(sharedPlace('whiteboard', '#element=e12'), '#element=e12');
+    assert.equal(sharedPlace('whiteboard', '#group=g1'), '#group=g1');
+    assert.equal(sharedPlace('whiteboard', '#page-p2'), '#page-p2');
+    assert.equal(sharedPlace('motion', '#t12.5'), '#t12.5');
+    assert.equal(sharedPlace('motion', '#watch-t3'), '#watch-t3');
+    assert.equal(sharedPlace('page', '#pricing'), '#pricing');
+    assert.equal(sharedPlace('design', '#artboard-Main'), '#artboard-Main');
+    assert.equal(sharedPlace('sheets', '#page=Budget+2'), '#page=Budget+2');
+  });
+
+  it('drops what is no place of the type', () => {
+    assert.equal(sharedPlace('whiteboard', '#slide-~7'), '');
+    assert.equal(sharedPlace('whiteboard', '#element=a b'), '');
+    assert.equal(sharedPlace('motion', '#t1.2345'), '');
+    assert.equal(sharedPlace('slides', '#element=e12'), '');
+    assert.equal(sharedPlace('page', '#comment-c1'), '');
+    assert.equal(sharedPlace(undefined, '#slide-~7'), '');
   });
 });

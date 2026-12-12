@@ -140,6 +140,8 @@ export interface ToolsPlan {
   ask?: string | null;
   /** A fresh name (8 hex) for layers that follow the element, when it has none of its own. */
   anchor: string;
+  /** `false`: as drawn, the element's letters can't be moved one by one (see `canSplitLetters`); letter styles wait. */
+  letters?: boolean;
 }
 
 /** The inline style text that the element ends up with after `before` → `after`. */
@@ -364,7 +366,7 @@ export function toolSplices(model: TemplateModel, element: HtmlElement, plan: To
   if (plan.ask !== undefined) splices.push(...setAttribute(model, element, A.ask, plan.ask));
 
   // Its children.
-  const split = textual && tools.some((tool) => hasLetters(tool.recipe)) && canSplitLetters(element);
+  const split = textual && plan.letters !== false && tools.some((tool) => hasLetters(tool.recipe)) && canSplitLetters(element);
   const kids = toolChildren(element);
   const count = Math.min(kids.length, MAX_KIDS);
   const kidStyles = new Map<HtmlElement, Record<string, string>>();

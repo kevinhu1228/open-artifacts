@@ -4,7 +4,7 @@
  * controls.
  */
 
-import { useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowUp, Bookmark, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { resolveElement } from '@openartifactsai/dc';
 import { SliderInput, SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
@@ -16,10 +16,14 @@ import {
   TWEAK_WORDS,
   askForTweaks,
   cancelTweakAsk,
+  draggingTweak,
+  endTweakDrag,
   isKept,
   offeredTweaks,
+  refreshTools,
   removeTool,
   setToolValues,
+  startTweakDrag,
   takeRecipe,
   toggleKept,
   toolsOn,
@@ -29,6 +33,7 @@ import {
   type ToolTarget,
 } from '../services/tweaks.ts';
 import { canTakeTools, tweakSubject } from '../lib/tweaks/apply.ts';
+import { useTryOnHover } from '../services/tweak-try-on.ts';
 import type { AppliedTool, Control, ControlValue } from '../lib/tweaks/recipe.ts';
 import { PANEL_SLIDER, PButton, PColor, PInput, PNote, PRow, PSection, PSelect, PTipButton } from './fields.tsx';
 
@@ -45,9 +50,6 @@ function capped(text: string): { text: string; cut: boolean } {
   while (new TextEncoder().encode(kept).length > MAX_BYTES) kept = kept.slice(0, -1);
   return { text: kept, cut: kept !== text };
 }
-
-/** A drag's edits share a key, so the drag is one undo step. */
-let dragSerial = 0;
 
 /** The element as the source holds it now. */
 function useToolElement(target: ToolTarget) {
@@ -127,12 +129,14 @@ function Describe({ target, placeholder, change, disabled, onSent }: { target: T
 function ControlRow({ control, value, onChange, disabled }: { control: Control; value: ControlValue; onChange(value: ControlValue, coalesce?: string): void; disabled: boolean }) {
   const drag = useRef<string | null>(null);
   const live = (next: ControlValue) => {
-    drag.current ??= `tweak-drag-${++dragSerial}`;
+    drag.current ??= startTweakDrag();
     onChange(next, drag.current);
   };
   const done = (next: ControlValue) => {
-    onChange(next, drag.current ?? undefined);
+    const key = drag.current;
     drag.current = null;
+    if (key) endTweakDrag();
+    onChange(next, key ?? undefined);
   };
   const slider = (label: string, shown: number, min: number, max: number, step: number, unit: string | undefined, toValue: (n: number) => ControlValue, title?: string) => (
     <PRow label={label} title={title}>
@@ -209,13 +213,13 @@ function ControlRow({ control, value, onChange, disabled }: { control: Control; 
 const sameValues = (a: Record<string, ControlValue>, b: Record<string, ControlValue>): boolean => Object.keys(a).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 
 /** One tweak on the element: its header buttons, presets and controls. */
-function ToolSection({ target, tool, index, kept, changing, waiting, onChange }: { target: ToolTarget; tool: AppliedTool; index: number; kept: boolean; changing: boolean; waiting: boolean; onChange(index: number | null): void }) {
+function ToolSection({ target, tool, index, kept, changing, waiting, onChange, onActive }: { target: ToolTarget; tool: AppliedTool; index: number; kept: boolean; changing: boolean; waiting: boolean; onChange(index: number | null): void; onActive(): void }) {
   const element = useToolElement(target);
   const why = whyOf(tool.recipe);
   const preset = tool.recipe.presets.find((each) => sameValues(each.values, tool.values));
   const set = (values: Record<string, ControlValue>, coalesce?: string) => setToolValues(target, index, values, coalesce);
   return (
-    <section role="group" aria-label={tool.recipe.name} data-tweak-tool={tool.recipe.name} className="border-t border-chrome-sep">
+    <section role="group" aria-label={tool.recipe.name} data-tweak-tool={tool.recipe.name} className="border-t border-chrome-sep" onPointerDownCapture={onActive} onFocusCapture={onActive}>
       <div className="flex items-center gap-1 px-3 pt-2.5">
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-chrome-fg">{tool.recipe.name}</span>
         <PTipButton tip="Change with the agent" label="Change with the agent" pressed={changing} disabled={waiting} onClick={() => onChange(changing ? null : index)}>
@@ -246,27 +250,92 @@ function ToolSection({ target, tool, index, kept, changing, waiting, onChange }:
   );
 }
 
+/** Pop-ups a control opens outside the panel: pointing into one doesn't leave the panel. */
+const POPUPS = '[role="menu"], [role="listbox"], [role="dialog"], [data-tweak-handle]';
+
+/** How long after a change the element is measured again: the artboard draws it first. */
+const REMEASURE_MS = 150;
+
 /** The element's tweaks in the Tweaks tab. */
-export function ElementTweaks({ target }: { target: ToolTarget }): ReactElement | null {
+export function ElementTweaks({ target: given }: { target: ToolTarget }): ReactElement | null {
+  // The same element keeps the same target, so what follows it doesn't start over on every draw.
+  const place = `${given.board}#${given.tid}#${given.path.join('.')}`;
+  const target = useMemo(() => given, [place]); // eslint-disable-line react-hooks/exhaustive-deps
   const element = useToolElement(target);
   const editingText = useView((s) => s.textEdit !== null && s.textEdit.board === target.board && s.textEdit.tid === target.tid);
   const readOnly = useDocument((s) => s.readOnly);
   const waiting = useTweaks((s) => s.pending !== null && waitingOn(target));
   useTweaks((s) => s.kept);
   const [changing, setChanging] = useState<number | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // In use: the person pointed or tabbed into the panel, and hasn't pointed anywhere else since.
+  const [engaged, setEngaged] = useState(false);
+  const tools = element ? toolsOn(element) : [];
+  const names = tools.map((tool) => tool.recipe.name);
+  const [picked, setPicked] = useState<string | null>(() => {
+    const opening = useTweaks.getState().opening;
+    if (opening !== null) useTweaks.setState({ opening: null });
+    return opening;
+  });
+  const active = picked !== null && names.includes(picked) ? picked : (names.at(-1) ?? null);
+  const tryOn = useTryOnHover(target, names, readOnly || editingText);
+
+  useEffect(() => {
+    if (!engaged) return;
+    const away = (event: Event) => {
+      const hit = event.target;
+      if (hit instanceof Element && (panel.current?.contains(hit) || hit.closest(POPUPS))) return;
+      setEngaged(false);
+    };
+    document.addEventListener('pointerdown', away, true);
+    window.addEventListener('blur', away);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('blur', away);
+    };
+  }, [engaged]);
+
+  // While in use, the tweaks are drawn again from a fresh measure after each change, so they follow the layout.
+  const drawn = JSON.stringify(tools);
+  const settled = useTweaks((s) => s.settled);
+  useEffect(() => {
+    if (!engaged || readOnly) return;
+    const later = setTimeout(() => {
+      if (!draggingTweak()) refreshTools(target);
+    }, REMEASURE_MS);
+    return () => clearTimeout(later);
+  }, [engaged, drawn, settled, readOnly, target]);
+
+  // The tweak in use gets its handles on the canvas.
+  useEffect(() => {
+    if (!engaged || readOnly || active === null) return;
+    useTweaks.setState({ handles: { target, name: active } });
+    return () => useTweaks.setState({ handles: null });
+  }, [engaged, readOnly, active, target]);
+
   if (!element || editingText) return null;
   if (!canTakeTools(element)) return <PNote className="px-3 py-3">{TWEAK_WORDS.cantTake}</PNote>;
   const subject = tweakSubject(element);
-  const tools = toolsOn(element);
   const change = changing !== null && changing < tools.length ? changing : null;
-  const offered = offeredTweaks(element);
+  const offered = offeredTweaks(target, element);
   const placeholder = change !== null ? `Change ${tools[change]!.recipe.name}` : subject === 'picture' ? 'Describe a tweak for this picture' : 'Describe a tweak for this element';
   return (
-    <div data-element-tweaks="">
+    <div ref={panel} data-element-tweaks="" onPointerDown={() => setEngaged(true)} onFocus={() => setEngaged(true)}>
       <Describe key={change ?? 'new'} target={target} placeholder={placeholder} change={change} disabled={readOnly} onSent={() => setChanging(null)} />
       <div className="flex flex-wrap gap-1.5 px-3 pb-2.5">
         {offered.map((recipe) => (
-          <PButton key={recipe.name} data-tweak-offer={recipe.name} title={whyOf(recipe) || undefined} aria-description={whyOf(recipe) || undefined} disabled={readOnly} className="h-6 px-2 text-[12px]" onClick={() => takeRecipe(target, recipe)}>
+          <PButton
+            key={recipe.name}
+            data-tweak-offer={recipe.name}
+            title={whyOf(recipe) || undefined}
+            aria-description={whyOf(recipe) || undefined}
+            disabled={readOnly}
+            className="h-6 px-2 text-[12px]"
+            {...tryOn(recipe)}
+            onClick={() => {
+              if (takeRecipe(target, recipe)) setPicked(recipe.name);
+            }}
+          >
             <Plus className="size-3" /> {recipe.name}
           </PButton>
         ))}
@@ -277,8 +346,19 @@ export function ElementTweaks({ target }: { target: ToolTarget }): ReactElement 
         )}
       </div>
       {tools.map((tool, index) => (
-        <ToolSection key={`${index}:${tool.recipe.name}`} target={target} tool={tool} index={index} kept={isKept(subject, tool.recipe)} changing={change === index} waiting={waiting} onChange={setChanging} />
+        <ToolSection
+          key={`${index}:${tool.recipe.name}`}
+          target={target}
+          tool={tool}
+          index={index}
+          kept={isKept(subject, tool.recipe)}
+          changing={change === index}
+          waiting={waiting}
+          onChange={setChanging}
+          onActive={() => setPicked(tool.recipe.name)}
+        />
       ))}
     </div>
   );
 }
+

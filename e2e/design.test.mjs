@@ -4778,6 +4778,76 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
+    it('a tweak pointed at shows on the element without being written, and the tweak in use gets a handle on the canvas', T, async () => {
+      const { root, url } = await ctx.openNew('tweak-try-on', (_ctx, root) => {
+        copyFixture('design', root);
+        // A 2×2 grey PNG.
+        fs.writeFileSync(path.join(root, 'project/pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNoaGBoaAAABgYCASzBUNcAAAAASUVORK5CYII=', 'base64'));
+        const file = path.join(root, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div style="width: 880px; height: 560px; padding: 40px; box-sizing: border-box">
+<p id="words" style="font-size: 24px; margin: 0 0 60px">Some words here</p>
+<img id="pic" src="pic.png" alt="" style="display: block; width: 300px; height: 200px">
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const file = path.join(root, BOARD);
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#pic')`, settle: 800 });
+      const read = () => fs.readFileSync(file, 'utf8');
+      const frame = `document.querySelector('iframe[data-board="Main.dc.html"]').contentDocument`;
+      const underlined = `getComputedStyle(${frame}.querySelector('#words')).textDecorationLine === 'underline'`;
+      // The picture's box on the page.
+      const picture = `(() => {
+        const frame = document.querySelector('iframe[data-board="Main.dc.html"]');
+        const rect = frame.getBoundingClientRect(), box = frame.contentDocument.querySelector('#pic').getBoundingClientRect();
+        const zoom = rect.width / frame.offsetWidth;
+        return [rect.left + box.left * zoom, rect.top + box.top * zoom, box.width * zoom, box.height * zoom];
+      })()`;
+      // The Light point of the Spotlight written on the picture.
+      const light = () => {
+        const found = read().match(/data-tools=(['"])([\s\S]*?)\1/);
+        try {
+          return found ? JSON.parse(found[2].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'))[0]?.values?.at : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      try {
+        const before = read();
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#words')));
+        const marker = `document.querySelector('[data-selection-bar] [aria-label="Marker"]')`;
+        assert.ok(await page.waitFor(marker, 5000), 'Marker is suggested beside the words');
+        const at = await middleOf(page, marker);
+        // The mouse comes onto the suggestion and rests there.
+        await page.hover(at.x, at.y - 30);
+        await page.hover(at.x, at.y);
+        await page.hover(at.x + 1, at.y);
+        assert.ok(await page.waitFor(underlined, 3000), 'resting on Marker shows it on the words');
+        assert.equal(read(), before, 'trying a tweak on writes nothing');
+        await page.hover(at.x, at.y + 120);
+        assert.ok(await page.waitFor(`!(${underlined})`, 3000), 'the mouse leaving takes it off again');
+        assert.equal(read(), before);
+
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#pic')));
+        await clickOn(page, `document.querySelector('[data-selection-bar] [aria-label="Spotlight"]')`, 'the Spotlight suggestion');
+        const section = `document.querySelector('[data-tweak-tool="Spotlight"]')`;
+        assert.ok(await page.waitFor(section, 5000), 'the Tweaks tab shows Spotlight');
+        assert.ok(await until(() => Array.isArray(light()), 10000), 'Spotlight was written with its light where it starts');
+        const handle = `document.querySelector('[data-tweak-handle]')`;
+        assert.equal(await page.evaluate(`Boolean(${handle})`), false, 'no handle before the panel is used');
+        await clickOn(page, `${section}.querySelector('span')`, 'the Spotlight section');
+        assert.ok(await page.waitFor(handle, 5000), 'the light gets a handle on the canvas');
+        const [px, py, pw, ph] = await page.evaluate(picture);
+        const spot = await middleOf(page, handle);
+        assert.ok(Math.abs(spot.x - (px + pw * 0.5)) < 3 && Math.abs(spot.y - (py + ph * 0.4)) < 3, `the handle sits on the light: ${JSON.stringify(spot)} on ${[px, py, pw, ph]}`);
+        await page.dragMouse([spot.x, spot.y], [px + pw * 0.2, py + ph * 0.75], { steps: 8 });
+        assert.ok(await until(() => { const v = light(); return v && Math.abs(v[0] - 0.2) < 0.03 && Math.abs(v[1] - 0.75) < 0.03; }, 10000), `dragging the handle moved the light: ${JSON.stringify(light())}`);
+        assert.ok(await page.waitFor(`Math.round(Number(${section}.querySelector('input[aria-label="Across value"]').value)) === 20`, 5000), 'the panel shows where the light went');
+        await page.press('z', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' });
+        assert.ok(await until(() => { const v = light(); return v && v[0] === 0.5 && v[1] === 0.4; }, 10000), `one undo takes the whole drag back: ${JSON.stringify(light())}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
     it('Adjust writes a picture’s filter, and a table row’s handle moves the row', T, async () => {
       const { root, url } = await ctx.openNew('picture-table', (_ctx, root) => {
         copyFixture('design', root);

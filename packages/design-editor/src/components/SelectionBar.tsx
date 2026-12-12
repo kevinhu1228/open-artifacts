@@ -102,6 +102,8 @@ import { layerPaint, mixedPaintKinds, paintMixed, paintSelection } from '../serv
 import { addressCardKeys } from './address-card.ts';
 import { suggestedTweaks, takeRecipe, toolsOn, useTweaks, whyOf } from '../services/tweaks.ts';
 import { canTakeTools } from '../lib/tweaks/apply.ts';
+import { shiftsWhenTried } from '../lib/tweaks/styles.ts';
+import { useTryOnHover } from '../services/tweak-try-on.ts';
 import { NOTE_COLORS, type CanvasNote, type NoteColor } from '@openartifactsai/design-core';
 import { DEFAULT_STICKY, NOTE_PALETTE, noteColor, noteStroke } from '../lib/notes.ts';
 import { shapeFill } from '../lib/note-look.ts';
@@ -1362,16 +1364,17 @@ function TweaksChip({ board, item }: { board: string; item: ElementSelection }) 
   const coarse = useCoarsePointer();
   useTweaks((s) => s.kept);
   const element = useMemo(() => (source ? resolveElement(templateOf(source), item.tid, item.path) : null), [source, item.tid, item.path]);
+  const target = useMemo(() => ({ board, tid: item.tid, path: item.path }), [board, item.tid, item.path]);
+  const applied = element ? toolsOn(element) : [];
+  const tryOn = useTryOnHover(target, applied.map((tool) => tool.recipe.name), coarse);
   if (showing || !element || !canTakeTools(element)) return null;
-  const target = { board, tid: item.tid, path: item.path };
-  const applied = toolsOn(element);
   const open = () => useView.getState().setPanel('tweaks', true);
   return (
     <>
       <Group>
         {coarse
           ? null
-          : suggestedTweaks(element).map((recipe) => {
+          : suggestedTweaks(target, element).map((recipe) => {
               const on = applied.some((tool) => tool.recipe.name === recipe.name);
               return (
                 <StripButton
@@ -1382,8 +1385,12 @@ function TweaksChip({ board, item }: { board: string; item: ElementSelection }) 
                   square={false}
                   // Not a toggle: pressed again, it opens the Tweaks tab, where the tweak is changed or removed.
                   className={cn('px-2 text-[12px]', on && 'bg-chrome-pressed text-chrome-pressed-fg hover:bg-chrome-pressed')}
+                  // A tweak that moves the element or the room it takes would move this strip too: it isn't tried on from here.
+                  {...(shiftsWhenTried(recipe) ? {} : tryOn(recipe))}
                   onClick={() => {
-                    if (on || takeRecipe(target, recipe)) open();
+                    if (!on && !takeRecipe(target, recipe)) return;
+                    useTweaks.setState({ opening: recipe.name });
+                    open();
                   }}
                 >
                   {recipe.name}

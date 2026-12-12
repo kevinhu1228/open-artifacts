@@ -235,3 +235,18 @@ export function movesItself(recipes: readonly Recipe[]): boolean {
     return /"(?:font-size|letter-spacing|line-height|border-width|padding|gap|flex|grid-template-columns|align-items)"/.test(text) && geometry.test(text);
   });
 }
+
+/** Properties that move the element itself. */
+const MOVING = new Set(['rotate', 'scale', 'translate']);
+/** Properties that change how much room the element's text or box takes. */
+const ROOM_TAKING = new Set(['font-size', 'letter-spacing', 'line-height', 'border-width', 'padding', 'gap', 'flex', 'grid-template-columns', 'align-items', 'font-weight', 'font-style', 'text-transform', 'border-style', 'box-sizing', 'order']);
+
+/**
+ * Whether trying the tweak on for a look could move what is under the
+ * pointer: it moves the element, or changes the room its text or box takes.
+ * A suggestion beside the selection doesn't show such a tweak on the canvas.
+ */
+export function shiftsWhenTried(recipe: Recipe): boolean {
+  if (Object.keys(recipe.self).some((property) => MOVING.has(property))) return true;
+  return [recipe.self, recipe.each, recipe.letter].some((styles) => Object.keys(styles).some((property) => ROOM_TAKING.has(property)));
+}

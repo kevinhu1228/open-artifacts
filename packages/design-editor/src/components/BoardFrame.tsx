@@ -11,6 +11,7 @@ import type { BoardBoot, BoardEvent, BoardMode } from '@openartifactsai/dc';
 import { frameDocument } from '../lib/frame.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
+import { useTryOn } from '../state/try-on.ts';
 import { boardApi, registerFrame } from '../services/frames.ts';
 import { textEditEvent } from '../services/text-edit.ts';
 import { artifactPath, session } from '../services/session.ts';
@@ -56,6 +57,9 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
   swipe.current = { onSwipe, canSwipe };
   const swipes = Boolean(onSwipe);
   const source = useDocument((s) => s.boards[path]?.source ?? null);
+  // A tweak tried on for a look is drawn while the artboard is as it was when tried.
+  const tried = useTryOn((s) => (s.tryOn !== null && s.tryOn.board === path && s.tryOn.base === source ? s.tryOn.source : null));
+  const shown = tried ?? source;
   const frameless = useDocument((s) => s.canvas.boards[path]?.frameless === true);
   const overrides = useView((s) => s.overrides[path]);
   const hasSource = source !== null;
@@ -139,16 +143,16 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
 
   // Push source changes into the running board.
   useEffect(() => {
-    if (source === null || source === sent.current) return;
+    if (shown === null || shown === sent.current) return;
     const api = boardApi(path);
     if (!api) return; // the 'booted' handler catches up
-    sent.current = source;
-    api.setSource(source);
+    sent.current = shown;
+    api.setSource(shown);
     // Element boxes move once the board re-renders; React commits within a frame or two.
     requestAnimationFrame(() => useView.getState().tick());
     const late = setTimeout(() => useView.getState().tick(), 120);
     return () => clearTimeout(late);
-  }, [path, source]);
+  }, [path, shown]);
 
   // Playing starts the prototype over: a board played again, or reached by a
   // link, begins from its first state rather than where the last run left it.
