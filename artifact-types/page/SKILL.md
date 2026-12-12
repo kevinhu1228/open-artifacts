@@ -144,8 +144,9 @@ What each capability does here, and what does not work on this computer, is in
 
 ## When the files change
 
-Each write reloads the open views. They come back where they were: the page's scroll, the scroll of boxes that have
-an `id`, the focused field and what was being typed in it. What the page's scripts hold (a game in progress, a form
+Each write reloads the open views. Give scroll boxes and text fields stable `id`s so the page can restore scroll
+positions, focus, and the draft and selection in the active text field. Sensitive fields are excluded, and a new
+default or a value the page supplies takes precedence. What the page's scripts hold (a game in progress, a form
 filled halfway, a chosen tab) is lost unless the page hands it over itself through `window.openArtifacts.hot`:
 
 ```html

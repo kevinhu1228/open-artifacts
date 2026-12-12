@@ -18,7 +18,7 @@ import { editTokens, uploadFonts } from '../services/edit.ts';
 import { announceAdded, announceDeleted, announceRemoved } from '../services/announce.ts';
 import { linkStylesheet, useHostedFonts } from '../services/fonts.ts';
 import { CommentBadge } from '../components/Comments.tsx';
-import { InlineText, PageHeader, TokenNotes, useEditable, useFocusProps } from './common.tsx';
+import { InlineText, PageHeader, counted, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 
 /** The `@font-face` rules of the system, with URLs into the project, for this page's samples. */
 /** A font file's path inside the folder fonts live in (`fonts/` or `assets/`), as it is named in a message. */
@@ -348,7 +348,7 @@ export function Typography() {
       <FontFaces tokens={tokens} />
       <PageHeader
         title="Typography"
-        description={`${count} text styles. Each is a class: class="name".`}
+        description={`${counted(count, 'text style')}. Use the style name as a CSS class.`}
         actions={
           editable ? (
             <>

@@ -2,7 +2,7 @@
   "slug": "whiteboard",
   "name": "Whiteboard",
   "title": "Whiteboard (shared board)",
-  "description": "A shared, infinite whiteboard kept as small JSON documents: sticky notes, shapes, sections, text, arrows, hand-drawn ink, images, tables, stickers, timers, link cards and live web embeds. People and the agent draw on it together, with comments, live cursors and requests to the agent.",
+  "description": "A shared, infinite whiteboard kept as small JSON documents: sticky notes, shapes, sections, text, arrows, hand-drawn ink, images, tables, stickers, timers, link cards and live web embeds. Each tab remembers its open page and view on reload. People and the agent draw on it together, with comments, live cursors and requests to the agent.",
   "summary": "A shared whiteboard for brainstorms, diagrams, retros and planning.",
   "artifactTitle": "Untitled board",
   "category": "Collaboration",

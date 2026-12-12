@@ -22,7 +22,7 @@
 import { Copy, Send, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
-import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
+import { Button, IconButton, isComposingKey, typeLineBreakOnAltEnter } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
 import { cloudAskLine } from '../../lib/cloud.ts';
@@ -32,7 +32,7 @@ import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
 import { takeOverText, withBrief, type Delivery, type HandOverChoices, type SentMessage } from '../model.ts';
 import { useBoot, useShell } from '../store.ts';
-import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
+import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices, useHandOverDraft } from './HandOver.tsx';
 import { OwnerSessionCard } from './OwnerSession.tsx';
 
 const DELIVERY: Record<Delivery, MessageKey> = { delivered: 'viaDelivered', drafted: 'viaDrafted', inbox: 'viaInbox', failed: 'viaFailed' };
@@ -183,8 +183,23 @@ function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
   );
 }
 
-/** The ask pane. */
-export function AskPane() {
+/** While hidden, keep only the draft, its recipient and any pending send. The Shell keys this by artifact. */
+export function AskPane({ open }: { open: boolean }) {
+  const [text, setText] = useState('');
+  const draft = useHandOverDraft();
+  if (!open) return null;
+  // The person may already have changed the draft while the send or hand-over was in flight.
+  const clearSent = () => setText((current) => current === text ? '' : current);
+  return <OpenAskPane text={text} setText={setText} draft={draft} clearSent={clearSent} />;
+}
+
+function OpenAskPane({ text, setText, draft, clearSent }: {
+  text: string;
+  setText(text: string): void;
+  draft: ReturnType<typeof useHandOverDraft>;
+  clearSent(): void;
+}) {
+  const { busy, setBusy } = draft;
   const agent = useAgentName();
   const sent = useShell((state) => state.sent);
   const status = useShell((state) => state.askStatus);
@@ -200,13 +215,11 @@ export function AskPane() {
   const ownerKey = owner?.session ? `${owner.harness}:${owner.session}` : null;
   const choices = listed && ownerKey ? { ...listed, sessions: listed.sessions.filter((s) => s.key !== ownerKey), recent: listed.recent.filter((s) => s.key !== ownerKey) } : listed;
   /** There is someone to pick: the box's button hands over (no owner), or sends to the owner unless another is picked. */
-  const picks = local && offersHandOver(choices);
+  const picks = local && !!choices && (!!draft.chosen || offersHandOver(choices));
   const handsOver = picks && !owner;
   const { state, note } = useStateLines(agent, handsOver);
   // A cloud host's agent: its own words for the dot, and "waiting for the agent" (there is no session to wait for).
   const badgeLabel = cloudAgent && ownerStatus !== 'working' ? t(cloudAgent.state === 'online' ? 'statusConnected' : cloudAgent.state === 'none' ? 'statusNoAgent' : 'statusOffline') : undefined;
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const statusId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   /** The picker's Hand over, for the Enter key in the box. */
@@ -215,11 +228,16 @@ export function AskPane() {
   // Counted as claude.ai's Ask box counts it: the trimmed text in UTF-8 bytes. A longer draft stays here to edit.
   const trimmed = text.trim();
   const tooLong = utf8Bytes(trimmed) > MAX_ASK_BYTES;
-  const canSend = !busy && trimmed !== '' && !tooLong;
+  // Reopening fetches a fresh list. Until a chosen recipient can be checked, Enter must not send to the owner.
+  const canSend = !busy && (!draft.chosen || picks) && trimmed !== '' && !tooLong;
 
   // Opened by the person, the message box takes the focus; opened by the Shell, the page keeps it.
   useEffect(() => {
-    if (useShell.getState().askByPerson) input.current?.focus();
+    const field = input.current;
+    if (field && useShell.getState().askByPerson) {
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
   }, []);
   const lastReply = sent.at(-1)?.reply ?? '';
   useEffect(() => {
@@ -229,7 +247,7 @@ export function AskPane() {
   const submit = async (): Promise<void> => {
     if (!canSend) return;
     setBusy(true);
-    if (await ask(text, agent)) setText('');
+    if (await ask(text, agent)) clearSent();
     setBusy(false);
   };
 
@@ -302,7 +320,9 @@ export function AskPane() {
             aria-describedby={tooLong ? statusId : undefined}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
+              if (event.altKey) {
+                typeLineBreakOnAltEnter(event);
+              } else if (event.key === 'Enter' && !event.shiftKey && !isComposingKey(event.nativeEvent)) {
                 event.preventDefault();
                 send();
               }
@@ -329,14 +349,15 @@ export function AskPane() {
               ) : null}
               {owner ? null : <p className="mb-1.5 mt-0 text-xs font-medium">{t('assignTo')}</p>}
               <HandOverPicker
+                draft={draft}
                 choices={choices}
                 testid="assign"
                 request={handOverRequest}
                 disabled={tooLong}
-                onDone={() => setText('')}
+                onDone={clearSent}
                 submitRef={handOverNow}
                 {...(owner
-                  ? { stay: { label: `${owner.harnessTitle ?? owner.harness} · ${owner.sessionTitle ? `${owner.sessionTitle} · ` : ''}${t('currentSession')}`, button: sendLabel, send: () => void submit(), disabled: !canSend, status } }
+                  ? { stay: { key: ownerKey, label: `${owner.harnessTitle ?? owner.harness} · ${owner.sessionTitle ? `${owner.sessionTitle} · ` : ''}${t('currentSession')}`, button: sendLabel, send: () => void submit(), disabled: !canSend, status } }
                   : {})}
               />
               {owner ? null : <IdleApps choices={choices} />}

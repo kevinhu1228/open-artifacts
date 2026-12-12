@@ -10,7 +10,7 @@ import { useModel } from '../state/model.ts';
 import { CommentBadge } from '../components/Comments.tsx';
 import { anchorId } from '../state/view.ts';
 import { editTokens } from '../services/edit.ts';
-import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
+import { AddTokenButton, InlineText, PageHeader, counted, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
 /** How a family's values are pictured. */
@@ -159,7 +159,7 @@ export function Scale({ family }: { family: string }) {
     <div>
       <PageHeader
         title={title}
-        description={`${rows.length} tokens${count > rows.length ? ` (${count - rows.length} not shown: see the notes)` : ''}.`}
+        description={`${counted(rows.length, 'token')}${count > rows.length ? ` (${count - rows.length} not shown: see the notes)` : ''}.`}
         actions={<AddTokenButton family={family} stem={stem} entry={{ value: sample }} />}
       />
       <div className="mb-4 max-w-2xl">

@@ -21,7 +21,7 @@ import { droppedBrandFiles } from '../lib/drop-files.ts';
 import { EDGE_SCROLL, NO_SELECTION, clickSelection, draggedTiles, edgePull, moveTiles, pruneSelection, type AssetSelection } from '../lib/asset-selection.ts';
 import { copyText, downloadUrl } from '../services/downloads.ts';
 import { CommentBadge } from '../components/Comments.tsx';
-import { ContextMenu, InlineText, PageHeader, formatSize, useFocusProps } from './common.tsx';
+import { ContextMenu, InlineText, PageHeader, counted, formatSize, useFocusProps } from './common.tsx';
 
 /** Which tile is being renamed and which is shown in the details pane (`group/name` keys). */
 const useAssetUi = create<{ renaming: string | null; details: string | null; removing: AssetItem | null }>()(() => ({ renaming: null, details: null, removing: null }));
@@ -536,7 +536,7 @@ export function Assets() {
   return (
     <div className="flex gap-6">
       <div className="min-w-0 flex-1">
-        <PageHeader title="Assets" description={`${count} files in ${assets.length} groups.`} actions={editable ? <NewGroup /> : null} />
+        <PageHeader title="Assets" description={`${counted(count, 'file')} in ${counted(assets.length, 'group')}.`} actions={editable ? <NewGroup /> : null} />
         {assets.length ? (
           assets.map((group) => <Group key={group.items[0]?.group ?? group.name} name={group.name} tile={group.tile} items={group.items} editable={editable} />)
         ) : (

@@ -144,6 +144,7 @@ editorSuite({
         const shellButton = "document.querySelector('[data-comments-button] button')";
         assert.ok(await page.evaluate(shellButton + ' !== null'), 'the shell owns the comment button');
         assert.ok(await page.waitFor("document.querySelector('.ds-pages')"));
+        assert.ok(await page.waitFor(`${textIn('1 text style.')} && ${textIn('3 tokens in 2 themes.')} && ${textIn('0 files in 1 group.')}`), 'section counts match the fixture');
         const editorControls = await page.evaluateAll("document.querySelector('.ds-pages') ? document.querySelectorAll('header [data-comments-button], header button[aria-label=Share], [data-export-row], [data-comment-badge]').length : null");
         assert.deepEqual(editorControls.filter(value => value !== null), [0], 'the framed editor has no duplicate controls or new-thread badges in browse mode');
         await clickOn(page, buttonNamed('Share'));

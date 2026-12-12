@@ -33,6 +33,7 @@ function Shell() {
   const barHidden = useShell(state => state.barHidden || (!!state.boot && inlineView(state.boot, location.href, embedded)));
   // A snapshot view: no Ask pane and no usage notice under the bar (nothing there a snapshot can do).
   const snapshot = useShell((state) => !!snapshotOf(state.boot));
+  const artifactId = useShell((state) => state.boot?.id);
   const askOpen = useShell((state) => state.askOpen);
   const inPageNotice = useShell((state) => noticeInPage(state, barHidden) && !!state.boot && state.usageNotice?.artifactId === state.boot.id);
   // The Ask pane, before the first paint (it does not push the page aside a moment later): asked for on the address
@@ -95,7 +96,7 @@ function Shell() {
             <UsageNoticeBar />
           </div>
         ) : null}
-        {askOpen && !barHidden && !snapshot ? <AskPane /> : null}
+        <AskPane key={artifactId} open={askOpen && !barHidden && !snapshot} />
       </div>
       <GrantDialog />
       <ConnectorsDialog />

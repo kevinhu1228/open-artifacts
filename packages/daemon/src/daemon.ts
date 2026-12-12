@@ -4367,7 +4367,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const body = await readJsonBody<AskRequest & { url: string }>(req);
         const record = this.store.require(body.id ?? body.url);
         const text = askRequestText(body.text);
-        const result = await this.wake.ask(record.id, text, typeof body.label === 'string' ? body.label : undefined);
+        // Only a hand-over with this artifact's own prompt can leave the prompt out of the person's words.
+        let userText = text;
+        if (typeof body.userText === 'string') {
+          const brief = body.userText.trim();
+          const prompt = takeOverPrompt(record, this.typeOf(record)?.title ?? record.type);
+          if (text === (brief ? `${brief}\n\n${prompt}` : prompt)) userText = brief;
+        }
+        const result = await this.wake.ask(record.id, text, typeof body.label === 'string' ? body.label : undefined, userText);
         return sendJson(res, 200, result);
       }
       case R.adopt: {

@@ -3,11 +3,17 @@ export type OnFocusLeft = (isWindowFocused: boolean) => void;
 export const HAS_PERSON_ATTRIBUTE = 'data-has-person';
 export let focusLeftChecksHeld: number;
 export let windowBlurCount: number;
-export function holdFocusLeftChecksForATick() {
+export function holdFocusLeftChecks() {
   focusLeftChecksHeld += 1;
-  setTimeout(() => {
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
     focusLeftChecksHeld -= 1;
-  });
+  };
+}
+export function holdFocusLeftChecksForATick() {
+  setTimeout(holdFocusLeftChecks());
 }
 export function checkWhereFocusWent(doc: Document, element: Element | null, onLeft: OnFocusLeft, evenWithoutCharts = false) {
   if (element === null) windowBlurCount += 1;

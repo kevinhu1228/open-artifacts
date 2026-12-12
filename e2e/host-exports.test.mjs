@@ -681,7 +681,7 @@ describe('exports on a cloud host, made in the browser', { skip: skip() }, () =>
     await clickOn(join, "document.querySelector('form button[type=submit]')", 'Open it');
     assert.ok(await join.waitFor(`${IN_PAGE} && document.querySelector('#wb-e1')`, 60000), `the viewer's page did not draw: ${await pageState(join)}`);
     await pickExport(join, 'PNG image');
-    assert.ok(await until(async () => /not let viewers download or export/.test(await toasts(join)), 20000), `no readable refusal: ${await toasts(join)}`);
+    assert.ok(await until(async () => (await toasts(join)).includes('Downloads aren’t available to you for this artifact.'), 20000), `no readable refusal: ${await toasts(join)}`);
     assert.equal(await noDownload(viewerDl, seen, 4000), true, 'the viewer got a file');
 
     // The owner turns it on; the viewer's export downloads.

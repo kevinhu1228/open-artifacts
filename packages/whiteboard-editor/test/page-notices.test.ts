@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { createCommandHistory, normalizePages, type Board, type BoardElement } from '@openartifactsai/whiteboard-core';
-import { PAGE_MESSAGES, addPage, deletePage, installPageNotices, setPageHistory } from '../src/services/pages.ts';
+import { PAGE_MESSAGES, addPage, deletePage, installPageNotices, setPageHistory, switchPage } from '../src/services/pages.ts';
 import { onAnnouncement } from '../src/services/announce.ts';
-import { EMPTY_BOARD, changeBoard, setBoardSink, setBoardSnapshot, useBoard } from '../src/state/board.ts';
+import { EMPTY_BOARD, changeBoard, setBoardSink, setBoardSnapshot, setOpenPage, useBoard } from '../src/state/board.ts';
+import { useCamera } from '../src/state/camera.ts';
 
 const shape = (id: string): BoardElement => ({ id, type: 'shape', kind: 'rect', x: 0, y: 0, w: 100, h: 60, color: 'blue' }) as BoardElement;
 
@@ -47,16 +48,43 @@ describe('page notices', () => {
     told = [];
     said = [];
     history = createCommandHistory();
+    useCamera.getState().setViewport(1000, 800);
     useBoard.setState({ board: EMPTY_BOARD, whole: EMPTY_BOARD, page: 'p1', byId: new Map(), order: new Map() });
-    setBoardSnapshot(start());
+    setBoardSnapshot(start(), { status: 'ready' });
     setBoardSink((next) => setBoardSnapshot(next));
     setPageHistory({ seed: (step) => history.seed(step), stepSays: () => {} });
     stops = [installPageNotices((message) => void told.push(message)), onAnnouncement((message) => void said.push(message))];
   });
   afterEach(() => {
     for (const stop of stops) stop();
+    useCamera.setState(useCamera.getInitialState());
     setBoardSink(null);
     setPageHistory(null);
+  });
+
+  it('fits the replacement page when another viewer deletes the page opened on reload', () => {
+    // A reload starts on the remembered page without first visiting any other page.
+    setOpenPage('p2');
+    useCamera.getState().setCamera({ x: 20_000, y: 10_000, zoom: 2 });
+    setBoardSnapshot(withoutPage(useBoard.getState().whole, 'p2'));
+    const { x, y, zoom } = useCamera.getState().camera;
+    assert.equal(useBoard.getState().page, 'p1');
+    assert.ok(x <= 0 && (100 - x) * zoom <= 1000 && y <= 0 && (60 - y) * zoom <= 800, 'the item on page one is visible');
+  });
+
+  it('returns to the first page’s own camera after a remote deletion or undoing a new page', () => {
+    const first = { x: -40, y: -60, zoom: 0.75 };
+    const far = { x: 20_000, y: 10_000, zoom: 2 };
+    useCamera.getState().setCamera(first);
+    switchPage('p2');
+    useCamera.getState().setCamera(far);
+    setBoardSnapshot(withoutPage(useBoard.getState().whole, 'p2'));
+    assert.deepEqual(useCamera.getState().camera, first);
+    addPage();
+    useCamera.getState().setCamera(far);
+    history.undo();
+    assert.equal(useBoard.getState().page, 'p1');
+    assert.deepEqual(useCamera.getState().camera, first);
   });
 
   it('says when someone else deletes the open page, and which page shows now', () => {

@@ -35,7 +35,7 @@ import { CommentBadge } from '../components/Comments.tsx';
 import { askToFixContrast, type ContrastIssue } from '../services/agent.ts';
 import { editTokens } from '../services/edit.ts';
 import { announceAdded, announceDeleted } from '../services/announce.ts';
-import { AddTokenButton, InlineText, PageHeader, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
+import { AddTokenButton, InlineText, PageHeader, counted, TokenMenu, TokenNotes, useEditable, useFocusProps } from './common.tsx';
 import { titleWhenCut } from '../lib/cut-title.ts';
 
 /** A checkerboard behind swatches, so translucent colors read as such. */
@@ -359,7 +359,7 @@ export function Colors() {
     <div>
       <PageHeader
         title="Colors"
-        description={tokens.colorNote ?? `${tokens.colors.length} tokens${tokens.themes.length > 1 ? ` in ${tokens.themes.length} themes` : ''}. Each is a CSS variable: var(--name).`}
+        description={tokens.colorNote ?? `${counted(tokens.colors.length, 'token')}${tokens.themes.length > 1 ? ` in ${tokens.themes.length} themes` : ''}. Use var(--name) to reference a color in CSS.`}
         actions={
           <>
             <AddColorGroup />

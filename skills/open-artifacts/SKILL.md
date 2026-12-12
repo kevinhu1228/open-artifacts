@@ -230,7 +230,8 @@ beyond it (running commands, sending things, opening links).
 - **An artifact no session owns** (the person made it on the home page, or opened its folder) belongs to the first
   session that writes it through the tools (files, rows, a type action that writes): that result's `notes` say it is
   yours now, and its comments come to you from then on. What was sent from its page meanwhile comes along, starting
-  with a line that says why you have it. When that line says the person made it or picked you for it, call
+  with a line that says why you have it. For an empty artifact, the instructions for taking over follow the
+  person's brief. The Ask history shows just the brief. When that first line says the person made it or picked you for it, call
   `Artifact {action: "adopt", url}` first for its type's instructions, unless you just did. One started blank may
   already hold the person's own writing: read it before you change it, and revise rather than replace. When adopt
   answers that there is no such artifact, the message came from an Open Artifacts app on another home: do not adopt its

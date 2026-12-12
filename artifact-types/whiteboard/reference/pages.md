@@ -4,7 +4,9 @@ Read this when a board has more than one page, when a request's view context has
 for a new page, to move things between pages, or to link to a page or show a card of one.
 
 A board can be split into pages. Each page is a separate canvas and only one is on screen at a time: the list
-at the top left of the board opens the others. Nothing on another page shows while they look at this one.
+at the top left of the board opens the others. Only items on the open page are visible.
+On reload, each tab restores the page and view it last showed. A link to an item, group or page takes priority.
+When a deletion or undo removes the open page, the board shows the first remaining page at its own last view or fits its content.
 
 ## Which page a request is about
 

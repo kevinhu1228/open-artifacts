@@ -1954,6 +1954,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await openPage('p2');
       assert.ok(await p.waitFor(`${shown('b')} && !${shown('a')}`, 3000), 'the second page shows only its own');
       assert.equal(await p.evaluate(label), 'Two, 2 pages');
+      // Both pages fit at the same position and zoom. A page change alone still needs to be remembered.
+      const beforeReload = await p.evaluate('performance.timeOrigin');
+      await p.cdp('Page.reload', {});
+      assert.ok(await p.waitFor(`performance.timeOrigin !== ${beforeReload} && ${label} === 'Two, 2 pages' && ${shown('b')}`, 8000), 'a reload restores the page that owns the saved view');
       await p.click(...await p.evaluate(center('.wb-elements [data-wb-id="b"]')));
       await p.press('Backspace');
       assert.ok(await until(() => stored('b') === undefined), 'the delete is saved');

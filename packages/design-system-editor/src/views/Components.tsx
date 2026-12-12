@@ -15,7 +15,7 @@ import { anchorId, useView } from '../state/view.ts';
 import { EditableMarkdown } from '../components/Markdown.tsx';
 import { LivePropsFrame, PreviewFrame } from '../components/PreviewFrame.tsx';
 import { editText } from '../services/edit.ts';
-import { PageHeader, useFocusProps } from './common.tsx';
+import { PageHeader, counted, useFocusProps } from './common.tsx';
 import { maybeSession } from '../services/session.ts';
 
 /** The component's declared props (from its .d.ts or index.d.ts). */
@@ -255,10 +255,10 @@ export function Components() {
         description={
           files.has('components/bundle.js') ? (
             <>
-              {components.length} components on <code className="font-mono">window.{index.namespace}</code> once <code className="font-mono">components/bundle.js</code> is loaded.
+              {counted(components.length, 'component')} on <code className="font-mono">window.{index.namespace}</code> once <code className="font-mono">components/bundle.js</code> is loaded.
             </>
           ) : (
-            `${components.length} components. There is no bundle: these are documented, not loadable.`
+            `${counted(components.length, 'component')}. Only documentation is available until you add a bundle.`
           )
         }
       />

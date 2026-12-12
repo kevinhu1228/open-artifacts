@@ -40,6 +40,7 @@ import { createCsvExport, type FileExportDeps } from '../export/file-export.ts';
 import { createXlsxDownload } from '../export/xlsx-download.ts';
 import { deflateRawCompressor } from '../export/zip.ts';
 import { createAgentSampler, askSamplingPermission, isSamplingGranted } from '../agent/sampling.ts';
+import { makeAskForCommands } from '../ui/ask-for-commands.ts';
 import { createChatWithAgent } from '../agent/chat-with-agent.ts';
 import { createHostComments, commentsForOtherSheet } from '../comments/agent-ai-comments.ts';
 import { createChangesByAgentTracker } from '../agent/changes-by-agent.ts';
@@ -286,6 +287,7 @@ export async function bootSheetsPage({ host, app }: BootOptions): Promise<void> 
     agent: host.caps.agent === null ? null : host,
   });
   let agentForImport = createAgentSampler(getPage, reportSoftly);
+  const askForCommands = host.caps.sample === null ? null : makeAskForCommands(createAgentSampler(getPage, reportSoftly));
   let agentForConditionalFormats = createAgentSampler(getPage, reportSoftly, { mendsReplies: true });
   let agentForRowsAskedFor = createAgentSampler(getPage, reportSoftly, { mendsReplies: true });
   let agentForFormulas = createAgentSampler(getPage, reportSoftly);
@@ -408,6 +410,7 @@ export async function bootSheetsPage({ host, app }: BootOptions): Promise<void> 
             },
           },
           agentForImport,
+          askForCommands,
           agentForConditionalFormats,
           agentForRowsAskedFor,
           agentForNamesOfColumns,

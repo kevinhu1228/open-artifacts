@@ -20,7 +20,7 @@ import { startScreenParts } from './screen-parts.ts';
 import { startLayerPlace } from './layer-place.ts';
 import { startDrawingLooks } from './drawing-looks.ts';
 import { startAutoFit } from './auto-fit.ts';
-import { openedAtElement, startElementDeepLinks } from './deep-links.ts';
+import { openedAtElement, openedAtGroup, openedAtPage, startElementDeepLinks } from './deep-links.ts';
 import { installClipboard } from './clipboard.ts';
 import { startCropMemory } from './crop.ts';
 import { installDrop } from './drop.ts';
@@ -80,15 +80,12 @@ export async function startBoard(): Promise<() => void> {
     stops.length = 0;
   };
   const shell = holdShellCover();
-  const cameraKey = boardScope();
-  // A page opened at an element shows that element, never a fit of the whole board.
-  const ownView = restoreCamera(cameraKey) || openedAtElement() !== undefined;
   primeAgentState();
   stops.push(followColorScheme());
   stops.push(startTextMetrics());
   try {
     await startSession(shell);
-    startServices(stops, cameraKey, ownView);
+    startServices(stops);
   } catch (error) {
     // The page shows why it could not open.
     shell?.report({ ready: true });
@@ -115,9 +112,31 @@ function onceRevealed(start: () => () => void): () => void {
   };
 }
 
+/** Wait for the page list before restoring a camera. Explicit links take precedence over the tab's view. */
+function startBoardView(): () => void {
+  const key = boardScope();
+  const start = () => {
+    const atItem = openedAtElement() !== undefined || openedAtGroup() !== undefined;
+    const ownView = atItem || (openedAtPage() === undefined && restoreCamera(key));
+    const stopMemory = keepCameraRemembered(key);
+    const stopFit = startAutoFit({ ownView });
+    return () => {
+      stopFit();
+      stopMemory();
+    };
+  };
+  if (useBoard.getState().status !== 'loading') return start();
+  const unsubscribe = useBoard.subscribe((state) => {
+    if (state.status === 'loading') return;
+    unsubscribe();
+    stop = start();
+  });
+  let stop = unsubscribe;
+  return () => stop();
+}
+
 /** Starts the board's services once the session is up, adding how to stop each to `stops`. */
-function startServices(stops: Array<() => void>, cameraKey: string, ownView: boolean): void {
-  stops.push(keepCameraRemembered(cameraKey));
+function startServices(stops: Array<() => void>): void {
   setShellReport({ ready: useBoard.getState().revealed });
   stops.push(useBoard.subscribe((state, previous) => {
     if (state.revealed !== previous.revealed) setShellReport({ ready: state.revealed });
@@ -125,7 +144,7 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startShell());
   stops.push(watchAgent());
   stops.push(startSync({ announce }));
-  stops.push(startAutoFit({ ownView }));
+  stops.push(startBoardView());
   stops.push(startElementDeepLinks());
   stops.push(startCollab());
   stops.push(startEmbedBoard());

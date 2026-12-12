@@ -1,5 +1,9 @@
 ## Sheets: how cells look
 
+In the page, the owner can right-click an editable cell and search for formatting tools when a model is available.
+Typing searches locally. Choosing **Suggest tools** sends the query and built-in tool names and IDs to the model,
+without cell contents. The person applies a suggestion by clicking it or pressing Enter.
+
 These are edits of an `applyEdits`, beside the ones that core.md shows, and one read.
 
 ```

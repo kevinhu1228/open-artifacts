@@ -315,7 +315,7 @@ import type { FrameBoot } from '../wire.ts';
     boxes?: [string, number, number][];
     /** Scrolled elements without one, above the fragment's target: how many steps up, its tag, top, left. */
     above?: [number, string, number, number][];
-    focus?: { id: string; control?: ControlMark; value?: string; sel?: [number, number] };
+    focus?: { id: string; control?: ControlMark; value?: string; draftBase?: number; inactive?: true; sel?: [number, number] };
   }
   /** A focused control described by what the person sees of it, for an id the page generates anew on each load. */
   interface ControlMark {
@@ -353,6 +353,12 @@ import type { FrameBoot } from '../wire.ts';
     el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
   const isTextField = (el: unknown): el is HTMLInputElement | HTMLTextAreaElement =>
     el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_TYPES.test(el.type));
+
+  // Keep a person's draft across edits, without treating a value the old page supplied as a draft.
+  const edited = new WeakSet<Element>();
+  const draftBase = (el: HTMLInputElement | HTMLTextAreaElement): number => hash(JSON.stringify([el.type, el.name, el.defaultValue]));
+  // A draft restored in the background won't be the active element if another file change arrives.
+  let backgroundDraft: HTMLInputElement | HTMLTextAreaElement | null = null;
 
   const SECRET_WORD = /^(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|apikey|cv[vc]|ssn|iban|pin|(?:card|cc|account|acct|routing)(?:number|num|no))\d*$/;
   const SECRET_PAIR = /^(?:api key|(?:card|cc|account|acct|routing) (?:number|num|no))\d*$/;
@@ -464,9 +470,11 @@ import type { FrameBoot } from '../wire.ts';
       if ((top || left) && (!up.id || up === document.body) && !isWindowScroller(up) && scrolls(up, top, left)) above.push([steps, up.localName, top, left]);
     }
     if (above.length) state.above = above;
-    const active = document.hasFocus() ? document.activeElement : null;
-    if (active instanceof HTMLElement && active.id && active !== document.body && !isSecret(active)) {
+    const focused = document.hasFocus();
+    const active = !focused && document.activeElement === document.body && backgroundDraft?.isConnected ? backgroundDraft : document.activeElement;
+    if (active instanceof HTMLElement && active.id && active !== document.body && (focused || edited.has(active)) && !isSecret(active)) {
       const focus: NonNullable<ReloadState['focus']> = { id: active.id };
+      if (!focused) focus.inactive = true;
       if (MADE_UP_ID.test(active.id)) {
         try {
           focus.control = markOf(active);
@@ -474,7 +482,10 @@ import type { FrameBoot } from '../wire.ts';
           // described without it: focus only by id
         }
       }
-      if (isTextField(active) && active.value.length <= MAX_FIELD) focus.value = active.value;
+      if (isTextField(active) && active.value.length <= MAX_FIELD) {
+        focus.value = active.value;
+        if (edited.has(active)) focus.draftBase = draftBase(active);
+      }
       try {
         const field = active as HTMLInputElement;
         if (typeof field.selectionStart === 'number' && typeof field.selectionEnd === 'number') focus.sel = [field.selectionStart, field.selectionEnd];
@@ -537,12 +548,19 @@ import type { FrameBoot } from '../wire.ts';
 
   function restoreFocus(state: ReloadState): void {
     const active = document.activeElement;
-    if (!document.hasFocus() || (active && active !== document.body)) return;
     const el = focusTargetOf(state);
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    const sel = state.focus?.sel;
-    if (sel && isTextField(el) && (state.focus?.value === undefined || el.value === state.focus.value)) {
+    if (!el || !state.focus || (active && active !== document.body && active !== el)) return;
+    const { value, draftBase: base, sel, inactive } = state.focus;
+    if (!inactive && document.hasFocus() && active !== el) el.focus({ preventScroll: true });
+    if (!isTextField(el) || isSecret(el)) return;
+    // The new page wins if it changed the field's default, or set a value itself. Restore before replaying
+    // later keystrokes so they continue at the saved selection in the draft.
+    if (typeof value === 'string' && base !== undefined && !el.readOnly && !el.disabled && asMarkupHasIt(el) && draftBase(el) === base) {
+      el.value = value;
+      edited.add(el);
+      if (!document.hasFocus()) backgroundDraft = el;
+    }
+    if (sel && (value === undefined || el.value === value)) {
       try {
         el.setSelectionRange(sel[0], sel[1]);
       } catch {
@@ -611,7 +629,7 @@ import type { FrameBoot } from '../wire.ts';
       return;
     }
     if (event.defaultPrevented || stopped.has(target) || !(typed || input.key === 'Backspace' || input.key === 'Delete')) return;
-    if (document.activeElement !== target) target.focus({ preventScroll: true });
+    if (document.hasFocus() && document.activeElement !== target) target.focus({ preventScroll: true });
     let from = target.selectionStart ?? target.value.length;
     let to = target.selectionEnd ?? target.value.length;
     if (!typed && from === to) {
@@ -715,11 +733,19 @@ import type { FrameBoot } from '../wire.ts';
   });
 
   if (!nested) {
+    addEventListener('input', (ev) => {
+      if ((ev.isTrusted || replayed.has(ev)) && isTextField(ev.target)) edited.add(ev.target);
+    }, true);
     const state = takeReload();
     if (state) {
       // The person acting on the new page first takes over: nothing is put back after that.
       let personActed = false;
-      for (const type of ['keydown', 'pointerdown']) addEventListener(type, (ev) => (personActed ||= ev.isTrusted), { capture: true, passive: true });
+      for (const type of ['keydown', 'pointerdown']) addEventListener(type, (ev) => {
+        if (ev.isTrusted) {
+          personActed = true;
+          backgroundDraft = null;
+        }
+      }, { capture: true, passive: true });
       const done = new WeakSet<Element>();
       void parsed.then(() => {
         let frames = 0;
@@ -731,8 +757,9 @@ import type { FrameBoot } from '../wire.ts';
         };
         step();
       });
-      void loaded.then(() =>
-        nextFrame(() => {
+      // Hidden tabs may not get an animation frame until the person comes back.
+      void loaded.then(() => {
+        const restore = (): void => {
           if (personActed) {
             unstore(INPUT_KEY);
             return;
@@ -749,8 +776,10 @@ import type { FrameBoot } from '../wire.ts';
               // one input that cannot play does not stop the rest
             }
           }
-        }),
-      );
+        };
+        if (document.hidden) restore();
+        else nextFrame(restore);
+      });
     }
   }
 

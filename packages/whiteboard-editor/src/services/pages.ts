@@ -196,6 +196,12 @@ export function pageStays(page: PageId, content: BoardContent = useBoard.getStat
 /** Where the view was on each page left this session. */
 const cameras = new Map<PageId, Camera>();
 
+function showPageView(page: PageId): void {
+  const saved = cameras.get(page);
+  if (saved !== undefined) useCamera.getState().setCamera(saved);
+  else fitOpenPage();
+}
+
 /**
  * Opens a page here: the view goes back to where it was on that page, or
  * fits what is on it the first time. Returns whether another page opened.
@@ -207,9 +213,7 @@ export function switchPage(page: PageId): boolean {
   const open = useBoard.getState().page;
   if (open === before) return false;
   cameras.set(before, camera);
-  const saved = cameras.get(open);
-  if (saved !== undefined) useCamera.getState().setCamera(saved);
-  else fitOpenPage();
+  showPageView(open);
   return true;
 }
 
@@ -559,6 +563,12 @@ const BIG_PAGE_STEP = 800;
 export function installPageNotices(tell: (message: string) => void = notify): () => void {
   const step = (count: number): number => Math.floor((count - 1) / BIG_PAGE_STEP);
   const reached = new Map<PageId, number>();
+  // A remote deletion or an undo can remove the open page. The store then picks a replacement
+  // without going through switchPage. Give it its own view before the tab remembers the camera.
+  const stopFallback = useBoard.subscribe((state, previous) => {
+    if (state.page === previous.page || state.whole === previous.whole || previous.status === 'loading') return;
+    if (!listedPage(previous.page, state.whole.content)) showPageView(state.page);
+  });
   const stopGone = onOpenPageGone((name) => {
     tell(PAGE_MESSAGES.deletedByOther(name));
     const open = boardPages(useBoard.getState().whole.content).find((each) => each.id === useBoard.getState().page);
@@ -576,6 +586,8 @@ export function installPageNotices(tell: (message: string) => void = notify): ()
     tell(PAGE_MESSAGES.big);
   });
   return () => {
+    stopFallback();
+    cameras.clear();
     stopGone();
     stopBig();
   };

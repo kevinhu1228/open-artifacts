@@ -18,6 +18,11 @@ export function useEditable(): boolean {
   return !readOnly && !tokensError;
 }
 
+/** Counts in the section headings, including a single token, file or group. */
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
 /** A section's title, description and actions. */
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (

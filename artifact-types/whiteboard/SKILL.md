@@ -97,7 +97,7 @@ lines.
 Before you change a board people have worked on, tidy one up, or answer a request sent from the board (the Ask
 button, a selection, a comment), read `reference/existing-board.md`: where new work goes, what to leave alone, what
 a request's view context holds (`viewer`, `selected`, `pin`, `viewport`, `claim`, `page`, `issues`, `files`), and how to look
-at an uploaded picture. A board can have pages, seen one at a time: when the context has `page` or the board has
+at an uploaded picture. A tab reopens on the same board page after a refresh. When the context has `page` or the board has
 `board/pages`, read `reference/pages.md` first. Two rules hold before you have read it. Never rebuild a board: read it, then write only what
 changes. And what the person has selected, pinned a comment to or has in view is where their attention is: read a
 short ask as "this, here" unless its words point somewhere else.

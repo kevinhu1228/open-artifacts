@@ -95,7 +95,7 @@ function Dashboard(): ReactElement {
   const offerForms = noPage && editable && canAsk && !inline;
   const pickedForm = useEmptyPage((state) => state.form);
   const view = useViewContext({ data, snapshot, noticeShown: visibleNotice !== null, form: offerForms ? pickedForm : null });
-  useToolbarAnnouncements(notice?.text ?? null, data.loadingVisible, data.hasLiveQueries, announced);
+  useToolbarAnnouncements(notice?.text ?? null, data.loadingVisible, data.firstLoadVisible, announced);
   useLoadRetryFocus();
   useRootClass('dash-no-page', noPage);
 

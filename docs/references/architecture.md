@@ -485,7 +485,9 @@ at a file that exists in this repository.
   The type server's `normalizeRequest` keeps `userText` only when the request's `text`, after `trimStart`, starts with
   it, and clamps the snapshot (4096 bytes; `text` dropped first, then items). The daemon's `queuePageWake` (the
   `type.wake` route and Link's `wake`) drops `userText` for a type that is not trusted or is remote, and keeps the
-  snapshot; `WakeRouter.ask` (the Shell's Ask pane) and the hosted Ask set `userText` to the request's text.
+  snapshot. Ordinary Ask messages use the request’s full text as `userText`. On a local hand-over, the Shell passes
+  the person’s brief separately in `artifacts.ask`. The daemon checks that the rest of `text` exactly matches its
+  take-over prompt for this artifact. The ledger keeps just the brief and the agent still gets the whole message.
   `wakeMessage` copies both onto `source.requests[]`; the agent's `text` is the same as without them. Design, Slides,
   Design System, Whiteboard, Data and Sheets send them. Docs sends them with a comment: `CommentsCapability.sendToAgent`
   takes `userText` and `selectionSnapshot` (`POST _api/comments/send`; built in

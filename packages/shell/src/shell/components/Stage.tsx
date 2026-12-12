@@ -17,7 +17,7 @@ import { alignSpin } from '../preboot.ts';
 import { pageBehindDialog } from '../page-inert.ts';
 import { snapshotOf } from '../snapshot.ts';
 import { useBoot, useShell } from '../store.ts';
-import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
+import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices, useHandOverDraft } from './HandOver.tsx';
 
 /**
  * The page is on its way: the spinner of the page's skeleton (`index.html`), on the same clock, so one spinner turns
@@ -156,6 +156,7 @@ export function EmptyArtifact() {
   const harness = useShell((state) => state.artifact?.owner?.harnessTitle) ?? owner?.harness ?? '';
   // Handing over is the owner's, on this computer.
   const choices = useHandOverChoices(!cloud && !owner && role === 'owner');
+  const draft = useHandOverDraft();
   const [status, setStatus] = useState('');
   const [starting, setStarting] = useState(false);
   // What the person says it should be goes before the hand-over prompt, so the agent has something to build.
@@ -223,7 +224,7 @@ export function EmptyArtifact() {
       {offered ? (
         <>
           <p className="mb-1.5 mt-0 text-sm font-medium">{t('assignTo')}</p>
-          <HandOverPicker choices={choices} testid="empty-hand-over" size="lg" request={() => ({ text: prompt, shown: brief.trim() || t('emptyHandOverShown') })} />
+          <HandOverPicker draft={draft} choices={choices} testid="empty-hand-over" size="lg" request={() => ({ text: prompt, shown: brief.trim() || t('emptyHandOverShown') })} />
         </>
       ) : choices ? (
         <p data-testid="empty-no-session" className="mb-0 mt-0 text-xs text-fg-muted">

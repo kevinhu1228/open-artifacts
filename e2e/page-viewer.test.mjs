@@ -6,8 +6,8 @@
 //   stand-in here (Chrome downloads its language packs on demand). Translate is hidden for now: the bar offers nothing.
 // - Print: Export > PDF lays the page out as on paper (its print rules on, its scroll boxes open) and the frame's
 //   shell prints it at the page's full height; once printing ends the page is as it was.
-// - A file change reloads the page where the person was: the window's scroll and a scrolled box's, and what they typed
-//   and pressed while it reloaded, with any fragment in the address.
+// - A file change reloads the page where the person was: the window's scroll and a scrolled box's, the focused
+//   draft and selection, and what they typed and pressed while it reloaded, with any fragment in the address.
 //   Each version loads in a frame of its own, under the one shown, and leaves no step in the tab's history.
 // - A page keeps its own state across that reload (`hot.snapshot`, `hot.ready`), or takes a change of one file without
 //   reloading (`hot.accept`, `adopt`).
@@ -253,20 +253,95 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     assert.deepEqual(ctx.page.problems, []);
   });
 
+  it('a file change keeps a focused draft and selection, leaving values supplied by the new page alone', T, async () => {
+    const form = (version, field = '', script = '') => FORM
+      .replace('id="name"', `id="name" ${field}`)
+      .replace('</body>', `<h1>${version}</h1><script>${script}</script></body>`);
+    const next = async (version, field, script) => {
+      await write(form(version, field, script));
+      assert.ok(await until(`document.querySelector('h1')?.textContent === '${version}' && document.activeElement?.id === 'name' ? true : undefined`, 10000), 'the field should have focus after ' + version);
+    };
+    const name = "document.getElementById('name')";
+    await write(form('Original'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Original' ? true : undefined", 20000));
+    await clickInPage('#name');
+    await ctx.page.type('Ada Lovelace');
+    await inPage(`(${name}.setSelectionRange(4, 12), true)`);
+    await next('Unrelated edit');
+    await next('Another edit');
+    assert.deepEqual(await inPage(`[${name}.value, ${name}.selectionStart, ${name}.selectionEnd]`), ['Ada Lovelace', 4, 12]);
+    await next('Script', '', `${name}.value = 'Saved on the page'`);
+    assert.equal(await inPage(`${name}.value`), 'Saved on the page');
+    await next('No script');
+    assert.equal(await inPage(`${name}.value`), '', 'a value supplied only by the previous script is not a draft');
+    await ctx.page.type('!');
+    await next('Markup', 'value="Updated default"');
+    assert.equal(await inPage(`${name}.value`), 'Updated default');
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  it('a background tab keeps the draft through file changes without taking focus', T, async () => {
+    const form = version => FORM.replace('</body>', `<h1>${version}</h1></body>`);
+    await write(form('Start'));
+    assert.ok(await until("document.querySelector('h1')?.textContent === 'Start' ? true : undefined", 20000));
+    await clickInPage('#name');
+    await ctx.page.type('Hello');
+    const other = await ctx.browser.load('data:text/html,<input id="other">', { ready: "!!document.getElementById('other')" });
+    try {
+      await other.cdp('Page.bringToFront');
+      await other.click(15, 15);
+      assert.ok(await until("document.hidden && !document.hasFocus() && document.activeElement?.id === 'name' ? true : undefined", 5000), 'the field is active in a background tab');
+      for (const version of ['First update', 'Second update']) {
+        await write(form(version));
+        assert.ok(await until(`document.querySelector('h1')?.textContent === '${version}' && document.readyState === 'complete' ? true : undefined`, 20000));
+        assert.ok(await until("document.getElementById('name')?.value === 'Hello' ? true : undefined", 5000), 'the draft survived ' + version);
+        assert.equal(await inPage('document.hasFocus()'), false);
+        assert.equal(await other.evaluate("document.hasFocus() && document.activeElement?.id === 'other'"), true);
+      }
+    } finally {
+      await other.close();
+      await ctx.page.cdp('Page.bringToFront');
+    }
+    assert.equal(await inPage("document.getElementById('name').value"), 'Hello');
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
+  it('a file change never copies a draft into a sensitive field or records its input', T, async () => {
+    const name = "document.getElementById('name')";
+    await write(FORM.replace('id="name"', 'id="name" class="draft"'));
+    assert.ok(await until(`${name}?.className === 'draft' ? true : undefined`, 20000));
+    await clickInPage('#name');
+    await ctx.page.type('Personal draft');
+    await write(FORM.replace('id="name"', 'id="name" autocomplete="off"'));
+    assert.ok(await until(`${name}?.autocomplete === 'off' && document.readyState === 'complete' ? true : undefined`, 20000));
+    await inPage('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+    assert.equal(await inPage(`${name}.value`), '');
+    await clickInPage('#name');
+    await ctx.page.type('Private');
+    await inShell("(document.querySelector('#stage iframe').contentWindow.postMessage({ __frame_hot_capture: true, gen: 1 }, '*'), true)");
+    assert.ok(await until("sessionStorage.getItem('open-artifacts:reload') ? true : undefined", 5000));
+    await ctx.page.type(' text');
+    assert.equal(await inPage(`${name}.value`), 'Private text');
+    assert.equal(await inPage("!!JSON.parse(sessionStorage.getItem('open-artifacts:reload')).focus"), false);
+    assert.equal(await inPage("sessionStorage.getItem('open-artifacts:reload-input')"), null);
+    assert.deepEqual(ctx.page.problems, []);
+  });
+
   it('what the person types and presses while a file change reloads the page is played into the new page', T, async () => {
     await write(FORM);
-    assert.ok(await until("document.getElementById('name') ? true : undefined", 20000), 'the form did not load');
+    assert.ok(await until("document.getElementById('name')?.autocomplete === '' ? true : undefined", 20000), 'the form did not load');
     await clickInPage('#name');
     assert.equal(await inPage('document.activeElement?.id'), 'name');
+    await ctx.page.type('Ms ');
     // What the frame's shell asks just before it loads the page again for a file change.
     await inShell("(document.querySelector('#stage iframe').contentWindow.postMessage({ __frame_hot_capture: true, gen: 1 }, '*'), true)");
     assert.ok(await until("sessionStorage.getItem('open-artifacts:reload') ? true : undefined", 5000), 'the page kept nothing for the reload');
     await ctx.page.type('Ada');
     await clickInPage('#agree');
-    assert.deepEqual(await inPage("({ name: document.getElementById('name').value, agree: document.getElementById('agree').checked })"), { name: 'Ada', agree: true });
+    assert.deepEqual(await inPage("({ name: document.getElementById('name').value, agree: document.getElementById('agree').checked })"), { name: 'Ms Ada', agree: true });
     await inPage('(window.__before = true, location.replace(location.href), true)');
     assert.ok(await until("!window.__before && document.readyState === 'complete' && document.getElementById('agree')?.checked ? true : undefined", 10000), 'the press was not played');
-    assert.deepEqual(await inPage("({ name: document.getElementById('name').value, level: document.getElementById('level').value, tint: document.getElementById('tint').value })"), { name: 'Ada', level: '3', tint: '#ff0000' });
+    assert.deepEqual(await inPage("({ name: document.getElementById('name').value, level: document.getElementById('level').value, tint: document.getElementById('tint').value })"), { name: 'Ms Ada', level: '3', tint: '#ff0000' });
     // A reload the shell did not ask for puts nothing back.
     await inPage('(window.__before = true, location.replace(location.href), true)');
     assert.ok(await until("!window.__before && document.readyState === 'complete' && document.getElementById('name') ? true : undefined", 10000), 'the page did not load again');

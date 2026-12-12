@@ -851,6 +851,7 @@ interface FocusPresence {
 }
 /** What the page asks of the frame around it. */
 export interface SheetsPageShell extends Pick<FrameChrome, 'drawsHistory' | 'offerFind' | 'offerImport' | 'offerHistory'> {
+  askForCommands: CellContextMenuProps['askForCommands'];
   /** The cells have been measured, so they can be shown. */
   cellsAreMeasured(): void;
 }
@@ -9992,7 +9993,7 @@ export function SheetsPage({
                         isNarrowWithFormatBar &&
                         areTabsAway &&
                         !isFormulaAskedOrProposed(view) &&
-                        <HideKeyboardButton onPressed={leaveMenuAndEntryOnPress} />}</UiRoot>)}<DoneByAgentCard done={addedChartOnCard === null && view.doneByAgent?.isCardUp === true ? view.doneByAgent : null} /></div>)}</div></div><CellMenu isOpen={view.menu !== null && !isMenuHoldingField(view.menu)} view={view} besideView={{
+                        <HideKeyboardButton onPressed={leaveMenuAndEntryOnPress} />}</UiRoot>)}<DoneByAgentCard done={addedChartOnCard === null && view.doneByAgent?.isCardUp === true ? view.doneByAgent : null} /></div>)}</div></div><CellMenu askForCommands={canPersonEdit ? shell.askForCommands : null} isOpen={view.menu !== null && !isMenuHoldingField(view.menu)} view={view} besideView={{
           isCommentOffered: view.isCommentOffered && versionLook === null,
           heldToPaste: lastPutHereHolds,
           canPasteValuesOnly: valuesOfLastPutHere !== null,

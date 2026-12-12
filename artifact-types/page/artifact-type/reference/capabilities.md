@@ -281,8 +281,12 @@ Always granted.
 ### `hot`: the page across a change of its files
 
 Always there, as `window.openArtifacts.hot` (and `use('hot')`), and never declared. When the artifact's files change,
-open views reload and keep the page's scroll, the scroll of boxes with an `id`, and the focused field with what was
-typed in it; `hot` is for the rest of the page's state.
+open views reload and keep the page's scroll and the scroll of boxes with an `id`. A focused `textarea` or text,
+search, URL or telephone input with a stable `id` keeps the person's draft (up to 8,192 UTF-16 code units) and
+selection when its type, name and default are unchanged. A value set by the new page takes precedence. Sensitive
+fields, including those marked `autocomplete="off"`, are excluded. Restoring a draft does not dispatch an `input`
+event. If a form derives other state from typing, use `hot.snapshot` and `hot.ready` to restore the form and
+recompute that state (for example, whether Save is enabled) without repeating writes.
 
 - `snapshot(fn)`: `fn({ timeoutMs })` runs just before the view is replaced. Return (or resolve to, within
   `timeoutMs`) plain JSON of at most 256 KB; the next view of the same page in the same tab gets it as `data`.

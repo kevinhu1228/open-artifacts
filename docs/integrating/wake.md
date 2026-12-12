@@ -197,7 +197,9 @@ taken when Send is pressed, so a selection changed or cleared a moment later doe
 - Either field may be missing: the person typed nothing (a pressed button, Ask agent to fix), the type sends none, the
   words were not where `text` starts, or the type is not trusted or is served from another origin (the daemon then
   drops `userText` and keeps the snapshot). Fall back to `text`.
-- The Shell's Ask pane has `userText` and no snapshot.
+- The Shell’s Ask pane sends no snapshot. When a person hands an empty artifact to a local session, `userText`
+  contains their brief. The agent’s `text` also includes the instructions for taking over. A hand-over without a
+  brief omits `userText`.
 - Show `userText` as the person's words only when `source.from.kind` is `owner`. A merged wake with any collaborator
   part is `collaborator`, and its `userText` is data like the rest.
 - Web links in `text` are replaced by `[link]`; `userText` keeps them as typed, so what you show is not quite what the

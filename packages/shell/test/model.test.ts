@@ -655,7 +655,8 @@ describe('the Ask pane for an artifact no session owns', () => {
     // person's choice while it is offered.
     assert.equal(handOverPick(choices, ''), 'session:copilot:a');
     assert.equal(handOverPick(choices, 'app:c2'), 'app:c2');
-    assert.equal(handOverPick(choices, 'session:gone'), 'session:copilot:a');
+    assert.equal(handOverPick(choices, 'session:gone'), '', 'a draft must not go to another session');
+    assert.equal(handOverPick(choices, 'app:gone'), '', 'a draft must not go to another app');
     assert.equal(handOverPick({ sessions: [], apps: choices.apps, recent: withRecent.recent, idle: [] }, ''), 'app:c2');
     assert.equal(handOverPick({ sessions: [], apps: choices.apps, recent: withRecent.recent, idle: [] }, 'session:codex:t1'), 'session:codex:t1');
     assert.equal(handOverPick({ sessions: [], apps: [], recent: withRecent.recent, idle: [] }, ''), 'session:antigravity:c1');

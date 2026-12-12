@@ -77,6 +77,7 @@ Open Artifacts uses three storage styles, plus the free page—knowing which sty
 4. **A free page (`page`)**
    - The folder itself: `<root>/index.html` is the page, written whole by the agent, with files beside it. It has no editor of its own; it keeps data through the runtime capabilities it declares (`db/`, `_blobs/`, `comments.json`).
    - Agents write `index.html` with their file tools (or `Artifact {action: "publish", url, files}`) and declare capabilities with `publish`'s `capabilities` argument.
+   - Give text fields stable `id`s so a [live update](types/page.md#key-features) can keep the draft and selection in the focused field.
 
 All types share `<root>/_blobs/` (content-addressed uploads via `upload`), `<root>/comments.json`, and `<root>/history/`.
 
@@ -92,10 +93,20 @@ An editor’s own Ask field (Slides, Design, Design System, Whiteboard, Sheets, 
 neither is what the editor adds after them (the selection, the slide). The whiteboard’s cursor chat is a short bubble
 and stops at 500 characters.
 
+In the Shell’s Ask pane, press **Enter** to send or hand over, and **Shift+Enter** or **Alt+Enter** (Option+Enter
+on Mac) for a new line. Hiding the pane keeps your draft along with the session, app, model and reasoning effort
+you picked. If your choice becomes unavailable, pick again before sending. Reopening the pane while a hand-over
+is in progress lets you keep writing, and sending stays disabled until the hand-over finishes. Refreshing the page
+or switching artifacts clears the draft.
+
+When you hand an empty artifact to a local session, the agent gets your brief and instructions for taking over.
+Your message in Ask history shows just the brief, even in a new tab.
+
 ### Editors that use your own AI model
 
 A built-in editor can ask the model sources you set up on this computer (the Shell's AI models panel), the same way a
-page does. Sheets does today: **Suggest tools** in a cell's menu, formulas, conditional formatting rules and charts
+page does. Sheets offers **Suggest tools** in a cell’s right-click menu to recommend formatting that you choose to apply.
+It can also ask for formulas, conditional formatting rules and charts
 from words, version summaries, and the descriptions of charts in an exported `.xlsx`. The first ask that you make
 opens the Shell's consent dialog, where you pick a source and allow the artifact (or its type, or every artifact);
 exporting an `.xlsx` with charts asks in that dialog too, without calling a model. Asks the editor makes in the
@@ -132,7 +143,7 @@ An export an agent makes (`export`, a snapshot) is not a page's: it goes where t
 - [Slides](types/slides.md) — 16:9 / 4:3 decks, speaker notes, builds, presenter mode, polygon clips on panels and photos, PDF/PPTX export
 - [Design](types/design.md) — Infinite canvas of live `.dc.html` artboards, prototypes, responsive & print export
 - [Design System](types/design-system.md) — Brand book, multi-theme tokens with contrast checks, live component previews, asset groups
-- [Whiteboard](types/whiteboard.md) — Shared infinite board with stickies, shapes, arrows, ink, tables, live embeds, cursors
+- [Whiteboard](types/whiteboard.md) — Shared infinite board with stickies, shapes, arrows, ink, tables, live embeds and cursors. Each tab remembers its open page and view on reload.
 - [Sheets](types/sheets.md) — Multi-sheet workbook with Rust/WASM formula engine, tables, charts, interactive panels, XLSX/CSV
 - [Data](types/data.md) — Live dashboards & reports from MCP connectors, CSV/JSON uploads, calculations, Sources & Remix
 - [Docs](types/docs.md) — Tabbed living documents with smart chips, tracked suggestions, Mermaid diagrams, Word/PDF import & export

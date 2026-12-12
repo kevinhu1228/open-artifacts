@@ -91,6 +91,15 @@ export function IdleApps({ choices }: { choices: HandOverChoices | null }) {
   );
 }
 
+/** Keep the destination with the draft. Lists of available sessions and models are fetched only by visible pickers. */
+export function useHandOverDraft() {
+  const [chosen, setChosen] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [picked, setPicked] = useState<Record<string, ModelPick>>({});
+  return { chosen, setChosen, busy, setBusy, status, setStatus, picked, setPicked };
+}
+
 /**
  * The picker and its Hand over button. `request`: what reaches the session with the artifact (`text`) and what the
  * pane's log says was sent (`shown`), read when the button is pressed; without it the session gets what waited.
@@ -103,7 +112,8 @@ export function IdleApps({ choices }: { choices: HandOverChoices | null }) {
  * the button is the form's own Send (`stay.button`, a submit button) and `stay.send` runs. Any other choice moves the
  * artifact to the session picked, with what is in the box.
  */
-export function HandOverPicker({ choices, request, testid, size = 'md', disabled = false, onDone, submitRef, stay }: {
+export function HandOverPicker({ draft, choices, request, testid, size = 'md', disabled = false, onDone, submitRef, stay }: {
+  draft: ReturnType<typeof useHandOverDraft>;
   choices: HandOverChoices;
   request?: () => { text: string; shown: string } | null;
   testid: string;
@@ -111,33 +121,45 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
   disabled?: boolean;
   onDone?: () => void;
   submitRef?: MutableRefObject<(() => void) | null>;
-  stay?: { label: string; button: string; send: () => void; disabled: boolean; status: string };
+  stay?: { key: string | null; label: string; button: string; send: () => void; disabled: boolean; status: string };
 }) {
-  const [chosen, setChosen] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
-  /** What the person picked in this picker, by harness name; before that, what they last started a session with. */
-  const [picked, setPicked] = useState<Record<string, Partial<ModelPick>>>(lastModels);
-  const offered = handOverPick(choices, chosen);
-  // With an owner the picker stays on it until the person picks another that is still offered.
-  const pick = stay && (chosen === '' || offered !== chosen) ? STAY : offered;
+  const { chosen, setChosen, busy, setBusy, status, setStatus, picked, setPicked } = draft;
+  const [defaults] = useState(lastModels);
+  // An explicit choice of "current session" identifies that session even if the owner changes while hidden.
+  const current = stay?.key ? handOverValue({ session: stay.key }) : STAY;
+  const pick = stay && (!chosen || chosen === current) ? STAY : handOverPick(choices, chosen);
   const app = choices.apps.find((a) => handOverValue({ adapter: a.adapter }) === pick) ?? null;
   const models = useSessionModels(app);
-  const on = modelPick(models, app ? picked[app.harness] : undefined);
+  const selected = app && picked[app.harness];
+  const on = modelPick(models, app ? selected ?? defaults[app.harness] : undefined);
+  // Only a saved default may fall back silently. An explicit model or effort is part of the draft.
+  const unavailable = !!(models && selected && (selected.model !== on.model || (selected.effort && selected.effort !== on.effort)));
   const efforts = models?.models.find((m) => m.id === on.model)?.efforts ?? [];
   const groups = modelGroups(models);
+  const chooseTarget = (value: string): void => {
+    if (unavailable && app) {
+      const next = { ...picked };
+      delete next[app.harness];
+      setPicked(next);
+    }
+    setChosen(value === STAY ? current : value);
+  };
   const choose = (next: Partial<ModelPick>): void => {
-    if (app) setPicked((had) => ({ ...had, [app.harness]: { ...on, ...next } }));
+    if (!app) return;
+    // Picking a model also selects the app, even when it was offered first by default.
+    setChosen(pick);
+    setPicked((had) => ({ ...had, [app.harness]: { ...on, ...next } }));
   };
   const target = (): HandOverTo | null => {
     const session = [...choices.sessions, ...choices.recent].find((s) => handOverValue({ session: s.key }) === pick);
     if (session) return { session: session.key, label: session.label };
     return app ? { adapter: app.adapter, label: app.label, ...(on.model ? { model: on.model, ...(on.effort ? { effort: on.effort } : {}) } : {}) } : null;
   };
+  // Not while the app's models are still asked for: the session starts on what the person sees picked.
+  const canSubmit = !busy && !disabled && !!pick && !!models && !unavailable;
   const submit = async (): Promise<void> => {
     const to = target();
-    // Not while the app's models are still asked for: the session starts on what the person sees picked.
-    if (!to || busy || disabled || !models) return;
+    if (!to || !canSubmit) return;
     if (app && models.models.length) keepLastModel(app.harness, on);
     setBusy(true);
     setStatus(t('adapter' in to ? 'startingSession' : 'assigning', { app: to.label }));
@@ -179,11 +201,12 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
           data-testid={`${testid}-session`}
           aria-label={t(stay ? 'askTarget' : 'assignPick')}
           title={stay ? t('askTarget') : undefined}
-          value={pick}
+          value={unavailable ? '' : pick}
           disabled={busy}
-          onChange={(event) => setChosen(event.target.value)}
+          onChange={(event) => chooseTarget(event.target.value)}
           className={`${fieldClass} min-w-0 flex-1`}
         >
+          {(!pick || unavailable) && <option value="" disabled>{busy ? t('assigning') : t('assignUnavailable')}</option>}
           {/* Groups only when more than one kind is offered: one kind needs no heading. */}
           {stay ? <option value={STAY}>{stay.label}</option> : null}
           {kinds > 1 ? (
@@ -205,12 +228,12 @@ export function HandOverPicker({ choices, request, testid, size = 'md', disabled
             {stay.button}
           </Button>
         ) : (
-          <Button size={size} variant="primary" data-testid={`${testid}-button`} disabled={busy || disabled || !pick || !models} icon={<UserCheck className="size-3.5" />} onClick={() => void submit()}>
+          <Button size={size} variant="primary" data-testid={`${testid}-button`} disabled={!canSubmit} icon={<UserCheck className="size-3.5" />} onClick={() => void submit()}>
             {t('assignButton')}
           </Button>
         )}
       </div>
-      {app?.models && (!models || models.models.length > 0) && (
+      {app?.models && !unavailable && (!models || models.models.length > 0) && (
         <div data-testid={`${testid}-models`} className="mt-1.5 flex items-center gap-2">
           <select
             data-testid={`${testid}-model`}

@@ -2888,7 +2888,8 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
     assert.equal(wrote.code, 0, wrote.stdout + wrote.stderr);
     // A click on the tile already open opens its menu instead.
     if ((await page.evaluate(`${tile('Original, Wide, 16:9')}.getAttribute('aria-checked')`)) !== 'true') await clickOn(page, tile('Original, Wide, 16:9'));
-    assert.ok(await page.waitFor(`!${tile('Original, Square, 1:1')}`, 10_000), 'square is no longer listed');
+    // The animation frames have no strip at all, so only the editor can confirm that the change arrived.
+    assert.ok(await page.waitFor(`${tile('Original, Wide, 16:9')}?.getAttribute('aria-checked') === 'true' && !${tile('Original, Square, 1:1')}`, 10_000), 'square is no longer listed');
     await clickOn(page, `document.querySelector('[data-ratio-add] button')`);
     assert.ok(await page.waitFor(`document.querySelectorAll('[role="menuitem"]').length > 3`, 5_000), 'the menu opens');
     const rows = await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent.trim())`);

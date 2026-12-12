@@ -53,6 +53,7 @@ Open Artifacts 内部有三种存储模式，外加自由页面，了解它们�
 4. **自由页面（`page`）**
    - 就是文件夹本身：`<root>/index.html` 是 Agent 整张写好的页面，旁边放它要用的文件。它没有自己的编辑器，数据通过声明的运行时能力保存（`db/`、`_blobs/`、`comments.json`）。
    - Agent 用文件工具（或 `Artifact {action: "publish", url, files}`）写 `index.html`，用 `publish` 的 `capabilities` 参数声明能力。
+   - 给文本框设置稳定的 `id`，便于[实时更新](types/page.zh-CN.md#核心功能)时保留当前输入框里的草稿和选区。
 
 所有类型共用 `<root>/_blobs/`（通过 `upload` 写入的内容寻址附件）、`<root>/comments.json` 和 `<root>/history/`。
 
@@ -60,9 +61,13 @@ Open Artifacts 内部有三种存储模式，外加自由页面，了解它们�
 
 编辑器自己的 Ask 输入框（Slides、Design、Design System、Whiteboard、Sheets、Data）和 Shell 的 Ask 一样：去掉首尾空白后按 UTF-8 最多 8,000 个字节（中文约 2,600 字）。超长的请求不会发出，页面提示 “That’s too long to send.”，草稿保留；发送失败时草稿也保留。用户的字不会被截断，编辑器附在后面的内容（选区、当前页）也不会。白板的光标聊天是短气泡，到 500 个字符就停。
 
+在 Shell 的「问 Agent」面板里，按 **Enter** 发送或交接，按 **Shift+Enter** 或 **Alt+Enter**（Mac 上为 Option+Enter）换行。收起面板会保留草稿和你选的会话、应用、模型与推理强度。如果所选项已不可用，需要重新选择后才能发送。交接过程中重新打开面板，可以继续写，但要等交接完成后才能再次发送。刷新页面或切换作品会清空草稿。
+
+把空作品交给本地会话时，Agent 会收到你的需求和接手作品的操作说明。「问 Agent」的历史记录里只显示你写的需求，在新标签页打开也是如此。
+
 ### 用你自己 AI 模型的编辑器
 
-内置编辑器可以像页面一样，调用你在这台电脑上配好的模型来源（Shell 的 AI 模型面板）。目前 Sheets 已经支持：单元格菜单里的 **Suggest tools**，用一句话写公式、条件格式规则和图表，版本摘要，以及导出 `.xlsx` 时给图表写的说明。你自己发起的第一次请求会弹出 Shell 的授权对话框，选一个来源并允许这个作品（或这个类型、或全部作品）；导出带图表的 `.xlsx` 时也会在这个对话框里先问你，这一步不调用模型。编辑器在后台发起的请求不会自己弹框，要等作品获得允许后才发出。Shell 的 AI 标记会统计调用次数。访客的编辑器不会发起请求，设了 `OA_SAMPLE=off` 的站点和较旧版本的 Open Artifacts 里也没有这些功能。在站点上，编辑器用的是看的人自己的 key：在同一个对话框里添加，存在他的浏览器里（见[放到站点上](hosting.zh-CN.md#调用模型的页面和编辑器)）。
+内置编辑器可以像页面一样，调用你在这台电脑上配好的模型来源（Shell 的 AI 模型面板）。目前 Sheets 已经支持：单元格右键菜单里的 **Suggest tools**（推荐格式工具，选中后才应用），用一句话写公式、条件格式规则和图表，版本摘要，以及导出 `.xlsx` 时给图表写的说明。你自己发起的第一次请求会弹出 Shell 的授权对话框，选一个来源并允许这个作品（或这个类型、或全部作品）；导出带图表的 `.xlsx` 时也会在这个对话框里先问你，这一步不调用模型。编辑器在后台发起的请求不会自己弹框，要等作品获得允许后才发出。Shell 的 AI 标记会统计调用次数。访客的编辑器不会发起请求，设了 `OA_SAMPLE=off` 的站点和较旧版本的 Open Artifacts 里也没有这些功能。在站点上，编辑器用的是看的人自己的 key：在同一个对话框里添加，存在他的浏览器里（见[放到站点上](hosting.zh-CN.md#调用模型的页面和编辑器)）。
 
 ### 导出的文件存到哪里
 
@@ -91,7 +96,7 @@ Open Artifacts 只凭确定的迹象判断「另一台设备」：运行它的�
 - [Slides（幻灯片）](types/slides.zh-CN.md) — 16:9 / 4:3 演示文稿、演讲者备注、逐项动画、全屏演示、面板和照片的多边形裁剪、导出 PDF/PPTX
 - [Design（设计画布）](types/design.zh-CN.md) — 由实时 `.dc.html` 画板组成的无限画布、可点击原型、响应式与打印导出
 - [Design System（设计系统）](types/design-system.zh-CN.md) — 品牌手册、多主题令牌与对比度检查、实时组件预览、素材分组
-- [Whiteboard（白板）](types/whiteboard.zh-CN.md) — 多人共享无限白板、便利贴、图形、智能箭头、手绘、表格、交互网页嵌入
+- [Whiteboard（白板）](types/whiteboard.zh-CN.md) — 多人共享无限白板、便利贴、图形、智能箭头、手绘、表格、交互网页嵌入。刷新标签页后会恢复原来的页面和视图。
 - [Sheets（电子表格）](types/sheets.zh-CN.md) — 多工作表表格、Rust/WASM 公式引擎、筛选表、图表、交互控制面板、XLSX/CSV
 - [Data（数据看板）](types/data.zh-CN.md) — 连接 MCP 数据源/本地文件/实时计算的交互看板、Sources 溯源与 Remix 重构
 - [Docs（协作文档）](types/docs.zh-CN.md) — 多标签页活文档、智能芯片、修订建议、Mermaid 图表、Word/PDF 导入导出

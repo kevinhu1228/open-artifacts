@@ -10,7 +10,7 @@
 
 - **整张页面由你决定**：没有模板、框架或构建步骤。页面的 `<title>` 就是 Artifact 的标题。
 - **按声明开放运行时能力**：页面通过 `window.openArtifacts.use("db")`（`window.claude` 是同一个对象，为 claude.ai 写的页面可以照常运行）取得小型共享数据库、文件上传、给访问者保存的文件、当前访问者、打开页面之间的实时消息、评论、你的某个模型来源（`sample`）和你的连接器里的工具（`mcp`）。只开放 Agent 声明过的能力，模型和连接器还要你亲自允许。
-- **实时**：`index.html` 或能力声明变化时，所有打开的视图都会重新加载，并保留滚动位置、获得焦点的输入框和其中正在输入的文字；数据库写入会立即出现在每个视图里。页面可以把自己的状态交给下一个视图（`window.openArtifacts.hot`），也可以不重新加载、直接接收改动。
+- **实时更新**。`index.html` 或能力声明变化时，所有打开的视图都会保留滚动位置。正在输入的文本框只要有稳定的 `id`，即使标签页切到后台也能保留草稿和选区。如果新页面修改了默认值或主动填入了其他内容，则以新页面为准。敏感字段不保留草稿。数据库写入会立即出现在每个视图里。页面可以把自己的状态交给下一个视图（`window.openArtifacts.hot`），也可以直接接收改动，省去重新加载。
 - **可以链接到某个视图**：页面用 `#名字`（如 `#q3-costs`）区分视图时，切换视图会把这个名字写进 Shell 的地址，刷新或复制链接后打开的还是同一个视图。
 - **按用途搜得到**：资料库的搜索和 Agent 的 `Artifact list` 除了标题，也会匹配页面的 `<meta name="description">`。
 - **自带缩略图**：页面可以指定资料库和分享用的缩略图，深色模式可以另给一张（`<link rel="artifact-thumbnail" href="thumb.png">`）；你在编辑详情里选的图仍然优先。
@@ -106,7 +106,7 @@ Page 没有独立的类型 CLI：页面需要守护进程来提供。
 6. 页面里调用 `artifact.publish(html)` 时，只有在该视图加载后没有别人改过页面才会替换 `index.html`（否则返回 `conflict`）；之后所有视图都会重新加载。页面把自己的 `outerHTML` 发回来时，服务端注入 `<head>` 的运行时不会写进文件。
 7. 要做设计：页面没有任何默认样式。写页面前先读类型自带的 `artifact-type/reference/design.md`（从主题和真实内容出发，颜色和字体写成 token 并配一套深色值，用系统字体或放在页面旁的字体文件，360px 宽也能用，加载完就是完整的，加载中和空状态都要设计）；画图示前读 `diagrams.md`，画图表前读 `charts.md`。
 8. 交付前看一眼：`Artifact {action: "call", url, name: "snapshot", args: {width: 400, height: 900, scheme: "dark"}}` 返回页面的一张 PNG 的路径（见下文）；再读一次页面存下的数据，`name: "info"` 可以列出它的文件和能力声明。只改一轮，不反复：画图表的页面把这一眼用在图表上，以计算为主的页面可以把计算当作纯函数跑一次。
-9. 有怕丢的状态的页面（游戏、长表单）用 `hot.snapshot(() => state)` 登记要交接的状态，用 `hot.ready(start)` 启动；`hot.accept(update => …)` 让页面不重新加载就接收改动（[`hot`](../../artifact-types/page/artifact-type/reference/capabilities.md)）。
+9. 对于游戏、长表单等需要保留状态的页面，用 `hot.snapshot(() => state)` 登记要交接的状态，用 `hot.ready(start)` 启动。恢复输入框草稿时不会触发 `input` 事件。如果保存按钮等控件依赖输入内容，请用这两个钩子恢复表单并更新控件状态。还可以用 `hot.accept(update => …)` 让页面原地接收改动（[`hot`](../../artifact-types/page/artifact-type/reference/capabilities.md)）。
 10. 修改页面时，大家已经存下的东西必须还能读出来：保留 `db` 的数据形状、`localStorage` 的键和 id，或者把旧数据转换过来。超过约 100 KB 的数据放在页面旁边的 `.csv` 或 `.json` 文件里，用 `fetch` 读取。
 11. 只有值得链接的视图才用 `#名字` 路由；`#comment-…`、`#sidebar`、`#settings`、`#customize`、`#upgrade` 和 `#downloads` 归 Shell 使用。
 12. 用户要求时才加缩略图：在页面旁边放一张 PNG 或 JPEG（约 1200×630，不超过 1 MB），在 `index.html` 的前 8 KB 里用 `<link rel="artifact-thumbnail">` 指定，深色模式再加一个带 `media="(prefers-color-scheme: dark)"` 的。

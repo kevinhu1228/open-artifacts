@@ -240,8 +240,11 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await shots(page, '05-cannot.png');
 
     // The Emoji pack asks for pixels.
-    await clickBoard(page, `[...document.querySelectorAll('[role=tab]')].find(t => t.textContent.trim() === 'Emoji')`, 'the Emoji tab');
+    const emojiTab = `[...document.querySelectorAll('[role=tab]')].find(t => t.textContent.trim() === 'Emoji')`;
+    await clickBoard(page, emojiTab, 'the Emoji tab');
+    await until(() => inBoard(page, `(${emojiTab})?.getAttribute('aria-selected') === 'true' && ${search}?.value === ''`), 5000, 'the Emoji pack to open and reset the search');
     await clickBoard(page, search, 'the search field once more');
+    await until(() => inBoard(page, `document.activeElement === ${search}`), 5000, 'focus in the Emoji search field');
     await page.type('blipnoodle');
     await until(() => inBoard(page, `!!(${button('Make this sticker')}) && document.querySelector('[data-sticker-stage] .wb-sticker-drawn')?.getAttribute('data-kind') === 'pixels'`), 5000, 'a pixel placeholder');
     // The move must really run in the built page: a timing written as a nameless shorthand is minified to `animation: none`.

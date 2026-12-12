@@ -172,6 +172,9 @@ and its row's history. Restoring is an edit like any other, so it can be undone 
 no command for it: when the person wants an earlier version back, tell them where it is, or read the cells
 now and write back what they ask for.
 
+With a model available, the person can right-click editable cells and choose **Suggest tools** after typing
+in the formatting search field. Only the person can apply a suggestion. See `reference/formats.md`.
+
 ## Files in and out
 
 In the global frame, **Share → Export** offers Excel (an editable `.xlsx`) and CSV (the open sheet as plain text). The page

@@ -705,6 +705,8 @@ export interface ThumbnailViewRequest {
 export interface AskRequest {
   id: string;
   text: string;
+  /** For a local hand-over, the person's words before the Shell's take-over prompt (empty for the prompt alone). */
+  userText?: string;
   label?: string;
 }
 

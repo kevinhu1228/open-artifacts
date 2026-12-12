@@ -114,7 +114,7 @@ Artifact root: <folder>. View it: <view url>.
 把 `userText` 显示成用户的消息，把快照显示成旁边的一个标签（显示 `label`，展开后列出 `items`）。两者都只给界面用：交给 Agent 的仍是 `text`，页面已经在里面写明了选区。快照在按下发送时取下，之后马上改变或清空选区也不会影响它。
 
 - 两个字段都可能没有：用户没打字（按了按钮、Ask agent to fix），类型没有发送，这些字不在 `text` 开头，或者类型未被信任、来自其他来源（这时 daemon 去掉 `userText`，保留快照）。这时退回用 `text`。
-- Shell 的 Ask 面板有 `userText`，没有快照。
+- Shell 的 Ask 面板不发快照。用户把空作品交给本地会话时，`userText` 只包含用户写的需求，Agent 收到的 `text` 还包含接管说明。用户没写需求时省略 `userText`。
 - 只有 `source.from.kind` 是 `owner` 时，才把 `userText` 当作用户的话显示。合并后的唤醒只要有一部分来自协作者，就是 `collaborator`，其中的 `userText` 和其余内容一样只是数据。
 - `text` 里的网页链接会被换成 `[link]`，`userText` 保留原样，所以你显示的和 Agent 读到的不完全一样。
 - 页面请求的 `text` 最多 24,000 个字符（类型服务器的 `MAX_REQUEST_TEXT`），装得下用户的字和页面附在后面的内容。在这个上限处被截断、而用户的字还没结束的请求，没有 `userText`。

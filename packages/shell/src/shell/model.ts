@@ -153,8 +153,8 @@ export function handOverChoices(info: Pick<HarnessesResponse, 'harnesses' | 'ada
 export const handOverValue = (choice: { session: string } | { adapter: string }): string => ('session' in choice ? `session:${choice.session}` : `app:${choice.adapter}`);
 
 /**
- * The choice the picker holds: `chosen` while it is still offered, else the first session online, else the first app
- * (a new session), else the session seen last.
+ * Default to the first session online, then the first app, then the session seen last. Never substitute another
+ * recipient for an explicit choice that is no longer offered.
  */
 export function handOverPick(choices: HandOverChoices, chosen: string): string {
   const values = [
@@ -162,7 +162,8 @@ export function handOverPick(choices: HandOverChoices, chosen: string): string {
     ...choices.apps.map((a) => handOverValue({ adapter: a.adapter })),
     ...choices.recent.map((s) => handOverValue({ session: s.key })),
   ];
-  return values.includes(chosen) ? chosen : (values[0] ?? '');
+  if (!chosen) return values[0] ?? '';
+  return values.includes(chosen) ? chosen : '';
 }
 
 /** The model a new session runs on and its reasoning effort, as the picker holds them (`''`: none to say). */

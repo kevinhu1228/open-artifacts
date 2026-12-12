@@ -8,7 +8,8 @@ import type {
   SheetId,
 } from '@openartifactsai/sheets-core';
 import type { CellId, WorkbookReads } from '../../model/workbook.ts';
-import { isOverByteLimit } from '../../agent/prompt-text.ts';
+import { isOverByteLimit, taggedJson } from '../../agent/prompt-text.ts';
+export { ESCAPED_IN_DATA_PATTERN, escapeAsUnicode, taggedJson } from '../../agent/prompt-text.ts';
 import { answerUnlessRefused, areaRefBetween } from '../../model/workbook.ts';
 /** What the agent is given: instructions in `words`, and the data they refer to in `data`. */
 export interface AgentPrompt {
@@ -70,17 +71,6 @@ export const SHEET_DATA_OPENING = `<sheet>
 export const SHEET_DATA_CLOSING = `
 </sheet>
 `;
-export const ESCAPED_IN_DATA_PATTERN = /(?! )[<>\u2800\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
-export const escapeAsUnicode = (text: string): string =>
-  Array.from(
-    {
-      length: text.length,
-    },
-    (_, index) => `\\u${text.charCodeAt(index).toString(16).padStart(4, '0')}`,
-  ).join('');
-export const taggedJson = (tag: string, value: unknown): string => `<${tag}>
-${JSON.stringify(value).replace(ESCAPED_IN_DATA_PATTERN, escapeAsUnicode)}
-</${tag}>`;
 export const MAX_CONDITIONAL_FORMAT_SUGGESTIONS = 3;
 export const conditionalFormatPrompt = (
   { howAllIsWritten, knownOfTheSheet }: ConditionalFormatBrief,

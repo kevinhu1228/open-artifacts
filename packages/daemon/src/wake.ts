@@ -153,10 +153,10 @@ export class WakeRouter {
   }
 
   /** The person asked from the Shell or the home page. */
-  ask(id: string, text: string, label?: string): Promise<WakeResult> {
-    // The Ask pane sends only what the person typed: all of it is their own words.
+  ask(id: string, text: string, label?: string, userText = text): Promise<WakeResult> {
+    // A hand-over can include instructions for the agent after the person's own words.
     // A random id: the request is followed by it (the ledger), and two sent in one millisecond are two requests.
-    const request: WakeRequestItem = { id: `ask_${randomBytes(6).toString('hex')}`, text, userText: text, sentAt: new Date().toISOString() };
+    const request: WakeRequestItem = { id: `ask_${randomBytes(6).toString('hex')}`, text, userText, sentAt: new Date().toISOString() };
     if (label) request.label = label;
     return this.queue(id, { request }).then((result) => ({ ...result, id: request.id }));
   }

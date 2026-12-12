@@ -1068,8 +1068,10 @@ function logHandOver(shown: string, delivery: SentMessage['delivery'], id?: stri
  */
 export async function handOver(to: HandOverTo, text: string | null, shown?: string, move = false): Promise<string | null> {
   const store = useShell.getState();
-  const id = bootOf().id;
+  const { id, prompt } = bootOf();
   const body = text?.trim() || null;
+  // The agent needs the prompt too, but the Ask history shows only what the person wrote.
+  const send = (text: string) => api.ask({ id, text, ...(prompt && { userText: text === prompt ? '' : shown }) });
   try {
     if ('adapter' in to) {
       const out = await api.start(id, to.adapter, body ?? undefined, { model: to.model, effort: to.effort, move });
@@ -1082,7 +1084,7 @@ export async function handOver(to: HandOverTo, text: string | null, shown?: stri
       store.setAskStatus(t('movedTo', { session: to.label }));
       if (body) {
         try {
-          const sent = await api.ask({ id, text: body });
+          const sent = await send(body);
           logHandOver(shown || body, deliveryOf(sent.via, sent.status), sent.id);
         } catch (error) {
           // It moved; what was written did not go: the box keeps it, to send to the new owner.
@@ -1091,7 +1093,7 @@ export async function handOver(to: HandOverTo, text: string | null, shown?: stri
       }
     } else {
       if (body && waitingRequest !== body) {
-        const sent = await api.ask({ id, text: body });
+        const sent = await send(body);
         waitingRequest = body;
         logHandOver(shown || body, deliveryOf(sent.via, sent.status), sent.id);
       }

@@ -17,6 +17,7 @@ import {
   askAgentChannelOf,
 } from '../../agent/ask-agent-menu.tsx';
 import { useShutOnWindowLeave, suggestedRuleItems, conditionalFormatItems } from './window-leave.tsx';
+import { useToolSuggestions } from './tool-suggestions.tsx';
 import {
   CHOSEN_IN_CELL_MENU,
   keyboardlessFlags,
@@ -224,6 +225,7 @@ export function cellTypeMenuPropsOf(
 
 export function CellMenuBody({
   isOpen,
+  askForCommands,
   view,
   besideView,
   dispatch,
@@ -302,6 +304,13 @@ export function CellMenuBody({
   let [pivotLatch, setPivotLatch] = React.useState(CLOSED_MENU_ITEM_LATCH),
     pivotLatchNow = latchMenuItemWhileOpen(pivotLatch, isOpen, viewNow.canPivotTableBeAsked, !1);
   if (pivotLatchNow !== pivotLatch) setPivotLatch(pivotLatchNow);
+  const toolField = useToolSuggestions(
+    menu !== null && isOfRightClick && !isOfRecords && !menu.isAskedByKey ? askForCommands : null,
+    shown.formatOfSelection,
+    choice => chooseFormat(choice),
+    onClosed,
+    viewNow.menu?.at ?? null,
+  );
   let { isShut } = useShutOnWindowLeave({
     isOpen,
     placeAsked: viewNow.menu?.at ?? null,
@@ -655,7 +664,7 @@ export function CellMenuBody({
         if (isOpenNow) return;
         if (details.reason === 'list-navigation') return details.cancel();
         onClosed();
-      }}><MenuWithField field={null} ref={menuRef} {...(!isOfContextBar && {
+      }}><MenuWithField field={toolField} ref={menuRef} {...(!isOfContextBar && {
           [MENU_ON_CELLS_ATTRIBUTE]: '',
         })} {...contextBarPartProps} {...(isOfHandleOfTable && {
           [MENU_OF_HANDLE_ATTRIBUTE]: '',
@@ -969,6 +978,7 @@ export interface CellContextMenuProps
     | 'onFormatAsTableChosen'
   > {
   isOpen: boolean;
+  askForCommands: AskForCommands | null;
   view: PageView;
   besideView: CellMenuShown;
   dispatch: SheetController['dispatch'];

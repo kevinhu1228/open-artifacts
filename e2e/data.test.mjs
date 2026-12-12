@@ -28,6 +28,7 @@ import { writeTestConnectors } from '../test-artifacts/test-connectors.mjs';
 const T = { timeout: 90000 };
 const TYPE = 'data';
 const shots = screenshots();
+const announced = text => `[...document.querySelectorAll('[role="status"][aria-live="polite"]')].some(region => region.textContent === ${JSON.stringify(text)})`;
 
 function skip() {
   const dir = typePath(TYPE);
@@ -528,6 +529,7 @@ describe(`${TYPE} in a browser`, { skip: skip() || browserSkip }, () => {
       // The broken source sits on the Support tab; shown, it loads and fails.
       await page.evaluate(`document.querySelector('#tab-support').click()`);
       assert.ok(await page.waitFor(`document.querySelector('[data-dash-sources-notice]')`, 30000), 'the failed source raised no notice');
+      assert.ok(await page.waitFor(announced('1 source didn’t load.'), 15000), 'the failed query was not announced');
 
       // The Sources button carries the count, as its badge and in its name.
       const button = `document.querySelector('[data-dash-sources] button')`;
@@ -1019,6 +1021,8 @@ describe(`${TYPE} in a browser`, { skip: skip() || browserSkip }, () => {
         await page.waitFor(`document.querySelector('#count')?.textContent === '2'`, 15000),
         `the draft's page did not read the dashboard's source: ${await one(`document.querySelector('#count')?.textContent ?? null`)}`,
       );
+      // A dashboard of saved rows has no live query or refresh button, but its loading announcement still needs to end.
+      assert.ok(await page.waitFor(announced('Data updated'), 15000), 'the saved rows loaded without a completion announcement');
       assert.deepEqual(page.problems, []);
     } finally {
       await page?.close();
@@ -1546,6 +1550,7 @@ dash.draw('no-filter', el => { const d = dash.data('signups_count'); el.textCont
       });
       const opened = await slow.json(['open', root, '--json']);
       page = await browser.load(opened.url, { ready: "document.querySelector('[data-dash-sources] button')", timeout: 60000, settle: 500, ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(announced('Data updated'), 15000), 'the file loaded without a completion announcement');
       const button = label => `[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(label)})`;
 
       // Sources, the notes row, its File section and the pencil.
@@ -1700,8 +1705,7 @@ dash.draw('no-filter', el => { const d = dash.data('signups_count'); el.textCont
       await page.cdp('Network.setBlockedURLs', { urls: [] });
       const [rx, ry] = JSON.parse(await page.evaluate(`JSON.stringify((r => [r.x + 4, r.y + r.height / 2])(${retry}.getBoundingClientRect()))`));
       await page.click(rx, ry);
-      const announced = `[...document.querySelectorAll('[role="status"][aria-live="polite"]')].some(region => region.textContent === 'The latest content loaded')`;
-      assert.ok(await page.waitFor(announced, 15000), 'nothing said the content loaded');
+      assert.ok(await page.waitFor(announced('The latest content loaded'), 15000), 'nothing said the content loaded');
       assert.equal(await page.evaluate(`Boolean(document.activeElement?.closest('[data-dash-content]'))`), true, 'focus did not land in the content');
     } finally {
       await page?.close();
