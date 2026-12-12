@@ -2314,7 +2314,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await clickOn(page, pill, 'the Pages menu');
         await clickOn(page, buttonNamed('Actions for One'), 'the page’s actions');
         const items = `[...document.querySelectorAll('[role=menuitem]')].map(el => el.textContent.trim()).join()`;
-        assert.ok(await page.waitFor(`${items} === 'Rename page,Duplicate page,Move down,Delete page'`, 5000), `the page menu: ${await page.evaluate(items)}`);
+        assert.ok(await page.waitFor(`${items} === 'Copy link to page,Rename page,Duplicate page,Move down,Delete page'`, 5000), `the page menu: ${await page.evaluate(items)}`);
         await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.trim() === 'Duplicate page')`, 'Duplicate page');
         assert.ok(await until(() => canvasOf(root).pages.length === 3, 10000), `a page was added: ${JSON.stringify(canvasOf(root).pages)}`);
         const canvas = canvasOf(root);
@@ -3546,9 +3546,11 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       try {
         await selectAcross(page);
         await page.rightClick(...await page.evaluate(middleIn('Main.dc.html', '#box')));
-        assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=menuitem]')].some(item => item.textContent.includes('Flip horizontal'))`, 5000), 'the menu opened');
+        assert.ok(await page.waitFor(`[...document.querySelectorAll('[role=menuitem]')].some(item => item.textContent.startsWith('Flip'))`, 5000), 'the menu opened');
         const items = await page.evaluate(`[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.replace(/[⌘⌥⇧⌫].*$/, '').trim())`);
-        for (const want of ['Paste', 'Duplicate', 'Lock', 'Flip horizontal', 'Delete']) assert.ok(items.some(item => item.startsWith(want)), `the menu offers ${want}: ${items}`);
+        // Flip horizontal and vertical sit under one Flip row.
+        for (const want of ['Paste', 'Duplicate', 'Lock', 'Flip', 'Delete']) assert.ok(items.some(item => item.startsWith(want)), `the menu offers ${want}: ${items}`);
+        assert.ok(!items.some(item => item.startsWith('Flip horizontal')), `Flip horizontal is under Flip: ${items}`);
         assert.ok(!items.some(item => item.startsWith('Group')), `no element-only item: ${items}`);
         await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.startsWith('Delete'))`, 'Delete');
         assert.ok(await until(() => !fileText(root, 'Main.dc.html').includes('id="box"') && !fileText(root, 'Second.dc.html').includes('id="box"') && !canvasOf(root).notes.memo, 10000), 'Delete from the menu took every part');
@@ -4699,6 +4701,46 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await fromTableMenu('Delete row');
         assert.ok(await until(() => rows().length === 4, 10000), `a row was deleted: ${rows()}`);
         assert.ok(rows().slice(1).every(row => row === 'td:· td:· td:·'), `body rows are plain cells: ${rows()}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    // Adjust on a picture writes its CSS filter; the handle beside a table row opens its options and moves the row.
+    it('Adjust writes a picture’s filter, and a table row’s handle moves the row', T, async () => {
+      const { root, url } = await ctx.openNew('picture-table', (_ctx, root) => {
+        copyFixture('design', root);
+        // A 2×2 grey PNG.
+        fs.writeFileSync(path.join(root, 'project/pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNoaGBoaAAABgYCASzBUNcAAAAASUVORK5CYII=', 'base64'));
+        const file = path.join(root, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0} td,th{padding:8px 12px;border:1px solid #ccc}</style></helmet><div style="width: 880px; height: 560px; padding: 40px; box-sizing: border-box">
+<img id="pic" src="pic.png" alt="" style="display: block; width: 200px; height: 120px">
+<table id="plans" style="margin-top: 60px; width: 400px; border-collapse: collapse"><tbody><tr><th>Plan</th><th>Seats</th></tr><tr><td>Team</td><td>10</td></tr><tr><td id="business">Business</td><td>50</td></tr></tbody></table>
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#business')`, settle: 800 });
+      const boardText = () => fs.readFileSync(path.join(root, BOARD), 'utf8');
+      const cells = () => [...(boardText().match(/<table[\s\S]*?<\/table>/)?.[0] ?? '').matchAll(/<t[hd][^>]*>([^<]*)<\/t[hd]>/g)].map(cell => cell[1]);
+      try {
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#pic')));
+        assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Adjust"]')`, 5000), 'a selected picture has Adjust');
+        await clickOn(page, `document.querySelector('button[aria-label="Adjust"]')`, 'Adjust');
+        // The Contrast slider's thumb (a range input, or the element holding one).
+        const contrast = `(() => { const thumb = document.querySelector('[aria-label="Contrast"]'); return thumb?.matches('input') ? thumb : thumb?.querySelector('input') ?? thumb; })()`;
+        assert.ok(await page.waitFor(contrast, 5000), 'Adjust opened its sliders');
+        await page.evaluate(`${contrast}.focus()`);
+        await page.press('ArrowRight');
+        assert.ok(await until(() => /<img id="pic"[^>]*style="[^"]*filter: contrast\(1\.\d+\)/.test(boardText()), 10000), `the contrast went into the filter: ${boardText().match(/<img[^>]*>/)?.[0]}`);
+        await page.press('Escape');
+
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#business')));
+        assert.ok(await page.waitFor(`document.querySelectorAll('[data-table-line="row"]').length === 3`, 5000), 'each row of the selected cell’s table has a handle');
+        await clickOn(page, `document.querySelectorAll('[data-table-line="row"]')[2]`, 'the last row’s handle');
+        assert.ok(await page.waitFor(`document.querySelector('[role=menu][aria-label="Row options"]')`, 5000), 'the handle opened Row options');
+        const items = await page.evaluate(`[...document.querySelectorAll('[role=menu][aria-label="Row options"] [role^=menuitem]')].map(item => item.textContent.trim())`);
+        assert.ok(items.includes('Move row up') && items.some(item => item.startsWith('Delete')), `the row's options: ${items}`);
+        await clickOn(page, `[...document.querySelectorAll('[role=menu][aria-label="Row options"] [role^=menuitem]')].find(item => item.textContent.trim() === 'Move row up')`, 'Move row up');
+        assert.ok(await until(() => cells().join(' ') === 'Plan Seats Business 50 Team 10', 10000), `Business moved up a row: ${cells()}`);
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
@@ -5930,6 +5972,9 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`document.querySelector('input[aria-label="Link"]')`, 5000), 'the address field is back');
         await page.evaluate(`document.querySelector('input[aria-label="Link"]').focus()`);
         await page.type('https://example.org');
+        // Tab goes on to Save link, then past the end of the card.
+        await page.press('Tab');
+        assert.ok(await page.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Save link'`, 5000), 'Tab went on to Save link');
         await page.press('Tab');
         // Right away, while the card is still animating out with the focus in it.
         await page.press('Delete');
@@ -6073,7 +6118,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         })()`);
         await page.click(...at);
         await page.rightClick(...at);
-        await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.startsWith('Copy as SVG') && item.getAttribute('aria-disabled') !== 'true')`, 'Copy as SVG');
+        await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === 'Copy as')`, 'Copy as');
+        await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === 'SVG' && item.getAttribute('aria-disabled') !== 'true')`, 'SVG');
         assert.ok(await page.waitFor(textIn('Copied as SVG'), 20000), 'the SVG copy finished');
         const svg = await page.evaluate('navigator.clipboard.readText()');
         // The box is 100 × 60; the outline reaches 4 + 2 px past it on each side, and is drawn centred 4 px out.

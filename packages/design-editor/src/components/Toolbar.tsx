@@ -57,6 +57,10 @@ import { boardsReached } from '../lib/selection.ts';
 import { boardTitle } from './BoardErrors.tsx';
 import { FillFit } from './FocusedView.tsx';
 import { canResetPrototype, openScreen, resetPrototype, screenFills, setCanvasView, setScreenFit, useScreens } from '../services/prototype.ts';
+import { copyPageLink } from '../services/page-link.ts';
+import { PageFaces } from './FollowChip.tsx';
+import { peersByPage } from '../services/peer-follow.ts';
+import { usePresence } from '../services/presence.ts';
 
 /* ================================ top left ================================ */
 
@@ -164,6 +168,14 @@ function PagePill() {
   const current = list.find((p) => p.id === page) ?? list[0]!;
   const canvas = useDocument((s) => s.canvas);
   const drag = usePageRowDrag(pages.map((p) => p.id), !readOnly && pages.length > 1, open);
+  const peers = usePresence((s) => s.peers);
+  // People by the page they are on (no page: the first one).
+  const onPage = useMemo(() => {
+    const byPage = peersByPage(peers);
+    const first = pages[0]?.id ?? null;
+    if (first !== null && byPage.has(null)) byPage.set(first, [...(byPage.get(first) ?? []), ...byPage.get(null)!]);
+    return byPage;
+  }, [peers, pages]);
 
   const remove = (id: string): void => {
     const first = canvas.pages[0]?.id;
@@ -225,6 +237,7 @@ function PagePill() {
                     </span>
                     <span className="truncate">{p.name}</span>
                   </button>
+                  <PageFaces peers={onPage.get(p.id || null) ?? []} onFollow={() => setOpen(false)} />
                   {renaming === p.id ? <PageNameField id={p.id} name={p.name} onDone={() => setRenaming(null)} /> : null}
                   {readOnly || !p.id ? null : (
                     <ChromeMenu
@@ -239,6 +252,14 @@ function PagePill() {
                         </button>
                       }
                     >
+                      <ChromeMenuItem
+                        onSelect={() => {
+                          setOpen(false);
+                          void copyPageLink(p.id);
+                        }}
+                      >
+                        Copy link to page
+                      </ChromeMenuItem>
                       <ChromeMenuItem onSelect={() => setRenaming(p.id)}>Rename page</ChromeMenuItem>
                       <ChromeMenuItem
                         disabled={pages.length >= MAX_PAGES}

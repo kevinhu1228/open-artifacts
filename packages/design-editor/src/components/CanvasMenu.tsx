@@ -42,12 +42,59 @@ import { groupSelection, ungroupMenuRefusal, ungroupSelection } from '../service
 import { resolveElement } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
 import { describeElement } from '../lib/outline.ts';
+import { copyPageLink, linkablePage } from '../services/page-link.ts';
+import { usePathEdit } from '../services/path-edit.ts';
+import { CROP_MESSAGES } from '../lib/note-crop.ts';
 
 /** Said when Cut wrote an open text box's words instead of cutting. */
 export const CUT_AGAIN = 'Text updated. Use Cut again to cut the selection.';
 
 /** Why a piece's Rename is off. */
 const LOOSE_PIECE_RENAME = 'A loose piece shows no title on the canvas. Rename it in Layers.';
+
+/** One row of a group that folds into a submenu: its label in the menu, and its shorter label under the group's name. */
+interface FoldRow {
+  key: string;
+  label: string;
+  short: string;
+  shortcut?: string;
+  disabled: boolean;
+  title?: string;
+  onSelect: () => void;
+}
+
+/**
+ * Rows that belong together (Copy as, Flip, Wrap in) fold into a submenu named for the group, which keeps the long
+ * menus short. When none of them can be used, they stay in the menu as they are, each with its reason.
+ */
+function FoldedRows({ label, rows }: { label: string; rows: FoldRow[] }): ReactElement {
+  if (rows.length < 2 || rows.every((row) => row.disabled)) {
+    return (
+      <>
+        {rows.map((row) => (
+          <ChromeMenuItem key={row.key} shortcut={row.shortcut} disabled={row.disabled} title={row.title} onSelect={row.onSelect}>
+            {row.label}
+          </ChromeMenuItem>
+        ))}
+      </>
+    );
+  }
+  return (
+    <ChromeSubmenu label={label}>
+      {rows.map((row) => (
+        <ChromeMenuItem key={row.key} shortcut={row.shortcut} disabled={row.disabled} title={row.title} onSelect={row.onSelect}>
+          {row.short}
+        </ChromeMenuItem>
+      ))}
+    </ChromeSubmenu>
+  );
+}
+
+/** The Flip rows for a selection: `disabled` with its reason when it can't be flipped. */
+const flipRows = (disabled: boolean, title: string | undefined): FoldRow[] => [
+  { key: 'x', label: 'Flip horizontal', short: 'Horizontal', shortcut: '⇧H', disabled, title, onSelect: () => flipSelection('x') },
+  { key: 'y', label: 'Flip vertical', short: 'Vertical', shortcut: '⇧V', disabled, title, onSelect: () => flipSelection('y') },
+];
 
 /** Wraps the canvas root, which becomes the menu's trigger. */
 export function CanvasMenu({ children }: { children: ReactElement<Record<string, unknown>> }) {
@@ -174,12 +221,7 @@ function MenuItems() {
         {propertyItems}
         <ChromeMenuSeparator />
         <StackingItems disabled={blockedMixed} reason={lockedWhy} />
-        <ChromeMenuItem shortcut="⇧H" disabled={blockedMixed} title={lockedWhy} onSelect={() => flipSelection('x')}>
-          Flip horizontal
-        </ChromeMenuItem>
-        <ChromeMenuItem shortcut="⇧V" disabled={blockedMixed} title={lockedWhy} onSelect={() => flipSelection('y')}>
-          Flip vertical
-        </ChromeMenuItem>
+        <FoldedRows label="Flip" rows={flipRows(blockedMixed, lockedWhy)} />
         <ChromeMenuSeparator />
         <ChromeMenuItem shortcut="⌫" danger disabled={readOnly || Boolean(deleteLocked)} title={deleteLocked} onSelect={deleteSelection}>
           Delete
@@ -189,8 +231,17 @@ function MenuItems() {
   }
 
   if (!elements && !objects) {
+    const page = linkablePage();
     return (
       <>
+        {page ? (
+          <>
+            <ChromeMenuItem shortcut="⌥⌘L" onSelect={() => void copyPageLink()}>
+              Copy link to page
+            </ChromeMenuItem>
+            <ChromeMenuSeparator />
+          </>
+        ) : null}
         {paste}
         <ChromeMenuItem shortcut="⌘A" onSelect={selectAll}>
           Select all
@@ -208,13 +259,17 @@ function MenuItems() {
   }
 
   const copyAsItems = canCopyAs() ? (
-    <>
-      {(['png', 'svg', 'html'] as const).map((format) => (
-        <ChromeMenuItem key={format} shortcut={format === 'png' ? '⇧⌘C' : undefined} disabled={!canCaptureSelection()} onSelect={() => void copyAs(format)}>
-          {`Copy as ${format.toUpperCase()}`}
-        </ChromeMenuItem>
-      ))}
-    </>
+    <FoldedRows
+      label="Copy as"
+      rows={(['png', 'svg', 'html'] as const).map((format) => ({
+        key: format,
+        label: `Copy as ${format.toUpperCase()}`,
+        short: format.toUpperCase(),
+        ...(format === 'png' ? { shortcut: '⇧⌘C' } : {}),
+        disabled: !canCaptureSelection(),
+        onSelect: () => void copyAs(format),
+      }))}
+    />
   ) : null;
 
   const positioned = elements && selectionIsPositioned();
@@ -236,6 +291,7 @@ function MenuItems() {
   const tidyWhy = objects ? tidyRefusal() : null;
   // One table cell: its rows and columns.
   const table = elements ? selectedTable() : null;
+  const editingPoints = usePathEdit.getState().edit !== null;
   return (
     <>
       <ChromeMenuItem shortcut="⌘X" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => (typing ? toast.add({ title: CUT_AGAIN }) : copyToSystem(true))}>
@@ -244,6 +300,11 @@ function MenuItems() {
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         Copy
       </ChromeMenuItem>
+      {objects && linkablePage() ? (
+        <ChromeMenuItem shortcut="⌥⌘L" onSelect={() => void copyPageLink()}>
+          Copy link to page
+        </ChromeMenuItem>
+      ) : null}
       {paste}
       <ChromeMenuItem shortcut="⌘D" disabled={readOnly} onSelect={duplicateSelection}>
         Duplicate
@@ -330,27 +391,24 @@ function MenuItems() {
               Ungroup
             </ChromeMenuItem>
           ) : null}
-          <ChromeMenuItem shortcut="K" disabled={blocked} title={lockedWhy} onSelect={armScale}>
-            Scale…
-          </ChromeMenuItem>
-          <ChromeMenuItem shortcut="⇧H" disabled={blocked} title={lockedWhy} onSelect={() => flipSelection('x')}>
-            Flip horizontal
-          </ChromeMenuItem>
-          <ChromeMenuItem shortcut="⇧V" disabled={blocked} title={lockedWhy} onSelect={() => flipSelection('y')}>
-            Flip vertical
-          </ChromeMenuItem>
-          <ChromeMenuSeparator />
           {detachable ? (
             <ChromeMenuItem disabled={blocked} title={lockedWhy} onSelect={() => void detachSelection()}>
               Detach instance
             </ChromeMenuItem>
           ) : null}
-          <ChromeMenuItem shortcut="⇧A" disabled={blocked} title={lockedWhy} onSelect={() => wrapSelection('flex')}>
-            Wrap in flex
+          <FoldedRows
+            label="Wrap in"
+            rows={[
+              { key: 'flex', label: 'Wrap in flex', short: 'Flex', shortcut: '⇧A', disabled: blocked, title: lockedWhy, onSelect: () => wrapSelection('flex') },
+              { key: 'grid', label: 'Wrap in grid', short: 'Grid', disabled: blocked, title: lockedWhy, onSelect: () => wrapSelection('grid') },
+            ]}
+          />
+          <ChromeMenuSeparator />
+          <ChromeMenuItem shortcut="K" disabled={blocked} title={lockedWhy} onSelect={armScale}>
+            Scale…
           </ChromeMenuItem>
-          <ChromeMenuItem disabled={blocked} title={lockedWhy} onSelect={() => wrapSelection('grid')}>
-            Wrap in grid
-          </ChromeMenuItem>
+          <FoldedRows label="Flip" rows={flipRows(blocked || editingPoints, editingPoints ? CROP_MESSAGES.flipPoints : lockedWhy)} />
+          <ChromeMenuSeparator />
           <ChromeMenuItem shortcut="⌘A" onSelect={selectAll}>
             Select all
           </ChromeMenuItem>

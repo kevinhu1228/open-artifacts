@@ -97,6 +97,8 @@ import { endsMode } from '../lib/mode-keys.ts';
 import { installRightDragPan, isTextField, wheelZooms } from '@openartifactsai/editor-kit';
 import { elementsIn, selectedBoardsOf, selectedNotesOf, withBoardElements, withObjects, type Selection } from '../lib/selection.ts';
 import { isFragmentBoard, shiftBoard, shiftElement, shiftNotes } from '../services/selecting.ts';
+import { PictureBrush } from './PictureBrush.tsx';
+import { TableHandles } from './TableHandles.tsx';
 
 /** Resize handle directions. */
 export type Handle = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
@@ -1703,6 +1705,8 @@ export function Canvas() {
         <NodeEditor />
         <PathPoints />
         <CropOverlay />
+        <PictureBrush />
+        <TableHandles />
         <NoteCropOverlay />
         <UploadBoxes />
       </div>

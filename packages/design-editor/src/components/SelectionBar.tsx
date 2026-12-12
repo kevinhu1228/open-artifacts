@@ -49,10 +49,17 @@ import {
   PencilLine,
   Play,
   Trash2,
+  Strikethrough,
+  Sun,
+  Scissors,
+  Wand2,
+  Eraser,
+  Paintbrush,
+  RotateCcw,
   Type,
   Underline,
 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { attributeValue, elementKind, hasDynamicStyle, isTextEditable, resolveElement, styleMap, type HtmlElement, type StylePatch, type TextFormat } from '@openartifactsai/dc';
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
@@ -75,6 +82,15 @@ import { ChromeButton, ChromeMenu, ChromeMenuItem, FoldDivider, FoldGroup, FoldT
 import { toggleSelectionLock, useDeleteLockedWhy, useLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON } from '../lib/locks.ts';
 import { PColor, PIconButton, PInput, PSegments, PSelect, isTransparent, roundPx, toHex, withoutUnit } from './fields.tsx';
+import { SwatchList, type SwatchItem } from './SwatchList.tsx';
+import { colorsInSource } from '../lib/color-names.ts';
+import { LINK_INVALID, linkAddress } from '../lib/link-address.ts';
+import { ADJUST_UNREADABLE, readAdjustments } from '../lib/photo-adjust.ts';
+import { AdjustSliders, usePictureTools } from './PhotoAdjust.tsx';
+import { PICTURE_WORDS } from '../lib/picture-cut.ts';
+import { sameColor } from '@openartifactsai/ui/color';
+import { useDesignSystems, useSystemSwatches, useSystemTextStyles } from '../services/design-systems.ts';
+import { matchSystemStyle, systemStylePatch } from '../lib/design-systems.ts';
 import { BorderAlignButton } from './BorderAlign.tsx';
 import { readAlignment, SIDES_NEED_INSIDE } from '../lib/border-align.ts';
 import { editSelectedAlignedBorder } from '../services/border-align.ts';
@@ -131,7 +147,8 @@ interface StripContext {
   inline: Record<string, string>;
   computed: Record<string, string>;
   locked: boolean;
-  set(patch: StylePatch): void;
+  /** Writes to the selection; edits sharing `coalesce` are one undo step (a slider drag). */
+  set(patch: StylePatch, options?: { coalesce?: string }): void;
 }
 
 /** `a b c d` shorthand → four sides (top, right, bottom, left). */
@@ -298,6 +315,57 @@ function Glyph({ name, className = 'size-4' }: { name: keyof typeof GLYPHS; clas
 /* Box panels                                                                  */
 /* -------------------------------------------------------------------------- */
 
+/** The colors the bar offers: the ones this artboard already uses, then the design systems' colors. */
+function useBarSwatches(): SwatchItem[] {
+  const board = useView((s) => (s.selection.kind === 'elements' ? s.selection.board : null));
+  const source = useDocument((s) => (board ? s.boards[board]?.source ?? '' : ''));
+  const system = useSystemSwatches();
+  return useMemo(() => {
+    const fromSystem = system.map<SwatchItem>((swatch) => ({ label: swatch.label, value: swatch.value, color: swatch.color, group: swatch.group }));
+    const used = colorsInSource(source)
+      .filter((color) => !fromSystem.some((swatch) => sameColor(swatch.color, color)))
+      .map<SwatchItem>((color) => ({ label: color, value: color, color, ...(fromSystem.length ? { group: 'In this artboard' } : {}) }));
+    return [...used, ...fromSystem];
+  }, [source, system]);
+}
+
+/** Two tabs over a popup's body: the offered values (Colors, Styles) and the free ones (Custom). */
+function SourceTabs<T extends string>({ tabs, value, onChange }: { tabs: readonly (readonly [T, string])[]; value: T; onChange(tab: T): void }) {
+  return (
+    <div role="tablist" aria-label="Source" className="grid grid-cols-2 gap-0.5 rounded-[6px] bg-chrome-field p-px">
+      {tabs.map(([name, label]) => (
+        <button
+          key={name}
+          type="button"
+          role="tab"
+          aria-selected={value === name}
+          className={cn('h-6 rounded-[5px] text-[12px] text-chrome-muted', value === name && 'bg-chrome text-chrome-fg shadow-[0_0_0_1px_var(--dc-field-ring)]')}
+          onClick={() => onChange(name)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const COLOR_TABS = [['colors', 'Colors'], ['custom', 'Custom']] as const;
+
+/**
+ * A color popup's body: with colors to offer, a Colors tab of swatches and a
+ * Custom tab with the color field; without, the field alone.
+ */
+function ColorSource({ custom, ...list }: Parameters<typeof SwatchList>[0] & { custom: ReactNode }) {
+  const [tab, setTab] = useState<'colors' | 'custom'>('colors');
+  if (!list.swatches.length) return <>{custom}</>;
+  return (
+    <>
+      <SourceTabs<'colors' | 'custom'> tabs={COLOR_TABS} value={tab} onChange={setTab} />
+      {tab === 'colors' ? <SwatchList {...list} /> : custom}
+    </>
+  );
+}
+
 /** A "no color" swatch and the color field. */
 function ColorPanel({ value, rendered, label, onCommit, disabled }: { value: string; rendered?: string; label: string; onCommit(value: string | null): void; disabled?: boolean }) {
   const none = value === 'transparent' || value === 'none';
@@ -324,6 +392,50 @@ function ColorPanel({ value, rendered, label, onCommit, disabled }: { value: str
   );
 }
 
+/** A picture's pixel tools: Remove background, Erase, Restore and Reset to original. */
+function CutOutMenu({ ctx, board, item, single }: { ctx: StripContext; board: string; item: ElementSelection; single: boolean }) {
+  const lockedWhy = useLockedWhy();
+  const target = { board, tid: item.tid, path: item.path };
+  const tools = usePictureTools(target, ctx.locked || lockedWhy !== null || !single);
+  return (
+    <ChromeMenu
+      side="bottom"
+      tip={{ label: lockedWhy ?? (!single ? 'Edit one picture at a time' : PICTURE_WORDS.cutOut), side: 'top' }}
+      trigger={
+        <ChromeButton aria-label={PICTURE_WORDS.cutOut} disabled={ctx.locked || lockedWhy !== null || !single} pressed={tools.brushing}>
+          <Scissors {...ICON} />
+        </ChromeButton>
+      }
+    >
+      <ChromeMenuItem icon={<Wand2 {...SMALL} />} disabled={!tools.canAsk} description={tools.askHint} onSelect={tools.removeBackground}>
+        {tools.waiting ? PICTURE_WORDS.removingBackground : PICTURE_WORDS.removeBackground}
+      </ChromeMenuItem>
+      <ChromeMenuItem icon={<Eraser {...SMALL} />} disabled={!tools.editable} onSelect={() => tools.brush('erase')}>
+        {PICTURE_WORDS.erase}
+      </ChromeMenuItem>
+      <ChromeMenuItem icon={<Paintbrush {...SMALL} />} disabled={!tools.editable} onSelect={() => tools.brush('restore')}>
+        {PICTURE_WORDS.restore}
+      </ChromeMenuItem>
+      {tools.original ? (
+        <ChromeMenuItem icon={<RotateCcw {...SMALL} />} disabled={!tools.editable} onSelect={tools.reset}>
+          {PICTURE_WORDS.resetOriginal}
+        </ChromeMenuItem>
+      ) : null}
+    </ChromeMenu>
+  );
+}
+
+/** A picture's adjustments (brightness, contrast, saturation, warmth). */
+function AdjustPopup({ ctx }: { ctx: StripContext }) {
+  const unreadable = readAdjustments(ctx.inline.filter) === null;
+  return (
+    <StripPopup tip={unreadable ? ADJUST_UNREADABLE : 'Adjust'} trigger={<Sun {...ICON} />} disabled={ctx.locked || unreadable} width="w-[288px]">
+      <Hint>Adjust</Hint>
+      <AdjustSliders filter={ctx.inline.filter} disabled={ctx.locked} onWrite={(filter, coalesce) => ctx.set({ filter }, coalesce ? { coalesce } : {})} />
+    </StripPopup>
+  );
+}
+
 /** Background color. */
 function BackgroundPopup({ ctx }: { ctx: StripContext }) {
   const written = ctx.inline['background-color'] ?? (ctx.inline.background && !/url\(|gradient\(/.test(ctx.inline.background) ? ctx.inline.background : '');
@@ -331,15 +443,27 @@ function BackgroundPopup({ ctx }: { ctx: StripContext }) {
   const shown = written || rendered;
   // A background that paints the text is the text's color, changed under Text › Color.
   const textFill = clipsToText(ctx.inline, ctx.computed);
+  const swatches = useBarSwatches();
   return (
     <StripPopup tip={textFill ? FILL_IS_TEXT : 'Background color'} trigger={<Swatch color={shown} />} disabled={ctx.locked || textFill}>
       <Hint>Background</Hint>
-      <ColorPanel
-        label="Background color"
+      <ColorSource
+        label="Background colors"
+        swatches={swatches}
         value={written}
         rendered={rendered}
-        disabled={ctx.locked}
-        onCommit={(next) => ctx.set(fillColorPatch(ctx.inline, ctx.computed, next))}
+        none
+        defaultRow
+        onPick={(next) => ctx.set(fillColorPatch(ctx.inline, ctx.computed, next))}
+        custom={
+          <ColorPanel
+            label="Background color"
+            value={written}
+            rendered={rendered}
+            disabled={ctx.locked}
+            onCommit={(next) => ctx.set(fillColorPatch(ctx.inline, ctx.computed, next))}
+          />
+        }
       />
     </StripPopup>
   );
@@ -589,25 +713,17 @@ function firstFamily(value: string | undefined): string {
   return (value ?? '').split(',')[0]!.trim().replace(/^['"]|['"]$/g, '') || 'Font';
 }
 
-/** The typography chip: family · size, opening font, size, weight and line height. */
+/** The typography chip: the text's style (or font) and size, opening the design systems' styles and the font fields. */
 function TypographyPopup({ ctx }: { ctx: StripContext }) {
   const value = (prop: string) => ctx.inline[prop] ?? ctx.computed[prop];
   const size = ctx.computed['font-size'] ?? ctx.inline['font-size'];
   const sizeText = size && Number.isFinite(parseFloat(size)) ? String(Math.round(parseFloat(size) * 10) / 10) : '';
-  return (
-    <StripPopup
-      tip="Text style"
-      wide
-      disabled={ctx.locked}
-      width="w-[224px]"
-      trigger={
-        <span className="flex max-w-48 items-center gap-1.5 text-[13px] text-chrome-fg">
-          <span className="truncate">{firstFamily(value('font-family'))}</span>
-          {sizeText ? <span className="shrink-0 tabular-nums text-chrome-muted">{sizeText}</span> : null}
-          <ChevronDown className="size-3.5 shrink-0 opacity-60" strokeWidth={1.75} />
-        </span>
-      }
-    >
+  const systems = useDesignSystems((s) => s.systems);
+  const styles = useSystemTextStyles();
+  const matched = ctx.inline['font-size'] ? matchSystemStyle(systems, ctx.inline) : undefined;
+  const [tab, setTab] = useState<'styles' | 'custom'>(styles.length && (matched || !ctx.inline['font-size']) ? 'styles' : 'custom');
+  const fields = (
+    <>
       <Hint>Font</Hint>
       <PInput aria-label="Font family" value={ctx.inline['font-family'] ?? ''} placeholder={ctx.computed['font-family']} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-family': v || null })} />
       <div className="grid grid-cols-2 gap-1.5">
@@ -619,17 +735,86 @@ function TypographyPopup({ ctx }: { ctx: StripContext }) {
         <PInput aria-label="Line height" prefix="LH" value={ctx.inline['line-height'] ?? ''} placeholder={roundPx(ctx.computed['line-height']) || ctx.computed['line-height']} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'line-height': v || null })} />
         <PInput aria-label="Letter spacing" prefix="LS" value={ctx.inline['letter-spacing'] ?? ''} placeholder={ctx.computed['letter-spacing'] === 'normal' ? '0' : roundPx(ctx.computed['letter-spacing'])} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'letter-spacing': v || null })} />
       </div>
+    </>
+  );
+  const groups = [...new Set(styles.map((style) => style.system))];
+  return (
+    <StripPopup
+      tip="Text style"
+      wide
+      disabled={ctx.locked}
+      width="w-[224px]"
+      trigger={
+        <span className="flex max-w-48 items-center gap-1.5 text-[13px] text-chrome-fg">
+          <span className="truncate">{matched?.name ?? firstFamily(value('font-family'))}</span>
+          {sizeText ? <span className="shrink-0 tabular-nums text-chrome-muted">{sizeText}</span> : null}
+          <ChevronDown className="size-3.5 shrink-0 opacity-60" strokeWidth={1.75} />
+        </span>
+      }
+    >
+      {(close) =>
+        styles.length ? (
+          <>
+            <SourceTabs<'styles' | 'custom'> tabs={STYLE_TABS} value={tab} onChange={setTab} />
+            {tab === 'styles' ? (
+              <div role="group" aria-label="Text styles" className="flex max-h-[280px] flex-col overflow-y-auto">
+                {groups.map((group) => (
+                  <div key={group} role="group" aria-label={group} className="flex flex-col">
+                    {groups.length > 1 ? <div className="px-1.5 pb-0.5 pt-1.5 text-[11px] font-medium text-chrome-muted">{group}</div> : null}
+                    {styles
+                      .filter((style) => style.system === group)
+                      .map((style) => (
+                        <button
+                          key={style.id}
+                          type="button"
+                          aria-pressed={matched?.id === style.id}
+                          disabled={ctx.locked}
+                          className="flex h-7 items-center gap-2 rounded-[6px] px-1.5 text-left text-[13px] text-chrome-fg hover:bg-chrome-hover disabled:opacity-50"
+                          onClick={() => {
+                            ctx.set(systemStylePatch(style));
+                            close();
+                          }}
+                        >
+                          <Check aria-hidden="true" className={cn('size-3.5 shrink-0', matched?.id !== style.id && 'invisible')} strokeWidth={1.75} />
+                          <span className="min-w-0 flex-1 truncate">{style.name}</span>
+                          <span className="shrink-0 tabular-nums text-chrome-muted">{roundPx(style.declarations['font-size'])}</span>
+                        </button>
+                      ))}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              fields
+            )}
+          </>
+        ) : (
+          fields
+        )
+      }
     </StripPopup>
   );
 }
 
+const STYLE_TABS = [['styles', 'Styles'], ['custom', 'Custom']] as const;
+
 /** Text color. */
 function TextColorPopup({ ctx }: { ctx: StripContext }) {
   const written = ctx.inline.color ?? '';
+  const swatches = useBarSwatches();
+  const commit = (next: string | null) => ctx.set(clipsToText(ctx.inline, ctx.computed) ? solidTextPatch(ctx.inline, next || null) : { color: next || null });
   return (
     <StripPopup tip="Text color" trigger={<Swatch color={written || ctx.computed.color} />} disabled={ctx.locked}>
       <Hint>Text color</Hint>
-      <PColor aria-label="Text color" value={written} placeholder={toHex(ctx.computed.color) ?? ctx.computed.color} disabled={ctx.locked} onCommit={(next) => ctx.set(clipsToText(ctx.inline, ctx.computed) ? solidTextPatch(ctx.inline, next || null) : { color: next || null })} />
+      <ColorSource
+        label="Text colors"
+        swatches={swatches}
+        value={written}
+        rendered={ctx.computed.color}
+        defaultRow
+        opaque
+        onPick={commit}
+        custom={<PColor aria-label="Text color" value={written} placeholder={toHex(ctx.computed.color) ?? ctx.computed.color} disabled={ctx.locked} onCommit={(next) => commit(next || null)} />}
+      />
     </StripPopup>
   );
 }
@@ -651,18 +836,99 @@ function LinkPopup({ ctx, board, item, single, readOnly }: { ctx: StripContext; 
   const tip = reason ?? (own ? (href ? `Edit the link (${href})` : 'Set the link') : 'Link the whole text');
   return (
     <StripPopup tip={tip} trigger={<Link {...ICON} />} disabled={reason !== null} pressed={own && href !== ''} width="w-[260px]" address={href} keep>
-      <Hint>Link</Hint>
-      <PInput
-        aria-label="Link"
-        value={href}
-        placeholder="https://"
-        onCommit={(value) => {
-          const next = value.trim();
-          if (own) attributeSelection('href', next || null);
-          else if (next) edit(board, { kind: 'linkText', target: { tid: item.tid, path: item.path }, href: next });
-        }}
-      />
+      {(close) => (
+        <>
+          <Hint>Link</Hint>
+          <LinkField
+            label="Link"
+            saved={href}
+            onSave={(next) => {
+              if (own) attributeSelection('href', next);
+              else edit(board, { kind: 'linkText', target: { tid: item.tid, path: item.path }, href: next });
+              close();
+            }}
+            {...(own && href
+              ? {
+                  onRemove: () => {
+                    attributeSelection('href', null);
+                    close();
+                  },
+                }
+              : {})}
+          />
+        </>
+      )}
     </StripPopup>
+  );
+}
+
+/**
+ * A link's address field: "Paste a link", Save link (✓, or Enter) and, when
+ * there is a link, Remove link. What isn't a link says so under the field
+ * and keeps the card open.
+ */
+function LinkField({ saved, label, onSave, onRemove }: { saved: string; label: string; onSave(href: string): void; onRemove?: () => void }) {
+  const [text, setText] = useState(saved);
+  const [invalid, setInvalid] = useState(false);
+  const hint = useId();
+  const save = (): boolean => {
+    const href = linkAddress(text);
+    if (href === null) {
+      setInvalid(true);
+      return false;
+    }
+    onSave(href);
+    return true;
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1">
+        <input
+          autoFocus
+          aria-label={label}
+          placeholder="Paste a link"
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          value={text}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? hint : undefined}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            setText(event.target.value);
+            setInvalid(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || isComposingKey(event.nativeEvent)) return;
+            event.preventDefault();
+            // Not a link: the card stays open with the reason.
+            if (!save()) event.stopPropagation();
+          }}
+          className={cn(
+            'h-6 min-w-0 flex-1 rounded-[6px] bg-chrome-field px-2 text-[13px] text-chrome-fg outline-none placeholder:text-chrome-muted shadow-[inset_0_0_0_1px_var(--dc-field-ring)] focus:shadow-[inset_0_0_0_1px_#257de0]',
+            invalid && 'shadow-[inset_0_0_0_1px_#dc2626] focus:shadow-[inset_0_0_0_1px_#dc2626]',
+          )}
+        />
+        {onRemove ? (
+          <Tip label="Remove the link" side="top">
+            <PIconButton label="Remove link" onClick={onRemove}>
+              <Unlink className="size-3.5" strokeWidth={1.75} />
+            </PIconButton>
+          </Tip>
+        ) : null}
+        <Tip label="Save link" shortcut="↵" side="top">
+          <PIconButton label="Save link" disabled={!text.trim()} onClick={() => void save()}>
+            <Check className="size-3.5" strokeWidth={1.75} />
+          </PIconButton>
+        </Tip>
+      </div>
+      {invalid ? (
+        <span id={hint} role="alert" className="px-0.5 text-[12px] text-red-600">
+          {LINK_INVALID}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -701,23 +967,13 @@ function EditingLinkPopup({ disabled }: { disabled: boolean }) {
             {empty ? (
               <div className="px-0.5 pb-0.5 text-[12px] text-chrome-muted">Select the words to link first.</div>
             ) : (
-              <div className="flex items-center gap-1">
-                <PInput
-                  key={link?.href ?? ''}
-                  aria-label="Link address"
-                  className="min-w-0 flex-1"
-                  value={link?.href ?? ''}
-                  placeholder="https://"
-                  onCommit={(value) => applyEditedTextLink(value)}
-                />
-                {link?.href ? (
-                  <Tip label="Remove the link" side="top">
-                    <PIconButton label="Remove the link" onClick={() => applyEditedTextLink('')}>
-                      <Unlink className="size-3.5" strokeWidth={1.75} />
-                    </PIconButton>
-                  </Tip>
-                ) : null}
-              </div>
+              <LinkField
+                key={link?.href ?? ''}
+                label="Link address"
+                saved={link?.href ?? ''}
+                onSave={(href) => applyEditedTextLink(href)}
+                {...(link?.href ? { onRemove: () => applyEditedTextLink('') } : {})}
+              />
             )}
           </Popover.Popup>
         </Popover.Positioner>
@@ -775,6 +1031,51 @@ function ListMenu({ editing, current, disabled, onStart }: { editing: boolean; c
           {label}
         </ChromeMenuItem>
       ))}
+    </ChromeMenu>
+  );
+}
+
+/** The text's decoration lines (`underline`, `line-through`) as written or shown, without `none`. */
+function decorationLines(read: (prop: string) => string | undefined): string[] {
+  const value = read('text-decoration-line') ?? read('text-decoration') ?? '';
+  return value.split(/\s+/).filter((line) => line === 'underline' || line === 'line-through' || line === 'overline');
+}
+
+/** A patch turning one decoration line on or off for the whole text box, keeping the others. */
+export function decorationPatch(lines: readonly string[], line: 'underline' | 'line-through', on: boolean): StylePatch {
+  const next = lines.filter((each) => each !== line);
+  if (on) next.push(line);
+  return { 'text-decoration': null, 'text-decoration-line': next.length ? next.join(' ') : 'none' };
+}
+
+/** Said on the strikethrough row when it strikes the whole text box (no text is being edited). */
+export const STRIKE_WHOLE = 'Strikethrough (whole text box)';
+
+/**
+ * Underline and strikethrough share one button: it shows whichever is on
+ * (underline when neither or both are) and opens a menu with the two.
+ */
+function LinesMenu({ underline, strike, whole, disabled, onToggle }: { underline: boolean; strike: boolean; whole: boolean; disabled: boolean; onToggle(line: 'underline' | 'strike'): void }) {
+  const showing = strike && !underline ? 'strike' : 'underline';
+  const Icon = showing === 'strike' ? Strikethrough : Underline;
+  return (
+    <ChromeMenu
+      side="bottom"
+      mark={KEEP_TEXT_EDIT}
+      tip={{ label: 'Underline or strikethrough', side: 'top' }}
+      trigger={
+        <ChromeButton aria-label="Underline or strikethrough" pressed={underline || strike} disabled={disabled} className="gap-0.5 px-1.5">
+          <Icon {...ICON} />
+          <ChevronDown className="size-3.5 opacity-60" strokeWidth={1.75} />
+        </ChromeButton>
+      }
+    >
+      <ChromeMenuItem checked={underline} shortcut="⌘U" icon={<Underline {...SMALL} />} onSelect={() => onToggle('underline')}>
+        Underline
+      </ChromeMenuItem>
+      <ChromeMenuItem checked={strike} shortcut={whole ? undefined : '⇧⌘X'} icon={<Strikethrough {...SMALL} />} onSelect={() => onToggle('strike')}>
+        {whole ? STRIKE_WHOLE : 'Strikethrough'}
+      </ChromeMenuItem>
     </ChromeMenu>
   );
 }
@@ -1830,7 +2131,7 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
         inline: styleMap(attributeValue(element, 'style') ?? ''),
         computed,
         locked: readOnly || hasDynamicStyle(element),
-        set: (patch) => (SVG_PAINTED.has(element.tag) ? paintSelection(patch) : styleSelection(patch)),
+        set: (patch, options) => (SVG_PAINTED.has(element.tag) ? paintSelection(patch) : styleSelection(patch, options)),
       };
   // Remount the popups' local state (split toggles) when the selection changes.
   const key = `${board}:${items.map((item) => item.tid).join(',')}`;
@@ -1847,7 +2148,9 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
   const value = (prop: string) => ctx.inline[prop] ?? computed[prop];
   const bold = Number(value('font-weight') ?? 400) >= 600;
   const italic = value('font-style') === 'italic';
-  const underline = (value('text-decoration-line') ?? value('text-decoration') ?? '').includes('underline');
+  const lines = decorationLines(value);
+  const underline = lines.includes('underline');
+  const strike = lines.includes('line-through');
   // While its words are edited, the format buttons act on the selected words.
   const editing = textEdit !== null && textEdit.board === board && textEdit.tid === first.tid && items.length === 1;
   const formats = editing ? textEdit.formats : undefined;
@@ -1899,6 +2202,8 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
               <Group>
                 <SourcePopup ctx={ctx} />
                 {element.tag === 'img' ? <CropButton ctx={ctx} board={board} item={first} single={items.length === 1} /> : null}
+                {element.tag === 'img' ? <AdjustPopup ctx={ctx} /> : null}
+                {element.tag === 'img' ? <CutOutMenu ctx={ctx} board={board} item={first} single={items.length === 1} /> : null}
               </Group>
               <FoldDivider />
               <Group>
@@ -1912,7 +2217,6 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
             <>
               <Group>
                 <TypographyPopup ctx={ctx} />
-                <TextColorPopup ctx={ctx} />
                 <StripButton
                   tip="Bold"
                   shortcut="⌘B"
@@ -1931,16 +2235,18 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
                 >
                   <Italic {...ICON} />
                 </StripButton>
-                <StripButton
-                  tip="Underline"
-                  shortcut="⌘U"
-                  pressed={formats ? formats.underline : underline}
+                <LinesMenu
+                  underline={formats ? formats.underline : underline}
+                  strike={formats ? formats.strike : strike}
+                  whole={!editing}
                   disabled={editing ? plain : ctx.locked}
-                  onClick={() => format('underline', () => ctx.set({ 'text-decoration': null, 'text-decoration-line': underline ? 'none' : 'underline' }))}
-                >
-                  <Underline {...ICON} />
-                </StripButton>
-                {editing ? <EditingLinkPopup disabled={plain} /> : <LinkPopup ctx={ctx} board={board} item={first} single={items.length === 1} readOnly={readOnly} />}
+                  onToggle={(line) =>
+                    line === 'underline'
+                      ? format('underline', () => ctx.set(decorationPatch(lines, 'underline', !underline)))
+                      : format('strike', () => ctx.set(decorationPatch(lines, 'line-through', !strike)))
+                  }
+                />
+                <TextColorPopup ctx={ctx} />
               </Group>
               <FoldDivider />
               <Group>
@@ -1952,6 +2258,7 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
                   onStart={() => startTextEdit(board, first, 'all') && useView.getState().textEdit?.plain !== true}
                 />
                 {table ? <TableMenu commands={table.commands} header={table.header} disabled={readOnly || ctx.locked} /> : null}
+                {editing ? <EditingLinkPopup disabled={plain} /> : <LinkPopup ctx={ctx} board={board} item={first} single={items.length === 1} readOnly={readOnly} />}
               </Group>
               <FoldDivider />
               <Tail

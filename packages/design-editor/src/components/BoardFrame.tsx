@@ -16,6 +16,7 @@ import { textEditEvent } from '../services/text-edit.ts';
 import { artifactPath, session } from '../services/session.ts';
 import { handleFrameKey } from '../keyboard.ts';
 import { liveAll } from '../services/live.ts';
+import { noteMediaDrop } from '../services/media-drop.ts';
 import { watchSwipes } from '../services/swipe.ts';
 import type { SwipeStep } from '../lib/swipe.ts';
 
@@ -102,6 +103,9 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
           break;
         case 'navigate':
           navigate.current?.(event.path);
+          break;
+        case 'media-drop':
+          noteMediaDrop(path, event.video);
           break;
         case 'key':
           handleFrameKey(event);

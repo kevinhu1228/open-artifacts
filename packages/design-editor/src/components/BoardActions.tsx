@@ -165,7 +165,7 @@ export function BoardActions({ path, entry, title, problem, tweakable }: { path:
         <button
           type="button"
           data-board-action="play"
-          aria-label={play === 'edit' ? `Edit ${title}` : `Stop playing ${title}`}
+          aria-label={`Stop playing ${title}`}
           onClick={() => {
             // Edit and Stop both stop it and select it: a viewer inspects what an editor edits.
             const view = useView.getState();
@@ -174,7 +174,7 @@ export function BoardActions({ path, entry, title, problem, tweakable }: { path:
           }}
           className={cn(PLAY_BUTTON, 'bg-current')}
         >
-          <span className="text-canvas">{play === 'edit' ? 'Edit' : 'Stop'}</span>
+          <span className="text-canvas">Stop</span>
         </button>
       ) : null}
     </div>
@@ -186,7 +186,7 @@ function ExportMenu({ path, entry, title }: { path: string; entry: BoardEntry; t
   const [open, setOpen] = useState(false);
   if (!mayExportHere(session().viewer.role, session().downloads)) {
     return (
-      <Tip label="Downloads aren’t available to you">
+      <Tip label="Downloads aren’t available to you for this artifact.">
         <span className="flex">
           <button type="button" data-board-action="export" aria-label={`Export artboard ${title}`} disabled className={cn(ICON_BUTTON, 'opacity-40')}>
             <Download className="size-3" />

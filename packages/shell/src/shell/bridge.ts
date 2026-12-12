@@ -416,6 +416,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     case 'copy_board_page_link':
       if (store.boot?.type === 'whiteboard' && typeof message.page === 'string' && BOARD_PAGE_FRAGMENT.test('#page-' + message.page)) {
         void copyGivenLink('#page-' + message.page);
+      } else if (store.boot?.type === 'design' && typeof message.page === 'string' && message.page.length > 0 && message.page.length <= 200) {
+        // A design page's id is any text: the link carries it encoded (the canvas reads `#page-<id>`).
+        void copyGivenLink('#page-' + encodeURIComponent(message.page));
       }
       break;
     case 'copy_moment_link':

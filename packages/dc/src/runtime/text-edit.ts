@@ -949,6 +949,12 @@ export class TextEditor {
       this.format('link');
       return true;
     }
+    // ⇧⌘X: strikethrough (⌘X alone stays Cut).
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === 'KeyX') {
+      event.preventDefault();
+      this.format('strike');
+      return true;
+    }
     if ((session.target || session.svg) && (event.metaKey || event.ctrlKey) && /^[biu]$/i.test(event.key)) {
       // Plain text: no formatting.
       event.preventDefault();
@@ -1003,7 +1009,7 @@ export class TextEditor {
       this.report({ type: 'text-state', active: false });
       return;
     }
-    const formats: TextFormats = { bold: false, italic: false, underline: false, ul: false, ol: false, link: false };
+    const formats: TextFormats = { bold: false, italic: false, underline: false, strike: false, ul: false, ol: false, link: false };
     const plain = session.target !== null || session.svg !== null;
     if (!plain) {
       const query = (command: string): boolean => {
@@ -1015,6 +1021,7 @@ export class TextEditor {
       };
       formats.bold = query('bold');
       formats.italic = query('italic');
+      formats.strike = query('strikeThrough');
       formats.ul = query('insertUnorderedList');
       formats.ol = query('insertOrderedList');
       const link = this.selectedLink(session);
@@ -1282,6 +1289,7 @@ const FORMATS: Record<TextFormat, (editor: TextEditor, session: Session) => void
       each.style.textDecorationLine = lines.length ? lines.join(' ') : 'none';
     }
   },
+  strike: () => document.execCommand('strikeThrough'),
   ul: () => document.execCommand('insertUnorderedList'),
   ol: () => document.execCommand('insertOrderedList'),
   link: (editor, session) => editor.askLink(session),

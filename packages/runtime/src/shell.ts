@@ -88,7 +88,7 @@ export interface ShellConnection {
   copyElementLink(id: string): void;
   /** Has the Shell copy the link to a whiteboard group (its address at `#group=<id>`). */
   copyGroupLink(group: string): void;
-  /** Has the Shell copy the link to a whiteboard page (its address at `#page-<id>`). */
+  /** Has the Shell copy the link to a page of a whiteboard or a design canvas (its address at `#page-<id>`). */
   copyBoardPageLink(page: string): void;
   /** Has the Shell copy the link to a moment of a film (its address at `#t<seconds>`). */
   copyMomentLink(hash: string): void;

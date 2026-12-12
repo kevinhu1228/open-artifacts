@@ -187,6 +187,8 @@ export const CROP_MESSAGES = {
   removed: 'Crop removed.',
   busy: 'Finish cropping or editing points first',
   flip: 'Finish cropping to flip',
+  /** A path's points are being edited: the drawing can't flip until that ends. */
+  flipPoints: 'Finish editing this drawing’s points to flip it',
 } as const;
 
 /** Why a note cannot be cropped now, or null. */
