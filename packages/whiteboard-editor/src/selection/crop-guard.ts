@@ -3,12 +3,12 @@
  * takes the picture away, swaps it, or resizes it, cropping stops, its
  * gestures with it, and a notice says why. The crop is not kept: crops
  * write as they go, so what cropping changed is taken back wherever the
- * change from elsewhere left it as it was.
+ * change from elsewhere left it as it was. Also what ending a crop says.
  *
  * Pure: unit-tested. The crop frame (`SelectionOverlay.tsx`) listens.
  */
 
-import type { Board, BoardElement, ElementId, ImageCrop, ImageElement } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_IMAGE_CROP, centerUncroppedImageAxes, imageCropsEqual, type Board, type BoardElement, type ElementId, type ImageCrop, type ImageElement } from '@openartifactsai/whiteboard-core';
 
 /** Said when cropping stops because someone else changed the picture. */
 export const CROP_IMAGE_CHANGED_ELSEWHERE = 'The picture changed while you were cropping, so the crop was not kept.';
@@ -57,4 +57,18 @@ export function cropPictureChanged(previous: BoardElement | undefined, next: Boa
 export function cropTargetChanged(id: ElementId, next: Board, previous: Board): boolean {
   const find = (board: Board): BoardElement | undefined => board.content.elements.find((element) => element.id === id);
   return cropPictureChanged(find(previous), find(next));
+}
+
+/**
+ * Said as cropping ends, from how the picture was framed when it began to
+ * how it is framed now (`natural`: the picture's own size): "Cropped." when
+ * the frame moved or a crop is left, "Crop removed." when a crop was taken
+ * off, nothing when it is as it was.
+ */
+export function cropEndMessage(from: ImageFraming, to: ImageFraming, natural: { w: number; h: number }): string | undefined {
+  const crop = (framing: ImageFraming): ImageCrop | undefined => centerUncroppedImageAxes(framing.box, natural, framing.crop ?? DEFAULT_IMAGE_CROP);
+  const [before, after] = [crop(from), crop(to)];
+  const moved = from.box.x !== to.box.x || from.box.y !== to.box.y || from.box.w !== to.box.w || from.box.h !== to.box.h;
+  if (!moved && imageCropsEqual(after, before)) return undefined;
+  return moved || after !== undefined ? 'Cropped.' : 'Crop removed.';
 }

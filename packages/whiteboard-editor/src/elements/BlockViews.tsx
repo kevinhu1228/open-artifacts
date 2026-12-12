@@ -47,7 +47,8 @@ import { currentMeasures, useMeasures } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useSectionHover } from '../tools/hover.ts';
 import { boardLinkPage } from './links.ts';
-import { describeLineMarks, editTextActionLabel, lineMarksHintId, placeholderHintId, placeholderNeedsDescription } from './describe.ts';
+import { answerHintId, describeAnswer, describeLineMarks, editTextActionLabel, lineMarksHintId, placeholderHintId, placeholderNeedsDescription } from './describe.ts';
+import { TYPING_HINT_ID } from '../lib/item-hints.ts';
 import { useIsFeatured, useMeasureNode } from './hooks.ts';
 import { useSelection } from '../state/selection.ts';
 import { useItemProps } from './item.tsx';
@@ -121,6 +122,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
             onChange={(text) => writeElementText(element.id, text)}
             profile={TEXT_PROFILES.note}
             label={editTextActionLabel(element)}
+            describedBy={TYPING_HINT_ID}
             hint="Type something"
           />
         ) : (
@@ -188,6 +190,7 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
               onChange={(text) => writeElementText(element.id, text)}
               profile={TEXT_PROFILES.block}
               label={editTextActionLabel(element)}
+              describedBy={TYPING_HINT_ID}
             />
           ) : (
             <RichText text={element.text} profile={TEXT_PROFILES.block} font={font} />
@@ -214,6 +217,8 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
   const hinted = showsTextPlaceholder(element);
   const ref = useMeasureNode<HTMLDivElement>(element.id, 'wh', `${element.text}|${element.size}|${element.wrap ?? ''}|${editing !== null}|${hinted ? element.placeholder : ''}`);
   const hintId = hinted && placeholderNeedsDescription(element.placeholder) ? placeholderHintId(element.id) : undefined;
+  const answer = useBoard((state) => describeAnswer(element, state.board.content.elements));
+  const answerId = answer !== undefined ? answerHintId(element.id) : undefined;
   const style: ViewStyle = {
     left: element.x,
     top: element.y,
@@ -227,7 +232,7 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
   };
   const className = `wb-el wb-text wb-text-${namedTextSize(element.size)}${element.wrap !== undefined ? ' wb-text-wrap' : ''}${hinted ? ' wb-text-hinted' : ''}`;
   return (
-    <div {...item} {...describedBy(item['aria-describedby'], marks.id, hintId)} ref={ref} className={className} style={style} data-wb-backdrop={backdrop !== undefined || undefined}>
+    <div {...item} {...describedBy(answerId, item['aria-describedby'], marks.id, hintId)} ref={ref} className={className} style={style} data-wb-backdrop={backdrop !== undefined || undefined}>
       {hinted ? (
         <div className="wb-text-hint" aria-hidden="true">
           {element.placeholder}
@@ -240,7 +245,7 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
           onChange={(text) => writeElementText(element.id, text)}
           profile={TEXT_PROFILES.text}
           label={editTextActionLabel(element)}
-          describedBy={hintId}
+          describedBy={hintId === undefined ? TYPING_HINT_ID : `${hintId} ${TYPING_HINT_ID}`}
           hint={hinted ? '' : 'Type something'}
           className={hinted ? 'wb-edit-over-hint' : undefined}
         />
@@ -250,6 +255,11 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
       {hintId !== undefined ? (
         <span id={hintId} hidden>
           {element.placeholder}
+        </span>
+      ) : null}
+      {answerId !== undefined ? (
+        <span id={answerId} hidden>
+          {answer}
         </span>
       ) : null}
       {marks.node}

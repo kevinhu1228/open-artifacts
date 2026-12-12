@@ -2,7 +2,8 @@
  * This viewer's cursor chat line, in screen units next to where it was
  * opened: a one-line field while typing, then the sent line for a few
  * seconds. Tab turns the line into a request to the agent (with no agent,
- * into a comment at the spot).
+ * into a comment at the spot). The line stays when the keyboard leaves it;
+ * a request then shows how to get back to it.
  */
 
 import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -11,7 +12,7 @@ import { boardToScreen } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
 import { useAgent } from '../services/agent.ts';
 import { boardComments } from './comments.ts';
-import { closeCursorChat, cursorChatTab, cursorChatTabHint, sendCursorChat, setCursorChatText, useCursorChat, MAX_CHAT_ASK_CHARS, MAX_CHAT_CHARS } from './cursor-chat.ts';
+import { closeCursorChat, cursorAskAbout, cursorChatTab, cursorChatTabHint, keepCursorChatOpen, sendCursorChat, setCursorChatText, useCursorChat, MAX_CHAT_ASK_CHARS, MAX_CHAT_CHARS } from './cursor-chat.ts';
 import { useMyColor } from './hooks.ts';
 import { ASK_HINT_SHOWINGS, cursorAskItems, cursorAskPlaceholder, cursorAskSendHint, cursorAsksSent } from '../lib/cursor-ask.ts';
 import { useBoard } from '../state/board.ts';
@@ -31,6 +32,8 @@ export function CursorChatBox() {
   const asking = useCursorChat((state) => state.asking);
   const at = useCursorChat((state) => state.at);
   const sent = useCursorChat((state) => state.sent);
+  const leaving = useCursorChat((state) => state.leaving);
+  const editing = useSelection((state) => state.editing !== null);
   const camera = useCamera((state) => state.camera);
   const width = useCamera((state) => state.width);
   const height = useCamera((state) => state.height);
@@ -63,6 +66,7 @@ export function CursorChatBox() {
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    keepCursorChatOpen();
     if (isComposingKey(event.nativeEvent)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -77,11 +81,12 @@ export function CursorChatBox() {
     }
   };
 
-  const placeholder = asking && at ? cursorAskPlaceholder(cursorAskItems(elements, selection, at, currentMeasures()).length) : 'Say something';
+  const placeholder = asking && at ? cursorAskPlaceholder(cursorAskItems(elements, selection, at, currentMeasures()).length) : agent ? 'Say something or ask @Agent' : 'Say something';
   const describedBy = asking ? sendHintId : tabHint !== undefined ? hintId : undefined;
+  const about = asking ? cursorAskAbout() : undefined;
 
   return (
-    <div className="wb-own-chat" data-asking={asking ? '' : undefined} data-wb-chrome="" style={style}>
+    <div className="wb-own-chat" data-asking={asking ? '' : undefined} data-fading={leaving ? '' : undefined} data-wb-chrome="" style={style}>
       {asking ? <span className="wb-cursor-chat-tag">@Agent</span> : null}
       {tabHint !== undefined ? (
         <span id={hintId} hidden>
@@ -90,7 +95,13 @@ export function CursorChatBox() {
       ) : null}
       {asking ? (
         <span id={sendHintId} className="wb-own-chat-hint" hidden={cursorAsksSent() >= ASK_HINT_SHOWINGS}>
+          {about !== undefined ? <span className="sr-only">{`${about} `}</span> : null}
           {cursorAskSendHint()}
+        </span>
+      ) : null}
+      {asking ? (
+        <span className="wb-own-chat-away" hidden={editing}>
+          Press / to type
         </span>
       ) : null}
       <input
@@ -103,9 +114,6 @@ export function CursorChatBox() {
         aria-describedby={describedBy}
         onChange={(event) => setCursorChatText(event.target.value)}
         onKeyDown={onKeyDown}
-        onBlur={() => {
-          if (useCursorChat.getState().open) closeCursorChat();
-        }}
       />
     </div>
   );

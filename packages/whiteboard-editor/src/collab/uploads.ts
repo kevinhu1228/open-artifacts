@@ -22,7 +22,7 @@ import { flushSync } from '../services/sync.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
 import { GESTURE_TOPIC } from './gesture-wire.ts';
 import { encodeUploads, hearUploads, nextUploadExpiry, readUploads, sweepUploads, type HeardUploads, type UploadBox } from './upload-wire.ts';
-import { NO_HEARD, useUploads } from './upload-store.ts';
+import { NO_HEARD, useUploads, type OwnUpload } from './upload-store.ts';
 
 export { useUploads, type OwnUpload } from './upload-store.ts';
 
@@ -83,9 +83,10 @@ function beat(): void {
   send(true);
 }
 
-/** Shows upload `box` here (with `preview`, the picture itself) and tells the room where it will land. */
-export function showUpload(box: UploadBox, preview?: string): void {
-  useUploads.setState({ own: [...useUploads.getState().own.filter((upload) => upload.id !== box.id), { ...box, ...(preview !== undefined ? { preview } : {}) }] });
+/** Shows upload `box` here (with `preview`, the picture itself; `video` when a video uploads) and tells the room where it will land. */
+export function showUpload(box: UploadBox, preview?: string, video = false): void {
+  const own: OwnUpload = { ...box, ...(preview !== undefined ? { preview } : {}), ...(video ? { video: true } : {}) };
+  useUploads.setState({ own: [...useUploads.getState().own.filter((upload) => upload.id !== box.id), own] });
   told.set(box.id, { box, since: Date.now() });
   scheduleSend();
   beatTimer ??= setInterval(beat, UPLOAD_BEAT_MS);

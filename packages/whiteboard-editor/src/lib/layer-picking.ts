@@ -142,6 +142,11 @@ export function layerHiddenMessage(name: string): string {
   return `${spokenName(name)} hidden`;
 }
 
+/** Said as hiding a picked layer ends picking: what went, and that the whole (`ended`) is selected again. */
+export function layerHiddenEndedMessage(name: string, ended: string): string {
+  return `${layerHiddenMessage(name)}. ${ended}`;
+}
+
 /** Said when a hidden layer is shown and picked. */
 export function layerShownMessage(name: string, n: number, of: number): string {
   return `${spokenName(name)} shown, layer ${String(n)} of ${String(of)}, selected`;

@@ -16,6 +16,31 @@ export function cursorAskPlaceholder(count: number): string {
   return count > 1 ? 'Ask about these' : count > 0 ? 'Ask about this' : 'Point at something and ask';
 }
 
+/** Said when a chat line names the agent where the agent cannot be asked. */
+export const NOT_SENT_TO_AGENT = 'Not sent to the agent. You can\u2019t ask the agent from here.';
+
+/** Said before {@link cursorAskSendHint} while the request is about one item (its name cut to 80 characters). */
+export function cursorAskAboutWords(name: string): string {
+  return `Your comment is about ${[...name].slice(0, 80).join('')}.`;
+}
+
+/** Characters that carry a name on ("@Agents", "@Agent's", "@Agent-x" name someone else). */
+const NAME_GOES_ON = /[\p{L}\p{M}\p{N}_'\u2019@/-]/u;
+
+/** Whether a chat line names `@name` (any case) as a word of its own; "@Agent." at the end does, "@Agent.io" does not. */
+export function mentionsName(line: string, name: string): boolean {
+  const text = `${line.toLowerCase()} `;
+  const tag = `@${name.toLowerCase()}`;
+  for (let at = text.indexOf(tag); at >= 0; at = text.indexOf(tag, at + 1)) {
+    if (at > 0 && !/\s/.test(text[at - 1]!)) continue;
+    const next = text[at + tag.length] ?? '';
+    if (NAME_GOES_ON.test(next)) continue;
+    if (next === '.' && /[\p{L}\p{N}_]/u.test(text[at + tag.length + 1] ?? '')) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Said under the line while asking: what Return does. */
 export function cursorAskSendHint(enter: string = hintKeyNames().enter): string {
   return `${enter} sends this to the agent as a comment.`;

@@ -45,6 +45,8 @@ const INTERRUPTS = ['pointerdown', 'wheel', 'gesturestart', 'drop'] as const;
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
 
 let follower: Follower | null = null;
+/** Says "Hidden." and what is still out of view, as the count of new work is hidden (set while following runs). */
+let sayHidden: (() => void) | null = null;
 /** Banner subscribers; they outlive the follower, which starts once the board is shown. */
 const listeners = new Set<() => void>();
 
@@ -115,6 +117,11 @@ export function startFollowAgent(): () => void {
     }
     lastUnseenAt = performance.now();
     announce(turnChanges().size > 0 ? changedOutOfView(unseen, first) : FOLLOW_AGENT_ANNOUNCEMENTS.outOfView(unseen, heading, first));
+  };
+  sayHidden = () => {
+    if (instance.state().unseen === 0) return;
+    if (sayLater !== undefined) clearTimeout(sayLater);
+    sayUnseen(FOLLOW_AGENT_ANNOUNCEMENTS.hidden);
   };
   const offState = instance.subscribe(() => {
     const state = instance.state();
@@ -199,6 +206,7 @@ export function startFollowAgent(): () => void {
     window.removeEventListener('keydown', key, true);
     instance.dispose();
     follower = null;
+    sayHidden = null;
     for (const listener of listeners) listener();
   };
 }
@@ -229,8 +237,9 @@ export function followingAgentWork(): boolean {
   return follower?.state().following ?? false;
 }
 
-/** Hides the count of new work; the view stays where it is. */
+/** Hides the count of new work (saying what is still out of view); the view stays where it is. */
 export function dismissAgentWork(): void {
+  sayHidden?.();
   follower?.dismiss();
 }
 

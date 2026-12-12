@@ -51,7 +51,7 @@ import { useBoardRecovery } from '../services/load-recovery.ts';
 import { rotationStyle } from './style.ts';
 import { elementDomId, useItemProps } from './item.tsx';
 import { useElementView } from './view-state.ts';
-import { itemHintId, itemHintTexts, type ItemHintKey } from '../lib/item-hints.ts';
+import { TYPING_HINT_ID, itemHintId, itemHintTexts, typingHintText, type ItemHintKey } from '../lib/item-hints.ts';
 
 /** How long an element takes to glide into place after its drawn place jumped, ms. */
 export const SETTLE_GLIDE_MS = 160;
@@ -150,6 +150,9 @@ function ItemHintTexts() {
           {text}
         </span>
       ))}
+      <span id={TYPING_HINT_ID} hidden>
+        {typingHintText()}
+      </span>
     </>
   );
 }

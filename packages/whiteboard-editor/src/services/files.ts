@@ -50,7 +50,8 @@ import {
   REPLACE_MEDIA_MESSAGES,
   isImageFile,
   isVideoFile,
-  imagePixelSize,
+  measureImage,
+  SvgReadTimeout,
   mediaRefusalMessage,
   prepareImageUpload,
   probeVideo,
@@ -140,7 +141,8 @@ async function sizeMedia(file: File): Promise<{ size: PixelSize; probe?: VideoPr
     const probe = await probeVideo(file);
     return typeof probe === 'string' ? probe : { size: probe.size, probe };
   }
-  const size = await imagePixelSize(file);
+  const size = await measureImage(file);
+  if (size === 'svg_timeout') return size;
   if (size !== undefined) return { size };
   return undecodedRefusal(file);
 }
@@ -166,8 +168,9 @@ async function uploadPicture(file: File): Promise<UploadedMedia | MediaRefusal> 
   }
   try {
     return { src: await inlineImageDataUrl(file), inline };
-  } catch {
-    return partlyOpenedFormat(file) !== undefined ? undecodedRefusal(file) : 'too_large';
+  } catch (error) {
+    if (partlyOpenedFormat(file) !== undefined) return undecodedRefusal(file);
+    return error instanceof SvgReadTimeout ? 'svg_timeout' : 'add_failed';
   }
 }
 
@@ -288,7 +291,7 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
   const placed: PlacedMedia[] = sizedFiles.map((item, index) => {
     const element = boxes[index]!;
     const preview = URL.createObjectURL(item.probe?.poster ?? item.file);
-    showUpload(element, preview);
+    showUpload(element, preview, item.probe !== undefined);
     return { file: item.file, ...(item.probe ? { probe: item.probe } : {}), element, preview };
   });
   const selectedBefore = useSelection.getState().ids;
@@ -437,7 +440,7 @@ export async function replaceImageFile(id: ElementId, file: File): Promise<void>
   }
   const ghost = { id: createElementId(), x: original.x, y: original.y, w: original.w, h: original.h };
   const preview = URL.createObjectURL(sized.probe?.poster ?? file);
-  showUpload(ghost, preview);
+  showUpload(ghost, preview, sized.probe !== undefined);
   let stored: ElementId | undefined;
   let message: { title: string; description?: string; timeout?: number } | undefined;
   try {

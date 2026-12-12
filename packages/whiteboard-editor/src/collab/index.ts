@@ -17,7 +17,8 @@ import { startAskKeys } from './AskPanel.tsx';
 import { startAsks } from './asks.ts';
 import { startClaims } from './claims.ts';
 import { startPeerColors } from './colors.ts';
-import { startComments } from './comments.ts';
+import { startCommentShownReturn } from './comment-reveal.ts';
+import { startComments, useComments } from './comments.ts';
 import { startCursorChat } from './cursor-chat.ts';
 import { startFollow } from './follow.ts';
 import { startLiveGestures } from './live-gestures.ts';
@@ -58,6 +59,7 @@ export function startCollab(): () => void {
     startViewContext(),
     startClaims(),
     startComments(),
+    startCommentShownReturn(useComments),
     startFollow(),
     startCursorChat(),
     startAreaPick(),

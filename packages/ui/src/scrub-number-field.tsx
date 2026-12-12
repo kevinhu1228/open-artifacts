@@ -7,7 +7,7 @@ import { cn } from './cn.ts';
 import { isComposingKey, shortcutLetter } from './keys.ts';
 import { blurredWithWindow } from './focusables.ts';
 import { noticeFromField, prepareFieldAnnounce } from './field-announce.ts';
-import { COMMITTED_FIELD_ATTRIBUTE, commaIsDecimal, isMinusSign, keepsFieldCommitted, leadsNumber, limitsKept, notANumberMessage, numberLimitMessage, refusesMinus, settleNumber, startsWithMinus, type NumberLimit } from './number-entry.ts';
+import { COMMITTED_FIELD_ATTRIBUTE, characterIgnoredMessage, commaIsDecimal, isMinusSign, keepsFieldCommitted, leadsNumber, limitsKept, notANumberMessage, numberLimitMessage, refusesCharacter, refusesMinus, settleNumber, startsWithMinus, type NumberLimit } from './number-entry.ts';
 import { clampNumber, evaluateNumberInput, formatNumber, looksLikeArithmetic, roundTo, snapToStep, stepDecimals, stepStart } from './numbers.ts';
 
 /** Props of {@link ScrubNumberField}. */
@@ -238,6 +238,11 @@ export function ScrubNumberField({
     // An operator that needs a number before it (all but signs and an opening parenthesis) is not typed first.
     if (/^[*/\u00d7\u00f7)]$/.test(event.key) && !event.ctrlKey && !event.metaKey && leadsNumber(event.currentTarget.value, event.currentTarget.selectionStart ?? 0)) {
       event.preventDefault();
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && refusesCharacter(event.key, unit !== undefined || (units?.length ?? 0) > 0)) {
+      event.preventDefault();
+      if (!event.repeat) noticeFromField<HTMLSpanElement>(event.currentTarget, characterIgnoredMessage(aria['aria-label']));
       return;
     }
     const unitStep = event.shiftKey ? big : event.altKey ? small : step;

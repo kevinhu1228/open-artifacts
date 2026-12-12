@@ -17,7 +17,7 @@
 
 import { Minus, Play, Plus, RotateCcw, Timer as TimerIcon } from 'lucide-react';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import { useEffect, useReducer, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useId, useReducer, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent } from 'react';
 import {
   DEFAULT_TIMER,
   TIMER_DONE_LINGER_MS,
@@ -296,6 +296,8 @@ function PauseGlyph() {
 
 /** What separates minutes from seconds when typed. */
 const TIMER_SEPARATORS = [':', '.', ','];
+/** Describes the minutes field: two digits move on to the seconds. */
+const TIMER_MINUTES_HINT = 'After two digits, focus moves to Seconds.';
 /** A whole length typed or pasted at once (`5:30`). */
 const TIMER_TYPED_PATTERN = /^\s*(\d{1,2})\s*[:.,]\s*([0-5]?\d)\s*$/;
 
@@ -338,6 +340,7 @@ function TimerLengthInput({
   onLength(ms: number): void;
 }) {
   const halfRefs = useRef<[HTMLInputElement | null, HTMLInputElement | null]>([null, null]);
+  const minutesHintId = useId();
   const fresh = useRef(true);
   const halves = fieldDigits(ms, draft);
 
@@ -418,6 +421,7 @@ function TimerLengthInput({
           style={{ flexGrow: halves[half].length }}
           role="spinbutton"
           aria-label={half === 0 ? 'Minutes' : 'Seconds'}
+          {...(half === 0 ? { 'aria-describedby': minutesHintId } : {})}
           aria-valuemin={0}
           aria-valuemax={half === 0 ? 99 : 59}
           aria-valuenow={Number(halves[half])}
@@ -449,6 +453,9 @@ function TimerLengthInput({
           }}
         />
       ))}
+      <span id={minutesHintId} hidden>
+        {TIMER_MINUTES_HINT}
+      </span>
     </span>
   );
 }

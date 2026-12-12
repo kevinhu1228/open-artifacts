@@ -82,6 +82,8 @@ export const FOLLOW_AGENT_ANNOUNCEMENTS = {
   began: 'Following the agent.',
   beganHere: 'Following the agent. Press Escape to stop.',
   ended: 'No longer following the agent.',
+  /** Said, before what is still out of view, when the count of new work is hidden. */
+  hidden: 'Hidden.',
   /** "3 new items to the right, out of view.", after `first` when given. */
   outOfView(count: number, heading: Heading, first = ''): string {
     const line = `${count} new ${count === 1 ? 'item' : 'items'} ${WHERE[heading]}, out of view.`;

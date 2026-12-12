@@ -36,6 +36,7 @@ import { useTool } from '../state/tool.ts';
 import { noteThreadChanged, sendThreadToAgent, type AskTarget } from './asks.ts';
 import { beginInkStroke, dropPendingInk, endInkStroke, extendInkStroke, startCommentInk, useCommentInk } from './comment-ink.ts';
 import { anchorPlace, areaCommentDraft, commentElementAt, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { sayCommentShown } from './comment-reveal.ts';
 import { pickedWordsOn, startWordPick } from './word-pick.ts';
 
 export {
@@ -100,9 +101,11 @@ export const boardComments = createComments<BoardAnchor>({
   parksDrafts: true,
   // A row of the "All comments" panel: the thread's place comes into view.
   reveal: (anchor) => {
-    const place = anchorPlace(anchor.anchor, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);
+    const zoom = useCamera.getState().camera.zoom;
+    const place = anchorPlace(anchor.anchor, useBoard.getState().board.content.elements, currentMeasures(), zoom);
     if (place?.rect) revealBox(place.rect);
     else if (place) panToPoint(place.point);
+    sayCommentShown(place?.id, zoom);
   },
 });
 

@@ -53,7 +53,7 @@ import {
   drawingSlop,
   isLayeredStyle,
   layerEditWait,
-  layerHiddenMessage,
+  layerHiddenEndedMessage,
   layerMovedMessage,
   layerSelectedMessage,
   layerShownMessage,
@@ -469,7 +469,7 @@ export function runLayerAction(action: LayerAction): boolean {
     useSelection.getState().pickLayer(null);
     justHid = true;
     hidEnded = LAYER_MESSAGES.ended;
-    announce(layerHiddenMessage(layer.name));
+    announce(layerHiddenEndedMessage(layer.name, LAYER_MESSAGES.ended));
     // The hide button goes away with the pick: the keyboard goes back to the drawing.
     if (fromBar) focusBoardHome();
     return true;

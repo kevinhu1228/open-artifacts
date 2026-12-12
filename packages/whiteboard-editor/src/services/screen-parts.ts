@@ -38,7 +38,7 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { focusBoardHome, isInSelectionBar } from '../elements/embed-control.ts';
 import type { Point } from '../lib/camera.ts';
-import { LAYER_EDIT_LABELS, LAYER_MESSAGES, LAYER_REENTRY_GRACE_MS, drawingPointAt, drawingSlop, layerHiddenMessage, layerSelectedMessage, layerShownMessage } from '../lib/layer-picking.ts';
+import { LAYER_EDIT_LABELS, LAYER_MESSAGES, LAYER_REENTRY_GRACE_MS, drawingPointAt, drawingSlop, layerHiddenEndedMessage, layerSelectedMessage, layerShownMessage } from '../lib/layer-picking.ts';
 import { PART_MOVE_LABEL, SCREEN_LAYER_MESSAGES, partMovedMessage, partWayOf, screenPartName, type PartWay } from '../lib/screen-parts.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -355,7 +355,7 @@ export function hidePickedPart(): boolean {
   if (editScreen(picked.scene.element.id, LAYER_EDIT_LABELS.hide, screenPartEdit(ref, (markup, width) => hideScreenPart(markup, width, ref, true))) === false) return false;
   useSelection.getState().pickLayer(null);
   noteLayerHidden(SCREEN_LAYER_MESSAGES.ended);
-  announce(layerHiddenMessage(screenPartName(picked.part)));
+  announce(layerHiddenEndedMessage(screenPartName(picked.part), SCREEN_LAYER_MESSAGES.ended));
   if (fromBar) focusBoardHome();
   return true;
 }

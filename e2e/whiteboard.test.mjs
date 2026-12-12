@@ -7687,4 +7687,321 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
+  describe('whiteboard polish: messages', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const apple = process.platform === 'darwin';
+    const enter = apple ? 'Return' : 'Enter';
+    const mod = apple ? { meta: true } : { ctrl: true };
+    const bench = 'window.__openArtifactsWhiteboard';
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const at = id => `document.querySelector('.wb-elements [data-wb-id="${id}"]')`;
+    const center = selector => `(() => { const r = (${selector}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const listen = `(() => {
+      window.__said = [];
+      new MutationObserver(() => {
+        const text = document.querySelector('.wb-announcer')?.textContent.trim() ?? '';
+        if (text !== '' && window.__said.at(-1) !== text) window.__said.push(text);
+      }).observe(document.body, { childList: true, characterData: true, subtree: true });
+      return true;
+    })()`;
+    const heard = text => `window.__said.some(said => said.includes(${JSON.stringify(text)}))`;
+    const saidSoFar = 'JSON.stringify(window.__said)';
+    const isolated = words => `\u2068${words}\u2069`;
+    const items = {
+      n1: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Start' },
+      n2: { type: 'note', x: 500, y: 0, w: 160, h: 160, color: 'yellow', text: 'End' },
+      r1: { type: 'arrow', from: 'n1', to: 'n2', bow: 0, head: 'end', dash: false, color: 'ink' },
+      sk: { type: 'image', x: 0, y: 320, w: 360, by: 'agent', sketch: '<main><h1>Welcome back</h1><button>Sign in</button></main>' },
+      q1: { type: 'text', x: 0, y: 900, w: 240, text: 'Your name?', groups: ['form', 'page'] },
+      q2: { type: 'text', x: 0, y: 960, w: 240, text: '', placeholder: 'Jane', groups: ['form', 'page'] },
+      q3: { type: 'text', x: 0, y: 1040, w: 240, text: 'Notes', groups: ['page'] },
+      pic: { type: 'image', x: 800, y: 320, w: 240, h: 240, src: '_blob/' + pictureId },
+    };
+    /** A page with these settings stored, listening to what it says. */
+    const fresh = async (flags) => {
+      const entry = new URL(boardUrl);
+      entry.searchParams.set('open_artifacts_bench', '1');
+      const first = await browser.load(entry.href, { ready });
+      await first.evaluate(`${JSON.stringify(Object.entries(flags))}.forEach(([name, value]) => localStorage.setItem('open-artifacts-whiteboard-' + name, value)); 1`);
+      await first.close();
+      const p = await browser.load(entry.href, { ready });
+      assert.ok(await p.waitFor(`!!${bench} && !!${at('n1')} && !!${at('sk')}?.querySelector('img') && ${at('pic')}?.querySelector('img')?.naturalWidth === 2`, 10000));
+      await p.evaluate(`${bench}.setCamera({ x: -60, y: -60, zoom: 0.5 }); 1`);
+      await p.evaluate(listen);
+      return p;
+    };
+    /** From the first item, Tabs until `id` is the item the keyboard is on. */
+    const tabTo = async (p, id) => {
+      const on = `document.querySelector('[data-wb-id="${id}"]')?.hasAttribute('aria-describedby') === true && ${bench}.state().selection[0] === ${JSON.stringify(id)}`;
+      await p.press('Home');
+      for (let i = 0; i < 12 && !await p.evaluate(on); i++) await p.press('Tab');
+      assert.ok(await p.waitFor(on, 3000), `Tab did not reach ${id}: ${await p.evaluate(`JSON.stringify(${bench}.state().selection)`)}`);
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-polish-messages');
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Messages', order: Object.keys(items) }));
+      for (const [id, item] of Object.entries(items)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(item));
+      fs.writeFileSync(path.join(board, '_blobs', pictureId), bytes);
+      fs.writeFileSync(path.join(board, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'diagram.png', contentType: 'image/png', bytes: bytes.length }));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(() => run.run(['stop', board]));
+
+    it('says a straight arrow\u2019s route, a screen sketch\u2019s parts with the key to its words, a group with the key that goes in, and a form answer\u2019s question as Tab reaches them', { timeout: 60000 }, async () => {
+      const p = await fresh({ 'letter-keys': '0' });
+      try {
+        await p.evaluate(`${surface}.focus()`);
+        await tabTo(p, 'r1');
+        assert.ok(await p.waitFor(`window.__said.some(said => /^Arrow from .+, straight/.test(said))`, 3000), `the arrow said ${await p.evaluate(saidSoFar)}`);
+
+        await tabTo(p, 'sk');
+        const parts = `Heading: ${isolated('Welcome back')}. Button: ${isolated('Sign in')}.`;
+        assert.ok(await p.waitFor(heard(parts), 3000), `the sketch said ${await p.evaluate(saidSoFar)}`);
+        assert.ok(await p.waitFor(heard('To change its words, ask the agent.'), 3000), `the sketch said no hint: ${await p.evaluate(saidSoFar)}`);
+        const describedBy = await p.evaluate(`${at('sk')}.getAttribute('aria-describedby')`);
+        assert.match(describedBy, /^wb-sk-parts /, 'the parts come first in its description');
+        assert.match(describedBy, /wb-item-hint-sketch/);
+        assert.equal(await p.evaluate(`document.getElementById('wb-sk-parts')?.textContent`), parts);
+
+        await tabTo(p, 'q1');
+        assert.ok(await p.waitFor(heard(`In a group of 3. Press ${enter} to go in.`), 3000), `the group said ${await p.evaluate(saidSoFar)}`);
+        assert.deepEqual(await p.evaluate(`${bench}.state().selection.slice().sort()`), ['q1', 'q2', 'q3'], 'the whole group is selected');
+        await p.press('Tab');
+        assert.ok(await p.waitFor(`${bench}.state().selection[0] === 'q2'`, 3000), `Tab went on from the item, not past the group: ${await p.evaluate(`JSON.stringify(${bench}.state().selection)`)}`);
+        const answer = 'The agent\u2019s suggested answer to \u201cYour name?\u201d';
+        assert.ok(await p.waitFor(heard(answer), 3000), `the answer said ${await p.evaluate(saidSoFar)}`);
+        assert.equal(await p.evaluate(`document.getElementById('wb-q2-answers')?.textContent`), answer);
+        assert.match(await p.evaluate(`${at('q2')}.getAttribute('aria-describedby')`), /^wb-q2-answers/);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('describes typing in a note by its keys and the minutes of the shared timer by where focus goes', async () => {
+      const p = await fresh({ 'letter-keys': '0' });
+      try {
+        await p.click(...await p.evaluate(center(at('n1'))));
+        assert.ok(await p.waitFor(`${bench}.state().selection.join() === 'n1'`, 3000));
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement?.getAttribute('aria-describedby')?.split(' ').includes('wb-item-hint-typing') === true`, 3000), `the note editor is described by ${await p.evaluate(`document.activeElement?.getAttribute('aria-describedby')`)}`);
+        const typing = apple
+          ? 'Return starts a new line and Tab indents. Press Escape to finish, or Command Return to finish and add the next one.'
+          : 'Enter starts a new line and Tab indents. Press Escape to finish, or Ctrl+Enter to finish and add the next one.';
+        assert.equal(await p.evaluate(`document.getElementById('wb-item-hint-typing')?.textContent`), typing);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.activeElement?.closest('[contenteditable], textarea')`, 3000), 'Escape finishes typing');
+
+        await p.evaluate(`document.querySelector('[data-wb-timer] button[aria-label="Shared timer"]').click()`);
+        const minutes = `document.querySelector('.wb-timer-half[aria-label="Minutes"]')`;
+        assert.ok(await p.waitFor(minutes, 3000), 'the timer opens with its minutes field');
+        assert.equal(await p.evaluate(`document.getElementById(${minutes}.getAttribute('aria-describedby'))?.textContent`), 'After two digits, focus moves to Seconds.');
+        assert.equal(await p.evaluate(`document.querySelector('.wb-timer-half[aria-label="Seconds"]').hasAttribute('aria-describedby')`), false);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('says what a crop kept as it ends, nothing for a crop left as it was, and ignores a character a field never takes', async () => {
+      const p = await fresh({ 'letter-keys': '0' });
+      const cropButton = "document.querySelector('[data-wb-bar=\"selection\"] button[aria-label=\"Crop\"]')";
+      const fields = "document.querySelector('[data-wb-size-fields]')";
+      const focused = "document.activeElement?.getAttribute('aria-label')";
+      const cropFromKeys = async () => {
+        assert.ok(await p.waitFor(cropButton, 3000), 'the picture has a Crop button');
+        await p.evaluate(`void ${cropButton}.focus()`);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`${fields} && ${focused} === 'Left, percent cropped'`, 3000), 'Crop opens the Exact crop fields');
+      };
+      try {
+        await clickOn(p, at('pic'), 'the picture');
+        await cropFromKeys();
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-crop') && !${fields}`, 3000), 'Return ends cropping');
+        await new Promise((done) => setTimeout(done, 300));
+        assert.ok(!await p.evaluate(heard('Cropped.')), `a crop left as it was said ${await p.evaluate(saidSoFar)}`);
+
+        await cropFromKeys();
+        await p.type('#');
+        assert.ok(await p.waitFor(`(document.body.textContent ?? '').includes('Character ignored. Left, percent cropped takes only numbers.')`, 3000), 'a character the field never takes is said to be ignored');
+        assert.notEqual(await p.evaluate('document.activeElement.value'), '#', 'and not typed');
+        await p.evaluate('document.activeElement.select()');
+        await p.type('25');
+        await p.press('Tab');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-crop') && !${fields}`, 3000), 'Return ends cropping');
+        assert.ok(await p.waitFor(heard('Cropped.'), 3000), `the kept crop said ${await p.evaluate(saidSoFar)}`);
+        await p.press('z', mod);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('says comment mode is off when a tool is picked in it, and a hidden part of a screen sketch with the whole selected again', async () => {
+      const p = await fresh({ 'letter-keys': '1' });
+      try {
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('c');
+        assert.ok(await p.waitFor("!!document.querySelector('.wb-surface.wb-commenting')", 3000), 'C turns comment mode on');
+        await p.press('s');
+        assert.ok(await p.waitFor("!document.querySelector('.wb-surface.wb-commenting')", 3000), 'S picks the note tool');
+        assert.ok(await p.waitFor(`window.__said.at(-1) === 'Comment mode off'`, 3000), `picking a tool said ${await p.evaluate(saidSoFar)}`);
+        await p.press('v');
+
+        await p.click(...await p.evaluate(center(at('sk'))));
+        assert.ok(await p.waitFor(`${bench}.state().selection.join() === 'sk'`, 3000));
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(heard('Welcome back'), 3000), 'Enter picks the first part');
+        await p.press('Delete');
+        assert.ok(await p.waitFor(`window.__said.some(said => /Welcome back.* hidden\\. Whole screen sketch selected$/.test(said))`, 3000), `hiding said ${await p.evaluate(saidSoFar)}`);
+        await p.press('z', mod);
+        assert.ok(await until(() => !JSON.parse(fs.readFileSync(path.join(board, 'db/elements/sk.json'))).sketch.includes('hidden')), 'undo shows the part again');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the cursor chat line when the keyboard leaves it: slash goes back, Escape closes it and Return sends it, and left alone it closes and says so', { timeout: 90000 }, async () => {
+      const line = `document.querySelector('.wb-own-chat-field')`;
+      const p = await fresh({ 'letter-keys': '0' });
+      const openLine = async () => {
+        await p.hover(...await p.evaluate(center(at('n2'))));
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('/');
+        assert.ok(await p.waitFor(`document.activeElement === ${line}`, 3000), 'slash opens the line');
+      };
+      try {
+        await openLine();
+        assert.equal(await p.evaluate(`${line}.placeholder`), 'Say something');
+        await p.type('ping @Agent');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`(document.body.textContent ?? '').includes('Not sent to the agent. You can\u2019t ask the agent from here.')`, 3000), 'naming the agent where it cannot be asked says so');
+
+        await openLine();
+        await p.type('hello');
+        await p.evaluate(`${surface}.focus()`);
+        await new Promise((done) => setTimeout(done, 200));
+        assert.ok(await p.evaluate(`!!${line}`), 'the line stays when the keyboard leaves it');
+        await p.press('/');
+        assert.ok(await p.waitFor(`document.activeElement === ${line} && ${line}.value === 'hello'`, 3000), 'slash goes back to the line');
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${line}`, 3000), 'Escape on the board closes the line');
+
+        await openLine();
+        await p.type('sent from the board');
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`!${line} && (document.querySelector('.wb-own-chat .wb-cursor-chat-text')?.textContent ?? '') === 'sent from the board'`, 3000), 'Return on the board sends the line');
+
+        await new Promise((done) => setTimeout(done, 6000));
+        await openLine();
+        assert.ok(await p.waitFor(`!${line}`, 9000), 'left alone the line closes');
+        assert.ok(await p.waitFor(heard('Cursor chat closed'), 3000), `closing by itself said ${await p.evaluate(saidSoFar)}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('offers to ask the agent in the cursor chat line, says what a request is about, and shows how to get back to it once the keyboard leaves', { timeout: 90000 }, async () => {
+      const waiting = await run.start(['wait', board, '--timeout', '60'], { firstLine: false });
+      const line = `document.querySelector('.wb-own-chat-field')`;
+      const away = `document.querySelector('.wb-own-chat-away')`;
+      const sendHint = `document.querySelector('.wb-own-chat-hint')`;
+      const shows = selector => `(${selector} ? getComputedStyle(${selector}).display !== 'none' && !${selector}.hidden : false)`;
+      const p = await fresh({ 'letter-keys': '0', 'line-asks': '0' });
+      try {
+        assert.ok(await until(() => fs.existsSync(path.join(board, '_agent', 'waiting')), 10000), 'wait wrote no heartbeat');
+        await p.hover(...await p.evaluate(center(at('n1'))));
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('/');
+        assert.ok(await p.waitFor(`document.activeElement === ${line}`, 3000), 'slash opens the line');
+        assert.ok(await p.waitFor(`${line}.placeholder === 'Say something or ask @Agent'`, 5000), `the placeholder is ${await p.evaluate(`${line}.placeholder`)}`);
+        await p.press('Tab');
+        assert.ok(await p.waitFor(`${line}?.getAttribute('aria-label') === 'Ask the agent'`, 3000), 'Tab asks the agent');
+        assert.ok(await p.waitFor(heard('Your comment is about Yellow sticky note'), 3000), `asking said ${await p.evaluate(saidSoFar)}`);
+        assert.match(await p.evaluate(`${sendHint}.textContent`), /^Your comment is about Yellow sticky note.*\. .+ sends this to the agent as a comment\.$/);
+        assert.ok(await p.evaluate(shows(sendHint)) && !await p.evaluate(shows(away)), 'what Return does shows while typing');
+        await p.type('Make it blue');
+        await p.evaluate(`${surface}.focus()`);
+        assert.ok(await p.waitFor(`${shows(away)} && !${shows(sendHint)}`, 3000), 'once the keyboard leaves, how to get back shows instead');
+        assert.equal(await p.evaluate(`${away}.textContent`), 'Press / to type');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${line}`, 3000), 'Escape on the board closes the line');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.close();
+        waiting.child?.kill('SIGTERM');
+        await waiting.exited;
+      }
+    });
+
+    it('moves the keyboard to the item a comment is on once the comments list closes, and says so', { timeout: 60000 }, async () => {
+      const home = tmpDir('whiteboard-comment-shown-home');
+      const env = {
+        HOME: home,
+        OPEN_ARTIFACTS_HOME: path.join(home, 'daemon'),
+        OPEN_ARTIFACTS_USER_TYPES: path.join(home, 'types'),
+        OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'servers'),
+      };
+      const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+      Object.assign(process.env, env);
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      const daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
+      const shown = tmpDir('whiteboard-comment-shown');
+      const notes = {
+        a1: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Alpha' },
+        b1: { type: 'note', x: 1400, y: 900, w: 160, h: 160, color: 'yellow', text: 'Beta' },
+      };
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(shown, sub), { recursive: true });
+      fs.writeFileSync(path.join(shown, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Comment shown', order: Object.keys(notes) }));
+      for (const [id, item] of Object.entries(notes)) fs.writeFileSync(path.join(shown, 'db/elements', id + '.json'), JSON.stringify(item));
+      const entry = daemon.store.create({ root: shown, type: 'whiteboard', title: 'Comment shown' });
+      const p = await browser.load(daemon.viewUrl(entry.id), { ready });
+      const inBoard = async expression => (await p.evaluateAll(`document.querySelector('.wb-surface') ? (${expression}) : null`)).find(value => value !== null);
+      try {
+        assert.ok(await p.waitFor(`!!${at('a1')}`, 10000));
+        await inBoard(listen);
+        const frame = await p.evaluate("(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.left, r.top]; })()");
+        await p.evaluate("document.querySelector('button[aria-label=Comments]').click()");
+        assert.ok(await p.waitFor("document.querySelector('.wb-surface.wb-commenting')", 5000));
+        const alpha = await inBoard(center(at('a1')));
+        await p.click(frame[0] + alpha[0], frame[1] + alpha[1]);
+        const layer = "document.querySelector('[data-comment-layer]')?.shadowRoot";
+        assert.ok(await p.waitFor(`${layer}?.querySelector('textarea')`, 5000));
+        await p.type('About alpha');
+        await p.press('Enter');
+        assert.ok(await until(() => fs.existsSync(path.join(shown, 'comments.json')) && fs.readFileSync(path.join(shown, 'comments.json'), 'utf8').includes('About alpha')));
+        await p.evaluate("document.querySelector('button[aria-label=Comments]').click()");
+        assert.ok(await p.waitFor("!!document.querySelector('.wb-surface') && !document.querySelector('.wb-surface.wb-commenting')", 5000));
+
+        await inBoard(`(${surface}.focus(), true)`);
+        await p.press('End');
+        assert.ok(await p.waitFor(heard('\u201cBeta\u201d'), 3000), `the keyboard did not reach Beta: ${await inBoard(saidSoFar)}`);
+        await p.evaluate("document.querySelector('button[aria-label=\"More comment options\"]').click()");
+        const list = "[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Show all comments'))";
+        assert.ok(await p.waitFor(list, 5000));
+        await p.evaluate(list + '.click()');
+        const panel = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot";
+        const card = `[...${panel}.querySelectorAll('article')].find(e => e.textContent.includes('About alpha'))`;
+        assert.ok(await p.waitFor(`!!${panel} && !!(${card})`, 5000), 'the list shows the comment');
+        const row = await inBoard(`(() => { const r = (${card}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + 12]; })()`);
+        await p.click(frame[0] + row[0], frame[1] + row[1]);
+        assert.ok(await p.waitFor(`${layer}?.querySelector('[data-comment-card]')`, 5000), 'the comment opens on the board');
+        assert.equal(await inBoard(heard('Now on the item with this comment.')), false, 'nothing moves while the keyboard is in the list');
+
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${panel}?.textContent.includes('About alpha')`, 5000), 'Escape closes the list');
+        assert.ok(await p.waitFor(`window.__said?.some(said => said.startsWith('Yellow sticky note, \u201cAlpha\u201d') && said.endsWith('Now on the item with this comment.'))`, 3000), `said ${await inBoard(saidSoFar)}`);
+        assert.ok(await p.waitFor(`!!document.querySelector('.wb-surface') && document.querySelector('[data-wb-id="a1"]')?.hasAttribute('aria-describedby') === true`, 3000), 'the keyboard is on Alpha');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.close();
+        try { await daemon.close(); } finally {
+          for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        }
+      }
+    });
+  });
 });

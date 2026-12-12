@@ -11,6 +11,8 @@ import type { HeardUploads, UploadBox } from './upload-wire.ts';
 export interface OwnUpload extends UploadBox {
   /** The picture itself (an object URL), when known. */
   preview?: string;
+  /** A video is uploading (else a picture). */
+  video?: true;
 }
 
 interface UploadsState {
@@ -25,3 +27,9 @@ export const NO_HEARD: HeardUploads = new Map();
 
 /** Upload placeholders: this page's and those heard. */
 export const useUploads = create<UploadsState>()(() => ({ own: [], heard: NO_HEARD }));
+
+/** What this page is uploading, said while it lasts. */
+export function uploadStatusText(own: readonly OwnUpload[]): string {
+  const [first] = own;
+  return first === undefined ? '' : first.video === true ? 'Uploading video' : 'Uploading image';
+}

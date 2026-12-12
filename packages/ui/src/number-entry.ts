@@ -223,6 +223,23 @@ export function notANumberMessage(name?: string, unit?: string): string {
   return `Nothing changed. ${fieldSubject(name)} takes a number ${unit ? `in ${unit}` : 'only'}.`;
 }
 
+/** Said when a key types a character a number field never takes. */
+export function characterIgnoredMessage(name?: string): string {
+  return `Character ignored. ${fieldSubject(name)} takes only numbers.`;
+}
+
+/** Characters a number field may take somewhere in what is typed: digits, decimal and group marks, signs, parentheses, spaces. */
+const NUMBER_CHARACTER = /^[\p{Nd}\p{Cf}\s.,\uff0e\uff0c\u066b\u066c+\-*/()\u2212\uff0d\u2012\u2013\u2014\ufe63\uff0b\ufe62\u00d7\u00f7]$/u;
+
+/** Characters of a unit, for a field that takes one. */
+const UNIT_CHARACTER = /^[a-z%]$/i;
+
+/** Whether `key` types one character the field never takes (with `units`, letters and `%` may make a unit). */
+export function refusesCharacter(key: string, units: boolean): boolean {
+  if ([...key].length !== 1) return false;
+  return !NUMBER_CHARACTER.test(key) && !(units && UNIT_CHARACTER.test(key));
+}
+
 /** How a message names the field and writes a value. */
 export interface NumberLimitWording {
   /** The field's name (its accessible name); "This field" without one. */

@@ -17,6 +17,7 @@ import {
   arrowEndIds,
   arrowHeads,
   arrowLineStyle,
+  arrowRoute,
   capitalizeFirstLetter,
   describeTimer,
   elementLayoutBox,
@@ -40,6 +41,7 @@ import {
   type ArrowEnd,
   type LineMark,
   type BoardElement,
+  type TextElement,
   type FillTone,
   type TableAxis,
   type TableElement,
@@ -230,7 +232,8 @@ export function describeElement(element: BoardElement, byId: ElementsById, measu
         return ` from ${describeArrowEnd(from, byId)} to ${describeArrowEnd(to, byId)}`;
       })();
       const label = element.label ? quoteSpokenText(element.label) : undefined;
-      return `${capitalizeFirstLetter(name)}${ends}${label ? `, ${label}` : ''}`;
+      const route = arrowRoute(element);
+      return `${capitalizeFirstLetter(name)}${ends}${label ? `, ${label}` : ''}${route === 'elbow' ? '' : `, ${route}`}`;
     }
     case 'timer': {
       const now = Date.now();
@@ -275,6 +278,30 @@ export function placeholderNeedsDescription(placeholder: string): boolean {
 /** The DOM id of the node holding a text's whole placeholder. */
 export function placeholderHintId(id: ElementId): string {
   return `wb-${id}-hint`;
+}
+
+/**
+ * What an answer in a form says about its question: the text right above
+ * it in the same group, same width and same left edge, that is not an
+ * answer itself. While the answer still shows its placeholder, that is the
+ * agent's suggestion.
+ */
+export function describeAnswer(element: BoardElement, elements: readonly BoardElement[]): string | undefined {
+  if (element.type !== 'text' || element.placeholder === undefined || element.groups === undefined) return undefined;
+  const groups = element.groups.join();
+  let question: TextElement | undefined;
+  for (const other of elements) {
+    if (other.type !== 'text' || other.groups?.join() !== groups || other.wrap !== element.wrap || other.y >= element.y || Math.abs(other.x - element.x) >= 1) continue;
+    if (question === undefined || other.y > question.y) question = other;
+  }
+  const quoted = question !== undefined && question.placeholder === undefined ? quoteSpokenText(question.text) : undefined;
+  if (quoted === undefined) return undefined;
+  return showsTextPlaceholder(element) ? `The agent\u2019s suggested answer to ${quoted}` : `Answer to ${quoted}`;
+}
+
+/** The DOM id of the hidden line naming an answer's question. */
+export function answerHintId(id: ElementId): string {
+  return `wb-${id}-answers`;
 }
 
 /** The label of the action that edits an element's text. */

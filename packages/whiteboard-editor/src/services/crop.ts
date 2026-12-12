@@ -3,12 +3,13 @@
  * are kept, so ⌘Z while cropping puts them back (as one undo step) and
  * leaves crop mode. Crops write as they go, so leaving without cancelling
  * keeps them (unless the picture changed elsewhere meanwhile, see
- * {@link dropCropAfterChange}). Also the setters of the Exact crop fields.
+ * {@link dropCropAfterChange}); what was kept is said. Also the setters of
+ * the Exact crop fields.
  */
 
 import { DEFAULT_IMAGE_CROP, isElementLocked, type Board, type ElementId, type ImageCrop, type ImageElement } from '@openartifactsai/whiteboard-core';
 import { CROP_FIELD_WORDS, cropMoves, cropSideTo, cropZoomTo, type CropSide } from '../lib/crop-fields.ts';
-import { framingIn, framingWithoutCrop, type ImageFraming } from '../selection/crop-guard.ts';
+import { cropEndMessage, framingIn, framingWithoutCrop, type ImageFraming } from '../selection/crop-guard.ts';
 import { cropFrameOnBoard, naturalImageSize, writeImageFrame } from '../selection/transform.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
@@ -23,6 +24,9 @@ type Framing = ImageFraming;
 /** The picture being cropped and how it was framed when cropping began. */
 let started: { id: ElementId; framing: Framing | undefined } | null = null;
 
+/** The crop under way ends without saying what it kept (it was cancelled, or taken back). */
+let quietEnd = false;
+
 function pictureOf(id: ElementId): ImageElement | undefined {
   const element = useBoard.getState().byId.get(id);
   return element?.type === 'image' ? element : undefined;
@@ -36,7 +40,14 @@ function framingOf(id: ElementId): Framing | undefined {
 /** Starts remembering each crop's starting point; returns a function that stops. */
 export function startCropMemory(): () => void {
   const note = (id: ElementId | null): void => {
+    const ended = started;
+    const quiet = quietEnd;
+    quietEnd = false;
     started = id === null ? null : { id, framing: framingOf(id) };
+    if (ended === null || ended.framing === undefined || quiet) return;
+    const now = framingOf(ended.id);
+    const message = now === undefined ? undefined : cropEndMessage(ended.framing, now, naturalImageSize(ended.id, now.box));
+    if (message !== undefined) announce(message);
   };
   note(useSelection.getState().cropping);
   const off = useSelection.subscribe((state, previous) => {
@@ -55,6 +66,7 @@ export function cancelCrop(): boolean {
   if (id === null) return false;
   const from = started?.id === id ? started.framing : undefined;
   if (from && JSON.stringify(framingOf(id)) !== JSON.stringify(from)) writeImageFrame(id, from.box, from.crop, gestureKey('crop-cancel', id));
+  quietEnd = true;
   selection.setCropping(null);
   announce(CROP_CANCELLED_MESSAGE);
   return true;
@@ -66,6 +78,7 @@ export function cancelCrop(): boolean {
  * (`selection/crop-guard.ts`). Called before crop mode ends.
  */
 export function dropCropAfterChange(id: ElementId, previous: Board): void {
+  quietEnd = true;
   const from = started?.id === id ? started.framing : undefined;
   const before = framingIn(previous, id);
   if (from === undefined || before === undefined) return;

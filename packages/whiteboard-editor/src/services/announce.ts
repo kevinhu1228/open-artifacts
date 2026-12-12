@@ -187,6 +187,16 @@ export const CUT_MESSAGE = 'Cut';
 export const ARROW_ROUTE_MOVED_MESSAGE = 'Arrow route moved';
 /** Said when a typed key pauses comment mode. */
 export const COMMENT_MODE_PAUSED_MESSAGE = 'Comment mode paused';
+/** Said when the keyboard moves to the item a comment shown from the list is on. */
+export const NOW_ON_COMMENT_ITEM = 'Now on the item with this comment.';
+
+/** What showing a comment says as the keyboard moves to its item, with the new zoom when the view zoomed. */
+export function commentItemMessage(zoomed: boolean, zoom: number): string {
+  return zoomed ? `${NOW_ON_COMMENT_ITEM} Zoom ${Math.round(zoom * 100)}%` : NOW_ON_COMMENT_ITEM;
+}
+
+/** Said when comment mode ends because a tool was picked in it (or the comment key pressed). */
+export const COMMENT_MODE_OFF_MESSAGE = 'Comment mode off';
 
 /** Layer moves and what is said after each. */
 export const ARRANGE_MESSAGES = {
@@ -331,6 +341,11 @@ export function toolNameMessage(label: string): string {
 /** Said when a group is selected by keyboard. */
 export function groupSelectedMessage(count: number): string {
   return 'Group of ' + String(count) + ' selected.';
+}
+
+/** Said after an item the keyboard reaches in a group of `count`; `enter` names the key that goes in, when it does. */
+export function inGroupMessage(count: number, enter?: string): string {
+  return enter === undefined ? `In a group of ${count}.` : `In a group of ${count}. Press ${enter} to go in.`;
 }
 
 /** Said after a color change. */

@@ -92,12 +92,22 @@ function releaseBoard(): void {
   }, 0);
 }
 
+/** A board still opening after this long says so (screen readers hear it too). */
+const SLOW_LOAD_MS = 20_000;
+
 /** The editor root. */
 export function App() {
   const paused = useBoardRecovery((state) => state.paused);
   const loaded = useBoard((state) => state.status !== 'loading');
   const revealed = useBoard((state) => state.revealed);
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    if (revealed) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
+    return () => clearTimeout(timer);
+  }, [revealed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -181,6 +191,7 @@ export function App() {
         <div className="wb-veil" data-wb-veil="" role="status">
           <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           <span>Opening the board…</span>
+          {slow ? <span className="sr-only">Still loading.</span> : null}
         </div>
       )}
     </div>

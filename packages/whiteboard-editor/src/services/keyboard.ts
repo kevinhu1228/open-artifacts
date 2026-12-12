@@ -48,13 +48,13 @@
 import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
 import { COMMITTED_FIELD_ATTRIBUTE } from '@openartifactsai/ui/number-entry';
-import { DEFAULT_STICKER_SIZE, FACE_STICKER_ART, isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_STICKER_SIZE, FACE_STICKER_ART, expandSelectionToGroups, isElementLocked, isFramedBoxElement, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, isApplePlatform, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { embedEnterAction, enterEmbed, focusBoardHome, isInSelectionBar, runEmbedAgain } from '../elements/embed-control.ts';
 import { toggleVideo } from '../elements/video-playback.ts';
 import { openLink } from './link-card.ts';
-import { describeElement } from '../elements/describe.ts';
+import { describeAnswer, describeElement } from '../elements/describe.ts';
 import { isRichTextItem, markShortcutOf } from '../elements/mark-across.ts';
 import { LINK_CHORD_EVENT, LIST_PRESS_EVENT } from '../elements/rich-dom.ts';
 import { useContextMenu } from '../selection/menu-store.ts';
@@ -64,7 +64,7 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
-import { useTool } from '../state/tool.ts';
+import { commentModeLeftOnPurpose, markCommentModeLeaving, useTool } from '../state/tool.ts';
 import { hitContext } from '../tools/hit.ts';
 import { boardSnaps, createNoteAt, createShapeAt, createTableAt, createTextAt, newItemBox, placeElement } from '../tools/place.ts';
 import { snappedNoteCenter } from '../tools/snap.ts';
@@ -85,7 +85,7 @@ import {
   toggleLockSelection,
   ungroupSelection,
 } from './actions.ts';
-import { LOCKED_MESSAGE, NOTHING_SELECTED_MESSAGE, announce, announceItem, groupSelectedMessage, refuse, selectionCountMessage, toolNameMessage } from './announce.ts';
+import { COMMENT_MODE_OFF_MESSAGE, LOCKED_MESSAGE, NOTHING_SELECTED_MESSAGE, announce, announceItem, groupSelectedMessage, inGroupMessage, refuse, selectionCountMessage, toolNameMessage } from './announce.ts';
 import { afterMoveCanceled } from './aim.ts';
 import { listedPages, openPage } from './pages.ts';
 import { typeIntoWhole } from './whole-text.ts';
@@ -97,7 +97,9 @@ import { nudgePickedLayer, resizePickedLayer, settleLayerKeys } from './layer-pl
 import { toggleSelectionMark } from './text-marks.ts';
 import { maybeSession } from './session.ts';
 import { pressSelectAll, selectAllFromEditMenu } from '../lib/edit-menu.ts';
-import { groupKeyStep } from './group-keys.ts';
+import { groupKeyStep, returnGoesIntoGroup } from './group-keys.ts';
+import { hintKeyNames } from '../lib/item-hints.ts';
+import { screenSketchSummary } from '../lib/sketch-summary.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
 import { roomForNewItem } from './room.ts';
 import { announceZoom, setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
@@ -106,7 +108,7 @@ import { textSizeKeyStep } from '../lib/text-size-step.ts';
 import { pageZooms } from './page-zoom.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
 import { bowArrowByKeys, keyBentArrow, keyBowedArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
-import { noteHintUsed } from '../state/item-hints.ts';
+import { noteHintUsed, useCurrentItemHints } from '../state/item-hints.ts';
 import { useShortcutSheet } from './shortcut-sheet.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -408,25 +410,53 @@ export function editTargetFor(element: BoardElement): TextEditTarget | undefined
   }
 }
 
-/** Selects one item, brings it into view and says what it is. */
-export function focusItem(id: ElementId): void {
+/** The words said after an item reached in a group of `group` (none when it is alone, or was selected already). */
+function inGroupWords(element: BoardElement, group: ReadonlySet<ElementId>, before: readonly ElementId[]): string {
+  if (group.size < 2 || before.includes(element.id)) return '';
+  const tool = useTool.getState();
+  const readOnly = !canEditBoard();
+  const action = itemKeyAction(element, true, !readOnly);
+  const goesIn = returnGoesIntoGroup(boardElements(), element.id, group, {
+    commenting: tool.commentMode,
+    readOnly,
+    placing: ENTER_ADDS_TOOLS.has(tool.tool),
+    connecting: tool.tool === 'arrow' && isFramedBoxElement(element),
+    acts: action !== undefined && action !== 'play',
+  });
+  return inGroupMessage(group.size, goesIn ? hintKeyNames().enter : undefined);
+}
+
+/**
+ * Selects one item, brings it into view and says what it is (with a screen
+ * sketch's parts, a form answer's question) and its keys. With `groups`,
+ * its whole group is selected (the item first, so Return goes in from it)
+ * and said last.
+ */
+export function focusItem(id: ElementId, groups = false): void {
   const state = useBoard.getState();
   const element = state.byId.get(id);
   if (!element) return;
-  useSelection.getState().select([id]);
+  const before = useSelection.getState().ids;
+  const group = groups ? expandSelectionToGroups(boardElements(), new Set([id]), before) : new Set([id]);
+  const inGroup = inGroupWords(element, group, before);
+  useSelection.getState().select([id, ...[...group].filter((other) => other !== id)]);
   revealElements([element]);
-  announceItem(describeElement(element, state.byId, currentMeasures()), hintsForCurrentItem(id));
+  const hints = hintsForCurrentItem(id);
+  const extra = [screenSketchSummary(element), describeAnswer(element, boardElements()) ?? '', hints, inGroup];
+  announceItem(describeElement(element, state.byId, currentMeasures()), extra.filter((words) => words !== '').join(' '));
 }
 
-/** Walks the reading order; `false` past either end (the key then does its native thing). */
+/** Walks the reading order from the item the keyboard is on (else the selection); `false` past either end (the key then does its native thing). */
 function walkReadingOrder(backwards: boolean): boolean {
   const order = orderElementsForReading(boardElements(), currentMeasures()).map((element) => element.id);
-  const next = nextInReadingOrder(order, useSelection.getState().ids, backwards);
+  const selected = useSelection.getState().ids;
+  const current = useCurrentItemHints.getState().id;
+  const next = nextInReadingOrder(order, current !== null && selected.includes(current) ? [current] : selected, backwards);
   if (next === undefined) {
     if (useSelection.getState().ids.length > 0) useSelection.getState().clear();
     return false;
   }
-  focusItem(next);
+  focusItem(next, true);
   return true;
 }
 
@@ -435,7 +465,7 @@ function jumpReadingOrder(last: boolean): boolean {
   const order = orderElementsForReading(boardElements(), currentMeasures());
   const target = last ? order.at(-1) : order[0];
   if (!target) return false;
-  focusItem(target.id);
+  focusItem(target.id, true);
   return true;
 }
 
@@ -923,6 +953,7 @@ export function installKeyboard(): () => void {
       if (!session?.comments || !session.canComment) return;
       run();
       const tool = useTool.getState();
+      if (tool.commentMode) markCommentModeLeaving();
       if (session.shell) session.shell.requestCommentMode(!tool.commentMode);
       else tool.setCommentMode(!tool.commentMode);
       return;
@@ -971,8 +1002,13 @@ export function installKeyboard(): () => void {
   // The Edit menu's Select all picks every item, as ⌘A does.
   const apple = isApplePlatform();
   const stopEditMenuSelectAll = selectAllFromEditMenu(document, (focused) => pressSelectAll(focused, apple));
+  // Comment mode left by picking a tool in it (or the comment key) is said, after what the key itself says, unless the board sits in a nested frame.
+  const stopCommentModeOff = useTool.subscribe((state, previous) => {
+    if (previous.commentMode && !state.commentMode && commentModeLeftOnPurpose() && window.parent === window.top) queueMicrotask(() => announce(COMMENT_MODE_OFF_MESSAGE));
+  });
   return () => {
     stopEditMenuSelectAll();
+    stopCommentModeOff();
     window.removeEventListener('keydown', onBarEscape, true);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);

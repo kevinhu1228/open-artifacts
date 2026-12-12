@@ -40,7 +40,8 @@ export type ItemHintKey =
   | 'table'
   | 'sticker'
   | 'read'
-  | 'comment';
+  | 'comment'
+  | 'sketch';
 
 /** What an item is to its main key: its type, or a video picture or an item that links somewhere. */
 export type ItemHintKind = string;
@@ -170,10 +171,20 @@ export function itemHintTexts(names: HintKeyNames = hintKeyNames()): Readonly<Re
     sticker: `Press ${enter} to add the sticker, ${backToSelect}`,
     read: `Press ${leave}`,
     comment: `Press ${enter} to comment, Shift+${enter} for an empty spot, Tab for the next item, Escape to leave comment mode.`,
+    sketch: 'To change its words, ask the agent.',
   };
 }
 
 /** The DOM id of a hint's hidden text. */
 export function itemHintId(key: ItemHintKey): string {
   return `wb-item-hint-${key}`;
+}
+
+/** The DOM id of the hidden keys of typing in a note, shape or text. */
+export const TYPING_HINT_ID = 'wb-item-hint-typing';
+
+/** The keys of typing in a note, shape or text. */
+export function typingHintText(apple: boolean = isApplePlatform()): string {
+  const { enter } = hintKeyNames(apple);
+  return `${enter} starts a new line and Tab indents. Press Escape to finish, or ${apple ? 'Command Return' : 'Ctrl+Enter'} to finish and add the next one.`;
 }

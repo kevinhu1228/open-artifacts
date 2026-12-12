@@ -72,6 +72,7 @@ export function itemHintKeys(element: BoardElement): ItemHintKey[] {
   });
   const keys: ItemHintKey[] = main === undefined ? [] : [main];
   if (locked && !readOnly && !commentMode && !aiming) keys.push('unlock');
+  if (element.type === 'image' && element.sketchWords !== undefined && !readOnly && !commentMode && tool === 'select' && !aiming) keys.push('sketch');
   if (readOnly || commentMode || aiming || tool !== 'select' || !selected.has(element.id)) return keys;
   if (!used.resize && canResizeByKeys()) keys.push('resize');
   if (element.type === 'arrow' && !used.leave && arrowBow(element) !== undefined) keys.push('bend');

@@ -106,6 +106,8 @@ export type MediaRefusal =
   | 'upload_failed'
   | 'decode_failed'
   | 'svg_unreadable'
+  | 'svg_timeout'
+  | 'add_failed'
   | 'heic_unopened'
   | 'tiff_unopened';
 
@@ -143,6 +145,10 @@ export function mediaRefusalMessage(reason: MediaRefusal, video: boolean): strin
       return 'This file couldn’t be read as an image. Try another file.';
     case 'svg_unreadable':
       return 'This SVG couldn’t be read as an image. Try a PNG or JPEG instead.';
+    case 'svg_timeout':
+      return 'Reading this SVG took too long. Try a PNG or JPEG instead.';
+    case 'add_failed':
+      return video ? 'Couldn\u2019t add the video.' : 'Couldn\u2019t add the image.';
     case 'upload_failed':
       return video ? 'The video couldn’t be uploaded. Try again in a moment.' : 'The picture couldn’t be uploaded. Try again in a moment.';
   }
@@ -259,9 +265,33 @@ export interface PixelSize {
   h: number;
 }
 
+/** Reading an SVG gives up after this long (ms). */
+export const SVG_READ_MS = 20_000;
+
+/** Thrown when an SVG takes longer than {@link SVG_READ_MS} to read. */
+export class SvgReadTimeout extends Error {}
+
+/** Decodes `image`, giving up with {@link SvgReadTimeout} after `ms`. */
+function decodeWithin(image: HTMLImageElement, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new SvgReadTimeout('Reading the SVG took too long.')), ms);
+    image.decode().then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Decodes a picture (SVG through an `<img>`, which also works where `createImageBitmap` refuses SVG). */
 async function decodeImage(blob: Blob): Promise<ImageBitmap | HTMLImageElement> {
-  if (fileMimeType(blob as File) !== 'image/svg+xml') {
+  const svg = fileMimeType(blob as File) === 'image/svg+xml';
+  if (!svg) {
     try {
       return await createImageBitmap(blob);
     } catch {
@@ -273,7 +303,8 @@ async function decodeImage(blob: Blob): Promise<ImageBitmap | HTMLImageElement> 
     const image = new Image();
     image.decoding = 'async';
     image.src = url;
-    await image.decode();
+    if (svg) await decodeWithin(image, SVG_READ_MS);
+    else await image.decode();
     if (image.naturalWidth === 0 || image.naturalHeight === 0) {
       // An SVG without a size: draw it at a reasonable default.
       image.width = 800;
@@ -294,16 +325,22 @@ function closeSource(source: ImageBitmap | HTMLImageElement): void {
   if (!(source instanceof HTMLImageElement)) source.close();
 }
 
-/** Pixel size of a picture file, or `undefined` when it cannot be decoded. */
-export async function imagePixelSize(blob: Blob): Promise<PixelSize | undefined> {
+/** Pixel size of a picture file, `'svg_timeout'` when an SVG took too long to read, or `undefined` when it cannot be decoded. */
+export async function measureImage(blob: Blob): Promise<PixelSize | 'svg_timeout' | undefined> {
   try {
     const source = await decodeImage(blob);
     const size = sourceSize(source);
     closeSource(source);
     return size.w > 0 && size.h > 0 ? size : undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    return error instanceof SvgReadTimeout ? 'svg_timeout' : undefined;
   }
+}
+
+/** Pixel size of a picture file, or `undefined` when it cannot be decoded. */
+export async function imagePixelSize(blob: Blob): Promise<PixelSize | undefined> {
+  const size = await measureImage(blob);
+  return size === 'svg_timeout' ? undefined : size;
 }
 
 /** Draws a picture at most `maxEdge` pixels on its longest side. */

@@ -81,6 +81,25 @@ export interface ToolState {
 
 const pen = loadPenPrefs();
 
+/** Comment mode ending this soon after a tool was picked in it (or the comment key pressed) is said, ms. */
+export const COMMENT_MODE_TOOL_GRACE_MS = 700;
+
+let commentModeLeavingAt = Number.NEGATIVE_INFINITY;
+
+function clock(): number {
+  return typeof performance === 'undefined' ? Date.now() : performance.now();
+}
+
+/** Notes that comment mode is being left on purpose (a tool picked in it, the comment key): its end is then said. */
+export function markCommentModeLeaving(at: number = clock()): void {
+  commentModeLeavingAt = at;
+}
+
+/** Whether comment mode ending now was asked for a moment ago (see {@link markCommentModeLeaving}). */
+export function commentModeLeftOnPurpose(at: number = clock()): boolean {
+  return at - commentModeLeavingAt < COMMENT_MODE_TOOL_GRACE_MS;
+}
+
 export const useTool = create<ToolState>()((set, get) => ({
   tool: 'select',
   shapeKind: 'rect',
@@ -104,6 +123,7 @@ export const useTool = create<ToolState>()((set, get) => ({
     return tilt;
   },
   pick(pick, options) {
+    if (get().commentMode) markCommentModeLeaving();
     const next: Partial<ToolState> = { tool: pick.tool, sticky: options?.sticky ?? false, commentMode: false };
     if (pick.tool === 'shape' && pick.kind) {
       next.shapeKind = pick.kind;

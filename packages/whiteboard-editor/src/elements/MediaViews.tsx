@@ -35,6 +35,8 @@ import { boardLinkElement, boardLinkTarget, linkDisplayUrl, resolveAssetUrl } fr
 import { PassiveLink } from './PassiveLink.tsx';
 import { SketchWords } from './SketchWords.tsx';
 import { sketchAskId, sketchAskText, sketchNotDrawnText, sketchNotDrawnWhy } from '../lib/screen-sketch.ts';
+import { screenSketchSummary, sketchPartsId } from '../lib/sketch-summary.ts';
+import { useCurrentItemHints } from '../state/item-hints.ts';
 import { rotationStyle, type ViewStyle } from './style.ts';
 import {
   VIDEO_PLAY_ATTRIBUTE,
@@ -135,7 +137,10 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
   const notDrawn = sketchNotDrawnWhy(element);
   const commenting = useTool((state) => state.commentMode);
   const askId = notDrawn !== undefined && !commenting && (maybeSession()?.canEdit ?? false) ? sketchAskId(element.id) : undefined;
-  const describedBy = [item['aria-describedby'], askId].filter((id) => id !== undefined).join(' ');
+  const current = useCurrentItemHints((state) => state.id === element.id);
+  const parts = current ? screenSketchSummary(element) : '';
+  const partsId = parts !== '' ? sketchPartsId(element.id) : undefined;
+  const describedBy = [partsId, item['aria-describedby'], askId].filter((id) => id !== undefined).join(' ');
   return (
     <div
       {...item}
@@ -147,6 +152,7 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
     >
       <div className="wb-image-clip">{media}</div>
       {element.sketch !== undefined ? <SketchWords element={element} style={look.style} scheme={scheme} /> : null}
+      {partsId !== undefined ? <span id={partsId} hidden>{parts}</span> : null}
       {notDrawn !== undefined ? (
         <div className="wb-sketch-not-drawn" aria-hidden="true">
           <span>{sketchNotDrawnText(notDrawn)}</span>

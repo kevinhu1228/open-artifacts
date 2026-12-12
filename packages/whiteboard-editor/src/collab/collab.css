@@ -400,7 +400,8 @@
   color: rgb(255 255 255 / 0.7);
 }
 
-.wb-own-chat-hint {
+.wb-own-chat-hint,
+.wb-own-chat-away {
   position: absolute;
   top: 100%;
   left: 0;
@@ -409,6 +410,12 @@
   font: 400 11px/16px var(--wb-face);
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* The keyboard left the line: how to get back to it shows instead of what Return does. */
+.wb-own-chat:is(:focus-within, [data-fading]) .wb-own-chat-away,
+.wb-own-chat:not(:focus-within) .wb-own-chat-hint {
+  display: none;
 }
 
 /* Comment pins */
