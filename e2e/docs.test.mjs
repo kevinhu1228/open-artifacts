@@ -1055,6 +1055,76 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('a right-click on a chip offers Copy, Duplicate and Delete chip; a chip only a suggestion adds is not duplicated; a chip gone while its menu was open is left alone', T, async () => {
+    const root = path.join(tmpDir('docs-chip-menu'), 'chips');
+    const source = path.join(tmpDir('docs-chip-menu-src'), 'chips.md');
+    fs.writeFileSync(source, '# Chips\n\nDue  or later.\n\nThe last line.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Chips'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'insert', target: { kind: 'find', text: 'Due ' }, side: 'after', source: { markdown: '<?oa block d?>', blocks: { d: { type: 'date', value: '2026-12-01' } } } }] })]);
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'insert', target: { kind: 'find', text: 'The last line.' }, side: 'after', source: { markdown: ' Moved to <?oa block e?>.', blocks: { e: { type: 'date', value: '2026-12-24' } } } }] })]);
+    const dates = async () => [...(await ctx.cli.run(['read', root, tab, '--view'])).stdout.matchAll(/<date [^>]*ts='([0-9-]+)'/g)].map(match => match[1]);
+    assert.deepEqual(await dates(), ['2026-12-01', '2026-12-24']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const inFrame = body => `(document => ${body})(document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument)`;
+    const menuItem = words => `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
+    const notice = inFrame(`document.querySelector('[data-suggest-notice]')?.textContent ?? ''`);
+    const chip = value => `[...document.querySelectorAll('.doc-text .doc-date')].find(chip => chip.dataset.date === ${JSON.stringify(value)})`;
+    try {
+      const page = await browser.load(url, { ready: textIn('The last line.'), ignore: [/\/favicon\.ico$/] });
+      const center = async element => {
+        let point;
+        assert.ok(await until(async () => (point = await page.evaluate(`(() => {
+          const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
+          const rect = (document => (${element})?.getBoundingClientRect())(frame?.contentDocument);
+          const outer = frame?.getBoundingClientRect();
+          return rect?.width ? [outer.x + rect.x + rect.width / 2, outer.y + rect.y + rect.height / 2] : null;
+        })()`))), 'Missing ' + element);
+        return point;
+      };
+      const openMenu = async element => {
+        await page.rightClick(...(await center(element)));
+        assert.ok(await page.waitFor(inFrame(`!!${menuItem('Copy')} && !!${menuItem('Duplicate')} && !!${menuItem('Delete chip')}`), 5000), 'a right-click on the chip opens its menu');
+      };
+
+      await openMenu(chip('2026-12-01'));
+      await clickInEditor(page, menuItem('Duplicate'));
+      assert.ok(await until(async () => (await dates()).join() === '2026-12-01,2026-12-01,2026-12-24', 8000), `not duplicated: ${await dates()}`);
+
+      // A chip only a suggestion adds: nothing is duplicated, and that is said.
+      await openMenu(chip('2026-12-24'));
+      await clickInEditor(page, menuItem('Duplicate'));
+      assert.ok(await page.waitFor(`(${notice}).includes('That chip is part of a pending suggestion, so it wasn')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.deepEqual(await dates(), ['2026-12-01', '2026-12-01', '2026-12-24']);
+
+      // Copy selects the chip; when the browser will not copy from the menu, that is said.
+      await page.evaluate(inFrame(`(document.execCommand = () => false, true)`));
+      await openMenu(chip('2026-12-01'));
+      await clickInEditor(page, menuItem('Copy'));
+      assert.ok(await page.waitFor(`(${notice}).includes('The browser would not copy from that menu')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      assert.ok(await page.waitFor(inFrame(`!!document.querySelector('.doc-text .doc-date.doc-selected')`), 5000), 'the chip is not selected');
+
+      await openMenu(chip('2026-12-01'));
+      await clickInEditor(page, menuItem('Delete chip'));
+      assert.ok(await until(async () => (await dates()).join() === '2026-12-01,2026-12-24', 8000), `not deleted: ${await dates()}`);
+
+      // The chip goes while its menu is open: the item does nothing and says so.
+      await openMenu(chip('2026-12-01'));
+      const line = /<paragraph id='([^']+)'[^>]*><t id='[^']+'>Due <\/t><date/.exec((await ctx.cli.run(['read', root, tab, '--view'])).stdout)?.[1];
+      assert.ok(line, 'the line with the chip has no id');
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'blocks', ids: [line] }, source: { markdown: 'By the end of the year.' }, force: true }] })]);
+      assert.ok(await page.waitFor(inFrame(`[...document.querySelectorAll('.doc-text p')].some(p => p.textContent === 'By the end of the year.')`), 10000), 'the agent\u2019s edit did not show');
+      await clickInEditor(page, menuItem('Delete chip'));
+      assert.ok(await page.waitFor(`(${notice}).includes('That chip was removed or changed while the menu was open')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      assert.deepEqual(await dates(), ['2026-12-24']);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a kept crop swaps the picture for a file of just the cropped part; cropping again starts from the whole picture', T, async () => {
     const root = path.join(tmpDir('docs-crop'), 'crop');
     const source = path.join(tmpDir('docs-crop-src'), 'crop.md');
