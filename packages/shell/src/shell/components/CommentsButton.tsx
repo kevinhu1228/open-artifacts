@@ -5,7 +5,10 @@ import { t } from '../../lib/i18n.ts';
 import { useShell } from '../store.ts';
 import { useAgentName } from '../hooks.ts';
 import { whyText } from '../labels.ts';
-import { actionOf, commentsButtonOf, countText, showsComments } from '../model.ts';
+import { actionOf, commentPinsRow, commentsButtonOf, commentsViewOnly, countText, showsComments } from '../model.ts';
+
+/** Why Show / Hide comment pins is off. */
+const PINS_OFF = { commenting: 'pinsAlwaysShow', writing: 'finishCommentFirst', saving: 'availableOnceSaved' } as const;
 
 /**
  * The comments button: comment mode on and off, a filled bubble
@@ -13,8 +16,11 @@ import { actionOf, commentsButtonOf, countText, showsComments } from '../model.t
  * comments wait ("Comment, N open"), and a dot with ", new activity" while
  * the page says the viewer has comment news they have not looked at; and a
  * caret whose menu shows the comments list ("Show all comments N") or hides
- * it ("Hide comments"). Where the page's button only shows and hides the
- * list, it is one "Comments" button, filled while the list is open.
+ * it ("Hide comments"), and Show / Hide comment pins where the page lets its
+ * pins be hidden outside comment mode. Where the page's button only shows
+ * and hides the list, it is one "Comments" button, filled while the list is
+ * open. Where the page says the viewer may only read the comments
+ * (view-only access), the button and its caret are off, saying why.
  */
 export function CommentsButton({ comments, command, readOnly = false, disabled = false }: {
   comments: ChromeReport['comments'];
@@ -33,7 +39,9 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
   const waiting = !listOnly && !on && count > 0;
   const unread = comments.unread === true;
   const said = listOnly ? t('comments') : on ? t('doneCommenting') : count > 0 && !comments.open ? t('commentCount', { count: countText(count) }) : t('comments');
-  const blocked = comments.blocked ? (comments.blocked === 'older_version' ? t('cantCommentOlderVersion') : whyText(comments.blocked, agent) ?? null) : null;
+  const viewOnly = commentsViewOnly(comments);
+  const blocked = viewOnly ? t('commentingViewOnly') : comments.blocked ? (comments.blocked === 'older_version' ? t('cantCommentOlderVersion') : whyText(comments.blocked, agent) ?? null) : null;
+  const pins = commentPinsRow(comments);
   const tip = blocked ?? (unread ? t('newActivity', { label: said }) : said);
   return (
     <span data-comments-button="" className="inline-flex items-center">
@@ -65,7 +73,7 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
           <button
             type="button"
             aria-label={t('commentOptions')}
-            disabled={disabled}
+            disabled={disabled || viewOnly}
             title={t('commentOptions')}
             className="-ml-0.5 inline-flex h-8 w-5 shrink-0 items-center justify-center rounded-control text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent data-[popup-open]:bg-hover"
           >
@@ -91,6 +99,16 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
                 </>
               ) : null}
             </span>
+          </MenuItem>
+        )}
+        {pins && (
+          <MenuItem
+            disabled={pins.off !== undefined}
+            title={pins.off === undefined ? undefined : t(PINS_OFF[pins.off])}
+            description={pins.off === undefined ? undefined : t(PINS_OFF[pins.off])}
+            onSelect={() => command({ cmd: 'comment_pins', show: pins.show })}
+          >
+            {pins.show ? t('showCommentPins') : t('hideCommentPins')}
           </MenuItem>
         )}
       </Menu>}

@@ -241,6 +241,12 @@ export const ALIGN_ACTION_LABELS = {
   bottom: { name: 'Align bottom', said: 'Aligned bottom' },
 } as const;
 
+/** Names of the distribute commands and what is said after each. */
+export const DISTRIBUTE_ACTION_LABELS = {
+  x: { name: 'Distribute horizontally', said: 'Distributed horizontally' },
+  y: { name: 'Distribute vertically', said: 'Distributed vertically' },
+} as const;
+
 /** What a color change applies to, as spoken. */
 export const COLOR_TARGET_LABELS = { fill: 'Fill', ink: 'Ink', line: 'Line', outline: 'Border', text: 'Text' } as const;
 

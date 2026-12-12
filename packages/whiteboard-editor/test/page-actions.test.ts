@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { boardPages, createCommandHistory, isPageId, normalizePages, pageOf, type Board, type BoardElement } from '@openartifactsai/whiteboard-core';
-import { PAGE_MESSAGES, addPage, deletePage, movePage, movePageTo, openPage, pageMoves, pageStays, renamePage, sendSelectionToPage, setPageHistory } from '../src/services/pages.ts';
+import { PAGE_MESSAGES, addPage, copiedPageName, deletePage, duplicatePage, movePage, movePageTo, openPage, pageMoves, pageStays, renamePage, sendSelectionToPage, setPageHistory } from '../src/services/pages.ts';
 import { useSelection } from '../src/state/selection.ts';
 import { onAnnouncement } from '../src/services/announce.ts';
 import { EMPTY_BOARD, changeBoard, setBoardSink, setBoardSnapshot, useBoard } from '../src/state/board.ts';
@@ -195,6 +195,59 @@ describe('page actions', () => {
     history.undo();
     assert.deepEqual(names(), ['One']);
     assert.equal(useBoard.getState().page, 'p1');
+  });
+
+  it('duplicates a page right after it, unlocked and regrouped, opens the copy, and takes it back on undo', () => {
+    addPage();
+    setBoardSnapshot({
+      ...useBoard.getState().whole,
+      content: {
+        ...useBoard.getState().whole.content,
+        elements: [
+          shape('a'),
+          shape('b', { text: '', locked: true, groups: ['g'] }),
+          shape('c', { text: '', groups: ['g'] }),
+          { id: 'bc', type: 'arrow', from: 'b', to: 'c', head: 'end', dash: false, color: 'ink' },
+        ],
+        paged: { b: 'p2', c: 'p2', bc: 'p2' },
+      },
+    });
+    openPage('p1');
+    assert.equal(duplicatePage('p2'), true);
+    assert.deepEqual(names(), ['One', 'Two', 'Two copy', 'Page 3']);
+    const copy = boardPages(useBoard.getState().whole.content).find((page) => page.name === 'Two copy')!;
+    assert.equal(useBoard.getState().page, copy.id);
+    assert.ok(said.includes(PAGE_MESSAGES.duplicated('Two')));
+    const copies = useBoard.getState().board.content.elements;
+    assert.equal(copies.length, 3);
+    assert.ok(copies.every((element) => !['b', 'c', 'bc'].includes(element.id) && element.locked === undefined));
+    const [b, c, arrow] = copies;
+    assert.ok(b?.groups?.length === 1 && b.groups[0] !== 'g' && c?.groups?.[0] === b.groups[0], 'the copies share a new group');
+    assert.ok(arrow?.type === 'arrow' && arrow.from === b.id && arrow.to === c.id, 'the copied arrow joins the copies');
+    history.undo();
+    assert.deepEqual(names(), ['One', 'Two', 'Page 3']);
+    assert.equal(useBoard.getState().whole.content.elements.length, 4);
+    history.redo();
+    assert.deepEqual(names(), ['One', 'Two', 'Two copy', 'Page 3']);
+    assert.equal(useBoard.getState().whole.content.elements.length, 7);
+  });
+
+  it('keeps a duplicated page that someone added to when its duplicating is undone', () => {
+    setBoardSnapshot({ ...useBoard.getState().whole, content: { ...useBoard.getState().whole.content, elements: [shape('a', { text: '' }), shape('b'), shape('c')] } });
+    assert.equal(duplicatePage('p1'), true);
+    changeBoard((board) => ({ ...board, content: { ...board.content, elements: [...board.content.elements, shape('n')] } }), { history: false });
+    history.undo();
+    assert.deepEqual(names(), ['One', 'One copy', 'Two']);
+    assert.ok(said.includes(PAGE_MESSAGES.filled));
+  });
+
+  it('names a copy after the page without its copy ending, numbered when taken', () => {
+    assert.equal(copiedPageName('Plan', []), 'Plan copy');
+    assert.equal(copiedPageName('Plan copy', ['Plan copy']), 'Plan copy 2');
+    assert.equal(copiedPageName('Plan copy 2', ['Plan copy', 'Plan copy 2', 'Plan copy 3']), 'Plan copy 4');
+    assert.equal(copiedPageName('x'.repeat(120), []), `${'x'.repeat(110)} copy`);
+    assert.equal(copiedPageName('A copywriter', []), 'A copywriter copy');
+    assert.equal(copiedPageName('Plan copy 2b', []), 'Plan copy 2b copy');
   });
 
   it('names the button with the open page and the count', () => {

@@ -245,8 +245,15 @@ export interface ChromeReport {
    *
    * `blocked`: why nothing can be commented on just now (`older_version`: an earlier version is shown); the Shell
    * disables its comments button and says why.
+   *
+   * `viewOnly`: the viewer may read the comments but not write them (view-only access); the Shell disables its
+   * comments button and the menu beside it, saying why.
+   *
+   * `pins`: whether the page's comment pins show outside comment mode, for a page that lets them be hidden; the Shell
+   * then offers Show / Hide comment pins, sending `comment_pins`. `pinsHeld`: why that waits just now, a comment
+   * being written (`writing`) or a change to the comments on its way (`saving`).
    */
-  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean; blocked?: ChromeWhy };
+  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean; blocked?: ChromeWhy; viewOnly?: boolean; pins?: 'shown' | 'hidden'; pinsHeld?: 'writing' | 'saving' };
   agent?: { available: boolean; listening: boolean; busy: boolean };
   /** The page has a version history panel. */
   history?: boolean;
@@ -313,6 +320,8 @@ export type ChromeCommand =
   | { cmd: 'goto_anchor'; hash: string }
   | { cmd: 'comments_mode'; on?: boolean; anchor?: string }
   | { cmd: 'comments_list'; open?: boolean }
+  /** Shows or hides the page's comment pins outside comment mode (a page that reports `comments.pins`). */
+  | { cmd: 'comment_pins'; show: boolean }
   | { cmd: 'history' }
   | { cmd: 'exports'; id: string }
   | { cmd: 'export'; label: string }

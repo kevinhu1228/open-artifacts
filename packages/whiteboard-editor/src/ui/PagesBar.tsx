@@ -27,6 +27,7 @@ import {
   PAGE_MESSAGES,
   addPage,
   deletePage,
+  duplicatePage,
   listedPages,
   movePageTo,
   openPage,
@@ -398,6 +399,7 @@ export function PagesBar() {
                     focusRow(page.id);
                   }}
                   onAddUnder={() => add(page.id)}
+                  onDuplicate={picked(() => void duplicatePage(page.id))}
                   onCopyLink={picked(() => void copyPageLink(page.id))}
                   onCard={picked(() => addPageCard(page.id))}
                   onMove={(place, says) => move(page, place, says)}
@@ -487,6 +489,7 @@ interface PageRowProps {
   /** The new name, or `undefined` when renaming was cancelled. */
   onRenamed(name: string | undefined): void;
   onAddUnder(): void;
+  onDuplicate(): void;
   onCopyLink(): void;
   onCard(): void;
   onMove(place: PagePlace, says?: string): void;
@@ -629,10 +632,14 @@ function PageRow(props: PageRowProps) {
           ) : (
             <>
               <ChromeMenuItem onSelect={props.onRename}>{PAGE_MESSAGES.rename}</ChromeMenuItem>
+              <ChromeMenuItem disabled={full} reason={full ? PAGE_MESSAGES.full : undefined} onSelect={props.onDuplicate}>
+                {PAGE_MESSAGES.duplicate}
+              </ChromeMenuItem>
+              <ChromeMenuItem onSelect={props.onCopyLink}>{PAGE_MESSAGES.copyLink}</ChromeMenuItem>
+              <ChromeMenuSeparator />
               <ChromeMenuItem disabled={full} reason={full ? PAGE_MESSAGES.full : undefined} onSelect={props.onAddUnder}>
                 {PAGE_MESSAGES.addUnder}
               </ChromeMenuItem>
-              <ChromeMenuItem onSelect={props.onCopyLink}>{PAGE_MESSAGES.copyLink}</ChromeMenuItem>
               {open ? null : <ChromeMenuItem onSelect={props.onCard}>{PAGE_MESSAGES.addCard}</ChromeMenuItem>}
               {anyMove ? (
                 <>

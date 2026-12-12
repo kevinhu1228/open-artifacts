@@ -4,6 +4,7 @@
  *
  * ```
  * .wb-root
+ *   BoardStop                        the board's entry stop in the tab order
  *   BoardContextMenu                 right-click / long-press menus
  *     BoardSurface
  *       camera layer (board units)   ElementsLayer, UploadPlaceholders, CollabBoardLayer, NextItemOffer
@@ -23,6 +24,7 @@ import { VideoShrinkNotice } from '@openartifactsai/editor-kit/video-shrink/noti
 import { EmptyState } from '@openartifactsai/ui';
 import { LoaderCircle, TriangleAlert } from 'lucide-react';
 import { BoardSurface } from './canvas/BoardSurface.tsx';
+import { BoardStop } from './canvas/BoardStop.tsx';
 import { CollabBoardLayer, CollabChrome, CollabOverlay, UploadPlaceholders } from './collab/index.ts';
 import { JumpFlash } from './ui/JumpChrome.tsx';
 import { ZoomSheet } from './canvas/ZoomSheet.tsx';
@@ -147,6 +149,8 @@ export function App() {
     <div className="wb-root">
       <BoardNotices />
       <div inert={!revealed} className="contents">
+        {/* Beside the surface, not in it: focus handed back to the surface must not land on the stop. */}
+        <BoardStop />
         <BoardContextMenu>
           <BoardSurface
             overlay={ready ? <><SelectionOverlay /><CollabOverlay /><JumpFlash /><ZoomSheet /></> : null}

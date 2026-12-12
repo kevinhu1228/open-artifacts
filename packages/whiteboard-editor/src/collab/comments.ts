@@ -29,6 +29,7 @@ import { revealBox } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
 import { isPinching, panToPoint } from '../services/viewport.ts';
 import { onShellCommand, setShellReport } from '../services/shell.ts';
+import { loadPinsChoice, pinsChoiceWord, setPinsHidden, usePinsChoice } from './pins-choice.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
@@ -321,11 +322,28 @@ function watchCommentPresses(): () => void {
   };
 }
 
+/** Why the pins choice waits: a change to the comments on its way, or a comment being written. */
+function pinsHeld(): 'saving' | 'writing' | undefined {
+  const { writing, statusChange, draft } = useComments.getState();
+  if (writing.length > 0 || statusChange !== null) return 'saving';
+  return draft === null ? undefined : 'writing';
+}
+
 /** Reports the comment state to the Shell. */
 function reportToShell(): void {
   const { available, listOpen, threads } = useComments.getState();
+  const held = pinsHeld();
   setShellReport({
-    comments: { available, on: useTool.getState().commentMode, open: listOpen, count: openMessageCount(threads), pageButton: false },
+    comments: {
+      available,
+      on: useTool.getState().commentMode,
+      open: listOpen,
+      count: openMessageCount(threads),
+      pageButton: false,
+      ...(available && !boardComments.canComment() ? { viewOnly: true } : {}),
+      pins: pinsChoiceWord(),
+      ...(held === undefined ? {} : { pinsHeld: held }),
+    },
   });
 }
 
@@ -337,6 +355,8 @@ export function startComments(): () => void {
   const comments = maybeSession()?.comments ?? null;
   const stops: Array<() => void> = [startWordPick(), startCommentInk()];
   useComments.setState({ on: useTool.getState().commentMode });
+  loadPinsChoice();
+  stops.push(usePinsChoice.subscribe(reportToShell));
   if (comments) {
     void boardComments.start(comments);
     stops.push(() => boardComments.stop());
@@ -362,7 +382,8 @@ export function startComments(): () => void {
   );
   stops.push(
     useComments.subscribe((state, previous) => {
-      if (state.threads !== previous.threads || state.listOpen !== previous.listOpen || state.available !== previous.available) reportToShell();
+      const held = state.draft !== previous.draft || state.writing !== previous.writing || state.statusChange !== previous.statusChange;
+      if (state.threads !== previous.threads || state.listOpen !== previous.listOpen || state.available !== previous.available || held) reportToShell();
     }),
   );
   stops.push(
@@ -373,6 +394,9 @@ export function startComments(): () => void {
         useTool.getState().setCommentMode(on);
       } else if (command.cmd === 'comments_list') {
         useComments.getState().setListOpen(command.open ?? !useComments.getState().listOpen);
+      } else if (command.cmd === 'comment_pins' && typeof command.show === 'boolean') {
+        // Not taken in comment mode (every pin shows), nor while a comment is being written or a change is on its way.
+        if (!useTool.getState().commentMode && pinsHeld() === undefined) setPinsHidden(!command.show);
       }
     }),
   );

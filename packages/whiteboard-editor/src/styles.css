@@ -177,6 +177,19 @@ body {
   box-shadow: inset 0 0 0 2px var(--color-chrome-accent);
 }
 
+/* The board's entry stop lies over the board without taking presses; the board's edge shows while it has the keyboard. */
+.wb-stop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  outline: none;
+}
+
+.wb-stop:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--color-chrome-accent);
+}
+
 .wb-grid {
   position: absolute;
   inset: 0;

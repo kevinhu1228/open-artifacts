@@ -142,6 +142,8 @@ export const HtmlView = memo(function HtmlView({ element }: { element: HtmlEleme
             hint="<!doctype html>…"
             className="wb-edit-mono"
           />
+        ) : element.html.trim() === '' ? (
+          <div className="wb-html-empty">{`Double-click or press ${enterKeyLabel()} to paste HTML`}</div>
         ) : (
           <EmbedFrame element={element} title={title} />
         )}

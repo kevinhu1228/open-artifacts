@@ -138,6 +138,8 @@ export interface MenuItemProps {
   danger?: boolean;
   /** Shown on hover: why a disabled row is unavailable, for one. */
   title?: string;
+  /** Read after the row's name and never shown: why a disabled row is unavailable, for one. */
+  description?: string;
   /** The menu stays open and the row keeps focus, for an action pressed several times in a row. */
   stays?: boolean;
   /** The one picked last: marked as current. */
@@ -147,13 +149,14 @@ export interface MenuItemProps {
 }
 
 /** One action row. The rest of a double click on it does not reach what the closed menu uncovers. */
-export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, stays = false, current, data }: MenuItemProps) {
+export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, description, stays = false, current, data }: MenuItemProps) {
   const chord = menuChordParts(keys, hintOnly);
   return (
     <BaseMenu.Item
       className={cn(MENU_ITEM_CLASS, danger && 'text-danger', current && 'bg-accent-soft')}
       disabled={disabled}
       title={title}
+      aria-description={description}
       closeOnClick={!stays}
       onClick={(event) => {
         const row = event.currentTarget;

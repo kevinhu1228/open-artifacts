@@ -35,6 +35,8 @@ import {
   applyResizeDrag,
   captureRotationStart,
   collectMoveIds,
+  distributeOffsets,
+  distributeSelection,
   elementsToCopy,
   findFreePasteOffset,
   idsTakenAlong,
@@ -291,6 +293,29 @@ describe('selection', () => {
     assert.equal(moved.x, 0);
     assert.equal(moved.tilt, 0);
     assert.equal(alignSelection(content, new Set(['a']), 'left'), undefined);
+  });
+
+  it('spreads boxes at equal gaps between the outermost two', () => {
+    const boxes = [
+      { x: 0, y: 0, w: 100, h: 50 },
+      { x: 500, y: 0, w: 100, h: 50 },
+      { x: 120, y: 0, w: 60, h: 50 },
+      { x: 150, y: 0, w: 40, h: 50 },
+    ];
+    // Free length 600 - 300 = 300 over three gaps: 100 each, laid out by center.
+    assert.deepEqual(distributeOffsets('x', boxes), [[0, 0], [0, 0], [80, 0], [210, 0]]);
+    assert.deepEqual(distributeOffsets('y', boxes.slice(0, 2)), [[0, 0], [0, 0]]);
+  });
+
+  it('distributes units vertically, only along that axis, and says nothing moved when already even', () => {
+    const content: BoardContent = { elements: [note('a', 0, 0), note('b', 40, 100), note('c', 80, 600)] };
+    const result = distributeSelection(content, new Set(['a', 'b', 'c']), 'y')!;
+    const middle = result.after.elements[1] as NoteElement;
+    assert.equal(middle.x, 40);
+    assert.equal(middle.y, 300);
+    assert.deepEqual([...result.scope], ['b']);
+    assert.equal(distributeSelection(result.after, new Set(['a', 'b', 'c']), 'y'), undefined);
+    assert.equal(distributeSelection(content, new Set(['a']), 'y'), undefined);
   });
 
   it('steps a pasted section clear of an existing one', () => {

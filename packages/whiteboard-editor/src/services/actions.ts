@@ -23,6 +23,7 @@ import {
   MAX_BOARD_ELEMENTS,
   TABLE_LIMITS,
   alignSelection,
+  distributeSelection,
   imageAltText,
   isSvgBase64DataUrl,
   sanitizeAltText,
@@ -63,6 +64,7 @@ import {
   topLevelSelectedIds,
   withoutLockedIds,
   type AlignEdge,
+  type DistributeAxis,
   type ArrowHeadKind,
   type ArrowLineStyle,
   type ArrowRoute,
@@ -91,6 +93,7 @@ import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import {
   ALIGN_ACTION_LABELS,
+  DISTRIBUTE_ACTION_LABELS,
   ALREADY_ALIGNED_MESSAGE,
   ALT_TEXT_MESSAGES,
   ARRANGE_MESSAGES,
@@ -421,6 +424,19 @@ export function alignSelectionTo(edge: AlignEdge): boolean {
   if (result === undefined) return refuse(ALREADY_ALIGNED_MESSAGE);
   if (!editContent((content) => alignSelection(content, ids, edge, measures)?.after ?? content, { label: ALIGN_ACTION_LABELS[edge].name })) return false;
   announce(ALIGN_ACTION_LABELS[edge].said);
+  return true;
+}
+
+/** Spreads the selection's units at equal gaps along an axis; says so even when they already were. */
+export function distributeSelectionAlong(axis: DistributeAxis): boolean {
+  if (!ensureEditable()) return false;
+  const ids = withoutLockedIds(boardElements(), selectedIds());
+  if (ids.size === 0) return refuse(selectedIds().size > 0 ? LOCKED_MESSAGE : NOTHING_SELECTED_MESSAGE);
+  const measures = currentMeasures();
+  if (distributeSelection(useBoard.getState().board.content, ids, axis, measures) !== undefined) {
+    if (!editContent((content) => distributeSelection(content, ids, axis, measures)?.after ?? content, { label: DISTRIBUTE_ACTION_LABELS[axis].name })) return false;
+  }
+  announce(DISTRIBUTE_ACTION_LABELS[axis].said);
   return true;
 }
 

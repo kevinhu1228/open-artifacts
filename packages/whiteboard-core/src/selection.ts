@@ -257,6 +257,78 @@ export function alignmentUnits(elements: readonly BoardElement[], selectedIds: R
     });
 }
 
+/** The axis a selection spreads along. */
+export type DistributeAxis = 'x' | 'y';
+
+/**
+ * How far each box moves so the boxes sit at equal gaps along `axis`: the
+ * two outermost by center keep their place, those between are laid out in
+ * center order. No moves with fewer than three boxes.
+ */
+export function distributeOffsets(axis: DistributeAxis, boxes: readonly Box[]): Array<readonly [number, number]> {
+  const moves: Array<readonly [number, number]> = boxes.map(() => [0, 0]);
+  const near = (box: Box): number => (axis === 'x' ? box.x : box.y);
+  const span = (box: Box): number => (axis === 'x' ? box.w : box.h);
+  const order = [...boxes.keys()].sort((a, b) => near(boxes[a]!) + span(boxes[a]!) / 2 - (near(boxes[b]!) + span(boxes[b]!) / 2));
+  const first = boxes[order[0] ?? -1];
+  const last = boxes[order[order.length - 1] ?? -1];
+  if (boxes.length < 3 || first === undefined || last === undefined) return moves;
+  const filled = boxes.reduce((sum, box) => sum + span(box), 0);
+  const gap = (near(last) + span(last) - near(first) - filled) / (boxes.length - 1);
+  let edge = near(first) + span(first) + gap;
+  for (const index of order.slice(1, -1)) {
+    const box = boxes[index]!;
+    const shift = edge - near(box);
+    moves[index] = axis === 'x' ? [shift, 0] : [0, shift];
+    edge += span(box) + gap;
+  }
+  return moves;
+}
+
+/**
+ * Moves each unit by its offset (a lone tilted note is straightened, free
+ * arrow ends ride along once). `undefined` when nothing changes; otherwise
+ * the content and the ids touched.
+ */
+function shiftUnits<T extends BoardContent>(
+  content: T,
+  units: readonly AlignmentUnit[],
+  offsets: ReadonlyArray<readonly [number, number]>,
+): { after: T; scope: Set<ElementId> } | undefined {
+  const movedEnds = new Set<string>();
+  const scope = new Set<ElementId>();
+  const freeEnds = (arrowId: ElementId, ends: ArrowEndMoves): ArrowEndMoves => {
+    const free: ArrowEndMoves = {};
+    for (const side of ['from', 'to'] as const) {
+      const end = ends[side];
+      if (end === undefined || movedEnds.has(arrowId + ' ' + side)) continue;
+      free[side] = end;
+      movedEnds.add(arrowId + ' ' + side);
+    }
+    return free;
+  };
+  let next = content;
+  units.forEach(({ own, ids, frames }, index) => {
+    const onlyId = own.length === 1 ? own[0] : undefined;
+    const single = content.elements.find((element) => element.id === onlyId);
+    if (single?.type === 'note' && single.tilt !== 0) {
+      next = patchElement(next, single.id, { tilt: 0 });
+      scope.add(single.id);
+    }
+    const carriedEnds: CarriedArrowEnds = new Map(
+      [...carriedArrowEnds(content.elements, ids, frames)].flatMap(([arrowId, ends]) => {
+        const free = freeEnds(arrowId, ends);
+        return (free.from ?? free.to) ? [[arrowId, free] as const] : [];
+      }),
+    );
+    const [dx, dy] = offsets[index] ?? [0, 0];
+    if (Math.abs(dx) < ALIGN_EPSILON && Math.abs(dy) < ALIGN_EPSILON) return;
+    next = translateElements(next, ids, carriedEnds, dx, dy);
+    for (const id of [...ids, ...carriedEnds.keys()]) scope.add(id);
+  });
+  return scope.size === 0 ? undefined : { after: next, scope };
+}
+
 /**
  * Aligns the selection's units to an edge or center line of their bounds
  * (a lone tilted note is straightened). `undefined` when fewer than two
@@ -271,38 +343,23 @@ export function alignSelection<T extends BoardContent>(
   const units = alignmentUnits(content.elements, selectedIds, measures);
   const bounds = unionBounds(units.map((unit) => unit.box));
   if (units.length < 2 || bounds === undefined) return undefined;
-  const movedEnds = new Set<string>();
-  const scope = new Set<ElementId>();
-  const freeEnds = (arrowId: ElementId, ends: ArrowEndMoves): ArrowEndMoves => {
-    const free: ArrowEndMoves = {};
-    for (const side of ['from', 'to'] as const) {
-      const end = ends[side];
-      if (end === undefined || movedEnds.has(arrowId + ' ' + side)) continue;
-      free[side] = end;
-      movedEnds.add(arrowId + ' ' + side);
-    }
-    return free;
-  };
-  let next = content;
-  for (const { box, own, ids, frames } of units) {
-    const onlyId = own.length === 1 ? own[0] : undefined;
-    const single = content.elements.find((element) => element.id === onlyId);
-    if (single?.type === 'note' && single.tilt !== 0) {
-      next = patchElement(next, single.id, { tilt: 0 });
-      scope.add(single.id);
-    }
-    const carriedEnds: CarriedArrowEnds = new Map(
-      [...carriedArrowEnds(content.elements, ids, frames)].flatMap(([arrowId, ends]) => {
-        const free = freeEnds(arrowId, ends);
-        return (free.from ?? free.to) ? [[arrowId, free] as const] : [];
-      }),
-    );
-    const [dx, dy] = ALIGN_OFFSETS[edge](box, bounds);
-    if (Math.abs(dx) < ALIGN_EPSILON && Math.abs(dy) < ALIGN_EPSILON) continue;
-    next = translateElements(next, ids, carriedEnds, dx, dy);
-    for (const id of [...ids, ...carriedEnds.keys()]) scope.add(id);
-  }
-  return scope.size === 0 ? undefined : { after: next, scope };
+  return shiftUnits(content, units, units.map((unit) => ALIGN_OFFSETS[edge](unit.box, bounds)));
+}
+
+/**
+ * Spreads the selection's units at equal gaps along `axis`, the outermost
+ * two staying put ({@link distributeOffsets}). `undefined` when fewer than
+ * two units or nothing changes; otherwise the content and the ids touched.
+ */
+export function distributeSelection<T extends BoardContent>(
+  content: T,
+  selectedIds: ReadonlySet<ElementId>,
+  axis: DistributeAxis,
+  measures?: ElementMeasures,
+): { after: T; scope: Set<ElementId> } | undefined {
+  const units = alignmentUnits(content.elements, selectedIds, measures);
+  if (units.length < 2) return undefined;
+  return shiftUnits(content, units, distributeOffsets(axis, units.map((unit) => unit.box)));
 }
 
 /* -------------------------------------------------------------------------- */

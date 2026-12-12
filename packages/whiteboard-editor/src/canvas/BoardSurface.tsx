@@ -10,9 +10,6 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { installRightDragPan } from '@openartifactsai/editor-kit';
 import { cameraLayerTransform, panBy } from '../lib/camera.ts';
-import { boardPages } from '@openartifactsai/whiteboard-core';
-import { whiteboardRegionLabel } from '../elements/describe.ts';
-import { PAGE_MESSAGES } from '../services/pages.ts';
 import { aimPress } from '../services/aim.ts';
 import { areaChoicePress } from '../services/commenting.ts';
 import { useCommentCursor } from '../collab/comment-cursor.ts';
@@ -62,13 +59,6 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
   // Flowing arrows stand still when the viewer turned "Animate lines" off (elements.css).
   const stillLines = usePreferences((state) => !state.animateLines);
   const spacePan = useTool((state) => state.commentMode && state.handOverride);
-  // Read out on reaching the board: the open page's name and item count, once the board has pages.
-  const label = useBoard((state) => {
-    const pages = boardPages(state.whole.content);
-    const count = state.board.content.elements.length;
-    const open = pages.length > 1 ? pages.find((page) => page.id === state.page) : undefined;
-    return open === undefined ? whiteboardRegionLabel(count) : PAGE_MESSAGES.region(open.name, count);
-  });
   // Size.
   useEffect(() => {
     const element = surface.current;
@@ -162,9 +152,11 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       event.preventDefault();
       // preventDefault keeps focus where it was; a press on the board still takes it from a field in a panel. After the
       // press has been dispatched, as a browser moves focus, so an open panel sees the press before it loses focus; and
-      // only if nothing has moved focus since (a cell editor, a picker the press opened).
+      // only if nothing has moved focus since (a cell editor, a picker the press opened). From the page's body there is
+      // no panel to wait for, and the board takes it at once: a key pressed right after reaches the board, not the body.
       const before = document.activeElement;
-      if (!middle && !element.contains(before)) {
+      if (!middle && (before === null || before === document.body)) element.focus({ preventScroll: true });
+      else if (!middle && !element.contains(before)) {
         setTimeout(() => {
           if (document.activeElement === before) element.focus({ preventScroll: true });
         });
@@ -292,8 +284,6 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       {...(stillLines ? { 'data-wb-still-lines': '' } : {})}
       {...(arrives ? { 'data-wb-arrives': '' } : {})}
       tabIndex={-1}
-      role="region"
-      aria-label={label}
       data-wb-region="canvas"
       data-testid="board-surface"
     >

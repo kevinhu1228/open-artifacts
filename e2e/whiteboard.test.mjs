@@ -8151,4 +8151,334 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await a.close(); await b.close(); }
     });
   });
+
+  describe('whiteboard polish: board entry, pages and pins', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const apple = process.platform === 'darwin';
+    const enter = apple ? 'Return' : 'Enter';
+    const mod = apple ? { meta: true } : { ctrl: true };
+    const bench = 'window.__openArtifactsWhiteboard';
+    const stop = "document.getElementById('wb-board-stop')";
+    const hint = `(id => id ? document.getElementById(id)?.textContent : null)(${stop}?.getAttribute('aria-describedby'))`;
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const at = id => `document.querySelector('.wb-elements [data-wb-id="${id}"]')`;
+    const center = selector => `(() => { const r = (${selector}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const menuRow = text => `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === ${JSON.stringify(text)})`;
+    const menuRows = "[...document.querySelectorAll('[role=menuitem]')].map(e => e.textContent.trim())";
+    const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
+    const selection = `${bench}.state().selection.join()`;
+    const pins = "(document.querySelector('[data-comment-layer]')?.shadowRoot?.querySelectorAll('[data-comment-pin]').length ?? 0)";
+    const elementsDir = () => path.join(board, 'db/elements');
+    const stored = id => JSON.parse(fs.readFileSync(path.join(elementsDir(), id + '.json'), 'utf8'));
+    const storedAll = () => fs.readdirSync(elementsDir()).filter(f => f.endsWith('.json')).map(f => ({ id: f.slice(0, -5), ...JSON.parse(fs.readFileSync(path.join(elementsDir(), f), 'utf8')) }));
+    const pages = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/pages.json'), 'utf8')).pages;
+    const threads = () => (fs.existsSync(path.join(board, 'comments.json')) ? JSON.parse(fs.readFileSync(path.join(board, 'comments.json'), 'utf8')).threads : []);
+    const items = {
+      n1: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'First', tilt: 0 },
+      n2: { type: 'note', x: 200, y: 0, w: 160, h: 160, color: 'yellow', text: 'Second', tilt: 0 },
+      n3: { type: 'note', x: 900, y: 0, w: 160, h: 160, color: 'yellow', text: 'Third', tilt: 0 },
+      h1: { type: 'html', x: 0, y: 400, w: 300, h: 200, html: '' },
+      t2: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'blue', text: 'Other page', tilt: 0, page: 'p2' },
+    };
+    /** Opens Align items once the selection's bar takes presses (it fades in after a pick). */
+    const openAlign = async p => {
+      const align = `document.querySelector('[data-wb-bar="selection"] button[aria-label="Align items"]')`;
+      const open = `!!document.querySelector('[role=group][aria-label="Align items"]')`;
+      for (let tries = 0; tries < 5 && !await p.evaluate(open); tries++) {
+        await p.click(...await p.evaluate(center(align)));
+        await p.waitFor(open, 600);
+      }
+      assert.ok(await p.evaluate(open), 'Align items does not open');
+    };
+    const fresh = async () => {
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      assert.ok(await p.waitFor(`!!${bench} && !!${at('n1')} && !!${at('h1')}`, 10000));
+      await p.evaluate(`${bench}.setCamera({ x: -100, y: -100, zoom: 0.6 }); 1`);
+      return p;
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-polish-entry');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Entry', order: Object.keys(items) }));
+      fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } }));
+      for (const [id, item] of Object.entries(items)) fs.writeFileSync(path.join(elementsDir(), id + '.json'), JSON.stringify(item));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(() => run.run(['stop', board]));
+
+    it('stops the tab order once at the board: Tab passes it by, Return goes onto the item the keyboard was last on, Escape comes back, and the hint says what Return does', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      const gone = id => `${bench}.elements([${JSON.stringify(id)}])[0] === null`;
+      try {
+        assert.equal(await p.evaluate(`${stop}?.getAttribute('role')`), 'region');
+        assert.equal(await p.evaluate(`${stop}.tabIndex`), 0);
+        assert.match(await p.evaluate(`${stop}.getAttribute('aria-label')`), /^Whiteboard, One, \d+ items$/);
+        assert.equal(await p.evaluate(`${surface}.getAttribute('role')`), null, 'the surface is no region of its own');
+        assert.equal(await p.evaluate(hint), `Press ${enter} to go onto the board, or Tab to skip it.`);
+
+        await p.evaluate(`${stop}.focus(); 1`);
+        await p.press('Tab');
+        assert.ok(await p.waitFor(`document.activeElement !== ${stop} && !document.activeElement?.closest('.wb-elements')`, 3000), 'Tab stays on the board');
+        assert.equal(await p.evaluate(selection), '', 'Tab picked an item');
+
+        await p.evaluate(`${stop}.focus(); 1`);
+        // The tip Tab opened on the control after the board takes an Escape until it has gone.
+        assert.ok(await p.waitFor(`!document.querySelector('[data-popup-open]')`, 3000), 'a tip stays open');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`${selection} === 'n1'`, 3000), `Return did not go onto the first item: ${await p.evaluate(selection)}`);
+        assert.ok(await p.waitFor(`document.activeElement === ${surface}`, 3000), 'the keyboard did not go onto the board');
+        assert.equal(await p.evaluate(hint), null, 'the hint is said until Return has been used');
+        // Escape on an item goes straight back to the stop, and Return there goes back to that item.
+        await p.press('Tab');
+        assert.ok(await p.waitFor(`${selection} === 'n2'`, 3000), `Tab did not walk on: ${await p.evaluate(selection)}`);
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`document.activeElement === ${stop} && ${selection} === ''`, 3000), `Escape left the keyboard on ${await p.evaluate('document.activeElement?.id || document.activeElement?.className')}, selected: ${await p.evaluate(selection)}`);
+        assert.equal(await p.evaluate(hint), null, 'the hint stays away once Return has gone onto the board');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`${selection} === 'n2'`, 3000), `Return did not go back to the item the keyboard was on: ${await p.evaluate(selection)}`);
+        // Once that item is gone, Return goes to the one after it.
+        await p.press('Delete');
+        assert.ok(await p.waitFor(gone('n2'), 3000), 'Delete left the note');
+        await p.evaluate(`${stop}.focus(); 1`);
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`${selection} === 'n3'`, 3000), `Return did not go on past the deleted item: ${await p.evaluate(selection)}`);
+        await p.press('z', mod);
+        assert.ok(await p.waitFor(`!(${gone('n2')})`, 3000), 'the deleted note is not undone');
+        assert.ok(await until(() => fs.existsSync(path.join(elementsDir(), 'n2.json')), 5000), 'the note is not stored again');
+
+        // Walking the items from the board, Tab past the last one leaves the board without stopping at the stop again.
+        await p.evaluate(`${surface}.focus(); 1`);
+        for (let i = 0; i < 8 && await p.evaluate(`document.activeElement === ${surface}`); i++) await p.press('Tab');
+        assert.ok(await p.evaluate(`document.activeElement !== ${stop} && !${surface}.contains(document.activeElement)`), `Tab past the last item went to ${await p.evaluate('document.activeElement?.id || document.activeElement?.tagName')}`);
+        // With the focus on the page's body, Tab and End are the browser's.
+        await p.evaluate('document.activeElement?.blur(); 1');
+        await p.press('End');
+        assert.equal(await p.evaluate(selection), '', 'End on the body picked an item');
+        await p.evaluate('document.activeElement?.blur(); 1');
+        await p.press('Tab');
+        assert.equal(await p.evaluate(selection), '', 'Tab on the body walked the board');
+
+        // A placing tool: the hint comes back and Return places.
+        await p.evaluate(`document.querySelector('[aria-label="Board tools"] button[aria-label="Note"]').click(); ${stop}.focus(); 1`);
+        assert.ok(await p.waitFor(`${hint} === 'Press ${enter} to add a sticky note here, or Tab to skip the board.'`, 3000), `with the note tool: ${await p.evaluate(hint)}`);
+        const before = storedAll().length;
+        await p.press('Enter');
+        assert.ok(await until(() => storedAll().length === before + 1, 5000), 'Return with the note tool added no note');
+        await p.press('Escape');
+        await p.evaluate(`${surface}.focus(); 1`);
+        await p.press('z', mod);
+        assert.ok(await until(() => storedAll().length === before, 5000), 'the added note is not undone');
+        // A press on an item takes the keyboard off the stop and onto the board.
+        await p.evaluate(`${stop}.focus(); 1`);
+        await p.click(...await p.evaluate(center(at('n1'))));
+        assert.ok(await p.waitFor(`${selection} === 'n1' && document.activeElement === ${surface}`, 3000), `after the press the keyboard is on ${await p.evaluate('document.activeElement?.id || document.activeElement?.className')}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('spreads three or more items at equal gaps from Align items', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      try {
+        await p.click(...await p.evaluate(center(at('n1'))));
+        await p.click(...await p.evaluate(center(at('n2'))), { shift: true });
+        assert.ok(await p.waitFor(`${selection} === 'n1,n2'`, 3000), `two notes: ${await p.evaluate(selection)}`);
+        await openAlign(p);
+        assert.equal(await p.evaluate(`!!document.querySelector('[data-distribute]')`), false, 'two items offer a spread');
+        await p.press('Escape');
+
+        await p.click(...await p.evaluate(center(at('n3'))), { shift: true });
+        assert.ok(await p.waitFor(`${selection} === 'n1,n2,n3'`, 3000), `three notes: ${await p.evaluate(selection)}`);
+        await openAlign(p);
+        const across = `document.querySelector('[data-distribute="x"]')`;
+        assert.ok(await p.waitFor(across, 3000), 'three items offer no spread');
+        assert.equal(await p.evaluate(`${across}.getAttribute('aria-label')`), 'Distribute horizontally');
+        assert.equal(await p.evaluate(`document.querySelector('[data-distribute="y"]')?.getAttribute('aria-label')`), 'Distribute vertically');
+        await p.click(...await p.evaluate(center(across)));
+        assert.ok(await until(() => stored('n2').x === 450, 5000), `the middle note sits between: ${stored('n2').x}`);
+        assert.equal(stored('n1').x, 0);
+        assert.equal(stored('n3').x, 900);
+        assert.ok(await p.waitFor(said('Distributed horizontally'), 3000));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('shows an empty HTML embed as a place to paste HTML', async () => {
+      const p = await fresh();
+      try {
+        assert.equal(await p.evaluate(`${at('h1')}.querySelector('.wb-html-empty')?.textContent`), `Double-click or press ${enter} to paste HTML`);
+        assert.equal(await p.evaluate(`!!${at('h1')}.querySelector('iframe')`), false);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('duplicates a page after itself from its menu, opens the copy, and undo takes it away', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      const label = `document.querySelector('[data-wb-pages-button]')?.getAttribute('aria-label')`;
+      try {
+        await p.click(...await p.evaluate(center(`document.querySelector('[data-wb-pages-button]')`)));
+        assert.ok(await p.waitFor(`!!document.querySelector('[data-wb-page-row="p1"] [data-wb-page-menu]')`, 3000));
+        await p.evaluate(`document.querySelector('[data-wb-page-row="p1"] [data-wb-page-menu]').click(); 1`);
+        assert.ok(await p.waitFor(menuRow('Duplicate page'), 3000), `the row menu: ${await p.evaluate(`JSON.stringify(${menuRows})`)}`);
+        const rows = await p.evaluate(menuRows);
+        assert.deepEqual(rows.slice(0, 3), ['Rename page', 'Duplicate page', 'Copy link to page'], rows.join(', '));
+        assert.equal(rows.at(-1), 'Delete page', rows.join(', '));
+        await p.click(...await p.evaluate(center(menuRow('Duplicate page'))));
+        assert.ok(await p.waitFor(`${label} === 'One copy, 3 pages'`, 5000), `the copy is not open: ${await p.evaluate(label)}`);
+        assert.ok(await p.waitFor(said('Page \u201cOne\u201d duplicated'), 3000));
+        const copy = () => Object.entries(pages()).find(([, page]) => page.name === 'One copy' && !page.gone);
+        assert.ok(await until(copy, 5000), `the copy is not saved: ${JSON.stringify(pages())}`);
+        const [copyId, copyPage] = copy();
+        assert.ok(copyPage.at > pages().p1.at && copyPage.at < pages().p2.at, `the copy is not right after One: ${JSON.stringify(pages())}`);
+        const texts = () => storedAll().filter(item => item.page === copyId).map(item => item.text ?? item.type).sort();
+        assert.ok(await until(() => texts().length === 4, 5000), `the copy holds ${JSON.stringify(texts())}`);
+        assert.deepEqual(texts(), ['First', 'Second', 'Third', 'html']);
+
+        await p.evaluate(`${surface}.focus(); 1`);
+        await p.press('z', mod);
+        assert.ok(await p.waitFor(`${label} === 'One, 2 pages'`, 5000), `undo did not take the copy away: ${await p.evaluate(label)}`);
+        assert.ok(await until(() => !copy() && storedAll().every(item => item.page !== copyId), 5000), `the copy stays saved: ${JSON.stringify(pages())}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps comment pins hidden outside comment mode when this browser hid them for the board', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      const key = "'wb-pins-hidden:' + (location.pathname.replace(/\\/v1\\.[^/]*(?=\\/|$)/, '') || '/')";
+      try {
+        const comment = `document.querySelector('button[aria-label=Comment]')`;
+        await p.click(...await p.evaluate(center(comment)));
+        assert.ok(await p.waitFor(`!!document.querySelector('.wb-surface.wb-commenting')`, 3000), 'comment mode is on');
+        await p.click(...await p.evaluate(center(at('n3'))));
+        const layer = "document.querySelector('[data-comment-layer]')?.shadowRoot";
+        assert.ok(await p.waitFor(`${layer}?.activeElement?.matches('textarea')`, 5000), 'the comment box opens');
+        await p.type('Pin stays put');
+        await p.press('Enter');
+        assert.ok(await until(() => threads().some(thread => thread.messages[0]?.text === 'Pin stays put'), 10000), 'the comment is not saved');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${layer}?.querySelector('[data-comment-card]')`, 5000), 'the card stays open');
+        await p.click(...await p.evaluate(center(comment)));
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-surface.wb-commenting') && ${pins} === 1`, 5000), `the pin shows: ${await p.evaluate(pins)}`);
+
+        await p.evaluate(`localStorage.setItem(${key}, '1'); 1`);
+        const q = await fresh();
+        try {
+          assert.ok(await q.waitFor(`!!document.querySelector('[data-wb-pins-hidden]')`, 5000), 'the board does not keep the choice');
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          assert.equal(await q.evaluate(pins), 0, 'a hidden pin shows');
+          await q.click(...await q.evaluate(center(comment)));
+          assert.ok(await q.waitFor(`${pins} === 1`, 5000), 'comment mode shows every pin');
+          await q.click(...await q.evaluate(center(comment)));
+          assert.ok(await q.waitFor(`${pins} === 0`, 5000), 'the pin hides again after comment mode');
+          await q.evaluate(`localStorage.removeItem(${key}); 1`);
+          assert.deepEqual(q.problems, []);
+        } finally { await q.close(); }
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('offers Show and Hide comment pins in the Shell\u2019s comment menu, off in comment mode, and says why view-only access cannot comment', { timeout: 90000 }, async () => {
+      const home = tmpDir('whiteboard-polish-pins-home');
+      const env = {
+        HOME: home,
+        OPEN_ARTIFACTS_HOME: path.join(home, 'daemon'),
+        OPEN_ARTIFACTS_USER_TYPES: path.join(home, 'types'),
+        OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'servers'),
+      };
+      const previous = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
+      Object.assign(process.env, env);
+      let daemon, p;
+      const caret = "document.querySelector('button[aria-label=\"More comment options\"]')";
+      const toggle = "document.querySelector('header [data-comments-button] button[aria-label=Comments]')";
+      const framePins = n => `!!document.querySelector('.wb-elements') && ${pins} === ${n}`;
+      const openMenu = async () => {
+        await p.evaluate(`${caret}.click(); 1`);
+        assert.ok(await p.waitFor(`document.querySelectorAll('[role=menuitem]').length > 0`, 3000), 'the comment menu does not open');
+      };
+      const closeMenu = async () => {
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`document.querySelectorAll('[role=menuitem]').length === 0`, 3000), 'the comment menu stays open');
+      };
+      try {
+        const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+        daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
+        const shellRoot = tmpDir('whiteboard-polish-pins-board');
+        fs.cpSync(path.join(board, 'db'), path.join(shellRoot, 'db'), { recursive: true });
+        const artifact = daemon.store.create({ root: shellRoot, type: 'whiteboard', title: 'Pins' });
+        p = await browser.load(daemon.viewUrl(artifact.id), { ready });
+        assert.ok(await p.waitFor(`!!document.querySelector('.wb-elements [data-wb-id="n3"]')`, 15000), 'the framed board does not draw');
+        /** Clicks the middle of an item of the framed board. */
+        const clickItem = async id => {
+          const frameAt = await p.evaluate(`(r => [r.x, r.y])(document.querySelector('iframe').getBoundingClientRect())`);
+          const spot = (await p.evaluateFrames(`window.parent !== window && !!document.querySelector('.wb-elements') ? (r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector('.wb-elements [data-wb-id="${id}"]').getBoundingClientRect()) : undefined`)).values.find(Boolean);
+          await p.click(frameAt[0] + spot[0], frameAt[1] + spot[1]);
+        };
+        const commentBox = `document.querySelector('[data-comment-layer]')?.shadowRoot?.activeElement?.matches('textarea')`;
+        await p.evaluate(`${toggle}.click(); 1`);
+        assert.ok(await p.waitFor(`!!document.querySelector('.wb-surface.wb-commenting')`, 5000), 'the Shell does not turn comment mode on');
+        await clickItem('n3');
+        assert.ok(await p.waitFor(commentBox, 5000), 'the comment box does not open');
+        await p.type('Pin in the Shell');
+        await p.press('Enter');
+        const saved = () => fs.existsSync(path.join(shellRoot, 'comments.json')) && fs.readFileSync(path.join(shellRoot, 'comments.json'), 'utf8').includes('Pin in the Shell');
+        assert.ok(await until(saved, 10000), 'the comment is not saved');
+        await p.press('Escape');
+        await p.evaluate(`${toggle}.click(); 1`);
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-surface.wb-commenting') && ${framePins(1)}`, 5000), 'the framed board does not show its pin');
+
+        await openMenu();
+        assert.ok(await p.evaluate(`!!${menuRow('Hide comment pins')}`), `the menu: ${await p.evaluate(`JSON.stringify(${menuRows})`)}`);
+        assert.equal(await p.evaluate(`${menuRow('Hide comment pins')}.hasAttribute('aria-description')`), false, 'a row that is on says no reason');
+        await p.evaluate(`${menuRow('Hide comment pins')}.click(); 1`);
+        assert.ok(await p.waitFor(framePins(0), 5000), 'Hide comment pins leaves the pin');
+        await openMenu();
+        assert.ok(await p.evaluate(`!!${menuRow('Show comment pins')}`), `the menu after hiding: ${await p.evaluate(`JSON.stringify(${menuRows})`)}`);
+        await closeMenu();
+
+        await p.evaluate(`${toggle}.click(); 1`);
+        assert.ok(await p.waitFor(`!!document.querySelector('.wb-surface.wb-commenting') && ${pins} === 1`, 5000), 'comment mode does not show every pin');
+        await openMenu();
+        const locked = menuRow('Hide comment pins');
+        assert.ok(await p.evaluate(`!!${locked} && (${locked}.hasAttribute('data-disabled') || ${locked}.getAttribute('aria-disabled') === 'true')`), `in comment mode the row is not Hide, off: ${await p.evaluate(`JSON.stringify(${menuRows})`)}`);
+        // Why it is off is read and shown on hover.
+        assert.equal(await p.evaluate(`${locked}.getAttribute('aria-description')`), 'Pins always show in comment mode.');
+        assert.equal(await p.evaluate(`${locked}.getAttribute('title')`), 'Pins always show in comment mode.');
+        await closeMenu();
+        // While a comment is being written the choice waits for it.
+        await clickItem('n2');
+        assert.ok(await p.waitFor(commentBox, 5000), 'the comment box does not open');
+        await openMenu();
+        assert.ok(await p.waitFor(`${locked}?.getAttribute('aria-description') === 'Finish your comment first.'`, 3000), `while writing: ${await p.evaluate(`${locked}?.getAttribute('aria-description')`)}`);
+        await closeMenu();
+        await p.evaluate(`${toggle}.click(); 1`);
+        assert.ok(await p.waitFor(`!document.querySelector('.wb-surface.wb-commenting') && ${pins} === 0`, 5000), 'the pin does not hide again after comment mode');
+
+        const loaded = await p.evaluate('performance.timeOrigin');
+        await p.cdp('Page.reload', {});
+        assert.ok(await p.waitFor(`performance.timeOrigin !== ${loaded}`, 10000));
+        assert.ok(await p.waitFor(`!!document.querySelector('[data-wb-pins-hidden]') && ${framePins(0)}`, 15000), 'the choice is not kept across a reload');
+        await openMenu();
+        assert.ok(await p.evaluate(`!!${menuRow('Show comment pins')}`), `the menu after a reload: ${await p.evaluate(`JSON.stringify(${menuRows})`)}`);
+        await p.evaluate(`${menuRow('Show comment pins')}.click(); 1`);
+        assert.ok(await p.waitFor(framePins(1), 5000), 'Show comment pins does not bring the pin back');
+
+        // A page that says its viewer may only read the comments: the button and its caret are off, saying why.
+        const why = 'Commenting isn\u2019t available with view-only access.';
+        assert.equal(await p.evaluate(`${toggle}.disabled`), false);
+        const told = await p.evaluateFrames(`window.parent !== window && !!document.querySelector('.wb-elements') ? (window.parent.postMessage({ openArtifacts: 'chrome_report', report: { comments: { available: true, on: false, open: false, count: 1, pageButton: false, viewOnly: true } } }, '*'), true) : undefined`);
+        assert.ok(told.values.includes(true), 'no framed board to report from');
+        assert.ok(await p.waitFor(`${toggle}?.disabled === true && ${caret}?.disabled === true`, 5000), 'view-only access leaves the button on');
+        assert.equal(await p.evaluate(`${toggle}.getAttribute('aria-description')`), why);
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p?.close();
+        try { await daemon?.close(); } finally {
+          for (const [name, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+          }
+        }
+      }
+    });
+  });
 });

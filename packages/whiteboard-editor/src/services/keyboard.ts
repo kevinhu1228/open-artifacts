@@ -23,17 +23,21 @@
  * - Arrows nudge the selection (⇧: ×10) or pan the view when nothing is
  *   selected; ⌥← / ⌥→ turn it (⇧: by 1°).
  * - Tab / ⇧Tab walk the board in reading order (Home / End jump to the
- *   ends) and bring each item into view.
+ *   ends) and bring each item into view. On the board's entry stop they
+ *   pass the board by, and Return goes onto it ({@link enterBoardFromStop});
+ *   with the focus on no control (the page's body) they, Enter and F2 are
+ *   the browser's.
  * - Enter or F2 edits the selected item (opens a link card). Enter on a
  *   video plays or pauses it; on an embed it uses it instead (its frame gets the keyboard until Escape inside
  *   it), or runs one stopped for taking the keyboard again. Enter on a
  *   group selected as a whole steps into it; ⇧Enter selects the group
  *   around the item (`group-keys.ts`). With nothing selected and a placing
  *   tool armed, Enter places one in the middle of the view.
- * - Escape leaves editing, then the selection, then the tool; from a
- *   control in one of the page's bars it also brings focus back to the
- *   board. An expanded control (its menu is open) and a toast keep their
- *   Escape.
+ * - Escape leaves editing, then the selection, then the tool; leaving the
+ *   selection from the board puts the keyboard on the board's entry stop.
+ *   From a control in one of the page's bars it also brings focus back to
+ *   the board. An expanded control (its menu is open) and a toast keep
+ *   their Escape.
  * - ⌘Z while a picture is cropped cancels the crop (`crop.ts`).
  * - Space held is the hand; single letters pick tools when they are on.
  *
@@ -109,6 +113,7 @@ import { pageZooms } from './page-zoom.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
 import { bowArrowByKeys, keyBentArrow, keyBowedArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
 import { noteHintUsed, useCurrentItemHints } from '../state/item-hints.ts';
+import { boardStopElement, followLastBoardItem, isBoardStop, noteBoardEntered, useBoardEntry } from '../state/board-entry.ts';
 import { useShortcutSheet } from './shortcut-sheet.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -574,6 +579,30 @@ function placeWithTool(): boolean {
   }
 }
 
+/**
+ * Return on the board's entry stop. In comment mode it comments on an empty
+ * spot (with Shift, or when the board is empty); with a placing tool it
+ * places one; otherwise, and in comment mode without Shift, it goes onto the
+ * board at the item selected alone, else the item the keyboard was last on,
+ * else the first in reading order. `false` when there is nothing to go to.
+ */
+export function enterBoardFromStop(shift: boolean): boolean {
+  const tool = useTool.getState();
+  const order = orderElementsForReading(boardElements(), currentMeasures());
+  if (tool.commentMode) {
+    if (shift || order.length === 0) return commentKeys?.enter({ altKey: false, shiftKey: true, metaKey: false, ctrlKey: false, repeat: false }) ?? false;
+  } else if (canEditBoard() && ENTER_ADDS_TOOLS.has(tool.tool)) return placeWithTool();
+  const ids = useSelection.getState().ids;
+  const last = useBoardEntry.getState().last;
+  const only = ids.length === 1 ? order.find((element) => element.id === ids[0]) : undefined;
+  const current = only ?? order.find((element) => element.id === last) ?? order[0];
+  if (current === undefined) return false;
+  focusBoardHome();
+  focusItem(current.id);
+  noteBoardEntered();
+  return true;
+}
+
 /** The point to create a tool's new item at so that it lands where there is room beside the selection or in view. */
 function pointWithRoom(kind: Parameters<typeof newItemBox>[0]): Point {
   const box = newItemBox(kind);
@@ -597,7 +626,7 @@ function escapeFromSelectionBar(target: EventTarget | null): boolean {
 /** What comment mode does with Return and Escape, handed over while comments are wired up. */
 export interface CommentModeKeys {
   /** Handles Return in comment mode; false when it is not for comments. */
-  enter(event: KeyboardEvent): boolean;
+  enter(event: Pick<KeyboardEvent, 'altKey' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'repeat'>): boolean;
   /** Closes the open comment card; false when none is open. */
   closeOpen(): boolean;
 }
@@ -612,8 +641,16 @@ export function setCommentModeKeys(keys: CommentModeKeys): () => void {
   };
 }
 
-/** Escape: leaves editing, then cropping, then comment mode, then the selection, then the tool. */
-function escapeStep(): boolean {
+/** Whether a key's target is the board itself (its focus home, or inside an item), as opposed to the entry stop or a control. */
+function isOnBoard(target: EventTarget | null): boolean {
+  return typeof Element !== 'undefined' && target instanceof Element && (target.classList.contains('wb-surface') || target.closest('.wb-elements') !== null);
+}
+
+/**
+ * Escape: leaves editing, then cropping, then comment mode, then the
+ * selection (from the board, for its entry stop), then the tool.
+ */
+function escapeStep(target: EventTarget | null): boolean {
   const selection = useSelection.getState();
   if (selection.editing !== null) {
     selection.edit(null);
@@ -632,7 +669,9 @@ function escapeStep(): boolean {
   if (selection.ids.length > 0) {
     selection.clear();
     noteHintUsed('leave');
-    announce(NOTHING_SELECTED_MESSAGE);
+    // The stop says where the keyboard is as it takes the focus.
+    if (isOnBoard(target)) boardStopElement()?.focus({ preventScroll: true });
+    else announce(NOTHING_SELECTED_MESSAGE);
     return true;
   }
   if (tool.tool !== 'select') {
@@ -734,11 +773,13 @@ export function installKeyboard(): () => void {
   const releaseHand = (): void => {
     useTool.getState().setHandOverride(false);
   };
+  /** Closing an item's text left the board's focus on the page's body, to be taken back (see `stopEditFocus`). */
+  let homeOwed = false;
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (!useBoard.getState().revealed || useShortcutSheet.getState().open) return;
     if (event.defaultPrevented || isComposingKey(event)) return;
-    const target = event.target;
+    let target = event.target;
     const selection = useSelection.getState();
     const history = undoKeyCommand(event);
     const field = fieldFactsOf(target);
@@ -762,6 +803,13 @@ export function installKeyboard(): () => void {
     // A committed number field in a popup still hands undo to the board.
     if (isChromePopupTarget(target) && !(history !== undefined && field !== undefined)) return;
     const onChrome = isChromeTarget(target);
+    let onBody = target === document.body || target === document.documentElement;
+    if (onBody && homeOwed) {
+      homeOwed = false;
+      focusBoardHome();
+      target = document.activeElement;
+      onBody = target === document.body;
+    }
     const keysOn = usePreferences.getState().letterKeys;
     const editable = canEditBoard();
     const focused = document.activeElement;
@@ -769,10 +817,19 @@ export function installKeyboard(): () => void {
     const run = (done: boolean | void = true): void => {
       if (done === false) return;
       event.preventDefault();
-      if (focused instanceof HTMLElement && focused !== document.body && !focused.classList.contains('wb-surface')) {
+      if (focused instanceof HTMLElement && focused !== document.body && !focused.classList.contains('wb-surface') && !isBoardStop(focused)) {
         requestAnimationFrame(() => settleKeyFocus(focused, selectedBefore));
       }
     };
+
+    if (isBoardStop(target) && !hasMod(event) && !event.altKey) {
+      // Tab passes the board by.
+      if (event.key === 'Tab') return;
+      if (event.key === 'Enter') {
+        run(!event.repeat && enterBoardFromStop(event.shiftKey));
+        return;
+      }
+    }
 
     if (screenPartKeys(event, keysOn, onChrome) || layerKeys(event, keysOn, onChrome)) {
       run();
@@ -873,7 +930,7 @@ export function installKeyboard(): () => void {
         return;
       case 'Escape': {
         if (keepsOwnEscape(target)) return;
-        const stepped = escapeStep();
+        const stepped = escapeStep(target);
         if (inPageBar(target)) {
           focusBoardHome();
           run();
@@ -882,7 +939,7 @@ export function installKeyboard(): () => void {
       }
       case 'Enter':
       case 'F2':
-        if (onChrome || hasMod(event)) return;
+        if (onChrome || onBody || hasMod(event)) return;
         if (event.key === 'Enter' && commentKeys?.enter(event) === true) {
           run();
           return;
@@ -892,12 +949,12 @@ export function installKeyboard(): () => void {
         else if (selection.ids.length > 0) run(enterSelection(event));
         return;
       case 'Tab':
-        if (onChrome || hasMod(event) || event.altKey) return;
+        if (onChrome || onBody || hasMod(event) || event.altKey) return;
         run(walkReadingOrder(event.shiftKey));
         return;
       case 'Home':
       case 'End':
-        if (onChrome || hasMod(event) || event.altKey || event.shiftKey) return;
+        if (onChrome || onBody || hasMod(event) || event.altKey || event.shiftKey) return;
         run(jumpReadingOrder(event.key === 'End'));
         return;
       case ' ':
@@ -994,6 +1051,18 @@ export function installKeyboard(): () => void {
     if (escapeFromSelectionBar(event.target)) event.preventDefault();
   };
 
+  const stopFollowing = followLastBoardItem();
+  // Once an item's text closes, the keyboard is back on the board unless something else took it: the editor is gone
+  // and focus would otherwise rest on the page's body, where the board's walking keys are not taken. A key that comes
+  // before the task runs settles it first.
+  const stopEditFocus = useSelection.subscribe((state, before) => {
+    if (before.editing === null || state.editing !== null) return;
+    homeOwed = true;
+    setTimeout(() => {
+      if (homeOwed && document.hasFocus() && (document.activeElement === null || document.activeElement === document.body)) focusBoardHome();
+      homeOwed = false;
+    });
+  });
   window.addEventListener('keydown', onBarEscape, true);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -1009,6 +1078,8 @@ export function installKeyboard(): () => void {
   return () => {
     stopEditMenuSelectAll();
     stopCommentModeOff();
+    stopFollowing();
+    stopEditFocus();
     window.removeEventListener('keydown', onBarEscape, true);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);

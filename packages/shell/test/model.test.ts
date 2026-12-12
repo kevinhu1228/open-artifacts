@@ -17,7 +17,9 @@ import {
   recentSessions,
   offersAppDefault,
   canOpenSession,
+  commentPinsRow,
   commentsButtonOf,
+  commentsViewOnly,
   countText,
   deliveryOf,
   devBoot,
@@ -185,6 +187,23 @@ describe('shell model', () => {
     assert.deepEqual(commentsButtonOf(comments, true), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: true });
     assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true }, false), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: false });
     assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true, open: true }, false), { pressed: true, press: { cmd: 'comments_list', open: false }, menu: false });
+  });
+
+  it('turns the comments button off where the page says the viewer may only read, but not a list-only one', () => {
+    const comments = { available: true, on: false, open: false, count: 1, pageButton: false };
+    assert.equal(commentsViewOnly(comments), false);
+    assert.equal(commentsViewOnly({ ...comments, viewOnly: true }), true);
+    assert.equal(commentsViewOnly({ ...comments, viewOnly: true, listOnly: true }), false);
+  });
+
+  it('offers Show or Hide comment pins only for a page that reports them, off in comment mode and while a comment is written', () => {
+    const comments = { available: true, on: false, open: false, count: 1, pageButton: false };
+    assert.equal(commentPinsRow(comments), undefined);
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'shown' }), { show: false });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'hidden' }), { show: true });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'hidden', on: true }), { show: false, off: 'commenting' });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'shown', on: true, pinsHeld: 'writing' }), { show: false, off: 'writing' });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'hidden', pinsHeld: 'saving' }), { show: true, off: 'saving' });
   });
 
   it('shows comments only without a page button, and caps the count', () => {

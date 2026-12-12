@@ -32,7 +32,7 @@
  * bar, the keyboard and the context menu refuse and announce alike.
  */
 
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, MessageCircle, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type, Unlink } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceBetween, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, MessageCircle, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type, Unlink } from 'lucide-react';
 import { forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
@@ -83,6 +83,7 @@ import {
   type ColorScheme,
   type DrawingStyle,
   type ElementId,
+  type DistributeAxis,
   type ElementMeasures,
   type ElementsById,
   type FillColor,
@@ -117,6 +118,7 @@ import { useComments } from '../collab/comments.ts';
 import { canCommentHere, commentOnItem } from '../services/commenting.ts';
 import {
   alignSelectionTo,
+  distributeSelectionAlong,
   boardElements,
   canEditBoard,
   deletePickedLinesOrSelection,
@@ -147,7 +149,7 @@ import { ArrowRouteIcon } from './ArrowRouteIcon.tsx';
 import { ColorPopover, TextColorChip, hexOf, useInkSwatches } from './ColorPopover.tsx';
 import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
 import { CustomSizeRow, useInlineCustomSize } from './CustomTextSize.tsx';
-import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
+import { ALIGN_ACTION_LABELS, ALT_TEXT_MESSAGES, DISTRIBUTE_ACTION_LABELS, LOCKED_MESSAGE, TEXT_ALIGN_LABELS, announce, colorUpdatedMessage, refuse } from '../services/announce.ts';
 import { pickTableHeatColor, setTableCellFill, setTableColumnAligns, setTableLineHeat, tintPickedTableLines, toggleTableLineHeat } from '../services/table-edits.ts';
 import { useBoard } from '../state/board.ts';
 import { useAltTextField } from '../state/alt-text.ts';
@@ -384,6 +386,8 @@ interface BarModel {
   /** The web links the selection offers (one opens from the bar). */
   links: readonly string[];
   alignable: boolean;
+  /** Three or more units: they can also be spread evenly. */
+  distributable: boolean;
 }
 
 /** Works out the bar for the selected items. */
@@ -412,6 +416,7 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
   const drawings = styleMenuDrawings(selected, elements, isUnreadableDrawing);
   const richTargets = selected.filter((element) => isRichTextItem(element) || element.type === 'table');
   const only = selected.length === 1 ? selected[0] : undefined;
+  const alignUnits = all.length > 1 ? alignmentUnits(elements, new Set(all.map((element) => element.id)), measures).length : 0;
 
   const textShown = richTargets.length > 0;
   const sizes = richTargets.map(storedTextSize);
@@ -524,7 +529,8 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
     drawings: editable && !allLocked && styleableBy(drawings, true) ? { list: drawings, style: sharedDrawingStyle(drawings) } : undefined,
     video: all.length === 1 && all[0]?.type === 'image' && all[0].video !== undefined ? all[0].id : undefined,
     links: selectionLinks(selected),
-    alignable: all.length > 1 && alignmentUnits(elements, new Set(all.map((element) => element.id)), measures).length > 1,
+    alignable: alignUnits > 1,
+    distributable: alignUnits > 2,
   };
 }
 
@@ -691,6 +697,12 @@ const ALIGN_EDGE_ROWS: readonly (readonly { edge: AlignEdge; icon: ReactNode }[]
     { edge: 'vcenter', icon: <AlignCenterHorizontal aria-hidden="true" /> },
     { edge: 'bottom', icon: <AlignEndHorizontal aria-hidden="true" /> },
   ],
+];
+
+/** The distribute buttons, after the align rows. */
+const DISTRIBUTE_AXES: readonly { axis: DistributeAxis; icon: ReactNode }[] = [
+  { axis: 'x', icon: <AlignHorizontalSpaceBetween aria-hidden="true" /> },
+  { axis: 'y', icon: <AlignVerticalSpaceBetween aria-hidden="true" /> },
 ];
 
 /** Text alignment icons. */
@@ -1608,11 +1620,12 @@ function AltTextButton({ image, side }: SideProps & { image: ImageElement }) {
 }
 
 /**
- * Align items (two or more): the six edges, in two rows. A refused trigger
- * stays focusable (`aria-disabled`), so closing the popover still hands
- * focus back to it and its tooltip can say why.
+ * Align items (two or more): the six edges, in two rows, then the two
+ * spreads for three or more. A refused trigger stays focusable
+ * (`aria-disabled`), so closing the popover still hands focus back to it
+ * and its tooltip can say why.
  */
-function AlignItemsPopover({ side, refused }: SideProps & { refused: string | undefined }) {
+function AlignItemsPopover({ side, refused, distributable }: SideProps & { refused: string | undefined; distributable: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <ChromePopover
@@ -1655,6 +1668,24 @@ function AlignItemsPopover({ side, refused }: SideProps & { refused: string | un
             ))}
           </span>
         ))}
+        {distributable ? (
+          <span className="flex items-center gap-1">
+            {DISTRIBUTE_AXES.map(({ axis, icon }) => (
+              <ToolButton
+                key={axis}
+                size="lg"
+                label={DISTRIBUTE_ACTION_LABELS[axis].name}
+                tipSide={side}
+                icon={icon}
+                data-distribute={axis}
+                onClick={() => {
+                  setOpen(false);
+                  distributeSelectionAlong(axis);
+                }}
+              />
+            ))}
+          </span>
+        ) : null}
       </div>
     </ChromePopover>
   );
@@ -1960,7 +1991,7 @@ export function SelectionBar(): ReactNode {
         model.arrowEnds ? <ArrowEndPicker key="end" end="end" current={model.arrowEnds.end} side={side} /> : null,
         styleControl,
         ...imageControls,
-        model.alignable ? <AlignItemsPopover key="align-items" side={side} refused={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
+        model.alignable ? <AlignItemsPopover key="align-items" side={side} refused={model.allLocked ? LOCKED_MESSAGE : undefined} distributable={model.distributable} /> : null,
         sectionLinkControl,
         lockControl,
       ],

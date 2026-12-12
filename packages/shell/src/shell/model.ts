@@ -420,6 +420,26 @@ export function commentsButtonOf(comments: NonNullable<ChromeReport['comments']>
   return { pressed: comments.on, press: { cmd: 'comments_mode', on: !comments.on }, menu: true };
 }
 
+/**
+ * The page says the viewer may only read its comments (view-only access): the comments button and its caret are off.
+ * A button that only shows and hides the list still works.
+ */
+export function commentsViewOnly(comments: NonNullable<ChromeReport['comments']>): boolean {
+  return comments.viewOnly === true && !comments.listOnly;
+}
+
+/**
+ * The Show / Hide comment pins row, for a page that reports whether its pins show. `show`: the row offers to show them
+ * (and its command does). In comment mode every pin shows: the row says Hide and is off; while the page holds the
+ * choice (a comment being written, a change on its way) it is off too. `off`: why it is off.
+ */
+export function commentPinsRow(comments: NonNullable<ChromeReport['comments']>): { show: boolean; off?: 'commenting' | 'writing' | 'saving' } | undefined {
+  if (comments.pins !== 'shown' && comments.pins !== 'hidden') return undefined;
+  const show = comments.pins === 'hidden' && !comments.on;
+  if (comments.pinsHeld === 'writing' || comments.pinsHeld === 'saving') return { show, off: comments.pinsHeld };
+  return comments.on ? { show, off: 'commenting' } : { show };
+}
+
 /** The count badge: empty for none, `99+` past 99. */
 export function countText(count: number | undefined): string {
   if (!count || count < 0) return '';

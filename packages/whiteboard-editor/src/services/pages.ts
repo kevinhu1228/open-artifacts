@@ -1,12 +1,13 @@
 /**
- * Pages of the board: opening one, and adding, renaming, moving and
- * deleting pages. Each change of the page list is one undo step; deleting a
+ * Pages of the board: opening one, and adding, renaming, duplicating,
+ * moving and deleting pages. Each change of the page list is one undo step; deleting a
  * page also deletes what is on it, and undoing brings both back.
  */
 
 import {
   COORDINATE_LIMIT,
   FIRST_PAGE_ID,
+  MAX_PAGE_NAME_CHARS,
   MAX_PAGES,
   applyBoardDiff,
   arrowBoundsBox,
@@ -20,14 +21,18 @@ import {
   cleanPageName,
   createPageId,
   diffBoardContents,
+  duplicateSelection,
   isElementLocked,
   pageContent,
   dropPlace,
   placePage,
   placementRectsOverlap,
+  sliceChars,
   withChangedPages,
+  wouldExceedElementLimit,
   withPageContent,
   type BoardContent,
+  type BoardElement,
   type BoardPage,
   type Box,
   type ElementId,
@@ -40,8 +45,8 @@ import {
 import type { Camera } from '../lib/camera.ts';
 import { changeWholeBoard, onLocalChange, onOpenPageGone, setOpenPage, useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
-import { canEditBoard } from './actions.ts';
-import { announce, refuse } from './announce.ts';
+import { canEditBoard, viewerAuthor } from './actions.ts';
+import { BOARD_FULL_MESSAGE, announce, refuse } from './announce.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { notify } from './announce.ts';
@@ -54,6 +59,8 @@ export const PAGE_MESSAGES = {
   tipView: 'Pages: switch pages',
   add: 'New page',
   rename: 'Rename page',
+  duplicate: 'Duplicate page',
+  duplicated: (name: string): string => `Page \u201c${name}\u201d duplicated`,
   name: 'Page name',
   addUnder: 'Add subpage',
   addUnderNamed: (name: string): string => `Add subpage to “${name}”`,
@@ -79,7 +86,7 @@ export const PAGE_MESSAGES = {
   folded: (shut: boolean): string => (shut ? 'Subpages hidden' : 'Subpages shown'),
   fold: (name: string, open: boolean): string => (open ? `Hide subpages of “${name}”` : `Show subpages of “${name}”`),
   under: (name: string): string => `Subpage of “${name}”`,
-  remove: 'Delete',
+  remove: 'Delete page',
   last: 'A board needs at least one page.',
   locked: 'Unlock the locked items on this page first.',
   full: `This board is at its page limit (${MAX_PAGES}).`,
@@ -302,6 +309,110 @@ export function renamePage(page: PageId, name: string): boolean {
     });
   named(clean)();
   pageHistory?.seed({ label: 'rename page', do: named(clean), undo: named(listed.name) });
+  return true;
+}
+
+/** Characters a copy's name keeps free for " copy" and its number. */
+const COPY_NAME_ROOM = 10;
+/** What may follow " copy" at the end of a copy's name: a number. */
+const COPY_NUMBER = /^ [0-9]{1,9}$/;
+
+/** `name` without a copy's ending (" copy", or " copy" and a number). */
+function withoutCopyEnding(name: string): string {
+  const at = name.lastIndexOf(' copy');
+  if (at < 0) return name;
+  const rest = name.slice(at + ' copy'.length);
+  return rest === '' || COPY_NUMBER.test(rest) ? name.slice(0, at) : name;
+}
+
+/** The name of a copy of the page named `name`: " copy" in place of any copy ending, numbered from 2 when taken. */
+export function copiedPageName(name: string, taken: readonly string[]): string {
+  const base = `${sliceChars(withoutCopyEnding(name), MAX_PAGE_NAME_CHARS - COPY_NAME_ROOM)} copy`;
+  let copy = base;
+  for (let n = 2; taken.includes(copy); n += 1) copy = `${base} ${n}`;
+  return copy;
+}
+
+/** An element as a page copy takes it: unlocked, keeping its groups. */
+function unlockedCopy(element: BoardElement): BoardElement {
+  if (!isElementLocked(element)) return element;
+  const { locked: _locked, ...rest } = element;
+  return rest as BoardElement;
+}
+
+/**
+ * Copies a page into a new page right after it, under the same page, and
+ * opens the copy: what is on it comes along unlocked, with arrows, groups
+ * and stickers following their copies; comments and subpages stay. One undo
+ * step, which keeps the copy when someone has added to it.
+ */
+export function duplicatePage(page: PageId): boolean {
+  if (!canEditBoard()) return false;
+  const whole = useBoard.getState().whole.content;
+  const listed = listedPages(whole);
+  const source = listed.find((each) => each.id === page);
+  if (source === undefined) return false;
+  if (atPageLimit(whole)) return refuse(PAGE_MESSAGES.full);
+  const originals = pageContent(whole, page).elements.map(unlockedCopy);
+  if (wouldExceedElementLimit(whole, originals.length)) return refuse(BOARD_FULL_MESSAGE);
+  const measures = page === useBoard.getState().page ? currentMeasures() : undefined;
+  const copied = duplicateSelection({ elements: originals }, new Set(originals.map((element) => element.id)), 0, viewerAuthor().id, measures);
+  const copyIds = new Set(copied.newIds);
+  let copies = copied.content.elements.filter((element) => copyIds.has(element.id));
+  const fresh: ListedPage = {
+    id: createPageId([...listed.map((each) => each.id), ...(whole.pages ?? []).map((each) => each.id)]),
+    name: copiedPageName(source.name, listed.map((each) => each.name)),
+    at: source.at,
+    depth: source.depth,
+    ...(source.under === undefined ? {} : { parent: source.under, under: source.under }),
+  };
+  const siblings = listed.filter((each) => each.under === source.under);
+  const next = siblings[siblings.indexOf(source) + 1];
+  const placed = placePage([...listed, fresh], fresh.id, { ...(source.under === undefined ? {} : { under: source.under }), ...(next === undefined ? {} : { before: next.id }) });
+  const writePlaces = (): void =>
+    writePages((content) =>
+      placed.flatMap(({ id, at, parent }): BoardPage[] => {
+        const name = id === fresh.id ? fresh.name : listedPage(id, content)?.name;
+        return name === undefined ? [] : [{ id, name, at, ...(parent === undefined ? {} : { parent }) }];
+      }),
+    );
+  const doc = pageDocument(fresh.id);
+  const fill = (): void => {
+    const view = doc.content();
+    const present = new Set(useBoard.getState().whole.content.elements.map((element) => element.id));
+    doc.setContent({ ...view, elements: [...view.elements, ...copies.filter((element) => !present.has(element.id))] });
+  };
+  writePlaces();
+  fill();
+  switchPage(fresh.id);
+  pageHistory?.seed({
+    label: 'duplicate page',
+    do() {
+      writePlaces();
+      fill();
+      openPage(fresh.id);
+    },
+    undo() {
+      const now = useBoard.getState().whole.content;
+      const on = pageContent(now, fresh.id).elements;
+      const why = on.some((element) => !copyIds.has(element.id)) ? 'filled' : pageStays(fresh.id, now);
+      if (why !== undefined) {
+        pageHistory?.stepSays(null);
+        refuse(PAGE_MESSAGES[why]);
+        return;
+      }
+      copies = on;
+      doc.setContent({ ...doc.content(), elements: [] });
+      markGone(fresh.id);
+    },
+    canDo: () => {
+      const now = useBoard.getState().whole.content;
+      if (listedPage(fresh.id, now) === undefined && atPageLimit(now)) return refuse(PAGE_MESSAGES.full);
+      const present = new Set(now.elements.map((element) => element.id));
+      return !wouldExceedElementLimit(now, copies.filter((element) => !present.has(element.id)).length) || refuse(BOARD_FULL_MESSAGE);
+    },
+  });
+  announce(PAGE_MESSAGES.duplicated(source.name));
   return true;
 }
 

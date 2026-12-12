@@ -1251,7 +1251,8 @@ html[data-wb-file-drag] .wb-html-frame {
   pointer-events: none !important;
 }
 
-.wb-html-stopped {
+.wb-html-stopped,
+.wb-html-empty {
   box-sizing: border-box;
   height: 100%;
   display: flex;
