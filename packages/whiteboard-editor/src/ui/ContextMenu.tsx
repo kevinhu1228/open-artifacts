@@ -796,7 +796,7 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
           {cellShape.removeTable ? item('delete', TABLE_CELL_MENU_WORDS.table, isApplePlatform() ? '\u232b' : 'Delete', true) : null}
         </ChromeSubmenu>
       ) : (
-        item('delete', 'Delete', isApplePlatform() ? '\u232b' : 'Delete', true)
+        item('delete', cellShape !== undefined ? TABLE_CELL_MENU_WORDS.deleteTable : 'Delete', isApplePlatform() ? '\u232b' : 'Delete', true)
       ),
     ],
   );

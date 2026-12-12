@@ -86,6 +86,7 @@ import {
   ungroupSelection,
 } from './actions.ts';
 import { LOCKED_MESSAGE, NOTHING_SELECTED_MESSAGE, announce, announceItem, groupSelectedMessage, refuse, selectionCountMessage, toolNameMessage } from './announce.ts';
+import { afterMoveCanceled } from './aim.ts';
 import { listedPages, openPage } from './pages.ts';
 import { typeIntoWhole } from './whole-text.ts';
 import { redo, undo } from './commands.ts';
@@ -928,12 +929,12 @@ export function installKeyboard(): () => void {
       const same = tool.tool === shortcut.tool && (shortcut.tool !== 'shape' || shortcut.kind === undefined || shortcut.kind === tool.shapeKind);
       if (same && shortcut.tool !== 'select') {
         tool.pick({ tool: 'select' });
-        announce(toolNameMessage('Select'));
+        announce(afterMoveCanceled(toolNameMessage('Select')));
         return;
       }
       if (shortcut.tool === 'sticker') tool.armSticker(tool.sticker);
       else tool.pick(shortcut.kind !== undefined ? { tool: shortcut.tool, kind: shortcut.kind } : { tool: shortcut.tool });
-      announce(toolNameMessage(shortcut.label));
+      announce(afterMoveCanceled(toolNameMessage(shortcut.label)));
     }
   };
 

@@ -93,18 +93,22 @@ function onScreen(next: NextItem): boolean {
 
 /**
  * Offers an item at the free end of `arrow` (as stored now), when it has
- * one, the spot is clear and on screen, and the board has room.
+ * one, the spot is clear and on screen, and the board has room, and says
+ * how to add it after `said` (what just happened to the arrow). Returns
+ * whether it offered one; when it did not, nothing is said.
  */
-export function offerNextItem(arrow: ArrowElement): void {
+export function offerNextItem(arrow: ArrowElement, said?: string): boolean {
   clearNextOffer();
-  if (!canEditBoard() || useTool.getState().commentMode) return;
+  if (!canEditBoard() || useTool.getState().commentMode) return false;
   const { board, byId } = useBoard.getState();
   const source = board.content.elements.find((element) => element.id === arrow.from || element.id === arrow.to);
-  if (!source || wouldExceedElementLimit(useBoard.getState().whole.content)) return;
+  if (!source || wouldExceedElementLimit(useBoard.getState().whole.content)) return false;
   const offer = arrowEndNextOffer(arrow, nextItemFor(source), board.content.elements, currentMeasures(), byId);
-  if (!offer || !onScreen(offer.next)) return;
+  if (!offer || !onScreen(offer.next)) return false;
   useNextOffer.setState({ offer });
-  announce(freeEndAddHint(offer.next.type, coarsePointer() ? undefined : enterKeyLabel()));
+  const hint = freeEndAddHint(offer.next.type, coarsePointer() ? undefined : enterKeyLabel());
+  announce(said === undefined ? hint : `${said}. ${hint}`);
+  return true;
 }
 
 /**
@@ -237,7 +241,8 @@ export function watchNextOffer(offer: ArrowEndOffer): () => void {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (MODIFIER_KEYS.has(event.key) || event.defaultPrevented || isChromePopupTarget(event.target)) return;
+    // A held Return that placed the arrow does not also take the offer.
+    if (MODIFIER_KEYS.has(event.key) || event.defaultPrevented || isChromePopupTarget(event.target) || (event.repeat && event.key === 'Enter')) return;
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !isComposingKey(event) && !isTypingTarget(event.target);
     const ours = plain && (event.key === 'Enter' || event.key === 'Escape');
     if (ours && press !== null) cancelBoardGesture();

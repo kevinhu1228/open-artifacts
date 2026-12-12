@@ -4216,7 +4216,7 @@ describe(`${TYPE} in Chrome: the comments button's news, refused replies on sugg
       const pressed = value => page.waitFor(`${COMMENTS_BUTTON}?.getAttribute('aria-pressed') === '${value}'`, 5000);
       assert.ok(await page.waitFor(margin, 10000), 'no card in the margin');
       assert.ok(await pressed(false), 'the button is pressed with the list shut');
-      assert.equal(await page.evaluate(`!!${buttonNamed('Comment options')}`), false, 'the comments button has a menu beside it');
+      assert.equal(await page.evaluate(`!!${buttonNamed('More comment options')}`), false, 'the comments button has a menu beside it');
 
       // A card beside the text, a flat row in the list.
       assert.ok(await page.waitFor(`getComputedStyle(${margin}).boxShadow !== 'none'`, 3000), 'the margin card is not a card');

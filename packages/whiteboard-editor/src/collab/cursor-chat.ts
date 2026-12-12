@@ -22,6 +22,7 @@ import { pointCommentDraft } from './comment-places.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
+import { countCursorAsk, cursorAskItems, cursorAskSendHint } from '../lib/cursor-ask.ts';
 import type { Point } from '../lib/camera.ts';
 
 /** Most characters of a chat line. */
@@ -90,7 +91,7 @@ export function toggleCursorChatAsking(): void {
   const clipped = next ? text : [...text].slice(0, MAX_CHAT_CHARS).join('');
   useCursorChat.setState({ asking: next, text: clipped });
   publishPresence({ chat: clipped.trim() === '' ? null : clipped, chatAsk: next && clipped.trim() !== '' ? true : null });
-  announce(next ? 'Ready to ask the agent. Colleagues still read this. Enter sends. Tab stops asking. Escape keeps it for the chat box.' : 'Chat with colleagues.');
+  announce(next ? `Ready to ask the agent. Colleagues still read this. ${cursorAskSendHint()} Tab stops asking. Escape keeps it for the chat box.` : 'Chat with colleagues.');
 }
 
 /** What Tab on the line does, said to screen readers: asks the agent, opens a comment, or nothing. */
@@ -130,7 +131,10 @@ export function sendCursorChat(): void {
   useCursorChat.setState({ open: false, text: '', asking: false, at: null });
   if (asking) {
     publishPresence({ chat: null, chatAsk: null });
-    void askAgent({ text: body, target: { kind: 'point', point: at }, via: 'cursor-chat' });
+    countCursorAsk();
+    const about = cursorAskItems(useBoard.getState().board.content.elements, useSelection.getState().ids, at, currentMeasures());
+    const several = useSelection.getState().ids.length > 0 || about.length > 1;
+    void askAgent({ text: body, target: several ? { kind: 'selection', ids: about } : { kind: 'point', point: at }, via: 'cursor-chat' });
     return;
   }
   clearSentTimers();

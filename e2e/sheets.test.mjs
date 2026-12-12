@@ -485,7 +485,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await shell.waitFor(`${layers('textarea')}.length === 1`, 5000), 'no composer on the cell');
       await shell.type('Check this price');
       // The panel's composer opens with nothing refused; the words wait on the cell's mark.
-      await click("document.querySelector('button[aria-label=\"Comment options\"]')");
+      await click("document.querySelector('button[aria-label=\"More comment options\"]')");
       await click("[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
       assert.ok(await shell.waitFor(`${panel}?.querySelector('[data-comments-compose]')`, 5000), 'the panel has no Add comment');
       await shell.evaluateAll(`${panel}?.querySelector('[data-comments-compose]')?.click()`);

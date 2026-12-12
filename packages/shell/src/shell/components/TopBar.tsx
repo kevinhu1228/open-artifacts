@@ -110,7 +110,7 @@ function SaveState() {
       );
     case 'retry':
       return (
-        <Button data-shell-save-state="unsaved" size="sm" variant="ghost" tone="danger" title={t('notSavedTitle')} icon={<RotateCw className="size-3.5" />} onClick={() => runAction('save_now')}>
+        <Button data-shell-save-state="unsaved" size="sm" variant="ghost" tone="danger" title={t('retryTitle')} icon={<RotateCw className="size-3.5" />} onClick={() => runAction('save_now')}>
           <span className="max-sm:hidden">{t('saveRetry')}</span>
         </Button>
       );
@@ -177,7 +177,7 @@ export function TopBar() {
   const bar = barSlots(boot, { hostToolbar, hostHome, settings, snapshotRows });
   const docs = bar.short;
   return (
-    <header aria-label={t('artifactOptions')} data-shell-snapshot={bar.snapshot ? '' : undefined} className={cn("flex shrink-0 items-center gap-2 border-b border-line bg-surface pl-2.5 pr-2 max-sm:gap-1 max-sm:px-1.5", docs ? 'h-10' : 'h-12')}>
+    <header aria-label={t('topBar')} data-shell-snapshot={bar.snapshot ? '' : undefined} className={cn("flex shrink-0 items-center gap-2 border-b border-line bg-surface pl-2.5 pr-2 max-sm:gap-1 max-sm:px-1.5", docs ? 'h-10' : 'h-12')}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         {bar.brand === 'site' && cloud?.site?.brand ? (
           <a href={`${cloud.appOrigin}/`} className="flex min-w-0 max-w-40 shrink-0 items-center rounded px-1 hover:bg-hover">

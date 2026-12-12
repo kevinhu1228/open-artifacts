@@ -10,7 +10,7 @@ import { actionOf, commentsButtonOf, countText, showsComments } from '../model.t
 /**
  * The comments button: comment mode on and off, a filled bubble
  * while on ("Done commenting"), an outlined one with a dot while open
- * comments wait ("N open comments"), and a dot with ", new activity" while
+ * comments wait ("Comment, N open"), and a dot with ", new activity" while
  * the page says the viewer has comment news they have not looked at; and a
  * caret whose menu shows the comments list ("Show all comments N") or hides
  * it ("Hide comments"). Where the page's button only shows and hides the
@@ -32,7 +32,7 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
   const count = Math.max(0, comments.count || 0);
   const waiting = !listOnly && !on && count > 0;
   const unread = comments.unread === true;
-  const said = listOnly ? t('comments') : on ? t('doneCommenting') : count === 1 ? t('openComment') : count > 0 ? t('openComments', { count: countText(count) }) : t('comments');
+  const said = listOnly ? t('comments') : on ? t('doneCommenting') : count > 0 && !comments.open ? t('commentCount', { count: countText(count) }) : t('comments');
   const blocked = comments.blocked ? (comments.blocked === 'older_version' ? t('cantCommentOlderVersion') : whyText(comments.blocked, agent) ?? null) : null;
   const tip = blocked ?? (unread ? t('newActivity', { label: said }) : said);
   return (
@@ -83,8 +83,13 @@ export function CommentsButton({ comments, command, readOnly = false, disabled =
         ) : (
           <MenuItem onSelect={() => command({ cmd: 'comments_list', open: true })}>
             <span className="flex items-center gap-6">
-              <span className="flex-1">{t('showAllComments')}</span>
-              {count ? <span className="text-xs text-fg-subtle">{countText(count)}</span> : null}
+              <span className="flex-1" aria-hidden={count ? true : undefined}>{t('showAllComments')}</span>
+              {count ? (
+                <>
+                  <span aria-hidden className="text-xs text-fg-subtle">{countText(count)}</span>
+                  <span className="sr-only">{t('showAllCommentsCount', { count: countText(count) })}</span>
+                </>
+              ) : null}
             </span>
           </MenuItem>
         )}

@@ -128,7 +128,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
         )}
         {element.author ? (
           <div className="wb-note-author">
-            <span className="wb-sr">Last edited by </span>
+            <span className="wb-sr">Written by </span>
             {element.author}
           </div>
         ) : null}

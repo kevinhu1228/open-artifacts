@@ -61,6 +61,7 @@ export function aimWords(key: string = hintKeyNames().enter) {
     chooseEnd: 'Choose where the arrow ends',
     cancel: 'Cancel',
     canceled: 'Canceled',
+    moveCanceled: (then: string): string => `Move canceled. ${then}`,
     free: 'On the board, not attached to an item',
     move: 'Move…',
     choosePlace: 'Choose a new place',

@@ -400,6 +400,17 @@
   color: rgb(255 255 255 / 0.7);
 }
 
+.wb-own-chat-hint {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  color: var(--wb-ink);
+  font: 400 11px/16px var(--wb-face);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* Comment pins */
 
 .wb-pin {

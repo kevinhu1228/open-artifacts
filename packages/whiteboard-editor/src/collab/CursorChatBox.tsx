@@ -13,6 +13,10 @@ import { useAgent } from '../services/agent.ts';
 import { boardComments } from './comments.ts';
 import { closeCursorChat, cursorChatTab, cursorChatTabHint, sendCursorChat, setCursorChatText, useCursorChat, MAX_CHAT_ASK_CHARS, MAX_CHAT_CHARS } from './cursor-chat.ts';
 import { useMyColor } from './hooks.ts';
+import { ASK_HINT_SHOWINGS, cursorAskItems, cursorAskPlaceholder, cursorAskSendHint, cursorAsksSent } from '../lib/cursor-ask.ts';
+import { useBoard } from '../state/board.ts';
+import { currentMeasures } from '../state/measures.ts';
+import { useSelection } from '../state/selection.ts';
 
 /** Offset of the line from the pointer (px). */
 const OFFSET = { x: 10, y: 16 } as const;
@@ -33,7 +37,10 @@ export function CursorChatBox() {
   const color = useMyColor();
   const field = useRef<HTMLInputElement>(null);
   const hintId = useId();
+  const sendHintId = useId();
   const agent = useAgent((state) => state.available);
+  const elements = useBoard((state) => state.board.content.elements);
+  const selection = useSelection((state) => state.ids);
   const tabHint = asking ? undefined : cursorChatTabHint(agent, boardComments.canComment());
 
   useEffect(() => {
@@ -70,6 +77,9 @@ export function CursorChatBox() {
     }
   };
 
+  const placeholder = asking && at ? cursorAskPlaceholder(cursorAskItems(elements, selection, at, currentMeasures()).length) : 'Say something';
+  const describedBy = asking ? sendHintId : tabHint !== undefined ? hintId : undefined;
+
   return (
     <div className="wb-own-chat" data-asking={asking ? '' : undefined} data-wb-chrome="" style={style}>
       {asking ? <span className="wb-cursor-chat-tag">@Agent</span> : null}
@@ -78,14 +88,19 @@ export function CursorChatBox() {
           {tabHint}
         </span>
       ) : null}
+      {asking ? (
+        <span id={sendHintId} className="wb-own-chat-hint" hidden={cursorAsksSent() >= ASK_HINT_SHOWINGS}>
+          {cursorAskSendHint()}
+        </span>
+      ) : null}
       <input
         ref={field}
         className="wb-own-chat-field"
         value={text}
         maxLength={asking ? MAX_CHAT_ASK_CHARS : MAX_CHAT_CHARS}
-        placeholder={asking ? 'Ask the agent about this spot' : 'Say something'}
+        placeholder={placeholder}
         aria-label={asking ? 'Ask the agent' : 'Cursor chat'}
-        aria-describedby={tabHint !== undefined ? hintId : undefined}
+        aria-describedby={describedBy}
         onChange={(event) => setCursorChatText(event.target.value)}
         onKeyDown={onKeyDown}
         onBlur={() => {
