@@ -3,11 +3,15 @@
  * block given a sign. It also
  * follows the caret and the pointer into suggestions, and lets the undo keys take back a decision made right before.
  */
+import { type Block, findBlock } from '@openartifactsai/docs-core';
 import { keymap } from 'prosemirror-keymap';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import { maybeDocClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';
+import { useEditor } from '../editor/format.ts';
+import { keepOthersCells } from '../tables/undo-kept.ts';
 import { isSyncedTransaction } from '../editor/binding.ts';
 import { isBreakNode, schema } from '../editor/schema.ts';
 import { refreshOpenSuggestions } from './model.ts';
@@ -101,6 +105,17 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
     tr.replaceWith(at, at + node.nodeSize, inner);
   }
   return tr.docChanged ? tr : null;
+}
+
+/** Whether a block of the open tab holds words or blocks another person or the agent wrote. */
+function othersWroteIn(bid: string): boolean {
+  const client = maybeDocClient();
+  const tab = useEditor.getState().tab;
+  const place = client && tab ? findBlock(client.openTabOf(tab)?.sync.shadow ?? { rev: 0, blocks: [] }, bid) : null;
+  if (!client || !place) return false;
+  const foreign = (block: Block): boolean =>
+    (block.inline ?? []).some(item => !client.wroteHere(item.id)) || (block.children ?? []).some(child => !client.wroteHere(child.id) || foreign(child));
+  return foreign(place.block);
 }
 
 export const suggestKey = new PluginKey<SuggestPluginState>('docSuggest');
@@ -220,8 +235,16 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
       init: (_config, state) => ({ highlight: null, editSerial: 0, selectSerial: 0, signs: signsOf(state.doc), marks: DecorationSet.empty }),
       apply,
     },
-    appendTransaction(transactions, _before, state) {
+    appendTransaction(transactions, before, state) {
       if (useSuggestMode.getState().suggesting || !transactions.some(tr => tr.docChanged && isHistory(tr) && !isSyncedTransaction(tr))) return null;
+      const kept = keepOthersCells(transactions, before.doc, state, othersWroteIn);
+      if (kept) {
+        queueMicrotask(() => {
+          showNotice(kept.said);
+          announce(kept.said);
+        });
+        return kept.tr;
+      }
       const tr = withoutPutBackSuggestions(transactions, state);
       if (!tr) return null;
       queueMicrotask(() => {

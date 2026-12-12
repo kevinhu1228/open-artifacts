@@ -15,9 +15,20 @@ suggestions", "so I can review"); otherwise write directly.
   and `members` (how many runs of words and blocks it holds). `"suggest": "<suggestId>"` adds to one of your own
   still open (`not_yours` for anyone else's; one no longer open answers `noop` with the notice `nothing_open`).
 - A suggestion inserts, deletes or replaces: words inside one block (`find`, `chars`), whole blocks (`blocks`,
-  `root`), or what a table cell holds (`replace` on a `cell` target). Any other op (`format`, `set`, `move`, `wrap`,
-  `split`, `join`…), words across two blocks and deleting a cell are refused with `op_not_proposable`. It takes no
-  `ifHash` or `force` (`bad_op`); `ifRev` is its only guard.
+  `root`), or what a table cell holds (`replace` on a `cell` target); or it changes a block's settings with `set`
+  (next point). Any other op (`format`, `move`, `wrap`, `split`, `join`…), words across two blocks and deleting a
+  cell are refused with `op_not_proposable`. It takes no `ifHash` or `force` (`bad_op`); `ifRev` is its only guard.
+- A setting: `{"op": "set", "target": {"kind": "blocks", "ids": ["…"]}, "attrs": {"heading": 2}}` in a suggesting
+  call. It takes a heading level (1–6, `null` for body text), a list's `kind` (`bullet`, `ordered`, `check`),
+  `start` or `numbering`, an item's `checked`, a code block's `language`, and `type` (`paragraph` or `codeBlock`)
+  to turn one into the other; at a picture (`chars`), its `align`, `width`, `dims` or `crop`. The block keeps its
+  look until the person accepts. A block takes one open change: another of yours of a different kind on it is
+  `op_not_proposable`, one on a block someone else's suggestion holds is `others_pending`, and a block holding any
+  open suggestion can't become a code block or stop being one.
+- Rows and columns: a row is a block, so a suggestion adds one with an `insert` of a `tableRow` (a cell for each
+  column) beside a row and takes one out with a `delete` of its id. A column is its cells: `delete` every cell of it
+  in one op, or `insert` an empty cell beside each of its cells, one op each, all in one call. A row moves as a
+  `delete` of it and an `insert` of a copy where it goes, in one call.
 - The view marks its words `<del s='sg_…'>` and `<ins s='sg_…'>`, and a block it adds or deletes carries
   `suggest='ins'` or `'del'` and `s='sg_…'`. Both end with `<suggestions>`: each open one with `by`, `at`,
   `via='agent'` for an agent's, `mine='1'` for yours, and `asOf`. One without `via` is the person's, made in
@@ -34,6 +45,8 @@ suggestions", "so I can review"); otherwise write directly.
   already there, a container with `suggest='wrap'` (rejected, it goes and its blocks stay); one of those to be taken
   off, `suggest='unwrap'` (accepted, the same); and a picture's new alignment, size or crop, shown as
   `<attr s='sg_…' proposed='{"align":"center"}'>…</attr>` round the picture (it keeps its current look until accepted).
+  A block's new settings, theirs or yours, read `suggest='attr'` with the new values in `proposed='{"heading":2}'`.
+  A captioned picture deleted and accepted leaves its caption lines behind as paragraphs.
   To change a block's shape yourself, replace it with the new markdown.
 - Until the person accepts it, it is not in the doc as it reads: `--markdown` and `export` keep the struck words and
   leave out the added ones.

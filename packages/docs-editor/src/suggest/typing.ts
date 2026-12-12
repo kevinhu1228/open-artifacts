@@ -14,6 +14,7 @@ import { type Block, type DocState, type Inline, type Proposal, findBlock, isTex
 import type { Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
 import type { EditorState, Transaction } from 'prosemirror-state';
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from 'prosemirror-transform';
+import { liveKind } from '../code/languages.ts';
 import { isSuggestionMark, schema } from '../editor/schema.ts';
 
 type Json = Record<string, unknown>;
@@ -26,7 +27,26 @@ export const REFUSALS = {
   flattened: 'The line breaks in that paste can’t be kept in a suggestion, so the pasted text stays in this line, joined together.',
   peer: 'That’s someone else’s suggestion: to remove it, reject it from its card or ask an editor.',
   changed: 'Someone else just changed that spot, so your change wasn’t made and the page now shows theirs. Check that line before you go on.',
+  itemLead: 'A suggestion can\u2019t yet add a new first line or block to a list item that has more below it (someone with edit access can).',
+  splitHome:
+    'A pending suggestion splits this line in two, so neither half can be deleted, indented or wrapped as another suggestion yet. Accept or reject the split on its card first.',
+  settingRides:
+    'That empty item may have a setting someone else changed, such as a ticked box, so it stays for now. Untick the box, or someone with edit access can remove it.',
 } as const;
+
+/** What Backspace or Delete beside a drawn code block says: it goes from its menu. */
+export const useMenu = (live: string): string =>
+  live === 'mermaid'
+    ? 'To suggest deleting this diagram, open its More actions menu (\u22ef) and choose Delete diagram.'
+    : 'To suggest deleting this block, open its More actions menu (\u22ef) and choose Delete block.';
+
+/** Whether a text block is one half of a line an open suggestion splits in two: the new half, or the one before it. */
+export function splitHalf(doc: DocState, id: string): boolean {
+  const texts = [...walk(doc.blocks)].map(place => place.block).filter(isText);
+  const at = texts.findIndex(block => block.id === id);
+  const broken = (block: Block | undefined) => !!block && block.suggest?.op === 'ins' && (block.inline ?? []).some(item => !item.suggest);
+  return at >= 0 && (broken(texts[at]) || broken(texts[at + 1]));
+}
 
 /** What a plan needs of the page. */
 export interface PlanContext {
@@ -48,7 +68,7 @@ export interface PlanContext {
 export type Caret = { bid: string; after: string | null } | { near: number; bias: -1 | 1 } | { stay: true };
 
 export type Plan =
-  | { kind: 'write'; ops: Json[]; id: string; caret: Caret }
+  | { kind: 'write'; ops: Json[]; id: string; caret: Caret; told?: string }
   | { kind: 'move'; caret: Caret }
   | { kind: 'refuse'; why: string };
 
@@ -274,6 +294,9 @@ function planEdge(ctx: PlanContext, place: TextPlace, dir: -1 | 1): Plan | null 
     if (!found) return refuse(REFUSALS.notYet);
     target = found;
   } else if (place.start <= 1 && place.depth === 1) return null;
+  const holder = target.$pos.node(target.depth - 1);
+  const setting = holder.type === schema.nodes.listItem && typeof holder.attrs.suggestOp === 'string' && holder.attrs.suggestOp.startsWith('set:') ? (holder.attrs.suggestId as string) : null;
+  if (setting && !ctx.mine(setting) && !target.block.inline!.length) return refuse(REFUSALS.settingRides);
   const own = ownBlock(ctx, target.block);
   if (!own || target.block.suggest?.op !== 'ins' || target.block.inline!.length > 0) return planJoin(ctx, target.block, dir);
   // Its list item goes with it, when the item holds nothing else and is the person's addition too.
@@ -299,6 +322,8 @@ function planJoin(ctx: PlanContext, block: Block, dir: -1 | 1): Plan | null {
   const endOfBefore: Caret = { bid: before.id, after: before.inline![before.inline!.length - 1]?.id ?? null };
   const held = block.suggest;
   if (held?.op === 'join' && ctx.mine(held.id)) return { kind: 'move', caret: dir < 0 ? endOfBefore : { bid: block.id, after: null } };
+  const live = [before, block].map(each => (each.type === 'codeBlock' ? liveKind(each.attrs?.language as string | null | undefined) : null)).find(Boolean);
+  if (live) return refuse(useMenu(live));
   if (closedBlock(ctx, block) || closedBlock(ctx, before)) return refuse(REFUSALS.peer);
   const id = ownBlock(ctx, block) ?? ownOf(ctx, before.inline![before.inline!.length - 1]?.suggest) ?? ownOf(ctx, block.inline![0]?.suggest) ?? ctx.fresh();
   const caret: Caret = held?.op === 'ins' || dir > 0 ? endOfBefore : { bid: block.id, after: null };
@@ -334,6 +359,7 @@ export function planEnter(ctx: PlanContext, pos: number): Plan | null {
   const parent = $pos.node(place.depth - 1);
   const inItem = parent.type === schema.nodes.listItem;
   if (!atEnd && !atStart) return inItem ? refuse(REFUSALS.itemBreak) : planBreak(ctx, block, at);
+  if (inItem && atStart && $pos.index(place.depth - 1) === 0 && parent.childCount > 1) return refuse(REFUSALS.itemLead);
   if (closedBlock(ctx, block)) return refuse(REFUSALS.peer);
   // In a list item, a new item when the caret is at the item's edge; else a paragraph in the item.
   const edge = atEnd ? $pos.index(place.depth - 1) === parent.childCount - 1 : $pos.index(place.depth - 1) === 0;
@@ -500,6 +526,8 @@ export function intentOf(tr: Transaction): Intent {
   const $to = tr.before.resolve(to);
   // Words taken out over several paragraphs: struck, with the breaks between them.
   if (!slice.content.size && $from.parent.isTextblock && $to.parent.isTextblock) return { kind: 'remove', from, to };
+  // Whole blocks taken out (a block's menu, a selected block deleted): planned as blocks that go.
+  if (!slice.content.size && !$from.parent.isTextblock && $from.sameParent($to)) return { kind: 'remove', from, to };
   if (!$from.parent.isTextblock || !$from.sameParent($to) || slice.openStart !== slice.openEnd) return { kind: 'refuse', why: REFUSALS.notYet };
   if (pictures) return { kind: 'refuse', why: REFUSALS.uploads };
   if (!slice.content.size) return { kind: 'remove', from, to };
@@ -629,6 +657,7 @@ export function planShape(ctx: PlanContext, tr: Transaction): Plan | null {
   const held = members.map(bid => findBlock(ctx.shadow, bid)?.block);
   if (held.some(block => !block)) return refuse(REFUSALS.notYet);
   if (held.some(block => block!.suggest && !ctx.mine(block!.suggest.id))) return refuse(REFUSALS.peer);
+  if (members.some(bid => splitHalf(ctx.shadow, bid))) return refuse(REFUSALS.splitHome);
   const id = held.map(block => (block!.suggest ? ownOf(ctx, block!.suggest) : null)).find(Boolean) ?? ctx.fresh();
   const items = isList ? members.filter(bid => findBlock(ctx.shadow, bid)?.block.type !== 'listItem').length : 0;
   const ids = ctx.take(1 + items + lines.length);

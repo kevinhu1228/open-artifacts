@@ -43,6 +43,7 @@ import {
   newBlock,
   proposalIds,
   proposalTags,
+  readSettingChanges,
   sameProposal,
   shownWords,
   suggestionAsOf,
@@ -186,7 +187,7 @@ function writtenXml(doc: DocState, minted: string[] | undefined, index: number):
     }
   };
   if (ids.size) collect(doc.blocks);
-  return out.length ? `<doc op='${index}'>${out.map(outlineBlock).join('')}</doc>` : `<doc op='${index}'/>`;
+  return out.length ? `<doc op='${index}'>${out.map(outlineLine).join('')}</doc>` : `<doc op='${index}'/>`;
 }
 
 // ---- the runner --------------------------------------------------------------------------------------------------
@@ -1182,7 +1183,7 @@ export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string
  */
 function outlineXml(doc: DocState, me: string): string {
   const shown = doc.blocks.filter(block => isBreak(block) || block.suggest?.op !== 'ins');
-  return `<doc rev='${doc.rev}'>\n${shown.map(outlineBlock).join('\n')}${suggestionsXml(doc, proposalIds(doc.blocks), me)}\n</doc>`;
+  return `<doc rev='${doc.rev}'>\n${shown.map(outlineLine).join('\n')}${suggestionsXml(doc, proposalIds(doc.blocks), me)}\n</doc>`;
 }
 
 /**
@@ -1205,4 +1206,15 @@ function outlineText(block: Block): string {
     return `${open}${text}${close}`;
   });
   return shown.join('') + (words.length > OUTLINE_TEXT ? '…' : '');
+}
+
+/**
+ * An outline line for a block, where a setting someone proposed on it reads as the agent reads it in full:
+ * `suggest='attr'` with the new values in `proposed`.
+ */
+function outlineLine(block: Block): string {
+  const setting = block.suggest && readSettingChanges(block.suggest.op);
+  if (!setting) return outlineBlock(block);
+  const shown: Block = { ...block, suggest: { id: block.suggest!.id, op: 'attr' as Proposal['op'] }, attrs: { ...(block.attrs ?? {}), proposed: JSON.stringify(setting) } };
+  return outlineBlock(shown);
 }

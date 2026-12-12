@@ -1,14 +1,25 @@
 /**
- * A setting suggestion: a picture whose crop, size or alignment the person proposes to change in Suggesting mode. The
+ * A setting suggestion: a block or a picture whose settings the person (or the agent) proposes to change. The block or
  * picture keeps its attrs while it is open and carries the new values as its proposal's op, `set:` and the changed
- * attrs as JSON (`set:{"align":"center"}`; `null` takes a value off). Accepting it gives the picture those values;
- * rejecting it leaves it as it is.
+ * attrs as JSON (`set:{"heading":2}`, `set:{"align":"center"}`; `null` takes a value off). Accepting it gives them those
+ * values; rejecting it leaves them as they are.
  */
 import type { Proposal } from './model.ts';
 
-/** The picture attrs a setting suggestion may change, in the order the op spells them. */
-export const SETTING_KEYS = ['align', 'crop', 'dims', 'width'] as const;
+/** The attrs a setting suggestion may change, in the order the op spells them: a block's, then a picture's. */
+export const SETTING_KEYS = ['type', 'heading', 'kind', 'start', 'numbering', 'checked', 'language', 'align', 'crop', 'dims', 'width'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
+
+/** The settings a picture's suggestion may change. */
+export const MEDIA_SETTING_KEYS: readonly SettingKey[] = ['align', 'crop', 'dims', 'width'];
+
+/** The settings a block's suggestion may change, by the block that holds them. */
+export const BLOCK_SETTING_KEYS: Readonly<Record<string, readonly SettingKey[]>> = {
+  paragraph: ['type', 'heading'],
+  codeBlock: ['type', 'language'],
+  list: ['kind', 'start', 'numbering'],
+  listItem: ['checked'],
+};
 
 const PREFIX = 'set:';
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -38,11 +49,11 @@ export function isSettingProposal(proposal?: Proposal): boolean {
   return proposal?.op.startsWith(PREFIX) === true;
 }
 
-/** Whether a value stands for no value: a setting taken off. */
+/** Whether a value stands for no value: a setting taken off (a heading level of 0 is a paragraph's). */
 const unset = (value: unknown) => value === null || value === undefined;
 
 /**
- * The changes between a picture's attrs and the ones it would have, over the keys a setting suggestion may change:
+ * The changes between a block's or picture's attrs and the ones it would have, over the keys a setting suggestion may change:
  * only those that differ. Answers null when one of `next`'s keys is not such a setting.
  */
 export function settingChanges(current: Record<string, unknown> | undefined, next: Record<string, unknown>): Partial<Record<SettingKey, unknown>> | null {
@@ -56,7 +67,7 @@ export function settingChanges(current: Record<string, unknown> | undefined, nex
   return changes;
 }
 
-/** A picture's attrs with a setting suggestion's values put on. */
+/** A picture's (or block's) attrs with a setting suggestion's values put on. */
 export function attrsWithSettings(attrs: Record<string, unknown> | undefined, changes: Partial<Record<SettingKey, unknown>>): Record<string, unknown> {
   const out = { ...(attrs ?? {}) };
   for (const [key, value] of Object.entries(changes)) {

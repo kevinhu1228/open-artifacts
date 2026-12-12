@@ -67,12 +67,20 @@ export class DocClient {
   private renewing: Promise<boolean> | null = null;
   private checkingGone: Promise<boolean> | null = null;
   private probe: ReturnType<typeof setTimeout> | null = null;
+  /** Every session this page has written under. */
+  private readonly sessions = new Set<string>();
+  /** Whether this page wrote the character or block with that id. */
+  wroteHere(id: string): boolean {
+    const dot = id.lastIndexOf('.');
+    return dot > 0 && this.sessions.has(id.slice(0, dot));
+  }
   /** The session may write; the doc's lock may still keep it from writing. */
   private mayWrite = false;
 
   private constructor(doc: DocCapability, started: DocSessionResponse) {
     this.doc = doc;
     this.writer = { sess: started.sess ?? 'reader', next: started.next };
+    this.sessions.add(this.writer.sess);
     this.adopt(started);
   }
 
@@ -313,6 +321,7 @@ export class DocClient {
         else if (answer.sess) {
           this.writer.sess = answer.sess;
           this.writer.next = answer.next;
+          this.sessions.add(answer.sess);
         }
         this.adopt(answer);
         return answer.sess !== null;

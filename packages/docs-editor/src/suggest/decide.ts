@@ -3,7 +3,7 @@
  * them. A decision is the page's own write through the tab's sync, so the text shows it at once.
  */
 import { announce } from '@openartifactsai/editor-kit';
-import { proposalIds, proposalParts, readSettingChanges, suggestionAsOf } from '@openartifactsai/docs-core';
+import { breaksKeptApart, leadsHeld, proposalIds, proposalParts, readSettingChanges, suggestionAsOf } from '@openartifactsai/docs-core';
 import { toast } from '@openartifactsai/ui';
 import { Selection } from 'prosemirror-state';
 import { docClient } from '../app/doc-client.ts';
@@ -32,6 +32,13 @@ const cropsIn = (parts: ReturnType<typeof proposalParts>): boolean =>
     const changes = readSettingChanges(part.suggest?.op);
     return changes !== null && changes.crop !== null && changes.crop !== undefined;
   });
+
+/** Accepting a struck first line of a list item that holds more is refused. */
+export const ITEM_LEAD_HELD =
+  'This would remove the list item\u2019s first line while the item still has other content or another open suggestion. Move that content first, or try again once that suggestion is accepted, rejected or withdrawn.';
+/** An accepted join leaves a line break when another suggestion strikes one of the two lines. */
+export const KEPT_APART =
+  'The line break stays because another suggestion would delete one of the lines. If that deletion is rejected or withdrawn, you can join them yourself.';
 
 /** One card's decision says what happened to it; several say how many. */
 function decidedLine(verdict: Verdict, count: number, many: boolean): string {
@@ -65,11 +72,18 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
   try {
     const open = await docClient().tab(tab);
     const shadow = open.sync.shadow;
-    const taken = ids.filter(id => proposalParts(shadow.blocks, id).length > 0);
-    if (!taken.length) {
+    const live = ids.filter(id => proposalParts(shadow.blocks, id).length > 0);
+    if (!live.length) {
       showNotice(`Nothing to ${verdict}. ${many ? 'These had' : 'This had'} already been decided.`);
       return;
     }
+    const held = new Set(verdict === 'accept' ? live.filter(id => leadsHeld(shadow.blocks, id).length > 0) : []);
+    const taken = live.filter(id => !held.has(id));
+    if (!taken.length) {
+      showNotice(ITEM_LEAD_HELD);
+      return;
+    }
+    const apart = verdict === 'accept' && taken.some(id => breaksKeptApart(shadow.blocks, id).length > 0);
     const focused = getDocs().focusedSuggestion;
     const view = currentView();
     const editSerial = view && useEditor.getState().tab === tab ? editSerialOf(view.state) : -1;
@@ -81,8 +95,10 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     setDocs({ focusedSuggestion: next });
     refreshOpenSuggestions();
     const line = decidedLine(verdict, taken.length, many);
-    showNotice(line, true);
-    announce(line);
+    const said = held.size ? ITEM_LEAD_HELD : apart ? KEPT_APART : null;
+    const told = said ? `${line}. ${said}` : line;
+    showNotice(told, !said);
+    announce(told);
     await open.sync.settled();
     // A suggestion that changed meanwhile is refused and stays open.
     const left = new Set(proposalIds(open.sync.shadow.blocks));

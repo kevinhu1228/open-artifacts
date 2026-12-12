@@ -15,6 +15,7 @@ import { applyMark, atomTypeOf, blocksFromJson, inlineFromJson, type IdSource, t
 import { footnoteAtomKey, footnoteKeysIn, footnoteNumberCounts, settleFootnotes, settleProposedNotes } from './footnotes.ts';
 import { MarkdownError, type MarkdownContext, parseMarkdown, parseMarkdownInline, type Chips } from './markdown.ts';
 import { blockStyleValue, isParagraphStyle, isTableStyle, PARAGRAPH_STYLES, StyleError } from './styles.ts';
+import { breaksKeptApart, leadsHeld } from './decide-rules.ts';
 import { afterDecide, beforeDecide, type Decision, type Undecided, undoDecision } from './decisions.ts';
 import {
   type Block,
@@ -54,7 +55,7 @@ import {
   suggestionAsOf,
 } from './model.ts';
 import { changesBetween, FORMAT_CHANGE_MARKS, formatChangeOp, marksWithChanges, readFormatChanges } from './format-changes.ts';
-import { attrsWithSettings, readSettingChanges, settingChanges, settingOp } from './settings.ts';
+import { attrsWithSettings, BLOCK_SETTING_KEYS, isSettingProposal, MEDIA_SETTING_KEYS, readSettingChanges, type SettingKey, settingChanges, settingOp } from './settings.ts';
 
 /** A style value a write can't have: a bad op, naming the attribute. */
 const styleRefusal = ({ message, law, attr }: StyleError) => new Refusal('bad_op', message, { law, attr });
@@ -1332,7 +1333,7 @@ class Writer {
         const target = this.target();
         const own = target.kind !== 'chars' && this.targetBlocks(target).every(place => place.block.suggest?.id === this.mine && place.block.suggest.op === 'ins');
         if (own) return this.set();
-        break;
+        return target.kind === 'chars' ? this.proposeSetting() : this.proposeBlockSetting();
       }
     }
     throw new Refusal('op_not_proposable', `${JSON.stringify(this.op.op)} cannot be suggested; a suggestion inserts, deletes or replaces (format, move, split and join are plain edits)`);
@@ -1536,6 +1537,9 @@ class Writer {
       const maker = this.doc.suggestions?.[id]?.by;
       if (maker && maker !== this.options.author) throw new Refusal('not_yours', `${id} is someone else's suggestion: accept or reject it instead`, { suggestId: id });
     }
+    const leads = verdict === 'accept' ? leadsHeld(this.doc.blocks, id) : [];
+    if (leads.length)
+      throw new Refusal('lead_delete_takes_item', `accepting ${id} would take a list item's first line while the item holds more; move that content first, or decide the other suggestion`, { suggestId: id, items: leads });
     const taken = this.settle(id, verdict);
     if (!this.doc.blocks.length) {
       // A tab keeps a block to type in, as delete's last_block refusal does: what the decision emptied gets a blank paragraph.
@@ -1655,7 +1659,7 @@ class Writer {
     if (this.op.op === 'join') return this.proposeJoin();
     if (this.op.op === 'wrap') return this.proposeWrap();
     if (this.op.op === 'unwrap') return this.proposeUnwrap();
-    if (this.op.op === 'set' && this.target().kind === 'chars') return this.proposeSetting();
+    if (this.op.op === 'set') return this.target().kind === 'chars' ? this.proposeSetting() : this.proposeBlockSetting();
     if (this.op.op === 'delete' || this.op.op === 'replace') this.unstyleStruck();
     return this.propose(true);
   }
@@ -1867,6 +1871,7 @@ class Writer {
     const item = at.item;
     if (!(isAtom(item) && item.atom === 'media')) throw new Refusal('op_not_proposable', 'a suggested setting is a picture\'s crop, size or alignment');
     const { type: _type, ...asked } = attrs;
+    if (Object.keys(asked).some(key => !(MEDIA_SETTING_KEYS as readonly string[]).includes(key))) throw new Refusal('op_not_proposable', 'a suggested setting is a picture\'s crop, size or alignment');
     const held = item.suggest;
     if (held && held.id !== this.mine) throw this.pending(item.id, held.id);
     if (held?.op === 'del') throw new Refusal('op_not_proposable', `${item.id} is struck by this suggestion`);
@@ -1884,6 +1889,47 @@ class Writer {
     if (op) item.suggest = { id: this.mine, op };
     else delete item.suggest;
     return true;
+  }
+
+  /**
+   * A block's setting proposed (`set` with `suggest`, at one block): a heading level, a paragraph turned into a code
+   * block or back, a list's kind or numbering, a task's tick, a code block's language. The block keeps its own until the
+   * suggestion is taken; a block the suggestion itself adds takes the setting at once. One open change per block.
+   */
+  private proposeBlockSetting(): boolean {
+    const asked = [this.op.attrs, this.op.set].find(isRecord);
+    if (!asked) throw new Refusal('bad_op', 'set needs attrs');
+    const named = this.targetBlocks(this.target());
+    if (named.length !== 1) throw new Refusal('op_not_proposable', 'a suggested setting changes one block: a set for each');
+    const values = Object.fromEntries(Object.entries(asked).map(([key, value]) => [key, key === 'heading' && !value ? null : value]));
+    const block = this.settingHolder(named[0]!.block, Object.keys(values));
+    const held = block.suggest;
+    if (held && held.id !== this.mine) throw this.pending(block.id, held.id);
+    if (held?.op === 'ins') return this.setBlock(block, values);
+    if (held && !isSettingProposal(held)) throw new Refusal('op_not_proposable', `${block.id} is part of this suggestion: one open change per block`);
+    if ('type' in values && [...walk([block])].some(({ block: inner }) => (inner !== block && inner.suggest) || inner.inline?.some(item => item.suggest)))
+      throw new Refusal('op_not_proposable', `${block.id} holds a pending suggestion, so it can't be turned into or out of a code block until that suggestion is accepted or rejected`);
+    const own = { ...(block.attrs ?? {}), type: block.type };
+    const already = readSettingChanges(held?.op) ?? {};
+    const shown = attrsWithSettings(own, already);
+    const carried = Object.fromEntries(Object.keys(already).map(key => [key, shown[key] ?? null]));
+    const changes = settingChanges(own, { ...carried, ...values });
+    if (!changes) throw new Refusal('op_not_proposable', 'a suggested setting is a heading level, a code block, a list\'s kind or numbering, a task\'s tick or a code block\'s language');
+    const op = settingOp(changes);
+    if (op === (held?.op ?? null)) return false;
+    if (op) block.suggest = { id: this.mine, op };
+    else delete block.suggest;
+    return true;
+  }
+
+  /** The block a setting belongs to (a list's kind is the list's, a tick its item's), when every key named is one it holds. */
+  private settingHolder(block: Block, keys: readonly string[]): Block {
+    const holds = (candidate: Block) => keys.every(key => (BLOCK_SETTING_KEYS[candidate.type] as readonly string[] | undefined)?.includes(key as SettingKey));
+    if (keys.includes('type') && !(block.type === 'paragraph' || block.type === 'codeBlock')) throw new Refusal('op_not_proposable', `${block.id} is a ${block.type}: only a paragraph and a code block turn into each other as a suggestion`);
+    if (keys.length && holds(block)) return block;
+    const chain = ancestors(this.doc, block.id);
+    for (let at = chain.length - 1; at >= 0; at--) if (keys.length && holds(chain[at]!)) return chain[at]!;
+    throw new Refusal('op_not_proposable', 'a suggested setting is a heading level, a code block, a list\'s kind or numbering, a task\'s tick or a code block\'s language, all on one block');
   }
 
   /** The text block right before this one, reading the tab in order. */
@@ -1904,20 +1950,32 @@ class Writer {
     const taken = beforeDecide(this.doc.blocks, id, this.doc.suggestions);
     // A block's kind is read while its words still carry the suggestion: a break holds words it did not add.
     const marked = [...walk(this.doc.blocks)].filter(place => place.block.suggest?.id === id).map(place => ({ block: place.block, op: place.block.suggest!.op, broke: isBreak(place.block) }));
-    for (const { block } of walk(this.doc.blocks)) if (block.inline) block.inline = block.inline.filter(item => this.settleWord(item, id, accept));
+    const captions = accept ? keptCaptionIds(marked) : new Set<string>();
+    const apart = new Set(accept ? breaksKeptApart(this.doc.blocks, id) : []);
+    if (apart.size) this.notices.push({ code: 'kept_apart', suggestId: id, ids: [...apart] });
+    for (const { block } of walk(this.doc.blocks)) if (block.inline) block.inline = block.inline.filter(item => this.settleWord(item, id, accept && !captions.has(block.id)));
     const emptied: Block[] = [];
     const rejoin: Block[] = [];
     for (const { block, op, broke } of marked) {
       delete block.suggest;
+      if (captions.has(block.id)) continue;
+      if (op.startsWith('set:')) {
+        if (accept) this.setBlock(block, readSettingChanges(op) ?? {});
+        continue;
+      }
       if (op === 'wrap' || op === 'unwrap') {
         // A list's new items carry the wrap too: they go with the list.
         if ((op === 'wrap') !== accept && block.type !== 'listItem') this.lift(block);
         continue;
       }
-      if (accept ? op === 'join' : broke) rejoin.push(block);
+      if (accept ? op === 'join' && !apart.has(block.id) : broke) rejoin.push(block);
       else if (accept ? op === 'del' : op === 'ins') {
         const place = findBlock(this.doc, block.id);
         if (!place) continue;
+        if (accept && block.type === 'figure') {
+          this.captionsStay(block);
+          continue;
+        }
         place.siblings.splice(place.index, 1);
         this.retired.push(...subtreeIds(block));
         if (place.parent) emptied.push(place.parent);
@@ -1929,7 +1987,24 @@ class Writer {
       if (into) this.joinBlocks(into, block);
     }
     for (const parent of emptied) if (findBlock(this.doc, parent.id)) this.prune(parent);
+    if (accept) for (const { block } of [...walk(this.doc.blocks)]) if (block.type === 'figure' && !this.holdsPicture(block)) this.captionsStay(block);
     return taken;
+  }
+
+  /** Whether a captioned block's first line still holds what the caption is for. */
+  private holdsPicture(figure: Block): boolean {
+    const first = figure.children?.[0];
+    return first?.type === 'embed' || !!first?.inline?.some(item => isAtom(item) && item.atom === 'media');
+  }
+
+  /** A captioned block whose picture goes: its caption lines stay, as text where it stood. */
+  private captionsStay(figure: Block): void {
+    const place = findBlock(this.doc, figure.id);
+    if (!place) return;
+    const [picture, ...captions] = figure.children ?? [];
+    place.siblings.splice(place.index, 1, ...captions);
+    this.retired.push(figure.id, ...(picture ? subtreeIds(picture) : []));
+    if (place.parent) this.prune(place.parent);
   }
 
   /** A word of a suggestion being settled; false when it goes. */
@@ -1948,6 +2023,12 @@ class Writer {
     }
     return true;
   }
+}
+
+/** The caption lines of the captioned blocks a deletion takes: accepted, they stay as text (and keep their words). */
+function keptCaptionIds(marked: ReadonlyArray<{ block: Block; op: string }>): Set<string> {
+  const figures = marked.filter(({ block, op }) => op === 'del' && block.type === 'figure').map(({ block }) => block);
+  return new Set(figures.flatMap(figure => (figure.children ?? []).slice(1).flatMap(line => subtreeIds(line))));
 }
 
 /** Puts marks on a word; none at all leaves it without. */

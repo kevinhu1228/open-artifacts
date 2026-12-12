@@ -1563,6 +1563,158 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('in Suggesting, Heading 2 waits on a card as a setting, and Delete code block in the block\u2019s menu proposes the block goes', T, async () => {
+    const root = path.join(tmpDir('docs-suggest-blocks'), 'blocks');
+    const source = path.join(tmpDir('docs-suggest-blocks-src'), 'blocks.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n\n```js\nconst total = 1;\n```\n\nAfter the code.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const card = `document.querySelector('[data-suggest-card]')`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: textIn('The budget'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'));
+        const text = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(text, 4, text, 10);
+        return true;
+      })()`)).includes(true), 'could not select budget');
+      // The selection toolbar's text style menu.
+      assert.ok(await page.waitFor(`document.querySelector('[data-testid="selbar-style"]')`, 5000), 'no style button on the selection toolbar');
+      await clickInEditor(page, `document.querySelector('[data-testid="selbar-style"]')`);
+      assert.ok(await page.waitFor(item('Heading 2'), 5000), 'the style menu has no Heading 2');
+      await clickInEditor(page, item('Heading 2'));
+      assert.ok(await page.waitFor(`${card}?.textContent.includes('Normal text') && ${card}?.textContent.includes('Heading 2')`, 8000), `no setting card: ${await page.evaluateAll(`${card}?.textContent ?? document.querySelector('[role="status"]')?.textContent`)}`);
+      assert.ok(await page.evaluateAll(`!![...document.querySelectorAll('.doc-text p[data-suggest-op^="set:"]')].find(p => p.textContent.startsWith('The budget'))`), 'the line is not marked as holding a setting');
+      assert.doesNotMatch(await onDisk(), /## The budget/);
+      await clickInEditor(page, `${card}.querySelector('button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => /## The budget is firm\./.test(await onDisk()), 8000), `the heading is not on disk: ${await onDisk()}`);
+      // The code block's More actions menu: in Suggesting, Delete code block strikes it until accepted.
+      await page.evaluateAll(`(() => { document.querySelector('.code-block')?.scrollIntoView({ block: 'center' }); return true; })()`);
+      await clickInEditor(page, `document.querySelector('.code-block .code-block-bar button[aria-label="More actions"]')`);
+      assert.ok(await page.waitFor(item('Delete code block'), 5000), 'More actions offers no Delete code block');
+      await clickInEditor(page, item('Delete code block'));
+      assert.ok(await page.waitFor(`document.querySelector('.code-block')?.getAttribute('data-suggest-op') === 'del'`, 8000), `the code block is not struck: ${await page.evaluateAll(`document.querySelector('[role="status"]')?.textContent ?? ''`)}`);
+      assert.match(await onDisk(), /const total = 1;/);
+      await clickInEditor(page, `${card}.querySelector('button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => !/const total/.test(await onDisk()), 8000), `the code block is still on disk: ${await onDisk()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('in Suggesting, Insert row below and Delete column from the grips wait on cards as Add row and Delete column', T, async () => {
+    const root = path.join(tmpDir('docs-suggest-rows'), 'rows');
+    const source = path.join(tmpDir('docs-suggest-rows-src'), 'rows.md');
+    fs.writeFileSync(source, '# Plan\n\nAbove the table.\n\n| Item | Cost |\n| --- | --- |\n| Pens | 4 |\n| Ink | 9 |\n\nBelow the table.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const cell = text => `[...document.querySelectorAll('.doc-text td p, .doc-text th p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    const grip = kind => `document.querySelector('[data-table-grip][data-kind=${kind}]')`;
+    const card = `document.querySelector('[data-suggest-card]')`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: textIn('Above the table.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      await clickInEditor(page, cell('Pens'));
+      await page.hover(...await page.evaluate(placeOf(cell('Pens'))));
+      assert.ok(await page.waitFor(grip('row'), 5000), 'no row grip');
+      await clickInEditor(page, grip('row'));
+      assert.ok(await page.waitFor(item('Insert row below'), 5000), 'the row menu has no Insert row below');
+      await clickInEditor(page, item('Insert row below'));
+      assert.ok(await page.waitFor(`${card}?.textContent.includes('Add row')`, 8000), `no Add row card: ${await page.evaluateAll(`${card}?.textContent ?? document.querySelector('[data-suggest-notice]')?.textContent`)}`);
+      assert.equal((await onDisk()).match(/^\|/gm)?.length, 4, 'the row is on disk before it is accepted');
+      await clickInEditor(page, `${card}.querySelector('button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => (await onDisk()).match(/^\|/gm)?.length === 5, 8000), `the accepted row is not on disk: ${await onDisk()}`);
+      await page.hover(...await page.evaluate(placeOf(cell('9'))));
+      assert.ok(await page.waitFor(grip('col'), 5000), 'no column grip');
+      await clickInEditor(page, grip('col'));
+      assert.ok(await page.waitFor(item('Delete column'), 5000), 'the column menu has no Delete column');
+      await clickInEditor(page, item('Delete column'));
+      assert.ok(await page.waitFor(`${card}?.textContent.includes('Delete column')`, 8000), `no Delete column card: ${await page.evaluateAll(`${card}?.textContent ?? document.querySelector('[data-suggest-notice]')?.textContent`)}`);
+      assert.match(await onDisk(), /Cost/);
+      await clickInEditor(page, `${card}.querySelector('button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => !/Cost/.test(await onDisk()), 8000), `the column is still on disk: ${await onDisk()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('undo of an inserted column the agent then wrote in leaves the column and says why', T, async () => {
+    const root = path.join(tmpDir('docs-undo-col'), 'undo-col');
+    const source = path.join(tmpDir('docs-undo-col-src'), 'undo-col.md');
+    fs.writeFileSync(source, '# Plan\n\nAbove the table.\n\n| Item | Cost |\n| --- | --- |\n| Pens | 4 |\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const cell = text => `[...document.querySelectorAll('.doc-text td p, .doc-text th p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    const grip = kind => `document.querySelector('[data-table-grip][data-kind=${kind}]')`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    try {
+      const page = await browser.load(url, { ready: textIn('Above the table.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, cell('Pens'));
+      await page.hover(...await page.evaluate(placeOf(cell('Pens'))));
+      assert.ok(await page.waitFor(grip('col'), 5000), 'no column grip');
+      await clickInEditor(page, grip('col'));
+      assert.ok(await page.waitFor(item('Insert column right'), 5000), 'the column menu has no Insert column right');
+      await clickInEditor(page, item('Insert column right'));
+      assert.ok(await until(async () => (await onDisk()).includes('| Pens |  | 4 |'), 8000), `the new column is not on disk: ${await onDisk()}`);
+      const empty = [...(await ctx.cli.run(['read', root, tab, '--view'])).stdout.matchAll(/<paragraph id='([^']+)'[^>]*(?:\/>|><\/paragraph>)/g)].map(match => match[1]);
+      assert.ok(empty.length, 'no empty cell in the new column');
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'insert', target: { kind: 'blocks', ids: [empty.at(-1)] }, side: 'end', source: { text: 'theirs' } }] })]);
+      assert.ok(await page.waitFor(`!!${cell('theirs')}`, 8000), 'the agent\u2019s words did not reach the page');
+      await clickInEditor(page, cell('Pens'));
+      await page.press('z', mod);
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-notice]')?.textContent.includes('Your undo left the new table column in place')`, 8000), `no sentence: ${await page.evaluateAll(`document.querySelector('[data-suggest-notice]')?.textContent`)}`);
+      await sleep(1500);
+      assert.match(await onDisk(), /\| Pens \| theirs \| 4 \|/);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('Accept on a suggestion that strikes a list item\u2019s first line while the item holds more says why and leaves it open', T, async () => {
+    const root = path.join(tmpDir('docs-item-lead'), 'lead');
+    const source = path.join(tmpDir('docs-item-lead-src'), 'lead.md');
+    fs.writeFileSync(source, '# Plan\n\n- First line\n\n  More below\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const lead = (await ctx.cli.run(['read', root, tab, '--view'])).stdout.match(/<paragraph id='([^']+)'[^>]*>(?:<[^>]+>)*F/)?.[1];
+    assert.ok(lead, 'no id for the first line');
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'delete', target: { kind: 'blocks', ids: [lead] } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const card = `document.querySelector('[data-suggest-card]')`;
+    try {
+      const page = await browser.load(url, { ready: textIn('More below'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(card, 8000), 'no card');
+      await clickInEditor(page, `${card}.querySelector('button[aria-label="Accept suggestion"]')`);
+      assert.ok(await page.waitFor(`document.querySelector('[data-suggest-notice]')?.textContent.includes('remove the list item\u2019s first line')`, 8000), `no reason given: ${await page.evaluateAll(`[...document.querySelectorAll('[role="status"]')].map(node => node.textContent).join(' | ')`)}`);
+      assert.ok(await page.evaluateAll(`!!${card}`), 'the card went');
+      assert.match((await ctx.cli.run(['export', root, '--tab', tab])).stdout, /First line/);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('Show suggestion cards hides the cards; Viewing shows the text without its suggestions or comments, read-only, and Editing brings the editor back', T, async () => {
     const root = path.join(tmpDir('docs-viewing'), 'viewing');
     const source = path.join(tmpDir('docs-viewing-src'), 'viewing.md');

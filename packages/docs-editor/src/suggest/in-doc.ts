@@ -2,13 +2,16 @@
  * Suggesting mode in the text: the person's own edits are written as suggestions of theirs instead of changes. Typing,
  * Backspace and Delete, Enter, formatting, paste and cut are each worked out as ops (typing.ts) and written to the tab's
  * sync, which shows them in the editor at once; the editor's own change never goes through. A quote, list or caption
- * put round blocks or taken off them, and a picture's crop, size or alignment, are suggested too (planShape,
- * planSettings). Whatever else would change the text (a table's shape, a block's kind) is refused with a line saying
- * so. Others' writes, the binding's patches and the editor's own fix-ups pass untouched.
+ * put round blocks or taken off them, a picture's crop, size or alignment, a block's settings and whole blocks taken out
+ * are suggested too (planShape, planSettings, block-settings.ts, whole-blocks.ts). Whatever else would change the text
+ * (a table's shape) is refused with a line saying so. Others' writes, the binding's patches and the editor's own fix-ups pass untouched.
  *
  * An input method composes in the text as usual; once it is done, what it wrote is taken back and written as a
  * suggestion. Undo takes back the person's last suggestion still open (it is withdrawn); Redo brings it back.
  */
+import { planBlockSettings } from './block-settings.ts';
+import { planTableShape } from './table-shape.ts';
+import { FROM_BLOCK_MENU, planBlockDelete } from './whole-blocks.ts';
 import { type DocState, Refusal, proposalIds } from '@openartifactsai/docs-core';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { announce, isApplePlatform as isApple } from '@openartifactsai/editor-kit';
@@ -39,6 +42,7 @@ import {
   planRemove,
   planSettings,
   planShape,
+  splitHalf,
   textContent,
 } from './typing.ts';
 
@@ -159,6 +163,7 @@ export function runPlan(view: EditorView, open: OpenTab, plan: Plan | null): boo
     return false;
   }
   noteRecent(open.id, plan.id);
+  if (plan.told) said(plan.told);
   // An edit since the last decision: the undo keys no longer take that decision back.
   const last = getSuggest().last;
   if (last && last.editSerial !== -1) setSuggest({ last: { ...last, editSerial: -1 } });
@@ -289,15 +294,20 @@ function letThrough(tr: Transaction, state: EditorState): boolean {
   const open = openOf(view);
   if (!open) return true;
   const intent = intentOf(tr);
-  const shaped = intent.kind === 'refuse' ? (planSettings(contextOf(state, open), tr) ?? planShape(contextOf(state, open), tr)) : null;
+  const shaped = intent.kind === 'refuse' ? (planSettings(contextOf(state, open), tr) ?? planBlockSettings(contextOf(state, open), tr) ?? planTableShape(contextOf(state, open), tr) ?? planShape(contextOf(state, open), tr)) : null;
   let plan: Plan | null;
   if (shaped) plan = shaped;
   else if (intent.kind === 'refuse') plan = { kind: 'refuse', why: intent.why };
   else {
     const ctx = contextOf(state, open);
     if (intent.kind === 'format') plan = planFormat(ctx, intent.ranges, intent.add, intent.remove);
-    else if (intent.kind === 'remove') plan = planRemove(ctx, intent.from, intent.to, -1);
+    else if (intent.kind === 'remove') plan = planBlockDelete(ctx, intent.from, intent.to, tr.getMeta(FROM_BLOCK_MENU) === true) ?? planRemove(ctx, intent.from, intent.to, -1);
     else plan = planInsert(ctx, intent.from, intent.to, intent.content.length ? intent.content : []);
+  }
+  // A line an open suggestion splits in two takes no other change of shape (an indent, among others) yet.
+  if (plan?.kind === 'refuse' && plan.why === REFUSALS.notYet) {
+    const bid = state.selection.$from.parent.attrs.bid;
+    if (typeof bid === 'string' && splitHalf(open.sync.shadow, bid)) plan = { kind: 'refuse', why: REFUSALS.splitHome };
   }
   // Written once this dispatch is over, over the text it was worked out for.
   queueMicrotask(() => {

@@ -871,6 +871,11 @@
   outline-offset: 2px;
 }
 
+/* A block whose setting is proposed (a heading level, a list's kind, a tick, a code block): drawn as it is, edged. */
+.doc-text [data-suggest-op^="set:"] {
+  box-shadow: -3px 0 0 color-mix(in srgb, var(--doc-accent) 70%, transparent);
+}
+
 /* A picture whose crop, size or alignment is proposed: drawn as it is, with a frame. */
 .doc-text .doc-suggest-set img,
 .doc-text .doc-suggest-set video,

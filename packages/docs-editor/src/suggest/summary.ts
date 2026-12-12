@@ -16,7 +16,9 @@ import {
   type Inline,
   type MarkName,
   type Marks,
+  walk,
 } from '@openartifactsai/docs-core';
+import { findLanguage } from '../code/languages.ts';
 
 /** A piece of a sentence: plain words, or a quote of the doc's words (drawn in “…”). */
 export interface SentencePart {
@@ -69,7 +71,10 @@ export function quote(text: string): string {
  * round blocks already there (`wrap`) or takes off them while they stay (`unwrap`).
  */
 export interface BlockPart {
-  op: 'ins' | 'del' | 'join' | 'wrap' | 'unwrap';
+  op: 'ins' | 'del' | 'join' | 'wrap' | 'unwrap' | 'set';
+  /** A setting's change, as the model spells it (`set:{"heading":2}`), and the block's settings as they stand. */
+  change?: string;
+  was?: Record<string, unknown>;
   name: BlockName;
   text: string;
   /** A paragraph break: an added block whose words were already in the doc (they moved into it). */
@@ -112,6 +117,7 @@ export type BlockName =
   | 'quote'
   | 'table'
   | 'row'
+  | 'column'
   | 'cell'
   | 'divider'
   | 'embed'
@@ -128,6 +134,7 @@ const PLURAL: Record<BlockName, string> = {
   quote: 'quotes',
   table: 'tables',
   row: 'rows',
+  column: 'columns',
   cell: 'cells',
   divider: 'dividers',
   embed: 'embeds',
@@ -179,12 +186,23 @@ function textOf(block: Block): string {
 /** Every part of suggestion `id` in the tab, in document order. */
 export function suggestionParts(doc: DocState, id: string): SuggestionParts {
   const parts: SuggestionParts = { blocks: [], runs: [] };
+  const inColumns = new Set<string>();
   const visit = (blocks: Block[]) => {
     for (const block of blocks) {
+      if (block.type === 'table' && block.suggest?.id !== id) {
+        const columns = columnsOf(block, id);
+        for (const cell of columns?.cells ?? []) inColumns.add(cell);
+        for (let n = 0; n < (columns?.count ?? 0); n++) parts.blocks.push({ op: columns!.op, name: 'column', text: '', isBreak: false });
+      }
+      if (inColumns.has(block.id)) continue;
       if (block.suggest?.id === id) {
         const inline = block.inline ?? [];
         const listKind = typeof block.attrs?.kind === 'string' ? block.attrs.kind : undefined;
         const heading = headingOf(block);
+        if (block.suggest.op.startsWith('set:')) {
+          parts.blocks.push({ op: 'set', name: blockName(block), text: textOf(block), isBreak: false, change: block.suggest.op, was: { ...(block.attrs ?? {}), type: block.type } });
+          continue;
+        }
         const shaped = block.suggest.op === 'wrap' || block.suggest.op === 'unwrap';
         const captions = block.type === 'figure' ? (block.children ?? []).slice(1) : [];
         const part: BlockPart = {
@@ -241,6 +259,20 @@ export function suggestionParts(doc: DocState, id: string): SuggestionParts {
   };
   visit(doc.blocks);
   return parts;
+}
+
+/**
+ * The cells suggestion `id` adds to or strikes from a table as whole columns: the same number in every row that stays,
+ * all one way. Null when its cells there are anything else.
+ */
+function columnsOf(table: Block, id: string): { op: 'ins' | 'del'; count: number; cells: string[] } | null {
+  const rows = (table.children ?? []).filter(row => row.suggest?.id !== id);
+  const held = rows.map(row => (row.children ?? []).filter(cell => cell.suggest?.id === id));
+  const cells = held.flat();
+  const op = cells[0]?.suggest?.op;
+  if (!cells.length || (op !== 'ins' && op !== 'del') || cells.some(cell => cell.suggest!.op !== op)) return null;
+  const count = held[0]!.length;
+  return held.every(row => row.length === count) ? { op, count, cells: cells.map(cell => cell.id) } : null;
 }
 
 // ---- words -----------------------------------------------------------------------------------------------------
@@ -510,6 +542,12 @@ function shapeSentence(parts: BlockPart[]): Sentence {
 // ---- the sentence ----------------------------------------------------------------------------------------------
 
 export function describeParts(parts: SuggestionParts): Sentence {
+  const settings = parts.blocks.filter(part => part.op === 'set');
+  if (settings.length) {
+    const said = settings.map(blockSettingSentence).reduce(andThen);
+    const rest = { blocks: parts.blocks.filter(part => part.op !== 'set'), runs: parts.runs };
+    return rest.blocks.length || rest.runs.length ? andThen(said, describeParts(rest)) : said;
+  }
   if (parts.blocks.some(part => part.op === 'wrap' || part.op === 'unwrap')) {
     const shaped = parts.blocks.filter(part => part.op === 'wrap' || part.op === 'unwrap');
     // The empty caption lines added with a caption area are part of it.
@@ -540,5 +578,101 @@ function describePlain(parts: SuggestionParts): Sentence {
 
 /** The sentence a card shows for suggestion `id` in the tab. */
 export function describeSuggestion(doc: DocState, id: string): Sentence {
-  return describeParts(suggestionParts(doc, id));
+  const moved = movedInTables(doc, id);
+  if (moved) return words(moved);
+  const said = describeParts(suggestionParts(doc, id));
+  const captions = captionsKept(doc, id);
+  return captions ? andThen(said, words(captions > 1 ? `${captions} captions stay as text` : 'Caption stays as text')) : said;
+}
+
+/**
+ * A suggestion that only moves rows or a column of a table: each struck where it was and added, the same, where it
+ * goes. "Move row", "Sort rows", "Move column"; null when it does anything else.
+ */
+function movedInTables(doc: DocState, id: string): string | null {
+  const parts = suggestionParts(doc, id);
+  if (parts.runs.length || !parts.blocks.length) return null;
+  const sameTexts = (a: Block[], b: Block[]) => JSON.stringify(a.map(textOf).sort()) === JSON.stringify(b.map(textOf).sort());
+  const held = (blocks: Block[], op: string) => blocks.filter(block => block.suggest?.id === id && block.suggest.op === op);
+  for (const { block } of walk(doc.blocks)) {
+    if (block.type !== 'table') continue;
+    const rows = block.children ?? [];
+    const [struck, added] = [held(rows, 'del'), held(rows, 'ins')];
+    if (struck.length && struck.length === added.length && sameTexts(struck, added) && parts.blocks.every(part => part.name === 'row' || part.name === 'cell'))
+      return struck.length > 1 ? 'Sort rows' : 'Move row';
+    const cells = rows.map(row => [held(row.children ?? [], 'del'), held(row.children ?? [], 'ins')] as const);
+    if (cells.some(([out]) => out.length) && cells.every(([out, into]) => out.length === 1 && into.length === 1 && sameTexts(out, into))) return 'Move column';
+  }
+  return null;
+}
+
+/** The caption lines that stay, as text, once the picture they are under goes with this suggestion. */
+function captionsKept(doc: DocState, id: string): number {
+  let count = 0;
+  const visit = (blocks: Block[]) => {
+    for (const block of blocks) {
+      if (block.type === 'figure') {
+        const [picture, ...captions] = block.children ?? [];
+        const goes = block.suggest?.id === id ? block.suggest.op === 'del' : !!picture?.inline?.some(item => isAtom(item) && item.atom === 'media' && item.suggest?.id === id && item.suggest.op === 'del');
+        if (goes) count += captions.filter(line => textOf(line).trim()).length;
+      }
+      if (block.children) visit(block.children);
+    }
+  };
+  visit(doc.blocks);
+  return count;
+}
+
+// ---- a block's settings ----------------------------------------------------------------------------------------
+
+const TYPE_WORDS: Readonly<Record<string, string>> = { paragraph: 'Paragraph', codeBlock: 'Code block' };
+const LIST_WORDS: Readonly<Record<string, string>> = { bullet: 'Bulleted list', ordered: 'Numbered list', check: 'Checklist', task: 'Checklist', toggle: 'Toggle list' };
+
+/** One thing a setting says: plain words ("Heading 2"), or a named value ("Code language: Python"). */
+type SettingItem = { words: string } | { label: string; value: string };
+
+const labelOf = (item: SettingItem) => ('label' in item ? item.label : null);
+const itemWords = (item: SettingItem) => ('label' in item ? `${item.label}: ${item.value}` : item.words);
+const itemsWords = (items: readonly SettingItem[]) => items.map(itemWords).join(', ');
+
+/** What a block's settings read as, by what each one is; undefined when one of them can't be named. */
+function settingItems(values: Record<string, unknown>, type: string): SettingItem[] | undefined {
+  const items: SettingItem[] = [];
+  const { type: becomes, heading, kind, start, numbering, checked, language } = values;
+  if (becomes !== undefined && becomes !== type) {
+    const name = TYPE_WORDS[String(becomes)];
+    if (!name) return undefined;
+    items.push({ words: name });
+  }
+  if (heading !== undefined) items.push({ words: heading ? `Heading ${String(heading)}` : 'Normal text' });
+  if (kind !== undefined) {
+    const from = start !== undefined && start !== null && start !== 1 ? ` from ${String(start)}` : '';
+    const style = numbering !== undefined && numbering !== null ? ` (${String(numbering)})` : '';
+    items.push({ words: `${LIST_WORDS[String(kind)] ?? 'List'}${from}${style}` });
+  } else {
+    if (start === null || numbering === null) return undefined;
+    if (start !== undefined) items.push({ words: `Number from ${String(start)}` });
+    if (numbering !== undefined) items.push({ words: `Numbering ${String(numbering)}` });
+  }
+  if (checked === null && kind === undefined) return undefined;
+  if (checked !== undefined && checked !== null) items.push({ words: checked ? 'Checked' : 'Unchecked' });
+  if (language !== undefined) items.push({ label: 'Code language', value: language ? (findLanguage(String(language))?.label ?? String(language)) : 'none' });
+  return items.length ? items : undefined;
+}
+
+/** A block's setting proposed: what it becomes, after what it was where that reads differently. */
+function blockSettingSentence(part: BlockPart): Sentence {
+  const changes = readSettingChanges(part.change) ?? {};
+  const was = part.was ?? {};
+  const type = String(was.type ?? '');
+  const next = settingItems(changes, type);
+  if (!next) return words(`Format: ${part.name.charAt(0).toUpperCase()}${part.name.slice(1)}`);
+  const before = settingItems(Object.fromEntries(Object.keys(changes).map(key => [key, was[key] ?? null])), type);
+  if (!before || itemsWords(before) === itemsWords(next)) return words(`Format: ${itemsWords(next)}`);
+  // Only a named value changed at the end ("Code language: Python → Go"): the new side says the value alone.
+  const tail = next[next.length - 1]!;
+  const head = (list: SettingItem[]) => itemsWords(list.slice(0, -1));
+  const valueOnly = 'label' in tail && labelOf(before[before.length - 1]!) === tail.label && head(before) === head(next);
+  const after = valueOnly ? tail.value : itemsWords(next);
+  return words(`Format: ${itemsWords(before)} \u2192 ${after}`);
 }

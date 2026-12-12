@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { type DocState, applyOps } from '@openartifactsai/docs-core';
 import { Fragment, type Node as PMNode } from 'prosemirror-model';
-import { EditorState } from 'prosemirror-state';
+import { EditorState, type Transaction } from 'prosemirror-state';
+import { CellSelection } from 'prosemirror-tables';
+import type { EditorView } from 'prosemirror-view';
 import { schema } from '../src/editor/schema.ts';
 import { diffPage } from '../src/sync/diff.ts';
 import { type PageNode, docToPage } from '../src/sync/page.ts';
@@ -25,7 +27,7 @@ import {
   toggleHeaderColumn,
   toggleHeaderRow,
 } from '../src/tables/table-ops.ts';
-import { cellMenu, deleteLabel } from '../src/tables/table-menu.ts';
+import { cellMenu, DISTRIBUTE_WAITS, deleteLabel } from '../src/tables/table-menu.ts';
 
 const TABLE = ['| Name | Price |', '|---|---|', '| pear | $1,200 |', '| Apple | 30 |', '|  | 4.5 |', '| banana |  |'].join('\n');
 
@@ -175,5 +177,30 @@ describe('the cell menu', () => {
     assert.equal(model.color.current, null);
     assert.equal(deleteLabel('row', 2), 'Delete 2 rows');
     assert.equal(deleteLabel('col', 1), 'Delete column');
+  });
+
+  it('Distribute columns evens out the picked columns; while a row or column waits as a suggestion it says so and leaves them', () => {
+    const { state, tablePos, table } = setup();
+    const first = tablePos + 1 + table.child(0).nodeSize + 1;
+    const widen = state.tr;
+    setColumnWidths(widen, tablePos, [0], 300);
+    setColumnWidths(widen, tablePos, [1], 100);
+    const widened = state.apply(widen);
+    const row = widened.doc.nodeAt(tablePos)!.child(1);
+    const picked = widened.apply(widened.tr.setSelection(CellSelection.create(widened.doc, first, first + row.child(0).nodeSize)));
+    const said: string[] = [];
+    const model = cellMenu(picked, text => said.push(text), first)!;
+    const distribute = model.structure.find(item => item.key === 'distribute');
+    assert.equal(distribute?.label, 'Distribute columns');
+    let now = picked;
+    const view = { get state() { return now; }, dispatch: (tr: Transaction) => (now = now.apply(tr)) } as unknown as EditorView;
+    distribute!.run(view);
+    const after = now.doc.nodeAt(tablePos)!;
+    assert.deepEqual([0, 1].map(col => after.child(1).child(col).attrs.colwidth), [[200], [200]]);
+    const waiting = picked.apply(picked.tr.setNodeMarkup(tablePos + 1, undefined, { ...table.child(0).attrs, suggestId: 'sg_row', suggestOp: 'ins' }));
+    now = waiting;
+    cellMenu(waiting, text => said.push(text), first)!.structure.find(item => item.key === 'distribute')!.run(view);
+    assert.equal(now, waiting);
+    assert.equal(said.at(-1), DISTRIBUTE_WAITS);
   });
 });

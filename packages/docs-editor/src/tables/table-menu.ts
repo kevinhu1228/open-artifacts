@@ -20,6 +20,7 @@ import {
   splitCell,
 } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
+import { ROWS_SORTED } from '../suggest/table-shape.ts';
 import {
   CELL_COLORS,
   COLUMN_WIDTHS,
@@ -29,6 +30,7 @@ import {
   type SortDir,
   canSort,
   columnWidth,
+  FULL_WIDTH,
   hasHeaderColumn,
   headerRowCount,
   headersForInsert,
@@ -49,6 +51,7 @@ import {
 
 /** Names of the icons the menus draw (the view maps them to icons). */
 export type TableIcon =
+  | 'distribute'
   | 'rowAbove'
   | 'rowBelow'
   | 'colLeft'
@@ -360,7 +363,7 @@ export function sortAction(ref: CellRef, dir: SortDir, say: Say): TableAction {
       const done = dir === 'asc' ? 'Column sorted ascending' : 'Column sorted descending';
       if (!rows) return say(done);
       const order = sortedBodyOrder(target.table, target.col, dir);
-      const tr = view.state.tr;
+      const tr = view.state.tr.setMeta(ROWS_SORTED, true);
       replaceRows(tr, target.tablePos, rows);
       const headers = headerRowCount(target.table);
       const landed = target.row < headers ? target.row : headers + order.indexOf(target.row);
@@ -376,6 +379,20 @@ const ALIGNS = [
   { value: 'center', label: 'Align center', icon: 'alignCenter', done: 'Aligned center' },
   { value: 'right', label: 'Align right', icon: 'alignRight', done: 'Aligned right' },
 ] as const;
+
+/** Evening out columns while a row or column waits as a suggestion. */
+export const DISTRIBUTE_WAITS = 'A row or column suggested in this table is still waiting for an answer, so the columns were not changed. Accept or reject that suggestion, then try again.';
+
+/** Whether a row or a cell of the table is an open suggestion to add or take out. */
+function rowsOrColumnsWait(table: PMNode): boolean {
+  let found = false;
+  table.descendants(node => {
+    if (found) return false;
+    if ((node.type.name === 'tableRow' || node.type.name === 'cell') && node.attrs.suggestId && (node.attrs.suggestOp === 'ins' || node.attrs.suggestOp === 'del' || node.attrs.suggestOp == null)) found = true;
+    return node.type.name === 'tableRow';
+  });
+  return found;
+}
 
 /** Builds the cell menu for the cell at `cellPos` (or the selection's cell). */
 export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMenuModel | null {
@@ -458,6 +475,22 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
         if (!now) return say('That cell is gone.');
         view.dispatch(caretIn(view.state.tr, now.cellPos));
         if (runTableCommand(view, splitCell)) say('Cell split');
+      },
+    });
+  if (cols.length > 1)
+    structure.push({
+      key: 'distribute',
+      label: 'Distribute columns',
+      icon: 'distribute',
+      run: view => {
+        const now = resolveRef(view.state, ref);
+        if (!now) return say('That cell is gone.');
+        if (rowsOrColumnsWait(now.table)) return say(DISTRIBUTE_WAITS);
+        const known = cols.map(col => columnWidth(now.table, col)).filter((px): px is number => px !== null);
+        const each = known.length ? Math.round(known.reduce((sum, px) => sum + px, 0) / known.length) : Math.floor(FULL_WIDTH / Math.max(1, now.table.firstChild?.childCount ?? cols.length));
+        const tr = view.state.tr;
+        if (setColumnWidths(tr, now.tablePos, cols, each)) view.dispatch(tr);
+        say('Columns distributed');
       },
     });
   const header = (column: boolean): TableAction => ({
