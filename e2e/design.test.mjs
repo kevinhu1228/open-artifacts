@@ -5228,6 +5228,97 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
+    // Several elements in the panel: a value they differ in reads Mixed; a change keeps what is each element's own.
+    it('several selected elements read Mixed where they differ in Size, Appearance and Effects; a border style keeps each one’s color, and Fixed each one’s size', T, async () => {
+      const { root, url } = await ctx.openNew('panel-several', (_ctx, dir) => {
+        copyFixture('design', dir);
+        const file = path.join(dir, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div style="width: 880px; height: 560px; padding: 40px; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; gap: 24px">
+<div id="p" style="width: 80px; height: 30px; background: rgb(200, 0, 0); border-radius: 4px; border: 2px solid rgb(0, 0, 200); box-shadow: 0 1px 2px black"></div>
+<div id="q" style="width: 120px; height: 30px; background: rgb(0, 0, 200); border-radius: 4px; border: 2px solid rgb(200, 0, 0)"></div>
+<span id="r" style="padding: 4px">Short</span>
+<span id="s" style="padding: 4px">A good deal longer</span>
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#s')`, settle: 800 });
+      const tag = id => new RegExp(`<\\w+ id="${id}"[^>]*>`).exec(fs.readFileSync(path.join(root, BOARD), 'utf8'))?.[0] ?? '';
+      const input = name => `[...document.querySelectorAll('input[aria-label=${JSON.stringify(name)}]')].find((i) => i.offsetParent)`;
+      const panel = name => `document.querySelector('[data-properties-panel] [aria-label=${JSON.stringify(name)}]')`;
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      try {
+        await page.click(...await page.evaluate(boardMiddle('#p')));
+        assert.ok(await page.waitFor(buttonNamed('Properties')), 'the first box is selected');
+        await clickOn(page, buttonNamed('Properties'));
+        await page.click(...await page.evaluate(boardMiddle('#q')), { shift: true });
+        assert.ok(await page.waitFor(`${input('width')}?.placeholder === 'Mixed' && ${input('width')}.value === ''`, 5000), 'different widths read Mixed');
+        assert.equal(await page.evaluate(`${input('height')}.value`), '30', 'the shared height shows');
+        assert.equal(await page.evaluate(`${input('Fill')}.placeholder`), 'Mixed', 'different fills read Mixed');
+        assert.equal(await page.evaluate(`${input('Corner radius')}.value`), '4', 'the shared radius shows');
+        assert.equal(await page.evaluate(`${input('Border width')}.value`), '2', 'the shared border width shows');
+        assert.equal(await page.evaluate(`${input('Border color')}.placeholder`), 'Mixed', 'different border colors read Mixed');
+        assert.equal(await page.evaluate(`${input('Shadow')}.placeholder`), 'Mixed', 'a shadow on one of them reads Mixed');
+        assert.equal(await page.evaluate(`!!document.querySelector('[data-properties-panel] [aria-label^="Border alignment"]')`), false, 'border alignment is one element’s own');
+
+        await page.evaluate(`${buttonNamed('Dashed')}.scrollIntoView({ block: 'center' })`);
+        await clickOn(page, buttonNamed('Dashed'));
+        assert.ok(await until(() => /border:\s*2px dashed rgb\(0, 0, 200\)/.test(tag('p')) && /border:\s*2px dashed rgb\(200, 0, 0\)/.test(tag('q')), 10000), `each keeps its own color: ${tag('p')} | ${tag('q')}`);
+        await page.evaluate('document.activeElement?.blur()');
+        await page.press('z', mod);
+        assert.ok(await until(() => /2px solid/.test(tag('p')) && /2px solid/.test(tag('q')), 10000), `one ⌘Z brings both back: ${tag('p')} | ${tag('q')}`);
+
+        await page.press('Escape');
+        await page.click(...await page.evaluate(boardMiddle('#r')));
+        await page.click(...await page.evaluate(boardMiddle('#s')), { shift: true });
+        assert.ok(await page.waitFor(`${input('width')}?.placeholder === 'Mixed' && ${panel('width sizing')}?.textContent.includes('Hug')`, 5000), 'two hugging spans: the widths read Mixed, the sizing Hug');
+        const widths = await page.evaluate(`(() => { const doc = document.querySelector('iframe[data-board="Main.dc.html"]').contentDocument; return ['#r', '#s'].map((id) => Math.round(doc.querySelector(id).getBoundingClientRect().width)); })()`);
+        await page.evaluate(`${panel('width sizing')}.scrollIntoView({ block: 'center' })`);
+        await clickOn(page, panel('width sizing'));
+        await clickOn(page, `[...document.querySelectorAll('[role=option]')].find(o => o.textContent.trim() === 'Fixed')`);
+        assert.ok(await until(() => new RegExp(`width:\\s*${widths[0]}px`).test(tag('r')) && new RegExp(`width:\\s*${widths[1]}px`).test(tag('s')), 10000), `Fixed keeps each at its own width ${widths}: ${tag('r')} | ${tag('s')}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
+    // A component keeps only its place and size from its style: its align row works by offsets alone.
+    it('a component in the flow can’t align until it is positioned, and once positioned it can’t be centered', T, async () => {
+      const { root, url } = await ctx.openNew('component-align', (_ctx, dir) => {
+        copyFixture('design', dir);
+        const file = path.join(dir, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div id="page" style="position: relative; width: 880px; height: 560px; padding: 40px; box-sizing: border-box">
+<x-import component-from-global-scope="Kit.Chip" style="width: 200px; height: 40px"></x-import>
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#page')`, settle: 800 });
+      const file = path.join(root, BOARD);
+      const board = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const chip = `(() => { const frame = ${board}; const box = frame.contentDocument.querySelector('[data-dc-boundary="x-import"]')?.getBoundingClientRect(); if (!box || !box.width) return null; const rect = frame.getBoundingClientRect(); const zoom = rect.width / frame.offsetWidth; return [rect.left + (box.left + box.width / 2) * zoom, rect.top + (box.top + box.height / 2) * zoom]; })()`;
+      const alignButton = name => `document.querySelector('[data-properties-panel] [role=group][aria-label="Align items"] [aria-label="${name}"]')`;
+      const tip = text => `[...document.querySelectorAll('[role=tooltip], [data-side]')].some(el => el.textContent.includes(${JSON.stringify(text)}))`;
+      const importTag = () => /<x-import[^>]*>/.exec(fs.readFileSync(file, 'utf8'))?.[0] ?? '';
+      try {
+        // The component comes from the page's globals; drawing again picks it up.
+        await page.evaluate(`(() => { ${board}.contentWindow.Kit = { Chip: () => 'Chip' }; })()`);
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('height: 40px', 'height: 44px'));
+        assert.ok(await page.waitFor(`${chip} !== null && ${board}.contentDocument.body.textContent.includes('Chip')`, 10000), 'the component draws');
+        await page.click(...await page.evaluate(chip));
+        assert.ok(await page.waitFor(buttonNamed('Properties'), 5000), 'the component is selected');
+        await clickOn(page, buttonNamed('Properties'));
+        assert.ok(await page.waitFor(`${alignButton('Align left')}?.disabled === true && ${alignButton('Align horizontal centers')}?.disabled === true && ${alignButton('Align top')}?.disabled === true`, 5000), 'in the flow every action is off');
+        await page.hover(...Object.values(await middleOf(page, alignButton('Align left'))));
+        assert.ok(await page.waitFor(tip('Align left — Set Position to Absolute first. A component ignores margins and aligns only by Offsets.'), 5000), 'its tip says to position it first');
+
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('style="width: 200px; height: 44px"', 'style="position: absolute; left: 40px; top: 40px; width: 200px; height: 44px"'));
+        assert.ok(await page.waitFor(`${alignButton('Align left')}?.disabled === false && ${alignButton('Align right')}?.disabled === false && ${alignButton('Align bottom')}?.disabled === false`, 10000), 'positioned, it aligns by its offsets');
+        assert.equal(await page.evaluate(`${alignButton('Align horizontal centers')}.disabled && ${alignButton('Align vertical centers')}.disabled`), true, 'but it can’t be centered');
+        await page.hover(...Object.values(await middleOf(page, alignButton('Align horizontal centers'))));
+        assert.ok(await page.waitFor(tip('Align horizontal centers — A component ignores margins, so it can’t be centered.'), 5000), 'its tip says why');
+        await clickOn(page, alignButton('Align right'));
+        assert.ok(await until(() => /right:\s*0/.test(importTag()) && !/left:\s*40px/.test(importTag()), 10000), `Align right moves it by its offsets: ${importTag()}`);
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
 
     // A border moved outside where a child touches the edge: that side's border stays inside (none), the other side takes its space.
     it('a border aligned outside beside a child on the edge keeps the child in place, and a button gets a focus ring that clears the border', T, async () => {

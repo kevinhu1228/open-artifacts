@@ -58,6 +58,7 @@ import type { Address, BoardOp } from '../lib/ops.ts';
 import { flipTransform } from '../lib/transform.ts';
 import { layerOf } from '../lib/lone-shape.ts';
 import { pinnedAxes } from '../lib/drag-axis.ts';
+import { isImportTag } from '../lib/layout-write-back.ts';
 import { stackMessage, stacksUp, type StackOrder } from '../lib/stacking.ts';
 import { ALREADY_ALIGNED, alignInfo, alignOffsets, DISTRIBUTE, DISTRIBUTE_MIN, distributeOffsets, isAligned, notPositionedMessage, parentAlign, TRANSFORMED_MESSAGE, type AlignAction, type AlignBox, type AlignSubject, type DistributeAxis, type ParentAlign } from '../lib/align.ts';
 import { stepChangesNothing, useDocument, type HistoryEntry } from '../state/document.ts';
@@ -129,6 +130,38 @@ function selectedAddresses(): { board: string; targets: Address[] } | null {
 export function styleSelection(patch: StylePatch, options: { coalesce?: string } = {}): void {
   const selected = selectedAddresses();
   if (selected) edit(selected.board, { kind: 'style', targets: selected.targets, patch }, options);
+}
+
+/** One selected element, as a patch made for it reads it. */
+export interface StyledElement {
+  /** Its own style as written. */
+  inline: Record<string, string>;
+  /** Its computed style (empty before it is measured). */
+  computed: Record<string, string>;
+  /** Its drawn box, when it was measured. */
+  rect: { width: number; height: number } | null;
+}
+
+/**
+ * Sets inline styles on every selected element, each from a patch made for
+ * that element (a color kept in its own shorthand, its own drawn size), as
+ * one undo step. An element whose patch is empty is left as it is.
+ */
+export function styleEach(make: (element: StyledElement) => StylePatch, options: { coalesce?: string } = {}): void {
+  const { selection } = useView.getState();
+  if (selection.kind !== 'elements' || selection.items.length === 0) return;
+  const source = useDocument.getState().boards[selection.board]?.source;
+  if (!source) return;
+  const model = templateOf(source);
+  const api = boardApi(selection.board);
+  const edits = selection.items.flatMap(({ tid, path }) => {
+    const element = resolveElement(model, tid, path);
+    if (!element) return [];
+    const inspection = api?.inspect(tid) ?? null;
+    const patch = make({ inline: styleMap(attributeValue(element, 'style') ?? ''), computed: inspection?.computed ?? {}, rect: inspection?.rect ?? null });
+    return Object.keys(patch).length ? [{ target: { tid, path }, patch }] : [];
+  });
+  if (edits.length) edit(selection.board, { kind: 'styles', edits }, options);
 }
 
 /** Sets an attribute on the (first) selected element. */
@@ -941,6 +974,7 @@ function alignSubjects(selected: ResolvedGroup): AlignSubject[] {
       display: inline.display ?? computed.display ?? 'block',
       parentDisplay: inspection?.parentDisplay ?? 'block',
       translated: translate !== '' && translate !== 'none',
+      component: isImportTag(element.tag),
     };
   });
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { alignActionOfKey, alignOffsets, distributeOffsets, alignShortcut, alignTip, isAligned, parentAlign, type AlignSubject } from '../src/lib/align.ts';
+import { alignActionOfKey, alignOffsets, distributeOffsets, alignShortcut, alignTip, COMPONENT_ALIGN, isAligned, parentAlign, type AlignSubject } from '../src/lib/align.ts';
 
 const boxes = [
   { left: 10, top: 20, width: 100, height: 40 },
@@ -69,6 +69,22 @@ describe('aligning inside the parent', () => {
     assert.equal(actions.top.reason, null);
     assert.equal(actions.vcenter.reason, 'give it a Fixed height first (an auto height would stretch edge to edge)');
     assert.deepEqual(actions.right.patch, { left: null, right: '0', 'margin-left': null, 'margin-right': null });
+  });
+
+  it('keeps a component to its offsets: none in the flow, and no centring once positioned', () => {
+    const inFlow = parentAlign([subject({ component: true, inline: { width: '120px' } })], free);
+    for (const action of ['left', 'hcenter', 'right', 'top', 'vcenter', 'bottom'] as const) assert.equal(inFlow[action].reason, COMPONENT_ALIGN.inFlow, action);
+    assert.equal(COMPONENT_ALIGN.inFlow, 'Set Position to Absolute first. A component ignores margins and aligns only by Offsets.');
+    // Even inside a flex parent, the component's own fix comes first.
+    assert.equal(parentAlign([subject({ component: true, parentDisplay: 'flex' })], free).left.reason, COMPONENT_ALIGN.inFlow);
+    const placed = parentAlign([subject({ component: true, position: 'absolute', inline: { position: 'absolute', width: '120px', height: '40px', left: '8px' } })], free);
+    assert.equal(placed.left.reason, null);
+    assert.equal(placed.bottom.reason, null);
+    assert.equal(placed.hcenter.reason, 'A component ignores margins, so it can’t be centered.');
+    assert.equal(placed.vcenter.reason, COMPONENT_ALIGN.centers);
+    // A read-only selection says so first; an element beside the component keeps the usual reasons.
+    assert.equal(parentAlign([subject({ component: true })], { readOnly: true, blocked: null }).left.reason, 'Read-only selection');
+    assert.equal(parentAlign([subject({ component: true, inline: { width: '9px' } }), subject({ inline: { width: '9px' } })], free).left.reason, 'In-flow elements align one at a time — select one');
   });
 });
 

@@ -1,8 +1,9 @@
 /**
- * The properties panel for several things at once: several artboards, or
- * a selection across files (elements of several artboards, notes,
- * artboards). Rows are the ones every member has; a value the members
- * share shows, a value they don't reads `Mixed`.
+ * The properties panel for several things at once: several artboards, a
+ * selection across files (elements of several artboards, notes,
+ * artboards), or several elements of one artboard. Rows are the ones every
+ * member has; a value the members share shows, a value they don't reads
+ * `Mixed`.
  */
 
 import type { BoardEntry, CanvasNote } from '@openartifactsai/design-core';
@@ -80,4 +81,38 @@ export function radiusSaid(after: readonly (number | undefined)[]): string {
 export function sharedGuides(entries: readonly Pick<BoardEntry, 'guides'>[]): BoardEntry['guides'] | null {
   const key = (entry: Pick<BoardEntry, 'guides'>) => JSON.stringify(entry.guides ?? []);
   return entries.every((entry) => key(entry) === key(entries[0]!)) ? (entries[0]?.guides ?? []) : null;
+}
+
+/* ------------------------ several elements of one artboard ------------------------ */
+
+/** One selected element as the element panel reads it. */
+export interface PanelReading {
+  /** Its own style as the fields show it (values written with variables resolved). */
+  shown: Readonly<Record<string, string>>;
+  /** Its computed style. */
+  computed: Readonly<Record<string, string>>;
+  /** Its drawn box, when it was measured. */
+  rect: { width: number; height: number } | null;
+}
+
+/** A length as the fields round it: to the whole pixel. */
+const toWholePx = (value: string): string => {
+  const trimmed = value.trim();
+  return /^-?(\d+\.?\d*|\.\d+)px$/.test(trimmed) ? `${Math.round(parseFloat(trimmed))}px` : trimmed;
+};
+
+/**
+ * True when the selected elements disagree on one of `props`: in what is written for it, or in what is drawn
+ * (lengths to the whole pixel; a width or a height also by the drawn box). The field then reads `Mixed`. A single
+ * element never disagrees.
+ */
+export function readingsDiffer(readings: readonly PanelReading[], props: readonly string[]): boolean {
+  if (readings.length < 2) return false;
+  return props.some((prop) => {
+    const axis = prop === 'width' || prop === 'height' ? prop : null;
+    const key = (reading: PanelReading): string =>
+      [reading.shown[prop] ?? '', toWholePx(reading.computed[prop] ?? ''), axis && reading.rect ? String(Math.round(reading.rect[axis])) : ''].join('\n');
+    const first = key(readings[0]!);
+    return readings.some((reading) => key(reading) !== first);
+  });
 }

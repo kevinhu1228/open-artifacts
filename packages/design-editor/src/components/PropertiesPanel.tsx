@@ -76,12 +76,12 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
 import { templateOf } from '../services/agent.ts';
-import { alignMode, anyElementLocked, distributeSelection, edit, mixedComputed, runAlign, styleMixed, styleSelection, updateBoard } from '../services/commands.ts';
+import { alignMode, anyElementLocked, distributeSelection, edit, mixedComputed, runAlign, styleEach, styleMixed, styleSelection, updateBoard, type StyledElement } from '../services/commands.ts';
 import { rememberRadius } from '../services/radius-memory.ts';
 import { fitPatch, hasCssBorder, NOTE_RECT_RADIUS, shapeFill } from '../lib/note-look.ts';
 import { ALIGN_ACTIONS, alignShortcut, alignTip, DISTRIBUTE, DISTRIBUTE_MIN, type AlignAction, type DistributeAxis } from '../lib/align.ts';
 import { mixedElementKinds, mixedPaintValues, noteFillValues, paintMixed } from '../services/paint.ts';
-import { changedBy, GUIDES_DIFFER, mixedRoles, MIXED_ACROSS, POSITION_ACROSS, positionBlocked, radiiAfter, radiusSaid, READ_SETTLE_MS, SIZED_BY_CONTENT, sharedGuides, sharedValue, typedChange } from '../lib/mixed-panel.ts';
+import { changedBy, GUIDES_DIFFER, mixedRoles, MIXED_ACROSS, POSITION_ACROSS, positionBlocked, radiiAfter, radiusSaid, READ_SETTLE_MS, readingsDiffer, SIZED_BY_CONTENT, sharedGuides, sharedValue, typedChange, type PanelReading } from '../lib/mixed-panel.ts';
 import { announce } from '../services/announce.ts';
 import { MIXED, inspectorRoute, mergedValue, selectionCounts, type MixedSelection, type ObjectsSelection, type PaintRole } from '../lib/selection.ts';
 import { zoomToBoards } from '../services/viewport.ts';
@@ -198,6 +198,14 @@ export interface ElementContext {
   lockedWhy: string | null;
   /** Writes to the selection; edits with the same `coalesce` key are one undo step (a slider drag). */
   set(patch: StylePatch, options?: { coalesce?: string }): void;
+  /** Several elements are selected: the fields show what they share, and read `Mixed` where they differ. */
+  many: boolean;
+  /** Each selected element when several are (else empty). */
+  readings: readonly PanelReading[];
+  /** True when several elements are selected and they differ in one of `props`. */
+  mixed(...props: string[]): boolean;
+  /** Writes a patch made for each selected element from its own style, as one undo step. */
+  setEach(make: (element: StyledElement) => StylePatch, options?: { coalesce?: string }): void;
 }
 
 /* ---------------------------------- size ---------------------------------- */
@@ -219,24 +227,29 @@ function SizeRow({ ctx, axis }: { ctx: ElementContext; axis: 'width' | 'height' 
   const value = ctx.shown[axis];
   const mode = sizingOf(value);
   const rendered = Math.round(ctx.inspection?.rect[axis] ?? num(ctx.computed[axis] ?? '0'));
+  // Several selected: sizes that differ read Mixed, and so do sizing modes that differ.
+  const mixed = ctx.mixed(axis);
+  const modes = new Set(ctx.readings.map((reading) => sizingOf(reading.shown[axis])));
   return (
-    <PRow label={axis === 'width' ? 'Width' : 'Height'}>
+    <PRow label={axis === 'width' ? 'Width' : 'Height'} title={mixed ? MIXED_ACROSS : undefined}>
       <PInput
         aria-label={axis}
-        value={mode === 'fixed' ? withoutUnit(value) : ''}
-        placeholder={String(rendered)}
+        value={mode === 'fixed' && !mixed ? withoutUnit(value) : ''}
+        placeholder={mixed ? MIXED : String(rendered)}
         unit="px"
         disabled={ctx.locked}
-        source={ctx.varSources[axis]}
+        source={mixed ? undefined : ctx.varSources[axis]}
         onCommit={(next) => ctx.set({ [axis]: next || null })}
       />
       <PSelect
         aria-label={`${axis} sizing`}
-        value={mode}
+        value={modes.size > 1 ? '' : mode}
+        placeholder={MIXED}
         options={SIZING}
         disabled={ctx.locked}
         className="w-[72px] shrink-0"
-        onChange={(next) => ctx.set({ [axis]: next === 'hug' ? null : next === 'fill' ? '100%' : `${rendered}px` })}
+        // Fixed keeps each element at the size it is drawn at.
+        onChange={(next) => (next === 'fixed' ? ctx.setEach((one) => ({ [axis]: `${Math.round(one.rect?.[axis] ?? num(one.computed[axis] ?? '0'))}px` })) : ctx.set({ [axis]: next === 'hug' ? null : '100%' }))}
       />
     </PRow>
   );
@@ -284,25 +297,26 @@ function SizeSection({ ctx }: { ctx: ElementContext }) {
       <SizeRow ctx={ctx} axis="width" />
       <SizeRow ctx={ctx} axis="height" />
       <PRow label="Position">
-        <PSelect aria-label="Position" value={position} options={POSITIONS} disabled={ctx.locked || piece} onChange={(next) => ctx.set({ position: next === 'static' ? null : next })} />
+        <PSelect aria-label="Position" value={ctx.mixed('position') ? '' : position} placeholder={MIXED} options={POSITIONS} disabled={ctx.locked || piece} onChange={(next) => ctx.set({ position: next === 'static' ? null : next })} />
       </PRow>
       {parentFlex ? (
         <PRow label="Grow">
-          <PInput aria-label="Flex grow" name="Grow" min={0} numeric source={ctx.varSources['flex-grow']} value={ctx.shown['flex-grow'] ?? ''} placeholder={ctx.computed['flex-grow'] ?? '0'} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'flex-grow': next || null })} />
+          <PInput aria-label="Flex grow" name="Grow" min={0} numeric source={ctx.mixed('flex-grow') ? undefined : ctx.varSources['flex-grow']} value={ctx.mixed('flex-grow') ? '' : (ctx.shown['flex-grow'] ?? '')} placeholder={ctx.mixed('flex-grow') ? MIXED : (ctx.computed['flex-grow'] ?? '0')} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'flex-grow': next || null })} />
         </PRow>
       ) : null}
       {parentGrid ? (
         <PRow label="Span">
           {(['grid-column', 'grid-row'] as const).map((prop) => {
             const name = prop === 'grid-column' ? 'Column span' : 'Row span';
-            const span = readSpan(ctx.inline[prop]).span;
+            const mixed = ctx.mixed(prop);
+            const span = mixed ? null : readSpan(ctx.inline[prop]).span;
             // A placement with no span to show (`1 / -1`) is shown as written, not as auto.
-            const written = span === null && ctx.inline[prop]?.trim() && ctx.inline[prop]!.trim() !== 'auto' ? ctx.inline[prop]!.trim() : null;
+            const written = !mixed && span === null && ctx.inline[prop]?.trim() && ctx.inline[prop]!.trim() !== 'auto' ? ctx.inline[prop]!.trim() : null;
             return (
               <Tip key={prop} label={name} side="top">
                 <span className="min-w-0 flex-1">
-                  <PInput aria-label={name} prefix={prop === 'grid-column' ? '↔' : '↕'} min={1} max={MAX_TRACKS} numeric value={span === null ? '' : String(span)} placeholder={written ?? readSpan(ctx.computed[prop]).span?.toString() ?? 'auto'} disabled={ctx.locked}
-                    onCommit={(next) => ctx.set({ [prop]: spanValue(ctx.inline[prop], next) })} />
+                  <PInput aria-label={name} prefix={prop === 'grid-column' ? '↔' : '↕'} min={1} max={MAX_TRACKS} numeric value={span === null ? '' : String(span)} placeholder={mixed ? MIXED : (written ?? readSpan(ctx.computed[prop]).span?.toString() ?? 'auto')} disabled={ctx.locked}
+                    onCommit={(next) => ctx.setEach((one) => ({ [prop]: spanValue(one.inline[prop], next) }))} />
                 </span>
               </Tip>
             );
@@ -314,9 +328,10 @@ function SizeSection({ ctx }: { ctx: ElementContext }) {
           {(['width', 'height'] as const).map((axis) => {
             const prop = `${bound}-${axis}`;
             const shown = ctx.computed[prop];
+            const mixed = ctx.mixed(prop);
             return (
-              <PInput key={prop} aria-label={`${bound === 'min' ? 'Min' : 'Max'} ${axis}`} prefix={axis === 'width' ? 'W' : 'H'} min={0} unit="px" source={ctx.varSources[prop]}
-                value={withoutUnit(ctx.shown[prop])} placeholder={!shown || shown === 'none' || shown === 'auto' ? (bound === 'min' ? '0' : 'None') : roundPx(shown)} disabled={ctx.locked}
+              <PInput key={prop} aria-label={`${bound === 'min' ? 'Min' : 'Max'} ${axis}`} prefix={axis === 'width' ? 'W' : 'H'} min={0} unit="px" source={mixed ? undefined : ctx.varSources[prop]}
+                value={mixed ? '' : withoutUnit(ctx.shown[prop])} placeholder={mixed ? MIXED : !shown || shown === 'none' || shown === 'auto' ? (bound === 'min' ? '0' : 'None') : roundPx(shown)} disabled={ctx.locked}
                 onCommit={(next) => ctx.set({ [prop]: next || null })} />
             );
           })}
@@ -324,13 +339,13 @@ function SizeSection({ ctx }: { ctx: ElementContext }) {
       ))}
       {/* Self alignment has no row of its own: it shows only once the element's style sets it. */}
       {(['align-self', 'justify-self'] as const).map((prop) => {
-        const written = ctx.inline[prop]?.trim();
-        if (!written) return null;
+        const written = ctx.inline[prop]?.trim() ?? '';
+        if (!written && !ctx.readings.some((reading) => reading.shown[prop]?.trim())) return null;
         const { label, options } = SELF_ALIGN[prop];
-        const known = options.some((option) => option.value === written);
+        const known = !written || options.some((option) => option.value === written);
         return (
           <PRow key={prop} label={label}>
-            <PSelect aria-label={label} value={written} options={known ? options : [...options, { value: written, label: written }]} disabled={ctx.locked} onChange={(next) => ctx.set({ [prop]: next })} />
+            <PSelect aria-label={label} value={ctx.mixed(prop) ? '' : written} placeholder={MIXED} options={known ? options : [...options, { value: written, label: written }]} disabled={ctx.locked} onChange={(next) => ctx.set({ [prop]: next })} />
           </PRow>
         );
       })}
@@ -893,10 +908,11 @@ function RemoveRowButton({ label, disabled, onClick }: { label: string; disabled
 function LayersRow({ ctx }: { ctx: ElementContext }) {
   const background = ctx.inline.background;
   const layered = (value: string | undefined) => value !== undefined && /gradient|url\(/.test(value);
+  const mixed = ctx.mixed('background', 'background-image');
   if (layered(background)) {
     return (
       <PRow label="Background">
-        <PInput aria-label="Background" mono value={background!} disabled={ctx.locked} onCommit={(next) => ctx.set({ background: next || null })} />
+        <PInput aria-label="Background" mono value={mixed ? '' : background!} placeholder={mixed ? MIXED : undefined} disabled={ctx.locked} onCommit={(next) => ctx.set({ background: next || null })} />
       </PRow>
     );
   }
@@ -904,7 +920,7 @@ function LayersRow({ ctx }: { ctx: ElementContext }) {
   if (!layered(image)) return null;
   return (
     <PRow label="Background">
-      <PInput aria-label="Background image" mono value={image!} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'background-image': next || null, ...(next ? {} : { 'background-size': null }) })} />
+      <PInput aria-label="Background image" mono value={mixed ? '' : image!} placeholder={mixed ? MIXED : undefined} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'background-image': next || null, ...(next ? {} : { 'background-size': null }) })} />
       {/url\(/.test(image!) ? <RemoveRowButton label="Remove image" disabled={ctx.locked} onClick={() => ctx.set({ 'background-image': null, 'background-size': null })} /> : null}
     </PRow>
   );
@@ -924,30 +940,34 @@ const BORDER_STYLE_OPTIONS = ELEMENT_BORDER_STYLES.map((value) => ({
  */
 function BorderRows({ ctx }: { ctx: ElementContext }) {
   const swatches = useSystemSwatches();
-  const { look } = readAlignment(ctx.inline, ctx.computed);
+  // An aligned border is one element's own: with several selected, each border is read as it is written.
+  const { look } = ctx.many ? { look: null } : readAlignment(ctx.inline, ctx.computed);
+  const styleMixed = ctx.mixed('border-style', ...SIDES.map((side) => `border-${side}-style`));
+  const colorMixed = ctx.mixed('border-color', ...SIDES.map((side) => `border-${side}-color`));
+  const widthMixed = ctx.mixed('border-width', ...SIDES.map((side) => `border-${side}-width`));
   const style = look?.style ?? borderStyleOf(ctx.inline, ctx.computed);
-  const styled = style !== 'none' && style !== 'hidden';
+  const styled = styleMixed || (style !== 'none' && style !== 'hidden');
   const aligned = (change: Partial<BorderLook>) => editSelectedAlignedBorder(change);
-  const written = look ? [look.width, look.width, look.width, look.width] : borderWidthsOf(ctx.inline);
-  const rendered = SIDES.map((side) => roundPx(ctx.computed[`border-${side}-width`]));
+  const written = widthMixed ? ['', '', '', ''] : look ? [look.width, look.width, look.width, look.width] : borderWidthsOf(ctx.inline);
+  const rendered = SIDES.map((side) => (widthMixed ? MIXED : roundPx(ctx.computed[`border-${side}-width`])));
   const computedColor = ctx.computed['border-top-color'];
   return (
     <>
       <PRow label={styled ? 'Border' : 'No border'}>
         <PSegments
           className="flex-1"
-          value={(ELEMENT_BORDER_STYLES as readonly string[]).includes(style) ? (style as BorderStyle) : null}
+          value={!styleMixed && (ELEMENT_BORDER_STYLES as readonly string[]).includes(style) ? (style as BorderStyle) : null}
           options={BORDER_STYLE_OPTIONS}
           disabled={ctx.locked}
-          onChange={(next) => (look ? aligned({ style: next }) : ctx.set(borderStylePatch(ctx.inline, ctx.computed, next)))}
+          onChange={(next) => (look ? aligned({ style: next }) : ctx.setEach((one) => borderStylePatch(one.inline, one.computed, next)))}
         />
-        <BorderAlignButton element={ctx.element} computed={ctx.computed} disabled={ctx.locked} />
+        {ctx.many ? null : <BorderAlignButton element={ctx.element} computed={ctx.computed} disabled={ctx.locked} />}
       </PRow>
       {styled ? (
         <>
-          <PRow label="Color">
-            <PColor aria-label="Border color" swatches={swatches} value={look?.color ?? borderColorOf(ctx.inline)} {...(look ? {} : { resolved: borderColorOf(ctx.shown), source: ctx.varSources['border-color'] ?? ctx.varSources.border })} placeholder={toHex(computedColor) ?? computedColor ?? ''} disabled={ctx.locked}
-              onCommit={(next) => (look ? aligned({ color: next }) : ctx.set(borderColorPatch(ctx.inline, next)))} />
+          <PRow label="Color" title={colorMixed ? MIXED_ACROSS : undefined}>
+            <PColor aria-label="Border color" swatches={swatches} value={colorMixed ? '' : (look?.color ?? borderColorOf(ctx.inline))} {...(look || colorMixed ? {} : { resolved: borderColorOf(ctx.shown), source: ctx.varSources['border-color'] ?? ctx.varSources.border })} placeholder={colorMixed ? MIXED : (toHex(computedColor) ?? computedColor ?? '')} disabled={ctx.locked}
+              onCommit={(next) => (look ? aligned({ color: next }) : ctx.setEach((one) => borderColorPatch(one.inline, next)))} />
           </PRow>
           <SidesField
             label="Width"
@@ -961,8 +981,9 @@ function BorderRows({ ctx }: { ctx: ElementContext }) {
             toggleWhy={look ? SIDES_NEED_INSIDE : null}
             differ={WIDTHS_DIFFER}
             resetKey={ctx.element}
-            onOne={(next) => (look ? aligned({ width: next }) : ctx.set(borderWidthPatch(ctx.inline, next)))}
-            onSides={(values) => ctx.set(borderSidesPatch(ctx.inline, values))}
+            onOne={(next) => (look ? aligned({ width: next }) : ctx.setEach((one) => borderWidthPatch(one.inline, next)))}
+            // Widths that differ show no side's value: a side typed changes that side, each element keeps its others.
+            onSides={(values) => ctx.setEach((one) => borderSidesPatch(one.inline, widthMixed ? values.map((value, i) => value || borderWidthsOf(one.inline)[i]!) : values))}
           />
         </>
       ) : null}
@@ -1043,36 +1064,40 @@ function AppearanceSection({ ctx }: { ctx: ElementContext }) {
   const opacity = ctx.shown.opacity;
   // The background paints the text: it is the text's color, edited under Text › Color.
   const textFill = clipsToText(ctx.inline, ctx.computed);
+  const fillMixed = !textFill && ctx.mixed('background-color');
+  const radiusMixed = ctx.mixed('border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius');
+  const clipMixed = ctx.mixed('overflow');
   return (
     <PSection title="Appearance">
-      <PRow label="Fill" title={textFill ? FILL_IS_TEXT : undefined}>
+      <PRow label="Fill" title={textFill ? FILL_IS_TEXT : fillMixed ? MIXED_ACROSS : undefined}>
         <span className="contents" data-reason={textFill ? 'fill' : undefined} title={textFill ? FILL_IS_TEXT : undefined}>
           <PColor
             aria-label="Fill"
             swatches={swatches}
-            value={textFill || isClearColor(fill) ? '' : fill}
-            resolved={(ctx.shown['background-color'] ?? (plainBackground ? ctx.shown.background : undefined)) || undefined}
-            source={textFill ? undefined : (ctx.varSources['background-color'] ?? (plainBackground ? ctx.varSources.background : undefined))}
-            placeholder={textFill ? 'Text' : (computedFill ?? 'None')}
+            value={textFill || fillMixed || isClearColor(fill) ? '' : fill}
+            resolved={fillMixed ? undefined : (ctx.shown['background-color'] ?? (plainBackground ? ctx.shown.background : undefined)) || undefined}
+            source={textFill || fillMixed ? undefined : (ctx.varSources['background-color'] ?? (plainBackground ? ctx.varSources.background : undefined))}
+            placeholder={textFill ? 'Text' : fillMixed ? MIXED : (computedFill ?? 'None')}
             disabled={ctx.locked || textFill}
-            onCommit={(next) => ctx.set(fillColorPatch(ctx.inline, ctx.computed, next || null))}
+            onCommit={(next) => ctx.setEach((one) => fillColorPatch(one.inline, one.computed, next || null))}
           />
         </span>
         <RemoveFillButton ctx={ctx} />
       </PRow>
       {textFill ? <PNote className="pt-0">{FILL_IS_TEXT}</PNote> : <LayersRow ctx={ctx} />}
       <OpacityRow ctx={ctx} opacity={opacity} />
-      <PRow label="Radius">
-        <PInput aria-label="Corner radius" prefix="◜" min={0} source={ctx.varSources['border-radius']} value={withoutUnit(ctx.shown['border-radius'])} placeholder={roundPx(ctx.computed['border-top-left-radius'])} unit="px" disabled={ctx.locked} onCommit={(next) => {
+      <PRow label="Radius" title={radiusMixed ? MIXED_ACROSS : undefined}>
+        <PInput aria-label="Corner radius" prefix="◜" min={0} source={radiusMixed ? undefined : ctx.varSources['border-radius']} value={radiusMixed ? '' : withoutUnit(ctx.shown['border-radius'])} placeholder={radiusMixed ? MIXED : roundPx(ctx.computed['border-top-left-radius'])} unit="px" disabled={ctx.locked} onCommit={(next) => {
           ctx.set({ 'border-radius': next || null });
           if (next) rememberRadius(next);
         }} />
       </PRow>
       <BorderRows ctx={ctx} />
-      <PRow label="Clip">
+      <PRow label="Clip" title={clipMixed ? MIXED_ACROSS : undefined}>
         <PSelect
           aria-label="Overflow"
-          value={(ctx.inline.overflow ?? ctx.computed.overflow ?? 'visible').split(' ')[0]!}
+          value={clipMixed ? '' : (ctx.inline.overflow ?? ctx.computed.overflow ?? 'visible').split(' ')[0]!}
+          placeholder={MIXED}
           options={[
             { value: 'visible', label: 'Show overflow' },
             { value: 'hidden', label: 'Clip content' },
@@ -1088,14 +1113,17 @@ function AppearanceSection({ ctx }: { ctx: ElementContext }) {
 
 function EffectsSection({ ctx }: { ctx: ElementContext }) {
   const shadow = ctx.computed['box-shadow'];
+  const shadowMixed = ctx.mixed('box-shadow');
+  const transformMixed = ctx.mixed('transform');
+  const anyShadow = Boolean(ctx.inline['box-shadow']) || ctx.readings.some((reading) => reading.shown['box-shadow']);
   return (
     <PSection title="Effects">
-      <PRow label="Shadow">
-        <PInput aria-label="Shadow" value={ctx.inline['box-shadow'] ?? ''} placeholder={!shadow || shadow === 'none' ? 'None' : shadow} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'box-shadow': next || null })} />
-        <RemoveRowButton label="Remove shadow" disabled={ctx.locked || !ctx.inline['box-shadow']} onClick={() => ctx.set({ 'box-shadow': null })} />
+      <PRow label="Shadow" title={shadowMixed ? MIXED_ACROSS : undefined}>
+        <PInput aria-label="Shadow" value={shadowMixed ? '' : (ctx.inline['box-shadow'] ?? '')} placeholder={shadowMixed ? MIXED : !shadow || shadow === 'none' ? 'None' : shadow} disabled={ctx.locked} onCommit={(next) => ctx.set({ 'box-shadow': next || null })} />
+        <RemoveRowButton label="Remove shadow" disabled={ctx.locked || !anyShadow} onClick={() => ctx.set({ 'box-shadow': null })} />
       </PRow>
-      <PRow label="Transform" title={ctx.lockedWhy ?? undefined}>
-        <PInput aria-label="Transform" value={ctx.inline.transform ?? ''} placeholder={!ctx.computed.transform || ctx.computed.transform === 'none' ? 'None' : ctx.computed.transform} disabled={ctx.locked || ctx.lockedWhy !== null} onCommit={(next) => ctx.set({ transform: next || null })} />
+      <PRow label="Transform" title={ctx.lockedWhy ?? (transformMixed ? MIXED_ACROSS : undefined)}>
+        <PInput aria-label="Transform" value={transformMixed ? '' : (ctx.inline.transform ?? '')} placeholder={transformMixed ? MIXED : !ctx.computed.transform || ctx.computed.transform === 'none' ? 'None' : ctx.computed.transform} disabled={ctx.locked || ctx.lockedWhy !== null} onCommit={(next) => ctx.set({ transform: next || null })} />
       </PRow>
     </PSection>
   );
@@ -1118,7 +1146,7 @@ function AttributesSection({ ctx, many, readOnly }: { ctx: ElementContext; many:
 /* ------------------------------ element context ---------------------------- */
 
 /** Resolves the first selected element and what the sections need. */
-function useElementContext(board: string): (ElementContext & { many: boolean; dynamic: boolean; source: string }) | null {
+function useElementContext(board: string): (ElementContext & { dynamic: boolean; source: string }) | null {
   const selection = useView((s) => s.selection);
   const layoutTick = useView((s) => s.layoutTick);
   const source = useDocument((s) => s.boards[board]?.source ?? null);
@@ -1127,6 +1155,17 @@ function useElementContext(board: string): (ElementContext & { many: boolean; dy
   const model = useMemo(() => (source ? templateOf(source) : null), [source]);
   const element = useMemo(() => (model && first ? resolveElement(model, first.tid, first.path) : null), [model, first]);
   const inspection = useMemo(() => (first ? (boardApi(board)?.inspect(first.tid) ?? null) : null), [board, first, source, layoutTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Several selected: each one read, so a field shows what they share and reads Mixed where they differ.
+  const readings = useMemo(() => {
+    if (!model || selection.kind !== 'elements' || selection.items.length < 2) return [];
+    const api = boardApi(board);
+    return selection.items.flatMap(({ tid, path }): PanelReading[] => {
+      const one = resolveElement(model, tid, path);
+      if (!one) return [];
+      const read = api?.inspect(tid) ?? null;
+      return [{ shown: shownStyle(styleMap(attributeValue(one, 'style') ?? ''), read?.vars ?? {}).shown, computed: read?.computed ?? {}, rect: read?.rect ?? null }];
+    });
+  }, [board, model, selection, layoutTick]); // eslint-disable-line react-hooks/exhaustive-deps
   const lockedWhy = useLockedWhy();
   if (!element || !model || !source || selection.kind !== 'elements') return null;
   const dynamic = hasDynamicStyle(element);
@@ -1147,8 +1186,13 @@ function useElementContext(board: string): (ElementContext & { many: boolean; dy
     lockedWhy,
     dynamic,
     many: selection.items.length > 1,
+    readings,
+    mixed: (...props) => readingsDiffer(readings, props),
     set: (patch, options) => {
       if (!locked) styleSelection(patch, options);
+    },
+    setEach: (make, options) => {
+      if (!locked) styleEach(make, options);
     },
   };
 }

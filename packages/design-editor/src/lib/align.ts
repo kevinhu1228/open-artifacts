@@ -76,6 +76,8 @@ export interface AlignSubject {
   parentDisplay: string;
   /** Shifted with the `translate` property. */
   translated: boolean;
+  /** A component import: it draws itself and drops the margins written on it. */
+  component?: boolean;
 }
 
 /** One action of the align row when the selection aligns to its parent. */
@@ -87,7 +89,16 @@ export interface ParentAlign {
 }
 
 /** Names of the panel controls the reasons point to. */
-const NAMES = { absolute: 'Absolute', fixedPosition: 'Fixed', fixedSize: 'Fixed', align: 'Align', advanced: 'Code' };
+const NAMES = { position: 'Position', absolute: 'Absolute', fixedPosition: 'Fixed', fixedSize: 'Fixed', align: 'Align', advanced: 'Code', offsets: 'Offsets' };
+
+/**
+ * Why a component's align buttons are off. A component keeps only its place and size from its own style, so the
+ * margins the in-flow and centring actions write would do nothing: it lines up by its offsets alone.
+ */
+export const COMPONENT_ALIGN = {
+  inFlow: `Set ${NAMES.position} to ${NAMES.absolute} first. A component ignores margins and aligns only by ${NAMES.offsets}.`,
+  centers: 'A component ignores margins, so it can’t be centered.',
+} as const;
 
 const isPositioned = (position: string) => position === 'absolute' || position === 'fixed';
 const fixedSize = (inline: Readonly<Record<string, string>>, axis: 'width' | 'height'): boolean => {
@@ -105,10 +116,12 @@ export function parentAlign(subjects: readonly AlignSubject[], options: { readOn
   const i = first?.inline ?? {};
   const positioned = Boolean(first && isPositioned(first.position));
   const many = subjects.length > 1;
+  const components = subjects.length > 0 && subjects.every((s) => s.component);
   const shared = (reason: string | null): string | null => {
     if (options.readOnly) return 'Read-only selection';
     if (options.blocked) return options.blocked;
     if (!first) return 'Nothing selected';
+    if (components && !subjects.every((s) => isPositioned(s.position))) return COMPONENT_ALIGN.inFlow;
     if (many && subjects.some((s) => isPositioned(s.position) !== positioned)) return 'The selection mixes positioned and in-flow elements — align them one at a time';
     if (many && subjects.some((s) => (s.inline.transform ?? '') !== (i.transform ?? ''))) return 'The selected elements carry different transforms — align them one at a time';
     if (subjects.some((s) => s.translated)) return `This element is shifted with the translate property — remove it (${NAMES.advanced}) or align it by hand`;
@@ -126,7 +139,7 @@ export function parentAlign(subjects: readonly AlignSubject[], options: { readOn
   const h: Record<'left' | 'hcenter' | 'right', ParentAlign> = positioned
     ? {
         left: { on: i.left !== undefined && i.right === undefined, patch: { left: '0', right: null, 'margin-left': null, 'margin-right': null }, reason: shared(null) },
-        hcenter: { on: i['margin-left'] === 'auto' && i['margin-right'] === 'auto', patch: { left: '0', right: '0', 'margin-left': 'auto', 'margin-right': 'auto' }, reason: shared(sizeReason('width')) },
+        hcenter: { on: i['margin-left'] === 'auto' && i['margin-right'] === 'auto', patch: { left: '0', right: '0', 'margin-left': 'auto', 'margin-right': 'auto' }, reason: shared(components ? COMPONENT_ALIGN.centers : sizeReason('width')) },
         right: { on: i.right !== undefined && i.left === undefined, patch: { left: null, right: '0', 'margin-left': null, 'margin-right': null }, reason: shared(null) },
       }
     : {
@@ -137,7 +150,7 @@ export function parentAlign(subjects: readonly AlignSubject[], options: { readOn
   return {
     ...h,
     top: { on: positioned && i.top !== undefined && i.bottom === undefined, patch: { top: '0', bottom: null, 'margin-top': null, 'margin-bottom': null }, reason: shared(vertical) },
-    vcenter: { on: positioned && i['margin-top'] === 'auto' && i['margin-bottom'] === 'auto', patch: { top: '0', bottom: '0', 'margin-top': 'auto', 'margin-bottom': 'auto' }, reason: shared(vertical ?? sizeReason('height')) },
+    vcenter: { on: positioned && i['margin-top'] === 'auto' && i['margin-bottom'] === 'auto', patch: { top: '0', bottom: '0', 'margin-top': 'auto', 'margin-bottom': 'auto' }, reason: shared(vertical ?? (components ? COMPONENT_ALIGN.centers : sizeReason('height'))) },
     bottom: { on: positioned && i.bottom !== undefined && i.top === undefined, patch: { top: null, bottom: '0', 'margin-top': null, 'margin-bottom': null }, reason: shared(vertical) },
   };
 }
