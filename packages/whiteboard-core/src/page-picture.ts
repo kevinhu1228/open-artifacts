@@ -6,7 +6,7 @@
 
 import { elementLayoutBox, measuredArrowGeometry, unionBounds, type ElementMeasures } from './geometry.ts';
 import { PAGE_CARD_SIZE, type BoardElement } from './schema.ts';
-import { noteFillColor, darkModeBlockColor, sectionFillColor, sectionLineColor, shapeFillPaint, shapeStrokePaint, themedInkColor, type ColorScheme } from './theme.ts';
+import { brushInkColor, noteFillColor, darkModeBlockColor, sectionFillColor, sectionLineColor, shapeFillPaint, shapeStrokePaint, themedInkColor, type ColorScheme } from './theme.ts';
 
 /** An item drawn as a box. */
 export interface PictureBox {
@@ -73,7 +73,7 @@ export function pagePicture(
     if (element.type === 'stroke') {
       const pairs: Array<[number, number]> = [];
       for (let index = 0; index + 1 < element.points.length; index += 2) pairs.push(at(element.x + element.points[index]!, element.y + element.points[index + 1]!));
-      return [{ id: element.id, points: thinned(pairs, MOST_POINTS), line: themedInkColor(element.color, scheme) }];
+      return [{ id: element.id, points: thinned(pairs, MOST_POINTS), line: brushInkColor(element.brush, element.color, scheme) }];
     }
     const box = elementLayoutBox(element, measures);
     if (box === undefined) return [];

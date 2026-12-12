@@ -8004,4 +8004,151 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       }
     });
   });
+  describe('whiteboard draw tools: brush format', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const recipe = { points: '0,0,1e,0 1jk,0,0,0 0,1jk,0,0', size: 8, seed: 12345, zoom: 1, box: [0, 0, 100, 100], count: 3 };
+    const file = rel => path.join(board, 'db', rel + '.json');
+    const saved = rel => JSON.parse(fs.readFileSync(file(rel), 'utf8'));
+    const paintFiles = () => fs.readdirSync(path.join(board, 'db/paint')).sort();
+    const bench = 'window.__openArtifactsWhiteboard';
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const fresh = async () => {
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      assert.ok(await p.waitFor(`!!document.querySelector('#wb-mk[data-wb-brush="marker"]')`, 10000));
+      await p.evaluate(`${bench}.setCamera({ x: -100, y: -100, zoom: 1 })`);
+      return p;
+    };
+    const pick = async (p, id) => {
+      await clickOn(p, `document.querySelector('.wb-hit[data-wb-id="${id}"]')`, id);
+      assert.ok(await p.waitFor(`${bench}.state().selection.join() === '${id}'`, 3000), `${id} is selected`);
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-draw-brushes');
+      for (const sub of ['db/elements', 'db/board', 'db/paint']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const elements = {
+        hl: { type: 'stroke', x: 0, y: 0, points: [0, 0, 300, 0], color: 'ink', width: 60, brush: 'highlighter' },
+        pc: { type: 'stroke', x: 0, y: 150, points: [0, 0, 300, 0], color: 'ink', width: 8, brush: 'pencil', paint: { k1: true } },
+        wc: { type: 'stroke', x: 0, y: 250, points: [0, 0, 300, 0], color: 'blue', width: 20, brush: 'watercolor', wet: recipe },
+        mk: { type: 'stroke', x: 0, y: 350, points: [0, 0, 300, 0], color: 'red', width: 10, brush: 'marker' },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Brushes', order: Object.keys(elements) }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      fs.writeFileSync(file('paint/pc~k1'), JSON.stringify({ wet: recipe }));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(async () => {
+      await run.run(['stop', board]);
+    });
+
+    it('checks brushes, replay recipes and paint documents without a finding', async () => {
+      const out = await run.run(['check', board, '--type', 'whiteboard', '--json']);
+      assert.equal(out.code, 0, out.stdout + out.stderr);
+      assert.deepEqual(out.json.findings.filter(f => /elements|paint/.test(f.file)), []);
+    });
+
+    it('draws each brush in its own look and reads a recipe from its paint document', async () => {
+      const p = await fresh();
+      try {
+        const looks = await p.evaluate(`['hl', 'pc', 'wc', 'mk'].map(id => {
+          const svg = document.querySelector('#wb-' + id);
+          return [svg.dataset.wbBrush, [...svg.querySelectorAll('.wb-stroke-ink')].map(path => (path.style.fill && path.style.fill !== 'none' ? 'fill' : 'line') + ':' + path.style.opacity)];
+        })`);
+        assert.deepEqual(looks, [
+          ['highlighter', ['fill:0.9']],
+          ['pencil', ['line:0.95', 'line:0.3']],
+          ['watercolor', ['line:0.5']],
+          ['marker', ['line:0.85']],
+        ]);
+        assert.ok(await p.evaluate(`!!document.querySelector('#wb-pc pattern image')?.getAttribute('href')?.startsWith('data:image/png')`), 'the pencil grain is a picture pattern');
+        const [pencil, watercolor] = await p.evaluate(`${bench}.elements(['pc', 'wc'])`);
+        assert.deepEqual([pencil.wet, watercolor.wet], [recipe, recipe]);
+        assert.equal(pencil.paint, undefined, 'the element the page holds does not name paint documents');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps brush, recipe and paint document through a nudge, a delete and its undo', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      try {
+        await pick(p, 'pc');
+        await p.press('ArrowRight', { shift: true });
+        assert.ok(await until(() => saved('elements/pc').x === 10), 'the nudge is saved');
+        assert.deepEqual(saved('elements/pc'), { type: 'stroke', x: 10, y: 150, points: [0, 0, 300, 0], color: 'ink', width: 8, brush: 'pencil', paint: { k1: true } });
+        assert.deepEqual(saved('paint/pc~k1'), { wet: recipe }, 'the recipe stays in its paint document');
+        await pick(p, 'wc');
+        await p.press('ArrowRight', { shift: true });
+        assert.ok(await until(() => saved('elements/wc').x === 10));
+        assert.deepEqual(saved('elements/wc').wet, recipe, 'a recipe written in the element stays there');
+        assert.deepEqual(paintFiles(), ['pc~k1.json']);
+
+        await pick(p, 'pc');
+        await p.press('Delete');
+        assert.ok(await until(() => !fs.existsSync(file('elements/pc'))), 'the stroke is deleted');
+        assert.ok(await until(() => paintFiles().length === 0), 'and its paint document with it');
+        await p.press('z', mod);
+        assert.ok(await until(() => fs.existsSync(file('elements/pc')) && paintFiles().length === 1), 'undo brings both back');
+        const back = saved('elements/pc');
+        const key = Object.keys(back.paint ?? {})[0];
+        assert.match(key ?? '', /^[a-z\d]{1,8}$/);
+        assert.deepEqual(paintFiles(), [`pc~${key}.json`]);
+        assert.deepEqual(saved(`paint/pc~${key}`), { wet: recipe });
+        assert.equal(back.brush, 'pencil');
+        const check = await run.run(['check', board, '--type', 'whiteboard', '--json']);
+        assert.deepEqual(check.json.findings.filter(f => /elements|paint/.test(f.file)), []);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('exports each brush in the board file and paints it in the PNG', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      try {
+        const items = JSON.parse(await p.evaluate(`${bench}.boardFile()`, { timeout: 30000 })).items.filter(item => item.type === 'stroke');
+        assert.deepEqual(items.map(item => [item.id, item.brush, item.color]).sort(), [
+          ['hl', 'highlighter', '#ffe45c'],
+          ['mk', 'marker', '#dc3c3d'],
+          ['pc', 'pencil', '#2b2b2b'],
+          ['wc', 'watercolor', '#2F7CC4'],
+        ]);
+        const picture = await p.evaluate(`${bench}.picture('png')`, { timeout: 30000 });
+        assert.ok(picture, 'no picture');
+        const counts = await p.evaluate(`(async () => {
+          const img = new Image();
+          img.src = 'data:image/png;base64,${picture}';
+          await img.decode();
+          const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const { data } = ctx.getImageData(0, 0, img.width, img.height);
+          const near = (i, [r, g, b], d) => Math.abs(data[i] - r) < d && Math.abs(data[i + 1] - g) < d && Math.abs(data[i + 2] - b) < d;
+          let yellow = 0, gray = 0;
+          for (let i = 0; i < data.length; i += 4) { if (near(i, [255, 230, 105], 24)) yellow++; else if (data[i] < 200 && near(i, [data[i], data[i], data[i]], 6)) gray++; }
+          return { yellow, gray, size: [img.width, img.height] };
+        })()`, { timeout: 30000 });
+        assert.ok(counts.yellow > 5000, `the highlighter is not in the picture: ${JSON.stringify(counts)}`);
+        assert.ok(counts.gray > 300, `the pencil is not in the picture: ${JSON.stringify(counts)}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('shows another tab\u2019s brush edits and brush strokes written to the board', { timeout: 60000 }, async () => {
+      const a = await fresh();
+      const b = await fresh();
+      try {
+        await pick(a, 'mk');
+        await a.press('ArrowRight', { shift: true });
+        assert.ok(await b.waitFor(`${bench}.elements(['mk'])[0]?.x === 10`, 10000), 'the other tab sees the nudge');
+        assert.equal(await b.evaluate(`document.querySelector('#wb-mk').dataset.wbBrush`), 'marker');
+        await run.json(['write-db', board, JSON.stringify([
+          { op: 'set', path: 'paint/nw~n1', data: { wet: recipe } },
+          { op: 'set', path: 'elements/nw', data: { type: 'stroke', x: 0, y: 500, points: [0, 0, 300, 40], color: 'green', width: 16, brush: 'watercolor', paint: { n1: true } } },
+          { op: 'update', path: 'board/meta', data: { order: ['hl', 'pc', 'wc', 'mk', 'nw'] } },
+        ])]);
+        for (const p of [a, b]) {
+          assert.ok(await p.waitFor(`document.querySelector('#wb-nw')?.dataset.wbBrush === 'watercolor'`, 10000), 'both tabs draw the new stroke');
+          assert.deepEqual(await p.evaluate(`${bench}.elements(['nw'])[0].wet`), recipe);
+        }
+        assert.deepEqual([a.problems, b.problems], [[], []]);
+      } finally { await a.close(); await b.close(); }
+    });
+  });
 });

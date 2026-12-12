@@ -13,6 +13,7 @@ import {
   textStyleForSize,
   arrowHeadFlags,
   boardInkColor,
+  brushInkColor,
   chipColorOn,
   columnWidth,
   isSameBlockColor,
@@ -25,7 +26,6 @@ import {
   tableToneFill,
   tableColumnIds,
   tableRowIds,
-  themedInkColor,
   inkOnGround,
   inkTextColor,
   inkTextOnFill,
@@ -38,6 +38,7 @@ import {
   type ArrowHeadKind,
   type Box,
   type ColorScheme,
+  type StrokeBrush,
   type NoteElement,
   type Rgba,
   type ShapeElement,
@@ -63,9 +64,9 @@ export function paperTextColor(element: NoteElement | ShapeElement, scheme: Colo
   return element.ink !== undefined ? inkOnGround(element.ink, fill, element.size) : readableTextOn(fill);
 }
 
-/** The color an element draws its lines in (arrows, drawings and their previews). */
-export function elementInkColor(element: { color: string }, scheme: ColorScheme): string {
-  return themedInkColor(element.color, scheme);
+/** The color an element draws its lines in (arrows, drawings and their previews, a drawing in its brush's color). */
+export function elementInkColor(element: { color: string; brush?: StrokeBrush | undefined }, scheme: ColorScheme): string {
+  return brushInkColor(element.brush, element.color, scheme);
 }
 
 /** The color an arrow's label is written in: its ink as text on the paper. */

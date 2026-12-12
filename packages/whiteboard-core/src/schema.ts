@@ -56,6 +56,27 @@ export const MAX_ARROW_BOW = 1.5;
 export const MAX_ARROW_WEIGHT = 6;
 /** The widest a drawing's pen gets. */
 export const MAX_PEN_WIDTH = 40;
+/** The widest a highlighter stroke gets. */
+export const MAX_HIGHLIGHTER_WIDTH = 400;
+
+/** The brushes a stroke can be drawn with; a stroke without one is a plain pen line. */
+export const STROKE_BRUSHES = ['pencil', 'highlighter', 'marker', 'watercolor'] as const;
+export type StrokeBrush = (typeof STROKE_BRUSHES)[number];
+
+/** Whether `value` is a brush. */
+export function isStrokeBrush(value: unknown): value is StrokeBrush {
+  return typeof value === 'string' && (STROKE_BRUSHES as readonly string[]).includes(value);
+}
+
+/** Whether strokes of this brush keep a paint replay ({@link StrokeReplay}). */
+export function brushKeepsReplay(brush: StrokeBrush | undefined): brush is 'pencil' | 'marker' | 'watercolor' {
+  return brush === 'pencil' || brush === 'marker' || brush === 'watercolor';
+}
+
+/** The widest a stroke of this brush gets. */
+export function maxStrokeWidth(brush: StrokeBrush | undefined): number {
+  return brush === 'highlighter' ? MAX_HIGHLIGHTER_WIDTH : MAX_PEN_WIDTH;
+}
 /** Most characters of an embed's HTML; longer markup is cut. */
 export const MAX_HTML_CHARS = 16_384;
 /** Most characters of an embed's saved state (JSON text). */
@@ -130,6 +151,19 @@ export const INK_COLOR_ALIASES: Readonly<Record<string, HexColor>> = {
   yellow: '#f2a600',
   teal: '#019c7f',
   pink: '#ce447d',
+};
+
+/** Other names a highlighter's color is read by: light tints, and yellow as the default highlighter ink. */
+export const HIGHLIGHTER_COLOR_ALIASES: Readonly<Record<string, InkColorName | HexColor>> = {
+  gray: '#e0e0e0',
+  red: '#f9bebe',
+  orange: '#f7d9ca',
+  yellow: 'ink',
+  green: '#caecc8',
+  teal: '#bfeee5',
+  blue: '#cce3fd',
+  purple: '#e4deff',
+  pink: '#fbd6e5',
 };
 
 /** The fill names as the agent writes them: `orange` and `gray` stand for `peach` and `white`. */
@@ -413,10 +447,32 @@ export interface StrokeElement extends ElementBase {
   /** Flat `[x0, y0, x1, y1, …]`, relative to `x, y`. */
   points: number[];
   color: InkColor;
-  /** Pen width, 1–40. */
+  /** Pen width, 1–40 (a highlighter's up to 400). */
   width: number;
-  /** Pen pressure: one base-36 digit per point, the width factor there (see `stroke-widths.ts`). */
+  /** Pen pressure: one base-36 digit per point, the width factor there (see `stroke-widths.ts`). Never with a brush. */
   widths?: string;
+  /** What it was drawn with; none is a plain pen line. */
+  brush?: StrokeBrush;
+  /** How a pencil, marker or watercolor stroke's paint is laid down again (see `stroke-replay.ts`); kept as written, never made here. */
+  wet?: StrokeReplay;
+}
+
+/**
+ * The recipe a brush stroke's paint is replayed from: its samples (packed
+ * text), the brush size and seed, the zoom it was drawn at and the box the
+ * samples fill. Optional parts describe pen input and cut pieces.
+ */
+export interface StrokeReplay {
+  points: string;
+  size: number;
+  seed: number;
+  zoom: number;
+  pen?: true;
+  box: [number, number, number, number];
+  count: number;
+  joins?: string;
+  cut?: [number, number];
+  part?: [number, 0 | 1];
 }
 
 /** One end of an arrow: an element id or a free point. */

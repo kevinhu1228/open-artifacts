@@ -3,7 +3,8 @@
  * read and change the board's content and title.
  */
 
-import { BOARD_RECORD_CODEC, type OrderCarry } from '../codec.ts';
+import { BOARD_RECORD_CODEC, type DocumentMap, type OrderCarry } from '../codec.ts';
+import { STRAY_PAINT_TTL_MS, strayPaintChanges } from '../paint-docs.ts';
 import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
 import { canonicalValuesEqual } from '../json.ts';
@@ -11,7 +12,7 @@ import { normalizeElement, parseBoardContent } from '../normalize.ts';
 import { MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type DrawingStyle, type ElementId } from '../schema.ts';
 import { followStickerHosts, rebindStickersToHosts, unmarkFollowedStickers } from '../sticker-hosts.ts';
 import { createLiveStore, type LiveCache, type LiveCodec, type LiveStore } from './engine.ts';
-import { SYSTEM_TIMERS, type SyncTimers, type SyncTransport } from './transport.ts';
+import { SYSTEM_TIMERS, type SyncTimers, type SyncTransport, type SyncWrite } from './transport.ts';
 
 /**
  * After someone else moves a sticker's host, the stickers that followed it
@@ -82,12 +83,16 @@ export function shareUnchangedBoard(previous: Board, next: Board): Board {
  * composed content (the editor may add steps, such as moving stickers with
  * their hosts).
  */
-export function createBoardLiveCodec(parseContent: (raw: unknown) => BoardContent = parseBoardContent): LiveCodec<Board, OrderCarry> {
+export function createBoardLiveCodec(
+  parseContent: (raw: unknown) => BoardContent = parseBoardContent,
+  onCompose?: (documents: DocumentMap) => void,
+): LiveCodec<Board, OrderCarry> {
   return {
     collections: BOARD_RECORD_CODEC.collections,
     metaPath: BOARD_RECORD_CODEC.metaPath,
     decompose: (board, previous, carry) => BOARD_RECORD_CODEC.decompose(board, previous, carry),
     compose(documents) {
+      onCompose?.(documents);
       const composed = BOARD_RECORD_CODEC.compose(documents);
       return { value: { title: composed.title, content: parseContent(composed.content) }, carry: composed.carry };
     },
@@ -183,13 +188,33 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
   const measures = options.measures ?? (() => undefined);
   const timers = options.timers ?? SYSTEM_TIMERS;
   let more = false;
+  let paintDocuments: DocumentMap | undefined;
+  let paintTimer: unknown;
+  const tidyPaint = (): void => {
+    timers.clearTimeout(paintTimer);
+    paintTimer = undefined;
+    if (paintDocuments === undefined || store.getSnapshot().loadState !== 'live' || !store.canEdit()) return;
+    const { changes, strays } = strayPaintChanges(paintDocuments, timers.now());
+    if (strays) paintTimer = timers.setTimeout(tidyPaint, STRAY_PAINT_TTL_MS + STICKER_FOLLOW_WRITE_DELAY_MS);
+    if (changes.size === 0) return;
+    const writes = [...changes].map(([path, change]): SyncWrite => (change === null ? { op: 'delete', path } : { op: 'update', path, patch: change }));
+    store.writeNow(writes).catch(() => {});
+  };
   const store = createLiveStore<Board>({
     transport: options.transport,
-    codec: createBoardLiveCodec((raw) => {
-      const parsed = parse(raw);
-      more = holdsMoreThanShown(raw, parsed);
-      return withElements(parsed, followStickerHosts(parsed.elements, measures()));
-    }),
+    codec: createBoardLiveCodec(
+      (raw) => {
+        const parsed = parse(raw);
+        more = holdsMoreThanShown(raw, parsed);
+        return withElements(parsed, followStickerHosts(parsed.elements, measures()));
+      },
+      (documents) => {
+        paintDocuments = documents;
+        if (strayPaintChanges(documents, timers.now()).changes.size === 0) return;
+        timers.clearTimeout(paintTimer);
+        paintTimer = timers.setTimeout(tidyPaint, STICKER_FOLLOW_WRITE_DELAY_MS * (1 + 2 * timers.random()));
+      },
+    ),
     initial: options.initial ?? EMPTY_BOARD,
     ...(options.cache !== undefined ? { cache: options.cache } : {}),
     ...(options.readOnly !== undefined ? { readOnly: options.readOnly } : {}),
@@ -249,6 +274,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     dispose() {
       unsubscribe();
       timers.clearTimeout(settleTimer);
+      timers.clearTimeout(paintTimer);
       store.dispose();
     },
   };

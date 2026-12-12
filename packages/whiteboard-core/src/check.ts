@@ -27,16 +27,21 @@ import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS, UPLOADED_BLOB_PATH_PATTER
 import { SCREEN_SKETCH_LIMITS } from './screen-sketch/limits.ts';
 import { escapedJsonByteLength } from './json.ts';
 import { normalizeClaimedAreas, normalizeElement } from './normalize.ts';
+import { paintPlaceOfPath } from './paint-docs.ts';
+import { normalizeStrokeReplay } from './stroke-replay.ts';
 import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId } from './pages.ts';
 import {
   DRAWING_STYLES,
   ELEMENT_ID_PATTERN,
   MAX_BOARD_ELEMENTS,
   FILL_COLOR_NAMES,
+  STROKE_BRUSHES,
   TEXT_SIZE_PIXEL_RANGE,
   TEXT_SIZES,
   arrowEndIds,
+  brushKeepsReplay,
   isBoxElement,
+  isStrokeBrush,
   normalizeBoardTextSize,
   type BoardElement,
   type ElementId,
@@ -262,6 +267,22 @@ export function arrowFlowFindings(arrow: Record<string, unknown>): Array<[BoardC
   return [];
 }
 
+/** Findings about a stroke's brush and replay recipe, read with its paint documents. */
+export function strokeBrushFindings(stroke: { brush?: unknown; wet?: unknown; widths?: unknown }): Array<[BoardCheckLevel, string]> {
+  const findings: Array<[BoardCheckLevel, string]> = [];
+  const { brush, wet } = stroke;
+  const known = isStrokeBrush(brush);
+  if (brush !== undefined && !known) {
+    findings.push(['warning', `"brush" is ${JSON.stringify(brush)}; a stroke's brush is one of ${STROKE_BRUSHES.join(', ')}, or left out. The board drops it and draws a plain pen line.`]);
+  }
+  if (known && stroke.widths !== undefined) findings.push(['warning', `"widths" is for plain pen lines: the board drops it on a ${brush} stroke.`]);
+  if (wet !== undefined) {
+    if (!brushKeepsReplay(known ? brush : undefined)) findings.push(['warning', '"wet" is kept only on pencil, marker and watercolor strokes: the board drops it.']);
+    else if (normalizeStrokeReplay(wet) === undefined) findings.push(['warning', '"wet" is not a replay recipe the board reads: the board drops it and draws the stroke without it.']);
+  }
+  return findings;
+}
+
 const PAGE_SHAPE = '{"pages": {<id>: {"name", "at", "parent"}}}';
 
 /** Findings about `board/pages`: its shape, its ids, and each page's fields. */
@@ -302,7 +323,8 @@ function isKnownPath(path: string): boolean {
     path === BOARD_GRID_PATH ||
     path === BOARD_PAGES_PATH ||
     path.startsWith(BOARD_CLAIM_PREFIX) ||
-    path.startsWith(`${ELEMENTS_COLLECTION}/`)
+    path.startsWith(`${ELEMENTS_COLLECTION}/`) ||
+    paintPlaceOfPath(path) !== undefined
   );
 }
 
@@ -387,6 +409,9 @@ export function checkBoardDocuments(
     }
     if (stored?.type === 'arrow') {
       for (const [level, message] of arrowFlowFindings(stored)) add(path, level, message);
+    }
+    if (raw.type === 'stroke') {
+      for (const [level, message] of strokeBrushFindings(raw)) add(path, level, message);
     }
     if (stored?.page !== undefined && !isPageId(stored.page)) {
       add(path, 'error', '"page" is the id of the page it is on (from board/pages, or the page in the view context), or left out for the first page, p1. The board puts it on p1.');

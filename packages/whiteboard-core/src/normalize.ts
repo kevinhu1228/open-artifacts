@@ -29,7 +29,10 @@ import {
   MAX_ARROW_BOW,
   MAX_ARROW_JOG,
   MAX_ARROW_WEIGHT,
-  MAX_PEN_WIDTH,
+  HIGHLIGHTER_COLOR_ALIASES,
+  brushKeepsReplay,
+  isStrokeBrush,
+  maxStrokeWidth,
   MAX_AUTHOR_ID_CHARS,
   MAX_BARE_CLAIMS,
   MAX_BOARD_ELEMENTS,
@@ -86,6 +89,7 @@ import { SCREEN_SKETCH_REASONS, SCREEN_SKETCH_STYLES, screenSketchForElement, sc
 import { normalizeImageCrop } from './image-crop.ts';
 import { sanitizeAltText } from './alt-text.ts';
 import { normalizeStrokeWidths } from './stroke-widths.ts';
+import { normalizeStrokeReplay } from './stroke-replay.ts';
 import { normalizeImageHref, normalizeLinkFields, sanitizeShortLabel } from './links.ts';
 import { isStickerArt, normalizeStickerGlyph, stickerGlyphForArt } from './stickers.ts';
 import { normalizeTable } from './table.ts';
@@ -113,11 +117,15 @@ export function parseEnumValue<T extends string>(input: unknown, options: readon
  * A palette name, any `#rrggbb` (lower-cased), another name the palette is
  * read by (`grey` as `gray`), or `fallback`.
  */
-export function normalizePaletteColor<T extends string>(color: unknown, palette: readonly T[], fallback: T): T | HexColor {
+export function normalizePaletteColor<T extends string>(
+  color: unknown,
+  palette: readonly T[],
+  fallback: T,
+  aliases: Readonly<Record<string, string>> = (palette as readonly string[]) === NOTE_COLORS ? FILL_COLOR_ALIASES : INK_COLOR_ALIASES,
+): T | HexColor {
   if (typeof color !== 'string') return fallback;
   if ((palette as readonly string[]).includes(color)) return color as T;
   if (HEX_COLOR_PATTERN.test(color)) return color.toLowerCase() as HexColor;
-  const aliases: Readonly<Record<string, string>> = (palette as readonly string[]) === NOTE_COLORS ? FILL_COLOR_ALIASES : INK_COLOR_ALIASES;
   const name = color === 'grey' ? 'gray' : color;
   return Object.hasOwn(aliases, name) ? (aliases[name] as T | HexColor) : fallback;
 }
@@ -382,8 +390,21 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         points.push(value);
       }
       if (points.length < 2) return undefined;
-      const widths = normalizeStrokeWidths(input.widths, points.length / 2);
-      return { type: 'stroke', id, x, y, points, color: ink(input.color), width: clampFiniteNumber(input.width, 1, MAX_PEN_WIDTH) ?? 4, ...(widths !== undefined ? { widths } : {}) };
+      const brush = isStrokeBrush(input.brush) ? input.brush : undefined;
+      const widths = brush === undefined ? normalizeStrokeWidths(input.widths, points.length / 2) : undefined;
+      const wet = brushKeepsReplay(brush) ? normalizeStrokeReplay(input.wet) : undefined;
+      return {
+        type: 'stroke',
+        id,
+        x,
+        y,
+        points,
+        color: brush === 'highlighter' ? normalizePaletteColor(input.color, INK_COLOR_NAMES, 'ink', HIGHLIGHTER_COLOR_ALIASES) : ink(input.color),
+        width: clampFiniteNumber(input.width, 1, maxStrokeWidth(brush)) ?? 4,
+        ...(widths !== undefined ? { widths } : {}),
+        ...(brush !== undefined ? { brush } : {}),
+        ...(wet !== undefined ? { wet } : {}),
+      };
     }
     case 'shape': {
       const stroke = typeof input.stroke === 'string' ? ink(input.stroke) : undefined;

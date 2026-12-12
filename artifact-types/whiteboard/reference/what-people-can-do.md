@@ -23,11 +23,11 @@ turns into a request to you about that spot. Comment (C) pins a comment to a pla
 down on everyone's screen. To vote, people put Vote with your face, their own face sticker at the top of Stickers, on
 the thing they choose.
 
-**Adding things.** The toolbar has Text, Section, Note, Draw, Shapes (with Arrow and Table), Media, Stickers and
-Comment. Pictures and videos come in by Media or by Upload a picture under Stickers, or are dropped or pasted; a video
-over the limit is made smaller first where the browser can, otherwise refused. Rows and columns copied out of a
-spreadsheet come in as a table when pasted. Connect to…, on an item's right-click menu, draws an arrow from it to
-another item.
+**Adding things.** The toolbar has Text, Section, Note, Draw (crayon, markers, brush, eraser), Shapes (with Arrow and
+Table), Media, Stickers and Comment. Pictures and videos come in by Media or by Upload a picture under Stickers, or
+are dropped or pasted; a video over the limit is made smaller first where the browser can, otherwise refused. Rows
+and columns copied out of a spreadsheet come in as a table when pasted. Connect to…, on an item's right-click menu,
+draws an arrow from it to another item.
 
 **Changing things.** Text size takes any size from 8 to 400 pixels in its Custom row, and so does `size`. A table cell
 has Fill color, which also turns on a Heat map for its column or row, as the right-click menu does. Group is ⌘G and Lock

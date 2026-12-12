@@ -25,11 +25,13 @@ import {
 } from './geometry.ts';
 import { collectMovingSet, everyArrowEndId, selectionGroupCells } from './groups.ts';
 import {
+  MAX_PEN_WIDTH,
   MIN_ELEMENT_SIZE,
   arrowEndIds,
   elementTurn,
   isElementLocked,
   isRotatableElement,
+  maxStrokeWidth,
   normalizeTurnDegrees,
   withElementTurn,
   type BoardContent,
@@ -583,6 +585,8 @@ export function applyResizeDrag(elements: readonly BoardElement[], drag: ResizeD
   const scaleY = toH / start.h;
   const anchorX = drag.edge.x ?? undefined;
   const anchorY = drag.edge.y ?? undefined;
+  // A drawing grows past the pen's widest only when it is resized with a picture.
+  const withPicture = drag.before.elements.some((other) => other.type === 'image' && drag.members.has(other.id));
   const resized = elements.map((element): BoardElement => {
     if (element.type === 'arrow') {
       const ends = drag.freeEnds.get(element.id);
@@ -612,7 +616,8 @@ export function applyResizeDrag(elements: readonly BoardElement[], drag: ResizeD
       const prior = drag.before.elements.find((other) => other.id === element.id);
       const points = (prior?.type === 'stroke' ? prior.points : element.points).map((coord, index) => coord * (index % 2 === 0 ? scaleX : scaleY));
       const strokeWidth = prior?.type === 'stroke' ? prior.width : element.width;
-      const next = { ...element, x, y, points, width: Math.min(40, Math.max(1, (strokeWidth * (scaleX + scaleY)) / 2)) };
+      const widest = withPicture ? maxStrokeWidth(element.brush) : Math.max(MAX_PEN_WIDTH, strokeWidth);
+      const next = { ...element, x, y, points, width: Math.min(widest, Math.max(1, (strokeWidth * (scaleX + scaleY)) / 2)) };
       // A stroke's box reaches half a line past its points, so `x, y` (where the box goes) is not where its points start:
       // line the drawn box up with the target on the side that stays, or every resize nudges the stroke by half its width.
       const drawn = elementLayoutBox(next);

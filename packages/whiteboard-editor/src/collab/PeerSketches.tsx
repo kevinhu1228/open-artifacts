@@ -9,6 +9,7 @@
 
 import { memo, useMemo } from 'react';
 import { FIRST_PAGE_ID, type ColorScheme } from '@openartifactsai/whiteboard-core';
+import { BrushPaint } from '../elements/BrushPaint.tsx';
 import { elementInkColor } from '../export/look.ts';
 import { draftArrowLook } from '../lib/arrow-draft.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -24,6 +25,8 @@ const PeerSketch = memo(function PeerSketch({ hand, scheme }: { hand: PeerHand; 
     <g className="wb-peer-sketch" data-ended={hand.endedAt !== undefined ? '' : undefined}>
       {sketches.map((sketch) => {
         const ink = elementInkColor(sketch, scheme);
+        if (sketch.kind === 'ink' && sketch.brush !== undefined)
+          return <BrushPaint key="ink" stroke={{ points: sketch.points, width: sketch.width, color: sketch.color, brush: sketch.brush }} scheme={scheme} />;
         if (sketch.kind === 'ink')
           return sketch.filled ? <path key="ink" d={sketch.d} style={{ fill: ink, stroke: 'none' }} /> : <path key="ink" d={sketch.d} stroke={ink} strokeWidth={sketch.width} />;
         const look = draftArrowLook({ x: sketch.x1, y: sketch.y1 }, { x: sketch.x2, y: sketch.y2 }, sketch.bow, undefined);

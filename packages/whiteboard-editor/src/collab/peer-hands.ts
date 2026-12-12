@@ -21,7 +21,7 @@
  * Pure: unit-tested. `live-gestures.ts` keeps the hands and the timing.
  */
 
-import { strokeDrawing, type BoardElement, type InkColor } from '@openartifactsai/whiteboard-core';
+import { strokeDrawing, type BoardElement, type InkColor, type StrokeBrush } from '@openartifactsai/whiteboard-core';
 import type { SettleGlide } from '../state/shown.ts';
 import type { GestureFrame } from './gesture-wire.ts';
 
@@ -176,8 +176,8 @@ export function settleGlides(
 
 /** A pen stroke or an arrow a peer is drawing (no element yet). */
 export type HandSketch =
-  /** The pen stroke being drawn, absolute board coordinates. */
-  | { kind: 'ink'; d: string; color: InkColor; width: number; filled: boolean }
+  /** The pen stroke being drawn, absolute board coordinates (a brush's stroke as its flat points). */
+  | { kind: 'ink'; d: string; color: InkColor; width: number; filled: boolean; brush?: StrokeBrush; points: readonly number[] }
   /** The arrow being drawn. */
   | { kind: 'draft'; x1: number; y1: number; x2: number; y2: number; color: InkColor; bow?: number };
 
@@ -185,9 +185,9 @@ export type HandSketch =
 export function handSketches(frame: GestureFrame): HandSketch[] {
   const sketches: HandSketch[] = [];
   if (frame.ink && frame.ink.points.length >= 2) {
-    const { color, width, points, widths } = frame.ink;
-    const drawing = strokeDrawing({ points, width, ...(widths !== undefined ? { widths } : {}) });
-    sketches.push({ kind: 'ink', d: drawing.d, color, width, filled: drawing.filled });
+    const { color, width, points, widths, brush } = frame.ink;
+    const drawing = strokeDrawing({ points, width, ...(widths !== undefined && brush === undefined ? { widths } : {}) });
+    sketches.push({ kind: 'ink', d: drawing.d, color, width, filled: drawing.filled, points, ...(brush !== undefined ? { brush } : {}) });
   }
   if (frame.draft) {
     const { from, to, color, bow } = frame.draft;

@@ -62,8 +62,8 @@ export const FIELD_GROUPS = {
 
 /** When one field of a group changed, every field of the group is written. */
 export const LINKED_FIELD_GROUPS: readonly (readonly string[])[] = [
-  // A stroke's pen widths belong to its points, one per point.
-  ['points', 'widths'],
+  // A stroke's pen widths and replay recipe belong to its points.
+  ['points', 'widths', 'wet'],
   // A route is its bends or its bow, never both.
   ['bow', 'bends', 'jog'],
   // What an embed may do with the board goes with the page that does it.

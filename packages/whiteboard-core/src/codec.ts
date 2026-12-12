@@ -10,6 +10,7 @@
  * board/inks            custom ink colors {colors: {"rrggbb": at}}
  * board/grid            snap to grid for everyone {snap: true|false} (always replaced whole)
  * board/pages           the pages {pages: {<id>: {name, at, parent, gone}}}
+ * paint/<id>~<key>      paint kept beside a stroke or picture (see paint-docs.ts)
  * ```
  *
  * An element on a page other than the first carries that page's id in its
@@ -21,12 +22,13 @@
 
 import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
 import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type DrawingStyle, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
-import { persistedElementOf } from './derived.ts';
+import { persistedElementByDerived, persistedElementOf } from './derived.ts';
 import { isDrawingStyle } from './drawn-svg/looks.ts';
 import { EMPTY_SVG_DATA_URL, normalizeImageSource, svgBase64ToTextDataUrl } from './image-source.ts';
 import { SCREEN_SKETCH_REASONS } from './screen-sketch/limits.ts';
 import { canonicalValuesEqual, escapedJsonByteLength, jsonValueDepth } from './json.ts';
 import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId, pagesFromRecord, pagesToRecord, type PageId } from './pages.ts';
+import { PAINT_COLLECTION, composeElementPaint, elementPaintKeys, namedPaintKeys, namedPaintPaths, paintPath, splitElementPaint, type SplitPaint } from './paint-docs.ts';
 
 /** The meta document: title and drawing order. */
 export const BOARD_META_PATH = 'board/meta';
@@ -41,7 +43,7 @@ export const BOARD_GRID_PATH = 'board/grid';
 /** Prefix of agent claim documents (`board/claim-<key>`). */
 export const BOARD_CLAIM_PREFIX = 'board/claim-';
 /** Collections the board reads. */
-export const BOARD_COLLECTIONS = [ELEMENTS_COLLECTION, 'board'] as const;
+export const BOARD_COLLECTIONS = [ELEMENTS_COLLECTION, PAINT_COLLECTION, 'board'] as const;
 /** Largest single document the page writes. */
 export const MAX_SYNC_RECORD_BYTES = 204_800;
 /** Deepest document the page writes. */
@@ -163,11 +165,32 @@ function reuseUnchanged(previous: DocumentMap | undefined, path: string, data: D
 }
 
 /**
+ * An element's document and paint documents. A stroke's paint is split off
+ * ({@link splitElementPaint}); a picture keeps the paint documents it
+ * names as they are, since the board does not paint pictures yet.
+ */
+function storedWithPaint(element: BoardElement, previous: DocumentMap | undefined, newPaintKey?: () => string): SplitPaint {
+  const stored = toStoredElement(element) as DocumentValue;
+  if (persistedElementByDerived.has(element)) return { element: stored, paints: new Map() };
+  if (element.type === 'stroke') return splitElementPaint(element.id, stored, previous, newPaintKey);
+  const before = previous?.get(elementPath(element.id));
+  if (element.type !== 'image' || before === undefined || previous === undefined || namedPaintKeys(before).length === 0) return { element: stored, paints: new Map() };
+  const keys = elementPaintKeys(element.id, before, previous);
+  const paints = new Map(keys.flatMap((key): [string, DocumentValue][] => {
+    const paint = previous.get(paintPath(element.id, key));
+    return paint === undefined ? [] : [[key, paint]];
+  }));
+  return { element: { ...stored, paint: Object.fromEntries(keys.map((key) => [key, true])) }, paints };
+}
+
+/**
  * Splits a board into documents. `previous` is the last known document map
  * (its unchanged values are reused, its timer, inks and claims are kept when
- * the board does not carry them); `carry` puts dangling order ids back.
+ * the board does not carry them, and paint documents no element names are
+ * left as they are); `carry` puts dangling order ids back. `newPaintKey`
+ * names a stroke's first paint document.
  */
-export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry): Map<string, DocumentValue> {
+export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: OrderCarry, newPaintKey?: () => string): Map<string, DocumentValue> {
   const documents = new Map<string, DocumentValue>();
   const order: ElementId[] = [];
   const { paged } = board.content;
@@ -177,8 +200,13 @@ export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: Ord
     order.push(element.id);
     // A board that says nothing of pages (built elsewhere) keeps each stored page.
     const page: unknown = paged === undefined ? previous?.get(path)?.page : Object.hasOwn(paged, element.id) ? paged[element.id] : undefined;
-    const stored = toStoredElement(element) as DocumentValue;
+    const { element: stored, paints } = storedWithPaint(element, previous, newPaintKey);
     documents.set(path, reuseUnchanged(previous, path, isPageId(page) && page !== FIRST_PAGE_ID ? { ...stored, page } : stored));
+    for (const [key, paint] of paints) documents.set(paintPath(element.id, key), reuseUnchanged(previous, paintPath(element.id, key), paint));
+  }
+  if (previous !== undefined) {
+    const named = namedPaintPaths(previous);
+    for (const [path, value] of previous) if (path.startsWith(`${PAINT_COLLECTION}/`) && !documents.has(path) && !named.has(path)) documents.set(path, value);
   }
   const previousMeta = previous?.get(BOARD_META_PATH);
   const version = previousMeta?.v;
@@ -242,7 +270,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
   for (const [path, stored] of documents) {
     const id = elementIdOfPath(path);
     if (id === undefined) continue;
-    const { page, ...value } = stored;
+    const { page, ...value } = composeElementPaint(id, stored, documents);
     if (page !== undefined) paged[id] = page as PageId;
     elements.set(id, composedElement(id, value));
   }

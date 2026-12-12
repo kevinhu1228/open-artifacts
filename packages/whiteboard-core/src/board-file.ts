@@ -26,7 +26,7 @@
 
 import { parseBoardContent } from './normalize.ts';
 import { FIRST_PAGE_ID, isPageId, type PageId } from './pages.ts';
-import { ARROW_HEAD_KINDS, SHAPE_KINDS, TEXT_ALIGNMENTS, type ArrowHeadKind, type Board, type BoardElement, type ShapeKind, type TextAlign } from './schema.ts';
+import { ARROW_HEAD_KINDS, SHAPE_KINDS, TEXT_ALIGNMENTS, isStrokeBrush, type ArrowHeadKind, type Board, type BoardElement, type ShapeKind, type StrokeBrush, type TextAlign } from './schema.ts';
 
 /** The `format` marker of a board file. */
 export const BOARD_FILE_FORMAT = 'open-artifacts-whiteboard';
@@ -148,12 +148,13 @@ export interface BoardFileImage extends BoardFileItemBase, BoardFileBox {
   link?: string;
 }
 
-/** A freehand line through its points. */
+/** A freehand line through its points; `color` is the brush's color when it has one. */
 export interface BoardFileStroke extends BoardFileItemBase {
   type: 'stroke';
   points: BoardFilePoint[];
   color: string;
   width: number;
+  brush?: StrokeBrush;
 }
 
 /** An arrow along its drawn route. */
@@ -518,7 +519,8 @@ export function readBoardFileItem(value: unknown): BoardFileItem | undefined {
   const link = isString(value.link) ? { link: value.link } : {};
   if (value.type === 'stroke') {
     const points = readPoints(value.points);
-    return points && isString(value.color) && isFiniteNumber(value.width) ? { ...base, type: 'stroke', points, color: value.color, width: value.width } : undefined;
+    const brush = isStrokeBrush(value.brush) ? { brush: value.brush } : {};
+    return points && isString(value.color) && isFiniteNumber(value.width) ? { ...base, type: 'stroke', points, color: value.color, width: value.width, ...brush } : undefined;
   }
   if (value.type === 'arrow') return readArrow(value, base);
   const box = readBox(value);

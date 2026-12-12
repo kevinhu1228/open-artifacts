@@ -29,6 +29,7 @@ import {
   exportSectionColor,
   htmlDocumentTitle,
   inkColorHex,
+  brushInkColor,
   linkTitle,
   measuredArrowGeometry,
   normalizeArrowLabel,
@@ -310,7 +311,15 @@ function strokeItem(element: StrokeElement, box: Box): BoardFileStroke {
     const placed = turn === 0 ? at : rotatePointAround(at, center, turn);
     points.push(filePoint(placed.x, placed.y));
   }
-  return { id: element.id, type: 'stroke', points, color: inkColorHex(element.color), width: element.width };
+  const { brush } = element;
+  return {
+    id: element.id,
+    type: 'stroke',
+    points,
+    color: brush === undefined ? inkColorHex(element.color) : brushInkColor(brush, element.color, 'light'),
+    width: element.width,
+    ...(brush !== undefined ? { brush } : {}),
+  };
 }
 
 /** An arrow along its drawn route; `undefined` when it cannot be drawn. Ends name items only when they are boxes. */

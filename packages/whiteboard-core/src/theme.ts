@@ -7,7 +7,7 @@
  * so they are pure and work in Node (exports, checks) as in the page.
  */
 
-import { FILL_COLOR_ALIASES, HEX_COLOR_PATTERN, INK_COLOR_NAMES, textStyleForSize, type BoardTextSize, type FillColor, type HexColor, type InkColor, type InkColorName, type NoteColor, type ShapeElement } from './schema.ts';
+import { FILL_COLOR_ALIASES, HEX_COLOR_PATTERN, INK_COLOR_NAMES, textStyleForSize, type BoardTextSize, type FillColor, type HexColor, type InkColor, type InkColorName, type NoteColor, type ShapeElement, type StrokeBrush } from './schema.ts';
 
 /** Light or dark board. */
 export type ColorScheme = 'light' | 'dark';
@@ -543,6 +543,33 @@ export function darkModeBlockColor(color: string): string {
 /** An ink for a scheme. */
 export function themedInkColor(color: string, scheme: ColorScheme): string {
   return scheme === 'dark' ? darkInkColor(color) : inkColorHex(color);
+}
+
+/** A pencil's default ink on a light board: graphite, a shade softer than black. */
+const PENCIL_GRAPHITE = '#2b2b2b';
+
+/** The named inks as highlighter colors. */
+const HIGHLIGHTER_INK_COLORS: Readonly<Record<InkColorName, string>> = {
+  ink: '#ffe45c',
+  terracotta: '#ffb3c4',
+  blue: '#a8d8ff',
+  green: '#b5eba6',
+  purple: '#d7c6ff',
+};
+
+/**
+ * The color a stroke of `brush` draws `color` in. A pencil's default ink is
+ * graphite on a light board; a highlighter's named inks are bright tints,
+ * and on a dark board its light palette tints become the tone's dark ink.
+ */
+export function brushInkColor(brush: StrokeBrush | undefined, color: string, scheme: ColorScheme): string {
+  if (brush === 'pencil' && color === 'ink' && scheme === 'light') return PENCIL_GRAPHITE;
+  if (brush !== 'highlighter') return themedInkColor(color, scheme);
+  if (scheme === 'dark') {
+    const tone = FILL_TONES.find((each) => TABLE_TONE_FILLS.light[each] === color.toLowerCase());
+    if (tone !== undefined) return INK_TONE_ON_DARK[tone];
+  }
+  return HIGHLIGHTER_INK_COLORS[color as InkColorName] ?? inkColorHex(color);
 }
 
 /** The scheme's default ink. */

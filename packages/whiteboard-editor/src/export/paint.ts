@@ -94,6 +94,7 @@ import {
   shapeTextLineCount,
   showsTextPlaceholder,
   singleLineTitleText,
+  brushStrokeDrawing,
   strokeDrawing,
   strokePointsToPath,
   tableCellPaints,
@@ -118,6 +119,8 @@ import {
   type NoteElement,
   type ShapeElement,
   type StickerElement,
+  type StrokeBrush,
+  type StrokeElement,
   type TableElement,
   type TextBackdrop,
   type TextElement,
@@ -129,6 +132,7 @@ import { emojiArtKey } from '../lib/noto-emoji.ts';
 import { paintPictureMarks, stickerPicture } from '../lib/sticker-picture.ts';
 import { sketchWordInk } from '../lib/screen-sketch.ts';
 import { embedPageBox, EMBED_PAGE_INSET } from '../lib/embed-shots.ts';
+import { pencilGrainTile } from '../lib/pencil-grain.ts';
 import type { ExportFrame } from './frame.ts';
 import {
   EXPORT_CARD_COLORS,
@@ -810,6 +814,32 @@ function paintImage(scope: PaintScope, el: ImageElement, turn: number): void {
   ctx.restore();
 }
 
+/** Paints a brush stroke as its vector layers (see `brush-strokes.ts`). */
+function paintBrushStroke(scope: PaintScope, el: StrokeElement, brush: StrokeBrush): void {
+  const { ctx } = scope;
+  const drawing = brushStrokeDrawing({ points: el.points, width: el.width, color: el.color, brush }, scope.options.scheme);
+  ctx.save();
+  ctx.translate(el.x, el.y);
+  ctx.scale(drawing.scale, drawing.scale);
+  if (!scope.dark) ctx.globalCompositeOperation = 'multiply';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const layer of drawing.layers) {
+    ctx.globalAlpha = layer.opacity;
+    const path = new Path2D(layer.d);
+    if (layer.kind === 'fill') {
+      ctx.fillStyle = layer.color;
+      ctx.fill(path, 'nonzero');
+      continue;
+    }
+    const grain = layer.grain === true ? pencilGrainTile(layer.color) : undefined;
+    ctx.strokeStyle = (grain !== undefined ? ctx.createPattern(grain, 'repeat') : null) ?? layer.color;
+    ctx.lineWidth = layer.width;
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+
 /** Paints one element (already rotated). */
 function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
   const { ctx, options } = scope;
@@ -826,6 +856,7 @@ function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
     case 'text':
       return paintText(scope, el);
     case 'stroke': {
+      if (el.brush !== undefined) return paintBrushStroke(scope, el, el.brush);
       ctx.save();
       ctx.translate(el.x, el.y);
       ctx.globalAlpha = scope.dark ? 0.95 : 0.92;

@@ -44,6 +44,7 @@ import {
   type StrokeElement,
 } from '@openartifactsai/whiteboard-core';
 import { arrowPathData, elementInkColor, labelInkColor } from '../export/look.ts';
+import { BrushPaint } from './BrushPaint.tsx';
 import { isRightToLeftText } from '../export/text-layout.ts';
 import { reportMeasure } from '../state/measures.ts';
 import { useColorScheme } from '../state/theme.ts';
@@ -63,7 +64,7 @@ const HIT_WIDTH = 'calc(14px / var(--wb-zoom, 1))';
 /* Sketch                                                                   */
 /* ------------------------------------------------------------------------ */
 
-/** A freehand sketch: one smoothed path. */
+/** A freehand sketch: one smoothed path, or a brush's layers. */
 export const StrokeView = memo(function StrokeView({ element }: { element: StrokeElement }) {
   const scheme = useColorScheme();
   const item = useItemProps(element);
@@ -73,9 +74,12 @@ export const StrokeView = memo(function StrokeView({ element }: { element: Strok
   const color = elementInkColor(element, scheme);
   const style: ViewStyle = { left: bounds.x, top: bounds.y, width: bounds.w, height: bounds.h, transformOrigin: '50% 50%', ...rotationStyle(element) };
   const hitWidth = element.width * strokeWidestFactor(element);
+  const { brush } = element;
   return (
-    <svg {...item} className="wb-el wb-stroke" style={style} viewBox={`${bounds.x - element.x} ${bounds.y - element.y} ${bounds.w} ${bounds.h}`}>
-      {drawing.filled ? (
+    <svg {...item} className="wb-el wb-stroke" data-wb-brush={brush} style={style} viewBox={`${bounds.x - element.x} ${bounds.y - element.y} ${bounds.w} ${bounds.h}`}>
+      {brush !== undefined ? (
+        <BrushPaint stroke={{ points: element.points, width: element.width, color: element.color, brush }} scheme={scheme} />
+      ) : drawing.filled ? (
         <path className="wb-stroke-ink" d={drawing.d} style={{ fill: color, stroke: 'none' }} />
       ) : (
         <path className="wb-stroke-ink" d={d} stroke={color} strokeWidth={element.width} />
