@@ -222,7 +222,7 @@ function OpenAskPane({ text, setText, draft, clearSent }: {
   /** The picker's Hand over, for the Enter key in the box. */
   const handOverNow = useRef<(() => void) | null>(null);
   const log = useRef<HTMLOListElement>(null);
-  // Counted as claude.ai's Ask box counts it: the trimmed text in UTF-8 bytes. A longer draft stays here to edit.
+  // Counted as the trimmed text in UTF-8 bytes. A longer draft stays here to edit.
   const trimmed = text.trim();
   const tooLong = utf8Bytes(trimmed) > MAX_ASK_BYTES;
   // Reopening fetches a fresh list. Until a chosen recipient can be checked, Enter must not send to the owner.
