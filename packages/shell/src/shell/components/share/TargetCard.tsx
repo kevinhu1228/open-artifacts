@@ -13,6 +13,7 @@
  * 5. the footer (Stop sharing, the accounts, Sign out).
  */
 
+import { SiteIcon } from '@openartifactsai/library-page';
 import { type GeneralAccess, type ShareRole, type ShareSiteView, type SitePeopleKind, type SyncMode, type WebShareEnded } from '@openartifactsai/protocol';
 import { ChevronDown, ChevronRight, Globe, LoaderCircle, Lock, Network, TriangleAlert } from 'lucide-react';
 import { Button, cn } from '@openartifactsai/ui';
@@ -67,13 +68,6 @@ import { PeopleBlock, type ShareChange } from './blocks/People.tsx';
 import { ConvertConfirmBox, ShareConfirmBox } from './Confirm.tsx';
 import { Circle, CopyButton, OutLink, PILL, ROW, said } from './parts.tsx';
 import { SignInBox, SignInCode } from './SignIn.tsx';
-
-/** The site's picture: this network's, the site's icon, or a globe. */
-function SiteIcon({ card }: { card: ShareSiteView }) {
-  if (isLocal(card)) return <Network className="size-4" />;
-  if (card.site.icon) return <img src={card.site.icon} alt="" className="size-5 rounded" />;
-  return <Globe className="size-4" />;
-}
 
 /**
  * The choice between "the version I update" and "live", on a site that has both (or names live as coming or paid).
@@ -454,7 +448,7 @@ export function TargetCard({ card, enabled, ended }: { card: ShareSiteView; enab
         >
           {open ? <ChevronDown className="size-4 shrink-0 text-fg-muted" /> : <ChevronRight className="size-4 shrink-0 text-fg-muted" />}
           <span className="grid size-7 shrink-0 place-items-center rounded-full bg-surface-2">
-            <SiteIcon card={card} />
+            {local ? <Network className="size-4" /> : <SiteIcon site={card.site} size={20} className="size-5 rounded text-accent" fallback={<Globe className="size-4" />} />}
           </span>
           <span className="min-w-0 flex-1" title={local && card.refusal ? card.refusal.message : undefined}>
             <span className="flex items-center gap-1.5">

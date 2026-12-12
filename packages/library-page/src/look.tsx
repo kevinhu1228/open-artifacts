@@ -3,6 +3,7 @@
  * behind its tile, and the drawing a card shows until it has a thumbnail. Keyed by the daemon's type id; a type the page
  * has no entry for gets a neutral look.
  */
+import { OFFICIAL_SITE, type SiteProbe, type SiteView } from '@openartifactsai/protocol';
 import type { CSSProperties, ReactNode } from 'react';
 
 /** The types in the order the tiles and the Type filter show them, with design system after design. */
@@ -54,6 +55,19 @@ export function ArtifactsIcon({ size = 16 }: { size?: number }) {
       <circle cx="14.25" cy="13.5" r="1.5" fill="currentColor" stroke="none" />
     </svg>
   );
+}
+
+/** The built-in site uses the library's mark even when discovery points to a cached icon. */
+export function SiteIcon({ site, size, className, fallback = null }: { site: SiteView | SiteProbe; size: number; className: string; fallback?: ReactNode }) {
+  const id = 'id' in site ? site.id : site.known;
+  if (id === OFFICIAL_SITE) {
+    return (
+      <span className={className}>
+        <ArtifactsIcon size={size} />
+      </span>
+    );
+  }
+  return site.icon ? <img className={className} src={site.icon} width={size} height={size} alt="" referrerPolicy="no-referrer" /> : fallback;
 }
 
 export function TypeIcon({ type, size = 18 }: { type: string; size?: number }) {

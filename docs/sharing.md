@@ -25,7 +25,8 @@ On your own computer's daemon, the panel has one card per site, in the order of 
 the official site, then the sites you added. Every card starts closed, as one row: the site, where it stands (for
 example **3 links on**, **Not shared**, **Shared · live**) and, on one not shared yet, **Share**. Click a row to open its
 card; the panel keeps what you opened while it is open and forgets it when it closes. Each time it opens it reads every
-site again (its name, what it offers your account).
+site again (its name, what it offers your account). The panel and the **Add a site** preview use the built-in
+Open Artifacts icon for the official site. Other sites can supply their own icons.
 
 1. **Sign in.** A card whose site needs this computer signed in shows **Sign in**: a code, and the site's approval page in
    your browser. Approve this computer there and the card goes on by itself. On a site with both ways, live is a second

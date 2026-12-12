@@ -11,7 +11,7 @@ import { Dialog } from '../components/Dialog.tsx';
 import { Menu } from '../components/Menu.tsx';
 import type { Translate } from '../i18n.ts';
 import { errorCode } from '../library/routes.ts';
-import { Icon, ICON } from '../look.tsx';
+import { Icon, ICON, SiteIcon } from '../look.tsx';
 import { usePage } from '../store.ts';
 import {
   accountLines,
@@ -452,7 +452,7 @@ function AddSiteDialog({ t, onClose, onAdded }: { t: Translate; onClose(): void;
       ) : (
         <div className="oa-set-form" data-testid="site-add-review" data-source={probe.source}>
           <div className="oa-set-site-head">
-            {probe.icon && <img className="oa-set-site-icon" src={probe.icon} alt="" referrerPolicy="no-referrer" />}
+            <SiteIcon site={probe} size={32} className="oa-set-site-icon" />
             <span className="oa-set-site-title">
               <span className="oa-set-form-title" data-testid="site-add-name-shown">
                 {probe.name}

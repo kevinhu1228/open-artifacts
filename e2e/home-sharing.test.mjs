@@ -188,6 +188,22 @@ describe('Settings → Sharing on the home page: the sites, adding one, signing 
     }
   });
 
+  it('uses the built-in mark when the address is the official site, even without a discovered icon', T, async () => {
+    const page = await openSharing();
+    try {
+      await clickOn(page, '[data-testid=site-add]');
+      assert.ok(await page.waitFor("document.activeElement?.dataset.testid === 'site-address'", 5000));
+      await page.type(ctx.official.origin);
+      await clickOn(page, '[data-testid=site-probe]');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=site-add-known]')", 10000));
+      assert.ok(await page.evaluate("!!document.querySelector('.oa-set-site-icon svg')"));
+      await shots(page, 'sharing-official-review.png');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('Add a site: its address, what it offers and its terms, a name, the code to approve; then it is listed third, signed in', T, async () => {
     const page = await openSharing();
     try {

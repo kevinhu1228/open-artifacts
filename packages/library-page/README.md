@@ -214,6 +214,8 @@ The Sharing filter and the list's mark read `PageArtifact.shares` (every site an
 daemon's `shares`), else the older `shared` (this network) and `webShare` fields; the filter adds a choice per site. The host's
 update offer (`PageEnv.updates`) and its release notes (`PageEnv.changelog`) show in About as well.
 `TypeIcon` is the type glyph the page draws on cards and menus, for a host that lists artifacts around the page.
+`SiteIcon` takes a `SiteView` or `SiteProbe` and draws `ArtifactsIcon` for the official site. For other sites it shows
+their own image or the optional `fallback` when they supply none.
 
 ## Tokens
 

@@ -400,7 +400,7 @@ export const PAGE_CSS = `
 .oa-set-approval{flex:1 1 100%;margin-top:6px}
 .oa-set-approval-code{align-self:flex-start;padding:4px 10px;border-radius:8px;background:var(--oa-page-bg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:18px;font-weight:500;letter-spacing:.08em;line-height:28px}
 .oa-set-site-head{display:flex;align-items:center;gap:12px;min-width:0}
-.oa-set-site-icon{flex:none;width:32px;height:32px;border-radius:8px;object-fit:cover}
+.oa-set-site-icon{flex:none;border-radius:8px;object-fit:cover;color:var(--oa-page-accent)}
 .oa-set-site-title{display:flex;flex-direction:column;min-width:0}
 .oa-set-links{display:flex;flex-wrap:wrap;gap:4px 16px}
 .oa-set-field{display:flex;flex-direction:column;gap:6px;min-width:0}
