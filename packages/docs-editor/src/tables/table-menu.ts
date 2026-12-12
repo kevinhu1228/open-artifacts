@@ -45,6 +45,7 @@ import {
   replaceRows,
   ROWS_REFUSED,
   type RowSpan,
+  type RowsRefusal,
   rowBoundaryClear,
   rowsLanding,
   rowsReach,
@@ -388,6 +389,11 @@ function pendingOverRows(state: EditorState, target: CellTarget, [top, bottom]: 
   return false;
 }
 
+/** Why rows `[top, bottom)` can't be picked up together (said as the drag starts), or null. */
+export function rowsPickUpRefusal(state: EditorState, target: CellTarget, span: RowSpan): RowsRefusal | null {
+  return rowsRefusal(target.table, span) ?? (pendingOverRows(state, target, span) ? 'pending' : null);
+}
+
 /**
  * Moves rows `[top, bottom)` of the target's table together to the line `boundary`, keeping them selected; or says why
  * they can't go. A drop among the rows themselves does nothing.
@@ -397,8 +403,7 @@ export function moveRowsTo(view: EditorView, target: CellTarget, span: RowSpan, 
   const table = target.table;
   const [up, down] = rowsReach(table, span);
   const refused =
-    rowsRefusal(table, span) ??
-    (pendingOverRows(view.state, target, span) ? 'pending' : null) ??
+    rowsPickUpRefusal(view.state, target, span) ??
     (boundary < headerRowCount(table) || !rowBoundaryClear(table, boundary) ? 'table' : null) ??
     (boundary < up || boundary > down ? 'pastMerged' : null) ??
     (suggestingNow() ? 'table' : null);

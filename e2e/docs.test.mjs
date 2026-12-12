@@ -1846,6 +1846,19 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
         assert.ok(await page.waitFor(`(${notice}).includes('Some cells in these rows are merged across rows')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
         assert.deepEqual(await order(), merged);
 
+        // In Suggesting, rows don't move together.
+        const mode = words => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(words)}))`;
+        await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+        await clickInEditor(page, mode('Suggesting'));
+        assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"]')`, 5000), 'Suggesting did not come on');
+        await selectRows('A', '2');
+        await dragRowsFrom('A', await topOf('F'));
+        assert.ok(await page.waitFor(`(${notice}).includes('That change can\u2019t be made to the table as it is now')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+        assert.deepEqual(await order(), merged);
+        await clickInEditor(page, `document.querySelector('button[aria-label="Suggesting, mode"]')`);
+        await clickInEditor(page, mode('Editing'));
+        assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Editing, mode"]')`, 5000), 'Editing did not come back');
+
         // A row the agent suggested among them: they stay, and the sentence says why.
         const rows = await doc.ids('tableRow');
         await ctx.cli.json(['update', doc.root, JSON.stringify({ tab: doc.tab, suggest: true, ops: [{ op: 'insert', target: { kind: 'blocks', ids: [rows.at(-1)] }, side: 'after', source: { as: 'blocks', from: { kind: 'blocks', content: [ROW('New', '7')] } } }] })]);

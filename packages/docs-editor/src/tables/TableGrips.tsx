@@ -12,8 +12,8 @@ import { showNotice } from '../suggest/store.ts';
 import { AnchoredMenu } from './AnchoredMenu.tsx';
 import { GripMenuItems } from './CellMenu.tsx';
 import { cellElement, lineOffsets, nearestLine, tableElement } from './geometry.ts';
-import { type CellRef, type CellTarget, moveRowsTo, moveTo, refOf, resolveRef, selectLine, targetOf } from './table-menu.ts';
-import { type MoveKind, type RowSpan, landingIndex, moveRefusalText, planDrop, rowsHeld, rowsMayLand, rowsStay } from './table-ops.ts';
+import { type CellRef, type CellTarget, moveRowsTo, moveTo, rowsPickUpRefusal, refOf, resolveRef, selectLine, targetOf } from './table-menu.ts';
+import { type MoveKind, ROWS_REFUSED, type RowSpan, landingIndex, moveRefusalText, planDrop, rowsHeld, rowsMayLand, rowsStay } from './table-ops.ts';
 
 /** How far the pointer goes before a press on a grip becomes a drag. */
 const DRAG_SLOP = 4;
@@ -125,6 +125,13 @@ export function TableGrips(): ReactNode {
       if (boundary === null && Math.hypot(move.clientX - start.x, move.clientY - start.y) < DRAG_SLOP) return;
       const now = resolveRef(view.state, ref);
       if (!now) return;
+      // Rows that can't go together are refused as soon as they are picked up.
+      const refused = boundary === null && rows ? rowsPickUpRefusal(view.state, now, rows) : null;
+      if (refused) {
+        stop();
+        sayRows(ROWS_REFUSED[refused]);
+        return;
+      }
       boundary = nearestLine(lineOffsets(view, now, kind), kind === 'row' ? move.clientY : move.clientX);
       setDrag({ kind, ref, boundary, ...(rows ? { rows } : {}) });
     };
@@ -225,10 +232,13 @@ function drop(view: EditorView, ref: CellRef, kind: MoveKind, boundary: number):
 function dropRows(view: EditorView, ref: CellRef, rows: RowSpan, boundary: number): void {
   const target = resolveRef(view.state, ref);
   if (!target) return;
-  moveRowsTo(view, target, rows, boundary, text => {
-    showNotice(text);
-    announce(text);
-  });
+  moveRowsTo(view, target, rows, boundary, sayRows);
+}
+
+/** Why selected rows didn't move: shown, and read out. */
+function sayRows(text: string): void {
+  showNotice(text);
+  announce(text);
 }
 
 /** The line a dragged row or column would land on. */
