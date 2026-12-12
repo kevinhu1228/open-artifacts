@@ -445,3 +445,22 @@ describe('the page diff', () => {
 });
 
 export type { Json };
+
+describe('words taken out on both sides of a suggestion', () => {
+  it('each run goes on its own and the suggestion stays', () => {
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    const session: Session = { sess: 's0', next: 1 };
+    let doc = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: 'We meet on Monday.\n\nThe last line.' } } }], session).doc;
+    doc = applyOps(doc, [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, with: { as: 'inline', from: { kind: 'inline', content: 'Tuesday' } }, suggest: 'sg_day' }], { sess: 's9', next: 1 }, { author: 'u9' }).doc;
+    const page = docToPage(doc) as PageNode;
+    const [first, second] = page.content!;
+    assert.equal(textOf(first!), 'We meet on MondayTuesday.');
+    const held = (first!.content ?? []).filter(child => (child.marks as Json[] | undefined)?.some(mark => String(mark.type).startsWith('suggest')));
+    const next: PageNode = { ...page, content: [{ ...first!, content: held }, { ...second!, content: [{ type: 'text', text: 'The last line.We meet on .' }] }] };
+    const diff = diffPage(doc, next, { sess: 's1', next: 1 });
+    assert.equal(diff.replaced, false);
+    const after = docToPage(diff.shadow) as PageNode;
+    assert.deepEqual(after.content!.map(textOf), ['MondayTuesday', 'The last line.We meet on .']);
+    assert.ok(diff.shadow.suggestions?.sg_day, 'the suggestion is gone');
+  });
+});

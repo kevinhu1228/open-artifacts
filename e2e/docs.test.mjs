@@ -1322,7 +1322,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
-  it('a copy leaves out words a suggestion adds and keeps the words it crosses out, and says so; a copy of only suggested words copies nothing', T, async () => {
+  it('a copy leaves out words a suggestion adds and keeps the words it crosses out; a cut and a drag leave suggested words where they are; a paste of a copy is checked against its suggestions', T, async () => {
     const root = path.join(tmpDir('docs-copy-standing'), 'copy');
     const source = path.join(tmpDir('docs-copy-standing-src'), 'copy.md');
     fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\nThe last line.\n');
@@ -1382,6 +1382,87 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       })()`)).includes(true), 'no place to paste');
       assert.ok(await until(async () => (await onDisk()).includes('The last line.We meet on Monday.'), 8000), `not pasted as it stands: ${await onDisk()}`);
       assert.doesNotMatch(await onDisk(), /~~Monday~~|The last line\.We meet on ~~|Tuesday\.\n\nThe last/);
+
+      const lineText = `(${line})?.textContent ?? null`;
+      const select = (what, collapse = false) => page.evaluateAll(`(() => {
+        const target = ${what};
+        if (!target) return null;
+        target.closest('[contenteditable]').focus();
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        if (${collapse}) range.collapse(false);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        return true;
+      })()`).then(all => all.includes(true));
+      const send = (type, html, plain) => page.evaluateAll(`new Promise(resolve => setTimeout(() => {
+        if (!document.querySelector('.doc-text')) return resolve(null);
+        const data = new DataTransfer();
+        if (${JSON.stringify(html)}) data.setData('text/html', ${JSON.stringify(html)});
+        if (${JSON.stringify(plain)}) data.setData('text/plain', ${JSON.stringify(plain)});
+        const event = new ClipboardEvent(${JSON.stringify(type)}, { clipboardData: data, bubbles: true, cancelable: true });
+        document.querySelector('.doc-text')?.dispatchEvent(event);
+        resolve({ text: data.getData('text/plain') });
+      }, 300))`).then(all => all.find(Boolean));
+
+      // Pasting the copy back over the suggestion it held: refused.
+      assert.ok(await select(line));
+      await send('paste', whole.html, whole.text);
+      assert.ok(await page.waitFor(`(${notice}).includes('the place you pasted into holds a pending suggestion')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+      assert.equal(await inEditor(page, lineText), 'We meet on MondayTuesday.');
+
+      // Dragging the line to the end of the last one: the unsuggested words move, the suggested ones stay.
+      const last = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The last line.'))`;
+      assert.ok(await select(line));
+      await new Promise(resolve => setTimeout(resolve, 300));
+      // The editor's own drag and drop, from the selected line to the end of the last one.
+      assert.ok((await page.evaluateAll(`new Promise(resolve => setTimeout(() => {
+        const from = ${line};
+        const to = ${last};
+        if (!from || !to) return resolve(null);
+        const box = to.getBoundingClientRect();
+        const data = new DataTransfer();
+        const at = { bubbles: true, cancelable: true, dataTransfer: data };
+        from.firstChild.parentNode.dispatchEvent(new DragEvent('dragstart', { ...at, clientX: from.getBoundingClientRect().x + 5, clientY: from.getBoundingClientRect().y + 5 }));
+        setTimeout(() => {
+          to.dispatchEvent(new DragEvent('dragover', { ...at, clientX: box.right - 2, clientY: box.y + box.height / 2 }));
+          to.dispatchEvent(new DragEvent('drop', { ...at, clientX: box.right - 2, clientY: box.y + box.height / 2 }));
+          resolve(true);
+        }, 100);
+      }, 300))`)).includes(true), 'nothing to drag');
+      assert.ok(await page.waitFor(`(${notice}).includes('Some suggested text in what you dragged stayed where it was; the rest moved.')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+      assert.equal(await inEditor(page, `[...document.querySelectorAll('.doc-text p')].map(p => p.textContent).find(t => t.includes('Tuesday')) ?? null`), 'MondayTuesday');
+      assert.ok(await until(async () => (await onDisk()).includes('The last line.We meet on Monday.We meet on .'), 8000), `the words did not move: ${await onDisk()}`);
+
+      // Cutting from the suggested words to the end: the clipboard gets what a copy would, and only the words outside
+      // the suggestion go from the page.
+      assert.ok((await page.evaluateAll(`(() => {
+        const held = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'MondayTuesday');
+        const end = ${last};
+        if (!held || !end) return null;
+        held.closest('[contenteditable]').focus();
+        const range = document.createRange();
+        range.setStart(held, 0);
+        range.setEnd(end, end.childNodes.length);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        return true;
+      })()`)).includes(true));
+      const cut = await send('cut', '', '');
+      assert.match(cut.text, /^Monday\s+The last line\.We meet on Monday\.We meet on \.$/);
+      assert.ok(await page.waitFor(`(${notice}).includes('Some suggested text in what you cut stayed where it was.')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text p')].some(p => p.textContent === 'MondayTuesday')`, 5000), 'the suggested words did not stay');
+      assert.ok(await until(async () => !(await onDisk()).includes('The last line'), 8000), `the cut words are still saved: ${await onDisk()}`);
+
+      // Once the suggestion the cut words were part of is taken back, pasting them is refused.
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      const open = (Array.isArray(listed) ? listed : listed.suggestions ?? [])[0];
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'decide', suggestId: open.id ?? open.suggestId, verdict: 'withdraw', asOf: open.asOf }] })]);
+      assert.ok(await page.waitFor(`!document.querySelector('.doc-text ins.doc-suggest')`, 10000), 'the suggestion is still on the page');
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text p')].some(p => p.textContent === 'Monday')`, 10000), 'the crossed-out word did not come back');
+      assert.ok(await select(`[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Monday')`, true));
+      await send('paste', '', cut.text);
+      assert.ok(await page.waitFor(`(${notice}).includes('a suggestion in what you copied has changed since you copied it')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

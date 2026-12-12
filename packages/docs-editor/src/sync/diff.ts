@@ -110,6 +110,25 @@ export function diffTop(shadow: DocState, window: TopWindow, session: Session): 
   };
 }
 
+/** Where `want` is `have` with runs taken out, and nothing else changed: the runs taken out and the items kept. */
+function onlyCuts(have: readonly PageItem[], want: readonly PageItem[]): { gaps: Array<[number, number]>; kept: Array<[number, number]> } | null {
+  if (want.length >= have.length) return null;
+  const same = (a: PageItem, b: PageItem) => itemKey(a) === itemKey(b) && a.suggest?.id === b.suggest?.id && a.suggest?.op === b.suggest?.op;
+  const gaps: Array<[number, number]> = [];
+  const kept: Array<[number, number]> = [];
+  let next = 0;
+  for (let at = 0; at < have.length; at++) {
+    if (next < want.length && same(have[at]!, want[next]!)) {
+      kept.push([at, next++]);
+      continue;
+    }
+    const last = gaps[gaps.length - 1];
+    if (last && last[1] === at - 1) last[1] = at;
+    else gaps.push([at, at]);
+  }
+  return next === want.length ? { gaps, kept } : null;
+}
+
 function diffWhole(shadow: DocState, page: PageNode, session: Session): PageDiff {
   const start = session.next;
   try {
@@ -401,6 +420,15 @@ class Stepper {
       while (tail < have.length - head && tail < want.length - head && itemKey(haveItems[have.length - 1 - tail]!) === itemKey(want[want.length - 1 - tail]!)) tail++;
       const kept: Array<[string, PageItem, PageItem]> = [];
       for (let index = 0; index < head; index++) kept.push([have[index]!.id, haveItems[index]!, want[index]!]);
+      const cuts = onlyCuts(haveItems.slice(head, have.length - tail), want.slice(head, want.length - tail));
+      if (cuts && cuts.gaps.length > 1) {
+        // Words taken out in several places (around a suggestion, say): each run goes on its own, the rest stays.
+        for (const [at, wanted] of cuts.kept) kept.push([have[head + at]!.id, haveItems[head + at]!, want[head + wanted]!]);
+        for (let offset = tail; offset > 0; offset--) kept.push([have[have.length - offset]!.id, haveItems[have.length - offset]!, want[want.length - offset]!]);
+        for (const [from, to] of [...cuts.gaps].reverse()) this.apply({ op: 'delete', target: charsTarget(have[head + from]!.id, have[head + to]!.id) });
+        this.restyle(kept);
+        continue;
+      }
       for (let offset = tail; offset > 0; offset--) kept.push([have[have.length - offset]!.id, haveItems[have.length - offset]!, want[want.length - offset]!]);
       if (have.length - tail > head) this.apply({ op: 'delete', target: charsTarget(have[head]!.id, have[have.length - tail - 1]!.id) });
       const added = want.slice(head, want.length - tail);

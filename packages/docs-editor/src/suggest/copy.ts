@@ -1,19 +1,41 @@
 /**
- * Copying words that hold pending suggestions: the clipboard gets the document as it stands until they are decided.
- * Words a suggestion adds are left out, words it crosses out go as plain words, and blocks lose the suggestion they
- * were part of. Only a copy does this; a cut or a drag takes what it holds. With nothing but suggested words selected,
- * nothing is copied.
+ * Copying, cutting, pasting and dragging words that hold pending suggestions, in Editing.
+ *
+ * The clipboard gets the document as it stands until the suggestions are decided: words a suggestion adds are left
+ * out, words it crosses out go as plain words, and blocks lose the suggestion they were part of. A cut and a drag
+ * leave suggested words where they are and take the rest. What a copy held is remembered, so pasting it back over the
+ * same suggestion, or after a suggestion in it has been decided, is refused.
  */
-import { Fragment, type Node as PMNode, Slice } from 'prosemirror-model';
-import { Plugin } from 'prosemirror-state';
+import { Fragment, type Mark, type Node as PMNode, Slice } from 'prosemirror-model';
+import { type EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
+import { dropPoint } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
+import { announce } from '@openartifactsai/editor-kit';
 import { isSuggestionMark } from '../editor/schema.ts';
+import { suggestingNow } from './mode.ts';
 import { showNotice } from './store.ts';
 
-export const COPY_WORDS = {
+export const CLIPBOARD_WORDS = {
   leftOut: 'Some suggested text in what you copied was left out.',
   onlySuggested: 'Nothing was copied: what you selected can\u2019t be copied until the suggestion is accepted.',
+  notMade: 'Couldn\u2019t copy. Try again.',
+  cutLeft: 'Some suggested text in what you cut stayed where it was.',
+  pasteOver: 'Nothing was pasted: the place you pasted into holds a pending suggestion. Paste it somewhere else.',
+  pasteOfRejected: 'Nothing was pasted: a suggestion in what you copied has changed since you copied it. Copy the text again.',
+  dragLeft: 'Some suggested text in what you dragged stayed where it was; the rest moved.',
+  dragCopyLeft: 'The suggested additions in what you dragged were not copied; the rest was.',
+  dragCopyOnly: 'Nothing was copied: all the text you dragged is still only suggested, and can be copied once it is accepted.',
+  dragMoveNotMade: 'That move was not made, so nothing changed; select it again and try once more.',
+  dragCopyNotMade: 'That copy was not made, so nothing changed; select it again and try once more.',
+  dragGone: 'Nothing changed: what you were dragging was removed while you were dragging it.',
+  crossesPending: 'That change would move something into or out of a pending suggestion, so nothing changed; accept or reject that suggestion, then try again.',
 };
+
+/** Shown at the foot of the page and read out. */
+function say(text: string): void {
+  showNotice(text);
+  announce(text);
+}
 
 export interface StandingCopy {
   slice: Slice;
@@ -23,11 +45,17 @@ export interface StandingCopy {
   held: boolean;
 }
 
-const adds = (node: PMNode) => node.marks.some(mark => mark.type.name === 'suggestIns');
+const adds = (marks: readonly Mark[]) => marks.some(mark => mark.type.name === 'suggestIns');
+const suggested = (marks: readonly Mark[]) => marks.some(isSuggestionMark);
 
-function standing(node: PMNode, found: { leftOut: boolean; held: boolean }): PMNode | null {
+/** Which inline content a copy or a move takes: a copy takes all but added words, a move only unsuggested ones. */
+type Takes = (marks: readonly Mark[]) => boolean;
+const COPY_TAKES: Takes = marks => !adds(marks);
+const MOVE_TAKES: Takes = marks => !suggested(marks);
+
+function standing(node: PMNode, takes: Takes, found: { leftOut: boolean; held: boolean }): PMNode | null {
   if (node.isInline) {
-    if (adds(node)) {
+    if (!takes(node.marks)) {
       found.leftOut = true;
       return null;
     }
@@ -36,17 +64,13 @@ function standing(node: PMNode, found: { leftOut: boolean; held: boolean }): PMN
   }
   const children: PMNode[] = [];
   node.forEach(child => {
-    const kept = standing(child, found);
+    const kept = standing(child, takes, found);
     if (kept) children.push(kept);
   });
   const content = Fragment.from(children);
   const added = node.attrs.suggestOp === 'ins';
   if (added && node.childCount > 0 && content.size === 0) return null;
-  if (!node.type.validContent(content)) {
-    found.leftOut = true;
-    return null;
-  }
-  if (node.isLeaf && added) {
+  if (!node.type.validContent(content) || (node.isLeaf && added)) {
     found.leftOut = true;
     return null;
   }
@@ -55,12 +79,11 @@ function standing(node: PMNode, found: { leftOut: boolean; held: boolean }): PMN
   return node.type.create(attrs, content, node.marks.filter(mark => !isSuggestionMark(mark)));
 }
 
-/** `slice` as it stands before its pending suggestions are decided. */
-export function standingCopy(slice: Slice): StandingCopy {
+function standingWith(slice: Slice, takes: Takes): StandingCopy {
   const found = { leftOut: false, held: false };
   const children: PMNode[] = [];
   slice.content.forEach(node => {
-    const kept = standing(node, found);
+    const kept = standing(node, takes, found);
     if (kept) children.push(kept);
   });
   const content = Fragment.from(children);
@@ -69,33 +92,204 @@ export function standingCopy(slice: Slice): StandingCopy {
   return { slice: trimmed, leftOut: found.leftOut, held: found.held };
 }
 
-/** Leaves suggested words out of what a copy puts on the clipboard, and says so. */
-export function copyStandingPlugin(): Plugin {
-  let copying = false;
+/** `slice` as it stands before its pending suggestions are decided. */
+export function standingCopy(slice: Slice): StandingCopy {
+  return standingWith(slice, COPY_TAKES);
+}
+
+/** The ranges of `from`\u2013`to` whose inline content `takes` lets go, last first so they can be deleted in order. */
+function takenRanges(doc: PMNode, from: number, to: number, takes: Takes): [number, number][] {
+  const ranges: [number, number][] = [];
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isInline) return true;
+    if (!takes(node.marks)) return false;
+    const start = Math.max(pos, from);
+    const end = Math.min(pos + node.nodeSize, to);
+    const last = ranges[ranges.length - 1];
+    if (last && last[1] === start) last[1] = end;
+    else if (end > start) ranges.push([start, end]);
+    return false;
+  });
+  return ranges.reverse();
+}
+
+/** The suggestions anything in `from`\u2013`to` belongs to; with `kept`, only those whose words stay (crossed out, restyled). */
+function suggestionsIn(doc: PMNode, from: number, to: number, kept = false): Set<string> {
+  const ids = new Set<string>();
+  doc.nodesBetween(from, to, node => {
+    for (const mark of node.marks) {
+      if (isSuggestionMark(mark) && (!kept || mark.type.name !== 'suggestIns')) ids.add(String(mark.attrs.suggestId));
+    }
+    if (!kept && typeof node.attrs.suggestId === 'string') ids.add(node.attrs.suggestId);
+    return true;
+  });
+  return ids;
+}
+
+function openSuggestions(doc: PMNode): Set<string> {
+  return suggestionsIn(doc, 0, doc.content.size);
+}
+
+/** What one copy put on the clipboard, and the suggestions it held. */
+interface Copied {
+  plain: string;
+  /** Every suggestion the copied words were part of. */
+  ids: Set<string>;
+  /** The suggestions whose words were copied as plain words. */
+  kept: Set<string>;
+}
+
+const COPIES_KEPT = 20;
+const sameText = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+export type PasteRefusal = 'pasteOver' | 'pasteOfRejected';
+
+/** Why pasting `plain` over `from`\u2013`to` is refused, going by what the copy that made it held; or null. */
+export function pasteRefusal(doc: PMNode, copies: readonly Copied[], plain: string, from: number, to: number): PasteRefusal | null {
+  const text = sameText(plain);
+  if (!text) return null;
+  const copy = copies.findLast(item => sameText(item.plain) === text);
+  if (!copy) return null;
+  const open = openSuggestions(doc);
+  if ([...copy.kept].some(id => !open.has(id))) return 'pasteOfRejected';
+  if (from < to && [...suggestionsIn(doc, from, to)].some(id => copy.ids.has(id))) return 'pasteOver';
+  return null;
+}
+
+export type DropOutcome = { tr: Transaction; said: keyof typeof CLIPBOARD_WORDS } | { said: keyof typeof CLIPBOARD_WORDS } | null;
+
+/**
+ * Dropping the selection, which holds suggested words, at `at`: a move takes the unsuggested words and leaves the rest,
+ * a copy takes all but the added words. Null when nothing in it is suggested (the editor's own drop does).
+ */
+export function dropSuggested(state: EditorState, at: number, move: boolean): DropOutcome {
+  const { from, to, empty } = state.selection;
+  if (empty) return { said: 'dragGone' };
+  const takes = move ? MOVE_TAKES : COPY_TAKES;
+  const copy = standingWith(state.selection.content(), takes);
+  if (!copy.leftOut) return null;
+  if (!copy.held) return { said: move ? 'crossesPending' : 'dragCopyOnly' };
+  if (move && at > from && at < to) return { said: 'dragMoveNotMade' };
+  try {
+    const point = dropPoint(state.doc, at, copy.slice) ?? at;
+    const tr = state.tr;
+    tr.replaceRange(point, point, copy.slice);
+    const placed = tr.mapping.map(point);
+    if (move) for (const [start, end] of takenRanges(state.doc, from, to, takes)) tr.delete(tr.mapping.map(start), tr.mapping.map(end));
+    const end = tr.mapping.map(point, 1);
+    tr.setSelection(TextSelection.between(tr.doc.resolve(Math.min(placed, end)), tr.doc.resolve(end)));
+    tr.doc.check();
+    return { tr: tr.setMeta('uiEvent', 'drop'), said: move ? 'dragLeft' : 'dragCopyLeft' };
+  } catch {
+    return { said: move ? 'dragMoveNotMade' : 'dragCopyNotMade' };
+  }
+}
+
+/**
+ * Cutting the selection, which holds suggested words: the clipboard gets it as a copy would, and only the words outside
+ * any suggestion go from the page. Null when nothing in it is suggested (the editor's own cut does).
+ */
+export function cutSuggested(state: EditorState): { tr: Transaction | null; copy: StandingCopy } | null {
+  const { from, to } = state.selection;
+  const content = state.selection.content();
+  if (!standingWith(content, MOVE_TAKES).leftOut) return null;
+  const copy = standingCopy(content);
+  const ranges = takenRanges(state.doc, from, to, MOVE_TAKES);
+  if (!copy.held || !ranges.length) return { tr: null, copy };
+  const tr = state.tr;
+  for (const [start, end] of ranges) tr.delete(start, end);
+  return { tr: tr.scrollIntoView().setMeta('uiEvent', 'cut'), copy };
+}
+
+/** Puts `slice` on the clipboard the way the editor would; false when it could not be made. */
+function putOnClipboard(view: EditorView, data: DataTransfer, slice: Slice): boolean {
+  try {
+    const { dom, text } = view.serializeForClipboard(slice);
+    data.clearData();
+    data.setData('text/html', dom.innerHTML);
+    data.setData('text/plain', text);
+    return true;
+  } catch {
+    data.clearData();
+    return false;
+  }
+}
+
+/** The copy, cut, paste and drop rules above: a copy in any mode, the rest in Editing. */
+export function clipboardSuggestionsPlugin(): Plugin {
+  const copies: Copied[] = [];
+  const remember = (state: EditorState, plain: string) => {
+    const { from, to } = state.selection;
+    copies.push({ plain, ids: suggestionsIn(state.doc, from, to), kept: suggestionsIn(state.doc, from, to, true) });
+    if (copies.length > COPIES_KEPT) copies.shift();
+  };
+
   return new Plugin({
     props: {
       handleDOMEvents: {
-        copy: (view, event) => begin(view, event),
+        copy: (view, event) => copyOrCut(view, event, false),
+        cut: (view, event) => copyOrCut(view, event, true),
       },
-      transformCopied: slice => (copying ? standingCopy(slice).slice : slice),
+      handlePaste(view, event) {
+        if (suggestingNow() || !view.editable) return false;
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const { from, to } = view.state.selection;
+        const refused = pasteRefusal(view.state.doc, copies, plain, from, to);
+        if (!refused) return false;
+        say(CLIPBOARD_WORDS[refused]);
+        return true;
+      },
+      handleDrop(view, event, _slice, moved) {
+        if (suggestingNow() || !view.dragging || !view.editable) return false;
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (!at) return false;
+        const outcome = dropSuggested(view.state, at.pos, moved);
+        if (!outcome) return false;
+        event.preventDefault();
+        if ('tr' in outcome) {
+          view.focus();
+          view.dispatch(outcome.tr);
+        }
+        say(CLIPBOARD_WORDS[outcome.said]);
+        return true;
+      },
     },
   });
 
-  function begin(view: EditorView, event: ClipboardEvent): boolean {
+  function copyOrCut(view: EditorView, event: ClipboardEvent, cut: boolean): boolean {
+    const data = event.clipboardData;
     const { selection } = view.state;
-    if (selection.empty) return false;
-    const copy = standingCopy(selection.content());
-    if (!copy.leftOut) return false;
-    if (!copy.held) {
+    if (!data || selection.empty || suggestionsIn(view.state.doc, selection.from, selection.to).size === 0) return false;
+    if (cut) {
+      if (!view.editable || suggestingNow()) return false;
+      const made = cutSuggested(view.state);
+      if (!made) return false;
       event.preventDefault();
-      showNotice(COPY_WORDS.onlySuggested);
+      if (!made.copy.held) {
+        say(CLIPBOARD_WORDS.onlySuggested);
+        return true;
+      }
+      if (!putOnClipboard(view, data, made.copy.slice)) {
+        say(CLIPBOARD_WORDS.notMade);
+        return true;
+      }
+      remember(view.state, data.getData('text/plain'));
+      if (made.tr) view.dispatch(made.tr);
+      say(CLIPBOARD_WORDS.cutLeft);
       return true;
     }
-    copying = true;
-    queueMicrotask(() => {
-      copying = false;
-    });
-    showNotice(COPY_WORDS.leftOut);
-    return false;
+    const copy = standingCopy(selection.content());
+    event.preventDefault();
+    if (copy.leftOut && !copy.held) {
+      say(CLIPBOARD_WORDS.onlySuggested);
+      return true;
+    }
+    if (!putOnClipboard(view, data, copy.slice)) {
+      say(CLIPBOARD_WORDS.notMade);
+      return true;
+    }
+    remember(view.state, data.getData('text/plain'));
+    if (copy.leftOut) say(CLIPBOARD_WORDS.leftOut);
+    return true;
   }
 }
