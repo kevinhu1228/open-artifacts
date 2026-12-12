@@ -5,6 +5,7 @@
  */
 
 import { attributeValue, elementChildren, elementPath, styleMap, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { isToolMade } from './tweaks/apply.ts';
 import type { Address, BoardOp } from './ops.ts';
 import { loneShapeName, loneShapeOf } from './lone-shape.ts';
 
@@ -168,7 +169,8 @@ export function detailOf(element: HtmlElement): string {
 export function buildOutline(model: TemplateModel, layoutOf?: (tid: number) => OutlineLayout | undefined): OutlineNode[] {
   const build = (list: HtmlElement[]): OutlineNode[] =>
     list
-      .filter((element) => !HIDDEN.has(element.tag))
+      // What a tweak drew or split is part of its element, not a layer of its own.
+      .filter((element) => !HIDDEN.has(element.tag) && !isToolMade(element))
       .map((element) => {
         const tid = model.tidOf.get(element)!;
         const shape = loneShapeOf(element);

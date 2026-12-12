@@ -60,7 +60,7 @@ import { noteCropKey } from './services/note-crop.ts';
 import { stepArtboard } from './services/artboard-steps.ts';
 import { isCharacterPress, isHelpPress } from './lib/shortcut-sheet.ts';
 import { toggleShortcutSheet, useSingleKeys } from './services/single-keys.ts';
-import { copyPageLink, linkablePage } from './services/page-link.ts';
+import { copyCurrentPlaceLink, currentArtboard, linkablePage } from './services/page-link.ts';
 
 /** A key press, from the window or from a frame. */
 export interface KeyPress {
@@ -133,9 +133,9 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
   }
 
   if (meta && alt && !shift) {
-    // ⌥⌘L: a link to the page in view.
+    // ⌥⌘L: a link to where you are, the artboard you are on or else the page in view.
     if (letter === 'l') {
-      if (linkablePage()) void copyPageLink();
+      if (currentArtboard() || linkablePage()) void copyCurrentPlaceLink();
       return true;
     }
     if (letter === 'c') {

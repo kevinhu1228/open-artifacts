@@ -29,6 +29,8 @@ import { TABLE_COMMANDS } from '../lib/table-edit.ts';
 /** How thick a handle is, and how far it sits from the table, in screen pixels. */
 const THICK = 8;
 const GAP = 4;
+/** The band the handles take outside the table, in screen pixels: the selection bar stays clear of it. */
+export const HANDLE_ROOM = THICK + GAP;
 /** A press that moves farther than this is a drag. */
 const SLOP = 4;
 
@@ -47,6 +49,46 @@ interface Open {
 
 type Box = { x: number; y: number; width: number; height: number };
 
+type FoundTable = NonNullable<ReturnType<typeof selectedTable>>;
+
+/** Rects of the table, its rows and its first row's cells, in the artboard. */
+function measureTable(found: FoundTable): { table: Box; rows: Box[]; cols: Box[] } | null {
+  const source = useDocument.getState().boards[found.board]?.source;
+  if (!source) return null;
+  const model = templateOf(source);
+  const rowTids = found.grid.rows.map((row) => model.tidOf.get(row.row));
+  const colTids = found.grid.rows[0]!.cells.map((cell) => model.tidOf.get(cell));
+  const tableTid = model.tidOf.get(found.grid.table);
+  if (tableTid === undefined || rowTids.some((tid) => tid === undefined) || colTids.some((tid) => tid === undefined)) return null;
+  try {
+    const rects = boardApi(found.board)?.rects([tableTid, ...(rowTids as number[]), ...(colTids as number[])]);
+    if (!rects) return null;
+    const table = rects[tableTid]?.[0];
+    const rows = (rowTids as number[]).map((tid) => rects[tid]?.[0]);
+    const cols = (colTids as number[]).map((tid) => rects[tid]?.[0]);
+    if (!table || rows.some((r) => !r) || cols.some((c) => !c)) return null;
+    return { table: table as Box, rows: rows as Box[], cols: cols as Box[] };
+  } catch {
+    return null;
+  }
+}
+
+/** The canvas rect of the table whose handles are showing, or null when none are. */
+export function useHandledTableRect(): { x: number; y: number; w: number; h: number } | null {
+  const selection = useView((s) => s.selection);
+  const boards = useDocument((s) => s.boards);
+  const readOnly = useDocument((s) => s.readOnly);
+  const crop = useView((s) => s.crop);
+  const tick = useView((s) => s.layoutTick);
+  const canvasBoards = useDocument((s) => s.canvas.boards);
+  return useMemo(() => {
+    const found = readOnly || crop ? null : selectedTable();
+    const entry = found ? canvasBoards[found.board] : undefined;
+    const table = found && entry ? measureTable(found)?.table : undefined;
+    return table && entry ? { x: entry.x + table.x, y: entry.y + table.y, w: table.width, h: table.height } : null;
+  }, [selection, boards, readOnly, crop, tick, canvasBoards]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function TableHandles() {
   const selection = useView((s) => s.selection);
   const boards = useDocument((s) => s.boards);
@@ -62,28 +104,7 @@ export function TableHandles() {
   const press = useRef<{ axis: TableAxis; line: number; x: number; y: number; dragging: boolean } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
 
-  // Rects of the rows and of the first row's cells, in the artboard.
-  const boxes = useMemo(() => {
-    if (!found) return null;
-    const source = boards[found.board]?.source;
-    if (!source) return null;
-    const model = templateOf(source);
-    const rowTids = found.grid.rows.map((row) => model.tidOf.get(row.row));
-    const colTids = found.grid.rows[0]!.cells.map((cell) => model.tidOf.get(cell));
-    const tableTid = model.tidOf.get(found.grid.table);
-    if (tableTid === undefined || rowTids.some((tid) => tid === undefined) || colTids.some((tid) => tid === undefined)) return null;
-    try {
-      const rects = boardApi(found.board)?.rects([tableTid, ...(rowTids as number[]), ...(colTids as number[])]);
-      if (!rects) return null;
-      const table = rects[tableTid]?.[0];
-      const rows = (rowTids as number[]).map((tid) => rects[tid]?.[0]);
-      const cols = (colTids as number[]).map((tid) => rects[tid]?.[0]);
-      if (!table || rows.some((r) => !r) || cols.some((c) => !c)) return null;
-      return { table: table as Box, rows: rows as Box[], cols: cols as Box[] };
-    } catch {
-      return null;
-    }
-  }, [found, boards, tick]);
+  const boxes = useMemo(() => (found ? measureTable(found) : null), [found, boards, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Another table, or none: forget what was picked.
   const tableKey = found ? `${found.board}:${found.grid.rows.length}x${found.grid.rows[0]!.cells.length}` : '';

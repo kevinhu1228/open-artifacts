@@ -390,9 +390,33 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
 
   useLayoutEffect(() => remeasure.current(), [limit]);
 
-  // Another selection: the card closes, and focus in it goes back to its button.
+  // The control in the card that has the focus: when it goes with the selection, the page is left with the focus.
+  const cardFocus = useRef<Element | null>(null);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    const came = (event: globalThis.FocusEvent): void => {
+      cardFocus.current = event.target as Element;
+    };
+    const left = (event: globalThis.FocusEvent): void => {
+      const next = event.relatedTarget as Node | null;
+      if (next && !card.contains(next)) cardFocus.current = null;
+    };
+    card.addEventListener('focusin', came);
+    card.addEventListener('focusout', left);
+    return () => {
+      card.removeEventListener('focusin', came);
+      card.removeEventListener('focusout', left);
+    };
+  }, [foldable]);
+
+  // Another selection: the card closes, and focus in it goes back to its button, also when the control that had it
+  // went with the selection.
   useLayoutEffect(() => {
-    if (cardRef.current?.contains(document.activeElement)) toggleRef.current?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    const dropped = cardFocus.current !== null && !cardFocus.current.isConnected && (active === null || active === document.body);
+    if (dropped || cardRef.current?.contains(active)) toggleRef.current?.focus({ preventScroll: true });
+    cardFocus.current = null;
     setOpen(false);
   }, [foldKey]);
 

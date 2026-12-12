@@ -24,7 +24,8 @@ import { camelCase, kebabCase, parseStyle, toReactStyle } from './style.ts';
 import { STATE_STYLE_ATTRIBUTE, stateOfAttribute, stateStyleSheet, type StateStyle } from './pseudo-style.ts';
 import type { TemplateModel } from './template.ts';
 import { ImportGuard, type MountHolder } from './import-guard.ts';
-import { SLOT_ATTRIBUTE, slotElements, slotLabel, splitSlots } from './slots.ts';
+import { SLOT_ATTRIBUTE, slotElements, slotLabel, slotOf, splitSlots } from './slots.ts';
+import { MOUNT_TAG, mountBox, noteMountTagged, type MountTag } from './mounts.ts';
 
 /** Attribute naming the template node a DOM element came from. */
 export const TID_ATTRIBUTE = 'data-dc-tpl';
@@ -58,6 +59,13 @@ export interface RenderHost {
   holder?: MountHolder;
   /** After a draw: whether a named part handed to a component (`dc-slot`) shows up in what it drew. */
   slotSeen?(message: string, seen: boolean): void;
+  /**
+   * Draw a component placed directly inside another one as itself, with no box around it (see `mounts.ts`).
+   * Off by default: the host must also mark the drawn elements after each draw.
+   */
+  directMounts?: boolean;
+  /** Draws the owner again: a nest of components fell back to boxes after one of them failed. */
+  redraw?(): void;
 }
 
 /** HTML attribute names React spells differently. */
@@ -298,6 +306,121 @@ function tieInsetToSides(kept: Map<string, string | number>): void {
   for (const char of `${sides.join(',')}|${kept.get('inset')}`) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
   const tail = ` ${hash.toString(2).replace(/0/g, ' ').replace(/1/g, '\t')}`;
   for (const side of sides) kept.set(side, `${kept.get(side)}${tail}`);
+}
+
+/* ------------------------- components drawn as themselves ------------------------- */
+
+/** What the template says about an `<x-import>` for drawing it without a box. */
+interface NestFacts {
+  /** It names a component by a dotted name and sits directly in another such import (only branches and loops between). */
+  nested: boolean;
+  /** The outermost import of its nest (itself when it is not nested): a failure there turns the nest back into boxes. */
+  owner: HtmlElement;
+  /** It is the only element in its spot all the way up to the import around it, with no loop between. */
+  sole: boolean;
+  /** It names a dotted component and holds another import. */
+  holdsImports: boolean;
+  /** Something in its content takes its name from around the import (an image left without one, an imported board). */
+  needsNaming: boolean;
+}
+
+const nestFacts = new WeakMap<HtmlElement, NestFacts>();
+const dottedImport = (element: HtmlElement | null): boolean => {
+  if (element?.tag !== 'x-import') return false;
+  const path = attributeValue(element, 'component-from-global-scope') ?? '';
+  return path.includes('.') && !path.includes('{{');
+};
+const elementChildren = (element: HtmlElement): HtmlElement[] => element.children.filter((child): child is HtmlElement => child.type === 'element');
+
+function contentNeedsNaming(element: HtmlElement): boolean {
+  return elementChildren(element).some((child) => child.tag === 'dc-import' || (child.tag === 'img' && !namedByAncestor(child)) || contentNeedsNaming(child));
+}
+
+function factsOf(element: HtmlElement): NestFacts {
+  const known = nestFacts.get(element);
+  if (known) return known;
+  let container = element.parent;
+  while (container && (container.tag === 'sc-if' || container.tag === 'sc-for')) container = container.parent;
+  const dotted = dottedImport(element);
+  const nested = dotted && dottedImport(container);
+  let sole = nested;
+  for (let child: HtmlElement = element; sole && child !== container; ) {
+    const parent = child.parent!;
+    if (parent.tag === 'sc-for') sole = false;
+    else {
+      const slot = slotOf(child);
+      const spot = parent === container ? elementChildren(parent).filter((other) => slotOf(other) === slot) : elementChildren(parent);
+      sole = spot.length === 1;
+    }
+    child = parent;
+  }
+  const holds = (at: HtmlElement): boolean => elementChildren(at).some((child) => child.tag === 'x-import' || holds(child));
+  const facts: NestFacts = {
+    nested,
+    owner: nested ? factsOf(container!).owner : element,
+    sole,
+    holdsImports: dotted && holds(element),
+    needsNaming: contentNeedsNaming(element),
+  };
+  nestFacts.set(element, facts);
+  return facts;
+}
+
+/** Nests whose components failed while drawn as themselves: they are drawn in boxes until the template changes. */
+const crashedNests = new WeakSet<HtmlElement>();
+
+/** Puts a tag on a component's element (the marks and size its first element gets); `false` when the props are frozen. */
+function tagMount(node: ReactNode, tag: MountTag): boolean {
+  if (!isValidElement(node)) return false;
+  const props = node.props as Record<PropertyKey, unknown>;
+  if (!Object.isExtensible(props)) return false;
+  props[MOUNT_TAG] = tag;
+  noteMountTagged();
+  // A memo component compares props by key: a new size must change one it can see.
+  props[`data-dc-mount-${tag.tid}${tag.box ? `-${Object.entries(tag.box).join()}` : ''}`.replace(/[^\w-]/g, '_')] = undefined;
+  return true;
+}
+
+const FORWARD_REF = Symbol.for('react.forward_ref');
+/** Where a stand-in finds how to draw its component. */
+const DRAW: unique symbol = Symbol('dc-draw');
+
+interface StandInDraw {
+  /** The component as itself, with the props it was handed. */
+  direct(props: Record<PropertyKey, unknown>): ReactNode;
+  /** The component in its box, the box taking the `ref` the parent handed. */
+  boxed(ref: unknown, props: Record<PropertyKey, unknown>): ReactNode;
+}
+
+const standIns = new WeakMap<object, ComponentType<Record<string, unknown>>>();
+const NOT_COPIED = new Set(['length', 'name', 'prototype', 'arguments', 'caller', 'displayName', '$$typeof']);
+
+/**
+ * Stands in for a component that is the only child of the component around it: a parent that hands its only child a
+ * `ref` (a trigger, a slot) needs an element for it, which a plain component may not give. Handed one, the stand-in
+ * draws the box; otherwise the component itself.
+ */
+function standInFor(Component: ComponentType<Record<string, unknown>>): ComponentType<Record<string, unknown>> {
+  const known = standIns.get(Component);
+  if (known) return known;
+  const StandIn = (props: Record<PropertyKey, unknown>): ReactNode => {
+    const { ref, ...rest } = props as Record<PropertyKey, unknown> & { ref?: unknown };
+    const draw = rest[DRAW] as StandInDraw;
+    delete rest[DRAW];
+    return ref ? draw.boxed(ref, rest) : draw.direct(rest);
+  };
+  for (const name of Object.getOwnPropertyNames(Component)) {
+    if (NOT_COPIED.has(name)) continue;
+    try {
+      (StandIn as unknown as Record<string, unknown>)[name] = (Component as unknown as Record<string, unknown>)[name];
+    } catch {
+      // A read-only static stays behind.
+    }
+  }
+  const named = Component as { displayName?: string; name?: string };
+  (StandIn as { displayName?: string }).displayName = named.displayName ?? named.name ?? 'Component';
+  standIns.set(Component, StandIn as ComponentType<Record<string, unknown>>);
+  return StandIn as ComponentType<Record<string, unknown>>;
 }
 
 /** Renders a template against render values. */
@@ -544,17 +667,59 @@ function renderElement(
       }
       const listed = listedChildren(children);
       const label = `${path}${element.children.length ? ' or its content' : ''}${host.owner ? ` in ${host.owner}` : ''}`;
-      const drawn = createElement(ImportGuard, {
-        label,
-        version: host.version ?? 0,
-        fallback: (error: string) => importPlaceholder(label, hint, `${label}: ${error}`),
-        onError: host.importError,
-        holder: element.children.length || attributeValue(element, 'ref') !== null ? host.holder : undefined,
-        children: listed ? createElement(Component, { ...props, children: listed }) : createElement(Component, props, ...children),
-      });
+      const facts = factsOf(element);
+      const crashed = crashedNests.has(facts.owner);
       const seen = host.slotSeen;
-      const watched = host.stamp && seen && checks.length ? { ...boundary, ref: (box: HTMLElement | null) => box && reportSlots(box, checks, seen) } : boundary;
-      return createElement('div', watched, inNamedContext(element, drawn));
+      const slots = host.stamp && seen && checks.length ? { checks, seen } : null;
+      const own = (): ReactNode => (listed ? createElement(Component, { ...props, children: listed }) : createElement(Component, props, ...children));
+      // The component in its box: the box takes the ref a parent hands it (a stand-in's), and watches for named parts.
+      const boxed = (drawn: ReactNode, ref?: unknown): ReactNode => {
+        const watched = slots ? (box: HTMLElement | null) => box && reportSlots(box, slots.checks, slots.seen) : null;
+        const handed = ref && watched ? (box: HTMLElement | null) => (watched(box), setRef(ref, box)) : (ref ?? watched);
+        const guard = createElement(ImportGuard, {
+          label,
+          // A nest turned back into boxes starts every guard in it over.
+          version: (host.version ?? 0) + (crashed ? 0.5 : 0),
+          fallback: (error: string) => importPlaceholder(label, hint, `${label}: ${error}`),
+          onError: host.importError,
+          holder: element.children.length || attributeValue(element, 'ref') !== null ? host.holder : undefined,
+          // Components drawn as themselves inside have no guard of their own: this one catches them.
+          onCrash:
+            host.directMounts && facts.holdsImports && !crashed
+              ? () => {
+                  if (crashedNests.has(facts.owner)) return;
+                  crashedNests.add(facts.owner);
+                  host.redraw?.();
+                }
+              : undefined,
+          children: drawn,
+        });
+        const boxProps: Record<string, unknown> = handed ? { ...boundary, ref: handed } : boundary;
+        return createElement('div', boxProps, inNamedContext(element, guard));
+      };
+      const box = host.directMounts && facts.nested && !crashed && !facts.needsNaming ? mountBox(boundary.style) : undefined;
+      if (box !== undefined) {
+        const tag: MountTag = { tid, box, stamp: host.stamp, ...(slots ? { slots } : {}) };
+        if (facts.sole && (Component as { $$typeof?: symbol }).$$typeof !== FORWARD_REF) {
+          const StandIn = standInFor(Component);
+          const draw: StandInDraw = {
+            direct: (given) => {
+              const drawn = createElement(Component, given);
+              return tagMount(drawn, tag) ? drawn : boxed(drawn);
+            },
+            boxed: (ref, given) => boxed(createElement(Component, given), ref),
+          };
+          const standIn = listed ? createElement(StandIn, { ...props, key, children: listed }) : createElement(StandIn, { ...props, key }, ...children);
+          if (Object.isExtensible(standIn.props)) {
+            (standIn.props as Record<PropertyKey, unknown>)[DRAW] = draw;
+            return standIn;
+          }
+        } else {
+          const drawn = listed ? createElement(Component, { ...props, key, children: listed }) : createElement(Component, { ...props, key }, ...children);
+          if (tagMount(drawn, tag)) return drawn;
+        }
+      }
+      return boxed(own());
     }
     default:
       break;
@@ -593,6 +758,12 @@ function renderPlain(element: HtmlElement, props: Record<string, unknown>, model
     return createElement(type, props, css);
   }
   return createElement(type, props, ...renderNodes(model, element.children, element, scopes, host, helmet));
+}
+
+/** Hands a ref an element, whichever kind of ref it is. */
+function setRef(ref: unknown, value: HTMLElement | null): void {
+  if (typeof ref === 'function') ref(value);
+  else if (ref && typeof ref === 'object' && 'current' in ref) (ref as { current: unknown }).current = value;
 }
 
 /** Evaluates `<sc-for list>`. */

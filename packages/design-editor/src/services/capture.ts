@@ -15,13 +15,13 @@
 import { blobToDataUrl, browserDrawing, captureHtml, cleanSvg, cssUrls, documentFonts, elementOutline, elementSvg, needsBrowserPaint, outlineReach, rasterize, SVG_NS } from '@openartifactsai/export-kit';
 import { canWriteClipboard, writeClipboard } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
+import { elementsFor } from '@openartifactsai/dc';
 import { useView, type ElementSelection } from '../state/view.ts';
 import { frameOf } from './frames.ts';
 import { maybeSession } from './session.ts';
 
 export type CaptureFormat = 'png' | 'svg' | 'html';
 
-const TID_ATTRIBUTE = 'data-dc-tpl';
 const MAX_HTML = 8 * 1024 * 1024;
 
 /** Drawing a whole artboard and its standalone HTML live in export-kit (the Data editor's PDF uses them too). */
@@ -48,7 +48,8 @@ export function canCopyAs(): boolean {
 export function liveElementOf(board: string, item: ElementSelection, { descend = true, svg = true } = {}): Element | null {
   const doc = frameOf(board)?.contentDocument;
   if (!doc) return null;
-  const instances = doc.querySelectorAll(`[${TID_ATTRIBUTE}="${item.tid}"]`);
+  // A component drawn without a box is found by its root.
+  const instances = elementsFor<Element>(doc, item.tid);
   let element: Element | null = instances[item.instance] ?? instances[0] ?? null;
   if (!element) return null;
   if (descend) while (element && element.ownerDocument.defaultView!.getComputedStyle(element).display === 'contents') element = element.firstElementChild;

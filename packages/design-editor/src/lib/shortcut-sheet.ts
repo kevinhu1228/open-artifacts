@@ -31,6 +31,7 @@ export function designHelpGroups(offer: SheetOffer): HelpGroup[] {
   const shared: HelpRow[] = [
     row('Find', mod('F')),
     ...(offer.comments ? [row('Comment', key('C'))] : []),
+    row('Copy link', mod('L', { alt: true })),
     row('Copy as PNG', mod('C', { shift: true })),
     row(KEYBOARD_SHORTCUTS, HELP_CHORD),
   ];

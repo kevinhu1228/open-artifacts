@@ -232,7 +232,8 @@ Rules beyond SKILL.md's "Rules that bite":
   `renderVals()` binding unless it is genuinely data) so viewers retype
   it in place in the WYSIWYG editor — and do not make a tweak for a
   color used in a single place; they restyle that element in the
-  properties panel.
+  properties panel, or put an element tweak on it (`data-tools`,
+  written by the page: `revising.md`, Element tweaks).
 - **`data-props` escaping**: it is a normal HTML attribute — the
   runtime reads it with `getAttribute` and then JSON-parses, so HTML
   entities decode first: write `&amp;` for `&`, `&#39;` for a

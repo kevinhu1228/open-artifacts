@@ -97,6 +97,34 @@ through the subject. Change nothing else. The open canvas cuts the picture out a
 upload, points the `src` at it and removes the attribute. If the picture has no clear subject, say so and write
 nothing. Never add the attribute unasked.
 
+On a picture placed on the canvas itself, outside the artboards, the request names its entry in `notes` of
+`project/canvas.json` instead. Write the same outline there, as `"cutout": "W H; x,y …"` on that entry only, keeping
+its other keys; the open canvas swaps the entry's `src` for the cut-out picture and removes `cutout`.
+
+## Element tweaks
+
+The page can put tweaks on one element of an artboard: controls (sliders, colors, choices, presets) whose values
+restyle the element, its children or its letters, or draw a picture over it. Each tweak is a JSON recipe, and the
+page asks you for recipes it does not have:
+
+- The request names the element by a mark, `data-tool-ask="<8 hex>"`, in one artboard file, and carries the recipe
+  format and the style properties a recipe may set. Find the element, look at it, at what is inside it and at the
+  design around it, and write what was asked: 3 different recipes for **More ideas**, 1 for a described tweak, or 1
+  under the same name when it asks for one of the element's tweaks again.
+- Answer in the file: remove `data-tool-ask`, add the recipes as a JSON list in `data-tool-new='[…]'` on that element
+  (single quotes, each `'` written `&#39;`), save, and change nothing else. The open page checks each recipe, offers
+  the ones that pass and removes `data-tool-new`. If the element can't take a tweak, remove the mark and say why in
+  your reply.
+- Never add `data-tool-new` unasked, and never write `data-tools` or the other `data-tool-*` attributes: the page
+  writes them along with the styles it sets.
+
+An element with tweaks carries `data-tools` and `data-tool-styles`, and may carry `data-tool-box`, `data-tool-each`
+on its children, `data-tool-scope` on its parent, `data-tool-layer` elements next to or inside it, and
+`<span data-tool-word>` around the words of a text whose letters move. Leave all of them as they are when you change
+the element. The style properties listed in `data-tool-styles` belong to its tweaks: change the element's other
+styles freely, and for one a tweak sets, or new wording in a text whose letters move, ask the person to change or
+remove that tweak in the page first.
+
 ## Comments
 
 People choose **Comments** in the global frame shell or press **C** on the canvas. They can then click an element,

@@ -82,7 +82,8 @@ export interface DocumentActions {
    * Applies an edit to an artboard; returns `null` when it does not apply.
    * Consecutive edits with the same `coalesce` key share one undo step.
    */
-  editBoard(path: string, op: BoardOp, options?: { coalesce?: string }): OpResult | null;
+  /** `silent`: kept out of undo (bookkeeping the person didn't do, such as a request mark). */
+  editBoard(path: string, op: BoardOp, options?: { coalesce?: string; silent?: boolean }): OpResult | null;
   /**
    * Runs `run` as one undo step: whatever it changes in the canvas and the
    * artboard files is taken back together. Steps with the same `key` that
@@ -194,6 +195,10 @@ export const useDocument = create<DocumentState & DocumentActions>()((set, get) 
     const result = applyOp(board.source, op);
     if (!result || result.source === board.source) return result;
     const after = { source: result.source, pending: [...board.pending, op] };
+    if (options.silent) {
+      set({ boards: { ...state.boards, [path]: { ...board, ...after } }, edits: state.edits + 1, revision: state.revision + 1 });
+      return result;
+    }
     if (step) {
       noteBoard(step, path, { source: board.source, pending: board.pending });
       set({ boards: { ...state.boards, [path]: { ...board, ...after } }, edits: state.edits + 1, revision: state.revision + 1 });

@@ -2464,6 +2464,51 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
+    it('tweaks: a suggestion beside the selection goes on, a control changes it, Remove takes it off, and the agent’s answer becomes an idea', T, async () => {
+      const { root, url } = await ctx.openNew('element-tweaks');
+      const file = path.join(root, BOARD);
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
+      const read = () => fs.readFileSync(file, 'utf8');
+      const template = text => text.match(/<x-dc>[\s\S]*<\/x-dc>/)[0];
+      const original = template(read());
+      const w = await startWait(ctx, root, 60);
+      try {
+        await page.click(...await elementAt(page, 'p'));
+        assert.ok(await page.waitFor(buttonNamed('Lock')), 'the paragraph is selected');
+        await clickOn(page, `document.querySelector('[data-selection-bar] [aria-label="Extrude"]')`, 'the Extrude suggestion');
+        assert.ok(await until(() => /data-tools=/.test(read()) && /text-shadow: /.test(read()), 10000), 'Extrude was written into the artboard');
+        const section = `document.querySelector('[data-tweak-tool="Extrude"]')`;
+        assert.ok(await page.waitFor(section, 5000), 'the Tweaks tab shows Extrude');
+        await page.evaluate(`(field => { field.focus(); field.select(); })(${section}.querySelector('input[aria-label="Depth value"]'))`);
+        await page.type('3');
+        await page.press('Enter');
+        assert.ok(await until(() => read().includes('0.6px 0.6px 0 #d97757'), 10000), `the depth went into the shadow: ${read().match(/text-shadow: [^;"]*/)?.[0]}`);
+        await clickOn(page, `${section}.querySelector('[aria-label="Remove tweak"]')`, 'Remove tweak');
+        assert.ok(await until(() => template(read()) === original, 10000), 'removing the tweak gave back the artboard as it was');
+
+        await clickOn(page, `document.querySelector('[data-tweak-ideas]')`, 'More ideas');
+        let mark = null;
+        assert.ok(await until(() => (mark = read().match(/data-tool-ask="([0-9a-f]{8})"/)?.[1]), 10000), 'the element carries the request mark');
+        const { code, stdout } = await w.done;
+        assert.equal(code, 0, stdout);
+        assert.ok(stdout.includes(`data-tool-ask="${mark}"`), 'the request names the mark');
+        assert.ok(stdout.includes('data-tool-new'), 'the request says where the answer goes');
+        assert.ok(await page.waitFor(`document.querySelector('[data-tweak-waiting]')`, 5000), 'the panel waits for the agent');
+        const idea = { name: 'Soft glow', why: 'A warm glow around the words.', controls: [{ id: 'size', label: 'Size', type: 'slider', min: 0, max: 30, step: 1, unit: 'px', default: 8 }], presets: [], self: { 'text-shadow': '0 0 {size}px #ffcc00' } };
+        fs.writeFileSync(file, read().replace(`data-tool-ask="${mark}"`, `data-tool-new='${JSON.stringify([idea]).replace(/'/g, '&#39;')}'`));
+        const offer = `document.querySelector('[data-tweak-offer="Soft glow"]')`;
+        assert.ok(await page.waitFor(offer, 10000), 'the agent’s idea is offered');
+        assert.ok(await page.waitFor(`!document.querySelector('[data-tweak-waiting]')`, 5000), 'the panel stopped waiting');
+        await clickOn(page, offer, 'the idea');
+        assert.ok(await until(() => read().includes('text-shadow: 0 0 8px #ffcc00'), 10000), 'the idea went on');
+        assert.ok(await until(() => !read().includes('data-tool-new'), 10000), 'the idea taken is no longer offered in the file');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        w.child.kill('SIGTERM');
+        await page.close();
+      }
+    });
+
     it('folds the selection bar into More tools in a narrow view: the keyboard opens the card, Escape closes it and keeps the selection', T, async () => {
       const { url } = await ctx.openNew('fold-strip');
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 800 });
@@ -4706,6 +4751,33 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
     });
 
     // Adjust on a picture writes its CSS filter; the handle beside a table row opens its options and moves the row.
+    // A header cell's selection bar would sit right on the column handles: it has to keep clear of them.
+    it('the selection bar of a table cell stands clear of the table’s row and column handles', T, async () => {
+      const { url } = await ctx.openNew('table-bar', (_ctx, root) => {
+        copyFixture('design', root);
+        const file = path.join(root, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0} td,th{padding:8px 12px;border:1px solid #ccc}</style></helmet><div style="width: 880px; height: 560px; padding: 40px; box-sizing: border-box">
+<table id="plans" style="margin-top: 160px; width: 400px; border-collapse: collapse"><tbody><tr><th id="plan">Plan</th><th>Seats</th></tr><tr><td>Team</td><td>10</td></tr></tbody></table>
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#plan')`, settle: 800 });
+      try {
+        await page.click(...await page.evaluate(middleIn('Main.dc.html', '#plan')));
+        assert.ok(await page.waitFor(`document.querySelectorAll('[data-table-line]').length === 4 && document.querySelector('[data-selection-bar]')?.getBoundingClientRect().width > 0`, 5000), 'the cell shows its bar and the table its handles');
+        const overlaps = await page.evaluate(`(() => {
+          const bar = document.querySelector('[data-selection-bar]').getBoundingClientRect();
+          return [...document.querySelectorAll('[data-table-line]')].map((handle) => handle.getBoundingClientRect())
+            .filter((r) => r.left < bar.right && bar.left < r.right && r.top < bar.bottom && bar.top < r.bottom)
+            .map((r) => [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]);
+        })()`);
+        assert.deepEqual(overlaps, [], 'no handle lies under the bar');
+        await clickOn(page, `document.querySelectorAll('[data-table-line="col"]')[0]`, 'the first column’s handle');
+        assert.ok(await page.waitFor(`document.querySelector('[role=menu][aria-label="Column options"]')`, 5000), 'the column handle can be clicked');
+        assert.deepEqual(page.problems, []);
+      } finally { await page.close(); }
+    });
+
     it('Adjust writes a picture’s filter, and a table row’s handle moves the row', T, async () => {
       const { root, url } = await ctx.openNew('picture-table', (_ctx, root) => {
         copyFixture('design', root);
@@ -5191,6 +5263,81 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
+    // Components placed directly in another component are drawn as themselves, with no box around them.
+    it('a component nested in another is drawn as itself: its root is marked, sized and picked like a box, and a failure turns the nest back into boxes', T, async () => {
+      const { root, url } = await ctx.openNew('direct-mounts', (_ctx, dir) => {
+        copyFixture('design', dir);
+        const file = path.join(dir, BOARD);
+        const template = `<x-dc><helmet><style>body{margin:0}</style></helmet><div id="page" style="width: 880px; height: 560px; padding: 40px; box-sizing: border-box">
+<x-import component-from-global-scope="Kit.Root"><x-import component-from-global-scope="Kit.Row"><x-import component-from-global-scope="Kit.Button" style="width: 180px; height: 48px">Save</x-import><x-import component-from-global-scope="Kit.Tip"><x-import component-from-global-scope="Kit.Button" style="width: 120px; height: 40px">Hi</x-import></x-import><x-import component-from-global-scope="Kit.Button" style="position: absolute; left: 10px; top: 300px">Moved</x-import></x-import></x-import>
+</div></x-dc>`;
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/<x-dc>[\s\S]*?<\/x-dc>/, template));
+      });
+      const frame = `document.querySelector('iframe[data-board="Main.dc.html"]')`;
+      const doc = `${frame}.contentDocument`;
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `${doc}?.querySelector('#page')`, settle: 800 });
+      const file = path.join(root, BOARD);
+      const nudge = (from, to) => fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to));
+      const button = (words) => `[...${doc}.querySelectorAll('button.kit-btn')].find((b) => b.textContent === ${JSON.stringify(words)})`;
+      const marks = (words) => page.evaluate(`(() => { const b = ${button(words)}; return b && { tpl: b.getAttribute('data-dc-tpl'), mount: b.getAttribute('data-dc-mount'), via: b.getAttribute('data-dc-via'), boxed: Boolean(b.parentElement.closest('[data-dc-boundary]') !== b.closest('#row')?.closest('[data-dc-boundary]')), parent: b.parentElement.id || b.parentElement.getAttribute('data-dc-boundary'), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height }; })()`);
+      const mod = { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin' };
+      try {
+        await page.evaluate(`(() => { const w = ${frame}.contentWindow; const h = w.React.createElement;
+          w.Kit = { Root: (p) => h('section', { id: 'root' }, p.children), Row: (p) => h('div', { id: 'row', style: { display: 'flex', gap: 8, alignItems: 'flex-start' } }, p.children),
+            Button: (p) => { if (w.failHi && p.children === 'Hi') throw new w.Error('no label'); return h('button', { className: 'kit-btn', style: { padding: '0 12px', boxSizing: 'border-box' } }, p.children); }, Tip: (p) => p.children }; })()`);
+        nudge('padding: 40px', 'padding: 41px');
+        assert.ok(await page.waitFor(`${button('Save')}?.hasAttribute('data-dc-mount')`, 10000), 'the nested button is marked');
+        const save = await marks('Save');
+        assert.equal(save.parent, 'row', 'the button sits in the row itself, with no box between');
+        assert.equal(save.mount, save.tpl);
+        assert.deepEqual([save.w, save.h], [180, 48], 'the import’s size is the button’s own');
+        const hi = await marks('Hi');
+        assert.equal(hi.parent, 'row', 'a component that only draws its child leaves the child in the row');
+        assert.equal(hi.mount.split(' ').length, 2, `the button stands for both imports: ${hi.mount}`);
+        assert.equal(hi.mount.split(' ')[1], hi.tpl, 'its id is the innermost');
+        assert.deepEqual([hi.w, hi.h], [120, 40]);
+        assert.equal((await marks('Moved')).parent, 'x-import', 'an import placed with sides keeps its box');
+        assert.equal(await page.evaluate(`${doc}.querySelector('#root').parentElement.getAttribute('data-dc-boundary')`), 'x-import', 'the outer import keeps its box');
+        const rowTid = await page.evaluate(`${doc}.querySelector('#row').getAttribute('data-dc-mount')`);
+        const rootTid = await page.evaluate(`${doc}.querySelector('#root').parentElement.getAttribute('data-dc-tpl')`);
+        const [tipTid] = hi.mount.split(' ');
+
+        // Picked like nested boxes: a click takes the outer import, a double-click the next one in, ⌘ the innermost.
+        const at = async (words) => page.evaluate(`(() => { const f = ${frame}; const r = f.getBoundingClientRect(); const b = ${button(words)}.getBoundingClientRect(); const z = r.width / f.offsetWidth; return [r.left + (b.left + b.width / 2) * z, r.top + (b.top + b.height / 2) * z]; })()`);
+        await page.click(...await at('Save'));
+        assert.ok(await page.waitFor(`document.querySelector('[data-selection-bar]')`, 5000), 'something is selected');
+        await page.press('\\', mod);
+        const selected = `document.querySelector('[data-outline-row="Main.dc.html"][aria-selected="true"]')?.getAttribute('data-outline-tid')`;
+        assert.ok(await page.waitFor(`${selected} === ${JSON.stringify(rootTid)}`, 5000), `a click picks the outer import: ${await page.evaluate(selected)}`);
+        await page.clickTimes(...await at('Save'), 2);
+        assert.ok(await page.waitFor(`${selected} === ${JSON.stringify(rowTid)}`, 5000), `a double-click picks the row: ${await page.evaluate(selected)}`);
+        await page.clickTimes(...await at('Save'), 2);
+        assert.ok(await page.waitFor(`${selected} === ${JSON.stringify(save.tpl)}`, 5000), `then the button: ${await page.evaluate(selected)}`);
+        await page.press('Escape');
+        await page.press('Escape');
+        await page.click(...await at('Hi'), mod);
+        assert.ok(await page.waitFor(`${selected} === ${JSON.stringify(hi.tpl)}`, 5000), `⌘-click picks the innermost: ${await page.evaluate(selected)}`);
+        await page.press('Escape');
+        await page.press('Escape');
+
+        // A failure inside the nest: the nest is drawn in boxes, so only the failing component shows its error.
+        await page.evaluate(`${frame}.contentWindow.failHi = true`);
+        nudge('padding: 41px', 'padding: 42px');
+        assert.ok(await page.waitFor(`[...${doc}.querySelectorAll('[data-dc-placeholder-error]')].some((e) => e.textContent.startsWith('Kit.Button') && e.textContent.endsWith('no label'))`, 10000), 'the failing button shows its error in its own box');
+        assert.ok(await page.waitFor(`${button('Save')}?.parentElement.getAttribute('data-dc-boundary') === 'x-import'`, 5000), 'the rest of the nest still draws, now in boxes');
+        await page.evaluate(`${frame}.contentWindow.failHi = false`);
+        nudge('padding: 42px', 'padding: 43px');
+        assert.ok(await page.waitFor(`${button('Save')}?.parentElement.id === 'row'`, 10000), 'after the template changes, the nest is drawn without boxes again');
+
+        // The wrapper around the button goes from the source: the button's marks follow.
+        nudge('<x-import component-from-global-scope="Kit.Tip"><x-import component-from-global-scope="Kit.Button" style="width: 120px; height: 40px">Hi</x-import></x-import>', '<x-import component-from-global-scope="Kit.Button" style="width: 120px; height: 40px">Hi</x-import>');
+        assert.ok(await page.waitFor(`${button('Hi')}?.getAttribute('data-dc-mount')?.split(' ').length === 1`, 10000), 'the button stands for one import again');
+        assert.equal(await page.evaluate(`${button('Hi')}.hasAttribute('data-dc-via')`), false);
+        assert.ok(tipTid);
+        assert.deepEqual(page.problems.filter((problem) => !/no label/.test(problem)), []);
+      } finally { await page.close(); }
+    });
+
     it('N and ⇧N step through the artboards of the page, the zoom menu offers them, and S picks the Note tool', T, async () => {
       const { url } = await ctx.openNew('artboard-steps', (_ctx, dir) => {
         copyFixture('design', dir);
@@ -5436,6 +5583,48 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor(`getComputedStyle(document.querySelector('[data-note="pic"] img')).borderTopWidth === '3px'`, 5000), 'the page draws the border');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
+    });
+
+    it('Remove background on a picture placed on the canvas asks the agent for an outline, cuts it out, and Reset to original brings it back', T, async () => {
+      const { root, url } = await ctx.openNew('note-cutout', (_ctx, dir) => {
+        copyFixture('design', dir);
+        fs.writeFileSync(path.join(dir, 'project/photo.png'), png([20, 120, 220], { width: 40, height: 20 }));
+        const canvas = canvasOf(dir);
+        canvas.notes = { ...canvas.notes, pic: { kind: 'image', x: 0, y: 700, w: 200, h: 100, title: 'Picture', src: 'project/photo.png', css: { 'border-radius': '12px' } } };
+        fs.writeFileSync(path.join(dir, 'project/canvas.json'), JSON.stringify(canvas));
+      });
+      const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('[data-note="pic"] img')?.complete`, settle: 800 });
+      const pic = () => canvasOf(root).notes.pic;
+      const item = (words) => `[...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim().startsWith(${JSON.stringify(words)}))`;
+      const w = await startWait(ctx, root, 60);
+      try {
+        const note = `document.querySelector('[data-note="pic"]')`;
+        assert.ok(await page.waitFor(`${note}?.getBoundingClientRect().width > 0`, 5000), `the picture is drawn: ${await page.evaluate(`JSON.stringify(${note}?.getBoundingClientRect()) + ' ' + ${note}?.outerHTML.slice(0, 300)`)}`);
+        const at = await middleOf(page, note);
+        await page.click(at.x, at.y);
+        await clickOn(page, buttonNamed('Cut out'), 'Cut out');
+        const ready = `(${item('Remove background')})?.getAttribute('aria-disabled') !== 'true' && !(${item('Remove background')})?.hasAttribute('data-disabled')`;
+        assert.ok(await page.waitFor(`${item('Remove background')} && ${ready}`, 10000), `Remove background is offered: ${await page.evaluate(`(${item('Remove background')})?.outerHTML.slice(0, 300)`)}`);
+        await clickOn(page, item('Remove background'), 'Remove background');
+        const { code, stdout } = await w.done;
+        assert.equal(code, 0, stdout);
+        assert.match(stdout, /the entry "pic" of `notes` in project\/canvas\.json/, 'the request names the picture on the canvas');
+        // The agent writes the outline of the subject: a square in the middle.
+        const canvas = canvasOf(root);
+        const { width, height } = await page.evaluate(`(() => { const img = document.querySelector('[data-note="pic"] img'); return { width: img.naturalWidth, height: img.naturalHeight }; })()`);
+        canvas.notes.pic.cutout = `${width} ${height}; ${width / 4},${height / 4} ${(3 * width) / 4},${height / 4} ${(3 * width) / 4},${(3 * height) / 4} ${width / 4},${(3 * height) / 4}`;
+        fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
+        assert.ok(await until(() => pic().src !== 'project/photo.png' && pic().cutout === undefined, 15000), `the cut-out picture took its place: ${JSON.stringify(pic())}`);
+        assert.ok(await page.waitFor(`document.querySelector('[data-note="pic"] img')?.complete`, 5000));
+        await page.click(at.x, at.y);
+        await clickOn(page, buttonNamed('Cut out'), 'Cut out');
+        await clickOn(page, item('Reset to original'), 'Reset to original');
+        assert.ok(await until(() => pic().src === 'project/photo.png', 10000), `the original came back: ${JSON.stringify(pic())}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        w.child.kill('SIGTERM');
+        await page.close();
+      }
     });
 
     it('an image note is cropped by double-click, keys and an edge handle, drawn clipped with its radius; ⌘Z undoes the crop and cancels cropping', T, async () => {

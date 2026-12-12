@@ -50,6 +50,7 @@ import { ExportNotesDialog } from './components/ExportNotes.tsx';
 import { ShortcutSheet } from './components/ShortcutSheet.tsx';
 import { startFirstArtboard } from './services/first-artboard.ts';
 import { startPictureCutouts } from './services/picture-edit.ts';
+import { startTweakAnswers } from './services/tweaks.ts';
 import { startPeerFollow } from './services/peer-follow.ts';
 
 /**
@@ -90,6 +91,7 @@ async function boot(): Promise<void> {
   startPresence();
   startPeerFollow();
   startPictureCutouts();
+  startTweakAnswers();
   startFollow();
   startShowing();
   startCollab();

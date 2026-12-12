@@ -151,6 +151,11 @@ export interface CanvasNote {
   crop?: NoteCrop;
   /** Video notes: the uploaded video (`/_blob/<id>`); `src` is its cover. */
   video?: string;
+  /**
+   * Image notes: the outline of the picture's subject (`W H; x,y …; x,y …`), written by the agent when Remove
+   * background asks for it. The open canvas cuts the picture out along it and removes it.
+   */
+  cutout?: string;
   /** Video notes: `"click"` waits for a click instead of playing on its own. */
   videoStart?: 'click';
   /** Video notes: `"off"` plays once instead of looping. */

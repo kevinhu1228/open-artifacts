@@ -9,6 +9,7 @@
 
 
 
+import { stripMarks } from '../mounts.ts';
 import { TID_ATTRIBUTE } from '../render.ts';
 import type { BoardEvent, BoardRect, ImportTextTargetSpec, PickedText, TextEditOptions, TextEditTarget, TextFormat, TextFormats } from '../protocol.ts';
 import { focusElement } from './focus-guard.ts';
@@ -153,9 +154,8 @@ function unlinkPart(link: HTMLElement, from: Node | null, to: Node | null): void
   const copy = (fragment: DocumentFragment): HTMLElement | null => {
     if (fragment.textContent === '' && !fragment.querySelector('*')) return null;
     const twin = link.cloneNode(false) as HTMLElement;
-    twin.removeAttribute(TID_ATTRIBUTE);
     twin.appendChild(fragment);
-    for (const stamped of Array.from(twin.querySelectorAll(`[${TID_ATTRIBUTE}]`))) stamped.removeAttribute(TID_ATTRIBUTE);
+    stripMarks(twin, true);
     return twin;
   };
   let split = false;
@@ -600,8 +600,7 @@ export class TextEditor {
       const copies = saved.map((node) => node.cloneNode(true));
       for (const copy of copies) {
         if (copy.nodeType !== Node.ELEMENT_NODE) continue;
-        (copy as Element).removeAttribute(TID_ATTRIBUTE);
-        for (const stamped of Array.from((copy as Element).querySelectorAll(`[${TID_ATTRIBUTE}]`))) stamped.removeAttribute(TID_ATTRIBUTE);
+        stripMarks(copy as Element, true);
       }
       element.replaceChildren(...copies);
     }

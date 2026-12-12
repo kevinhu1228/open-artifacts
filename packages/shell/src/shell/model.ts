@@ -3,7 +3,7 @@
  * store, so it runs under `node --test`.
  */
 
-import { BOARD_PAGE_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, DESIGN_PLACE_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type SessionModelChoice, type SessionModelsResult } from '@openartifactsai/protocol';
 import {
   CHROME_PEER_KEY,
   FRAME_DENIED_REASONS,
@@ -445,12 +445,15 @@ export function switchPool(library: ArtifactView[], owner: Owner | null | undefi
 }
 
 /** A readable Design link to a page, an artboard or a running artboard; the editor resolves the name. */
-const DESIGN_PLACE_FRAGMENT = /^#(?:page|artboard|play)-[^=&]+$/;
-
 /** The shareable page of a Design canvas. Keep only its page id from the fragment. */
 export function designPageFragment(fragment: string): string {
   const page = new URLSearchParams(fragment.replace(/^#/, '')).get('page');
   return page ? '#' + new URLSearchParams({ page }).toString() : '';
+}
+
+/** The shareable place of a Design canvas: a readable place link as it is, else the page in view. */
+export function designPlaceFragment(fragment: string): string {
+  return DESIGN_PLACE_FRAGMENT.test(fragment) ? fragment : designPageFragment(fragment);
 }
 
 /** The page parameter is shared with Design. Old Sheet links used #sheet- followed by the sheet ID. */
@@ -502,7 +505,7 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     if (boot.type === 'page' && PAGE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
     if (boot.type === 'motion' && FILM_PLACE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
     if (boot.type === 'design') {
-      const hash = DESIGN_PLACE_FRAGMENT.test(shell.hash) ? shell.hash : designPageFragment(shell.hash);
+      const hash = designPlaceFragment(shell.hash);
       if (hash) at.hash = hash;
     }
     if (boot.type === 'design' || boot.type === 'slides') {

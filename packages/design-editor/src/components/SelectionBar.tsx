@@ -52,6 +52,7 @@ import {
   Strikethrough,
   Sun,
   Scissors,
+  SlidersHorizontal,
   Wand2,
   Eraser,
   Paintbrush,
@@ -86,7 +87,7 @@ import { SwatchList, type SwatchItem } from './SwatchList.tsx';
 import { colorsInSource } from '../lib/color-names.ts';
 import { LINK_INVALID, linkAddress } from '../lib/link-address.ts';
 import { ADJUST_UNREADABLE, readAdjustments } from '../lib/photo-adjust.ts';
-import { AdjustSliders, usePictureTools } from './PhotoAdjust.tsx';
+import { AdjustSliders, useNotePictureTools, usePictureTools } from './PhotoAdjust.tsx';
 import { PICTURE_WORDS } from '../lib/picture-cut.ts';
 import { sameColor } from '@openartifactsai/ui/color';
 import { useDesignSystems, useSystemSwatches, useSystemTextStyles } from '../services/design-systems.ts';
@@ -99,6 +100,8 @@ import { FILL_IS_TEXT, solidTextPatch } from '../lib/text-gradient.ts';
 import { loneShapeOf } from '../lib/lone-shape.ts';
 import { layerPaint, mixedPaintKinds, paintMixed, paintSelection } from '../services/paint.ts';
 import { addressCardKeys } from './address-card.ts';
+import { suggestedTweaks, takeRecipe, toolsOn, useTweaks, whyOf } from '../services/tweaks.ts';
+import { canTakeTools } from '../lib/tweaks/apply.ts';
 import { NOTE_COLORS, type CanvasNote, type NoteColor } from '@openartifactsai/design-core';
 import { DEFAULT_STICKY, NOTE_PALETTE, noteColor, noteStroke } from '../lib/notes.ts';
 import { shapeFill } from '../lib/note-look.ts';
@@ -415,6 +418,31 @@ function CutOutMenu({ ctx, board, item, single }: { ctx: StripContext; board: st
       </ChromeMenuItem>
       <ChromeMenuItem icon={<Paintbrush {...SMALL} />} disabled={!tools.editable} onSelect={() => tools.brush('restore')}>
         {PICTURE_WORDS.restore}
+      </ChromeMenuItem>
+      {tools.original ? (
+        <ChromeMenuItem icon={<RotateCcw {...SMALL} />} disabled={!tools.editable} onSelect={tools.reset}>
+          {PICTURE_WORDS.resetOriginal}
+        </ChromeMenuItem>
+      ) : null}
+    </ChromeMenu>
+  );
+}
+
+/** Cut out for a picture placed on the canvas: Remove background and Reset to original. */
+function NoteCutOutMenu({ id, readOnly }: { id: string; readOnly: boolean }) {
+  const tools = useNotePictureTools(id, readOnly);
+  return (
+    <ChromeMenu
+      side="bottom"
+      tip={{ label: PICTURE_WORDS.cutOut, side: 'top' }}
+      trigger={
+        <ChromeButton aria-label={PICTURE_WORDS.cutOut} disabled={!tools.editable}>
+          <Scissors {...ICON} />
+        </ChromeButton>
+      }
+    >
+      <ChromeMenuItem icon={<Wand2 {...SMALL} />} disabled={!tools.canAsk} description={tools.askHint} onSelect={tools.removeBackground}>
+        {tools.waiting ? PICTURE_WORDS.removingBackground : PICTURE_WORDS.removeBackground}
       </ChromeMenuItem>
       {tools.original ? (
         <ChromeMenuItem icon={<RotateCcw {...SMALL} />} disabled={!tools.editable} onSelect={tools.reset}>
@@ -1327,6 +1355,50 @@ function LockButton({ readOnly, last = false }: { readOnly: boolean; last?: bool
   );
 }
 
+/** Tweaks beside one element: up to three to put on, and the way to the Tweaks tab (hidden while it shows). */
+function TweaksChip({ board, item }: { board: string; item: ElementSelection }) {
+  const source = useDocument((s) => s.boards[board]?.source ?? null);
+  const showing = useView((s) => s.panelOpen && s.panel === 'tweaks');
+  const coarse = useCoarsePointer();
+  useTweaks((s) => s.kept);
+  const element = useMemo(() => (source ? resolveElement(templateOf(source), item.tid, item.path) : null), [source, item.tid, item.path]);
+  if (showing || !element || !canTakeTools(element)) return null;
+  const target = { board, tid: item.tid, path: item.path };
+  const applied = toolsOn(element);
+  const open = () => useView.getState().setPanel('tweaks', true);
+  return (
+    <>
+      <Group>
+        {coarse
+          ? null
+          : suggestedTweaks(element).map((recipe) => {
+              const on = applied.some((tool) => tool.recipe.name === recipe.name);
+              return (
+                <StripButton
+                  key={recipe.name}
+                  data-tweak-suggested=""
+                  tip={whyOf(recipe) || recipe.name}
+                  aria-label={on ? `${recipe.name}, in use` : recipe.name}
+                  square={false}
+                  // Not a toggle: pressed again, it opens the Tweaks tab, where the tweak is changed or removed.
+                  className={cn('px-2 text-[12px]', on && 'bg-chrome-pressed text-chrome-pressed-fg hover:bg-chrome-pressed')}
+                  onClick={() => {
+                    if (on || takeRecipe(target, recipe)) open();
+                  }}
+                >
+                  {recipe.name}
+                </StripButton>
+              );
+            })}
+        <StripButton tip="Tweaks" aria-label="Tweaks" data-tweaks-open="" onClick={open}>
+          <SlidersHorizontal {...ICON} />
+        </StripButton>
+      </Group>
+      <FoldDivider />
+    </>
+  );
+}
+
 /** Starts a comment on the selection; shown only to people who can comment. */
 function CommentButton({ tip }: { tip: string }) {
   const available = useComments((s) => s.available);
@@ -1994,6 +2066,7 @@ export function NoteBar({ box, id }: { box: SelectionBarBox; id: string }) {
             <>
               <Group>
                 <NoteCropButton id={id} note={note} readOnly={readOnly} />
+                <NoteCutOutMenu id={id} readOnly={readOnly} />
               </Group>
               {padlock || tail ? <FoldDivider /> : null}
             </>
@@ -2180,6 +2253,7 @@ function ElementsBar({ box }: { box: SelectionBarBox }) {
         <FoldToolbar aria-label="Selection" data-focus-region="selection" rowClassName="gap-1 p-1" fold foldKey={key} placed={barSide(box)} limit={place.limit}>
           {aligning ? <AlignItemsPopup count={items.length} /> : null}
           {scaling || editing ? null : <LockButton readOnly={readOnly} />}
+          {scaling || editing || readOnly || items.length !== 1 || variant === 'import' || variant === 'vector' ? null : <TweaksChip board={board} item={first} />}
           {scaling ? (
             <ScaleStrip />
           ) : variant === 'import' ? (

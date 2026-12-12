@@ -34,6 +34,8 @@ import { HoverLink } from './HoverLink.tsx';
 import { linkAround } from '../lib/hover-link.ts';
 import { templateOf } from '../services/agent.ts';
 import { NoteBar, NoteTypingBar, SelectionBar } from './SelectionBar.tsx';
+import { HANDLE_ROOM, useHandledTableRect } from './TableHandles.tsx';
+import { tableBarBox } from '../lib/table-bar.ts';
 import { useScale } from '../services/scale.ts';
 import { viewportSize } from '../services/viewport.ts';
 import { boardTakesPart, elementGroupsOf, elementsIn, selectedBoardsOf, selectedNotesOf } from '../lib/selection.ts';
@@ -301,6 +303,12 @@ function SelectionOverlay({ engine }: { engine: boolean }) {
 
   const camera = useLiveCamera(Boolean(hoverObject || hoverBoxes.length || selectedBoxes.length || objects.length));
   const elementBoxesOnScreen = selectedBoxes.map((rect) => projectBox(camera, rect));
+  // A selected table cell: the bar stands clear of the table and its row and column handles.
+  const handledTable = useHandledTableRect();
+  const elementBarBox =
+    elementBoxesOnScreen[0] && handledTable && elementBoxesOnScreen.length === 1
+      ? tableBarBox(elementBoxesOnScreen[0], projectBox(camera, handledTable), { above: HANDLE_ROOM, below: HANDLE_ROOM })
+      : elementBoxesOnScreen[0];
   const objectBoxes = objects.map(({ rect, ...object }) => ({ ...object, box: projectBox(camera, rect) }));
 
   const hoveredObjectIsSelected = hoverObject?.board !== undefined
@@ -397,7 +405,7 @@ function SelectionOverlay({ engine }: { engine: boolean }) {
       {elementBoxesOnScreen[0] && !readOnly && (!panelOpen || scaling || selection.kind === 'mixed') ? (
         // Hidden while the camera moves: it does not scale with the canvas.
         <div data-camera-bound="">
-          <SelectionBar box={elementBoxesOnScreen[0]} />
+          <SelectionBar box={elementBarBox!} />
         </div>
       ) : null}
 

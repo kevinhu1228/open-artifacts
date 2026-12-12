@@ -75,6 +75,9 @@ export const GROUP_FRAGMENT = /^#group=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
 /** A page of a whiteboard: `#page-<page id>`. The board opens that page when opened at this fragment. */
 export const BOARD_PAGE_FRAGMENT = /^#page-[a-z][a-z0-9]{0,23}$/;
 
+/** A readable place on a design canvas: `#page-<id>`, `#artboard-<name>` or `#play-<name>`, the name encoded. */
+export const DESIGN_PLACE_FRAGMENT = /^#(?:page|artboard|play)-[^=&#\s]{1,400}$/;
+
 /** A moment of a motion film: `#t<seconds>`, or `#watch-t<seconds>` to watch from there. The film opens at it. */
 export const MOMENT_FRAGMENT = /^#(?:watch-)?t\d{1,6}(?:\.\d{1,3})?$/;
 
@@ -461,6 +464,8 @@ export type PageToShell =
   | { openArtifacts: 'copy_group_link'; group: string }
   /** Copy the link to a page of a whiteboard or design canvas (the Shell's address at `#page-<id>`). */
   | { openArtifacts: 'copy_board_page_link'; page: string }
+  /** Copy the link to a place on a design canvas (the Shell's address at a {@link DESIGN_PLACE_FRAGMENT}). */
+  | { openArtifacts: 'copy_design_place_link'; hash: string }
   /** Copy the link to a moment of a motion film (the Shell's address at a {@link MOMENT_FRAGMENT}). */
   | { openArtifacts: 'copy_moment_link'; hash: string }
   /** Where a motion film is: `#watch` while watching, `''` otherwise (the address then drops a film place). */

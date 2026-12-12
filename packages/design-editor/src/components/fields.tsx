@@ -8,7 +8,7 @@ import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown, Palette } from 'lucide-react';
 import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { cn, isComposingKey, useSelectAnnouncement } from '@openartifactsai/ui';
+import { cn, isComposingKey, useSelectAnnouncement, type SliderLook } from '@openartifactsai/ui';
 import { historyKeyOf, stepLength } from '../lib/field-keys.ts';
 import { DESIGN_ENTRY_WORDS, refusesKey, settleField, stepField, type NumberFieldRule } from '../lib/number-field.ts';
 import { announce } from '../services/announce.ts';
@@ -622,3 +622,11 @@ export function useDragResize(onMove: (delta: { dx: number; dy: number }) => voi
     },
   };
 }
+
+/** The look a slider has in the panel. */
+export const PANEL_SLIDER: SliderLook = {
+  root: 'flex h-6 min-w-0 flex-1 items-center px-1 data-[disabled]:opacity-40',
+  track: 'h-[3px] w-full rounded-full bg-chrome-selected',
+  indicator: 'rounded-full bg-chrome-accent',
+  thumb: 'size-3.5 rounded-full bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.2)] outline-none focus-visible:outline-2 focus-visible:outline-[#257de0]',
+};

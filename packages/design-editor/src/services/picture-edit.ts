@@ -22,6 +22,8 @@ import { boardApi, frameOf } from './frames.ts';
 import { announce } from './announce.ts';
 import { currentViewContext, templateOf, useAgent } from './agent.ts';
 import { isElementLocked } from '../lib/locks.ts';
+import { isLockedObject } from '@openartifactsai/design-core';
+import { patchNote } from './video-note.ts';
 import {
   BRUSH_DEFAULT,
   CUTOUT_ATTRIBUTE,
@@ -124,10 +126,10 @@ export function isEditablePicture(src: string | undefined): src is string {
 }
 
 /** Reads the picture (and the original it was made from, when known) into working canvases. */
-async function prepare(board: string, src: string): Promise<Working> {
-  const shown = await loadImage(pictureUrl(board, src));
+async function prepare(locate: (src: string) => string, src: string): Promise<Working> {
+  const shown = await loadImage(locate(src));
   const remembered = originalOf(src);
-  const first = remembered ? await loadImage(pictureUrl(board, remembered)).catch(() => null) : null;
+  const first = remembered ? await loadImage(locate(remembered)).catch(() => null) : null;
   const base = first ?? shown;
   const scale = workingScale(base.naturalWidth, base.naturalHeight);
   const width = Math.max(1, Math.round(base.naturalWidth * scale));
@@ -183,7 +185,7 @@ export async function startBrush(target: Omit<PictureTarget, 'src'>, mode: Brush
     return;
   }
   try {
-    working = await prepare(target.board, src);
+    working = await prepare((s) => pictureUrl(target.board, s), src);
   } catch {
     refuse();
     return;
@@ -368,7 +370,7 @@ async function applyCutout(target: PictureTarget, text: string | undefined): Pro
   try {
     const outline = parseOutline(text);
     if (!outline) throw new Error('outline');
-    const pictures = await prepare(target.board, target.src);
+    const pictures = await prepare((s) => pictureUrl(target.board, s), target.src);
     keepInside(pictures, outline);
     const url = await uploadKept(pictures, editedName(target.src));
     if (!swapSource(target, url, (coalesce) => removeMark(coalesce))) throw new Error('moved');
@@ -382,11 +384,102 @@ async function applyCutout(target: PictureTarget, text: string | undefined): Pro
   }
 }
 
+/* ---------------------- pictures placed on the canvas --------------------- */
+
+/** A picture placed on the canvas, outside any artboard, shows at the editor's own address. */
+const noteUrl = (src: string): string => new URL(src, location.href).href;
+
+/** The picture of a note that Remove background and Reset to original can change; `null` for anything else. */
+function notePicture(id: string): { src: string } | null {
+  const note = useDocument.getState().canvas.notes[id];
+  if (!note || note.kind !== 'image' || note.video || !isEditablePicture(note.src)) return null;
+  return { src: note.src };
+}
+
+/** The request that asks the agent for the outline of a canvas picture's subject. */
+export function noteCutoutRequest(id: string, src: string): string {
+  return [
+    'Remove the background of one picture on this design canvas.',
+    `The picture is placed on the canvas itself, outside any artboard: it is the entry "${id}" of \`notes\` in project/canvas.json, and its src is below. Open that file and look at it (scaled to about 1024 px on its longer side is enough). An upload at /_blob/<id> is the file _blobs/<id>.<ext> in the artifact folder.`,
+    fenceUntrusted(src, { label: 'picture src' }),
+    'Find the main subject and what belongs with it (what it holds, wears or stands on). On that entry, and nowhere else, add ' +
+      `"cutout": "W H; x,y x,y …; x,y …", keeping its other keys: W and H are the size of the picture as you looked at it, then 40 to 60 points around the subject's outer edge in that size, then one ring of points for each hole through the subject. ` +
+      'Change nothing else and save. The open editor cuts the picture out along that outline, saves it as a new picture and removes the key. If the picture has no clear subject, say so instead.',
+  ].join('\n\n');
+}
+
+/** Asks the agent for the outline of a canvas picture's subject; the open editor cuts it out when it arrives. */
+export async function removeNoteBackground(id: string): Promise<void> {
+  const { agent } = session();
+  const picture = notePicture(id);
+  // A locked picture keeps its picture, as one in an artboard does.
+  if (!picture || isLockedObject(useDocument.getState().canvas.notes[id])) {
+    refuse();
+    return;
+  }
+  if (!agent) return;
+  let result;
+  try {
+    result = await agent.send({ title: PICTURE_WORDS.removeBackground, text: noteCutoutRequest(id, picture.src), context: { view: currentViewContext() } });
+  } catch (error) {
+    result = sendFailure(error);
+  }
+  if (result.status === 'failed') {
+    toast.add(agentResultMessage(result, 'this design', useAgent.getState().status));
+    return;
+  }
+  markCutoutAsked(picture.src, true);
+  usePictureEdit.setState({ asked: askedCutouts() });
+  announce(PICTURE_WORDS.removingBackground);
+}
+
+/** Points a canvas picture back at the original it was made from. */
+export function resetNoteToOriginal(id: string): void {
+  const picture = notePicture(id);
+  const original = picture ? originalOf(picture.src) : null;
+  if (!picture || !original) return;
+  if (isLockedObject(useDocument.getState().canvas.notes[id])) {
+    refuse();
+    return;
+  }
+  patchNote(id, { src: original, cutout: undefined }, 'Reset picture');
+  announce('Picture reset to its original.');
+}
+
+/** Cuts a canvas picture out along the outline the agent wrote: the new picture and the outline gone are one step. */
+async function applyNoteCutout(id: string, src: string, text: string): Promise<void> {
+  const key = `note\u0000${id}\u0000${src}`;
+  if (cutting.has(key)) return;
+  cutting.add(key);
+  markCutoutAsked(src, false);
+  usePictureEdit.setState({ asked: askedCutouts() });
+  try {
+    const outline = parseOutline(text);
+    if (!outline) throw new Error('outline');
+    const pictures = await prepare(noteUrl, src);
+    keepInside(pictures, outline);
+    const url = await uploadKept(pictures, editedName(src));
+    if (useDocument.getState().canvas.notes[id]?.src !== src) throw new Error('moved');
+    patchNote(id, { src: url, cutout: undefined }, PICTURE_WORDS.removeBackground);
+    rememberOriginal(url, pictures.originalRef);
+    announce('Background removed.');
+  } catch {
+    if (useDocument.getState().canvas.notes[id]?.cutout !== undefined) patchNote(id, { cutout: undefined });
+    toast.add({ title: PICTURE_WORDS.cutoutFailed });
+  } finally {
+    cutting.delete(key);
+  }
+}
+
 /** Looks for outlines on pictures this browser asked about. */
 function scanForCutouts(): void {
   const asked = askedCutouts();
   if (Object.keys(asked).length === 0) return;
-  const { boards } = useDocument.getState();
+  const { boards, canvas } = useDocument.getState();
+  for (const [id, note] of Object.entries(canvas.notes)) {
+    if (note.kind !== 'image' || note.video || typeof note.cutout !== 'string' || !note.src || !(note.src in asked)) continue;
+    void applyNoteCutout(id, note.src, note.cutout);
+  }
   for (const [board, entry] of Object.entries(boards)) {
     if (!entry?.source) continue;
     const model = templateOf(entry.source);
@@ -409,7 +502,7 @@ export function startPictureCutouts(): void {
   if (stopWatching) return;
   usePictureEdit.setState({ asked: askedCutouts() });
   stopWatching = useDocument.subscribe((state, before) => {
-    if (state.boards !== before.boards) scanForCutouts();
+    if (state.boards !== before.boards || state.canvas !== before.canvas) scanForCutouts();
   });
   // A picture whose wait ran out stops showing as waiting.
   setInterval(() => {

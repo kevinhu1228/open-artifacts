@@ -14,7 +14,8 @@ import { useDocument } from '../state/document.ts';
 import { templateOf, useAgent } from '../services/agent.ts';
 import { session } from '../services/session.ts';
 import { PICTURE_WORDS, originalOf, type BrushMode } from '../lib/picture-cut.ts';
-import { isEditablePicture, removeBackground, resetToOriginal, startBrush, usePictureEdit } from '../services/picture-edit.ts';
+import { isEditablePicture, removeBackground, removeNoteBackground, resetNoteToOriginal, resetToOriginal, startBrush, usePictureEdit } from '../services/picture-edit.ts';
+import { isLockedObject } from '@openartifactsai/design-core';
 
 /** How sliders look here (the Properties panel's slider look). */
 const SLIDER: SliderLook = {
@@ -103,6 +104,26 @@ export function usePictureTools(target: { board: string; tid: number; path: numb
     removeBackground: () => void removeBackground(target),
     brush: (mode: BrushMode) => void startBrush(target, mode),
     reset: () => resetToOriginal(target),
+  };
+}
+
+/** Remove background and Reset to original for a picture placed on the canvas (a note). */
+export function useNotePictureTools(id: string, blocked: boolean) {
+  const note = useDocument((s) => s.canvas.notes[id]);
+  const agent = useAgent((s) => s.status);
+  const asked = usePictureEdit((s) => s.asked);
+  const src = note?.kind === 'image' && !note.video ? note.src : undefined;
+  const editable = !blocked && !isLockedObject(note) && isEditablePicture(src);
+  const waiting = src !== undefined && src in asked;
+  const hasAgent = session().agent !== null && session().agent !== undefined;
+  return {
+    editable,
+    waiting,
+    original: src ? originalOf(src) : null,
+    canAsk: editable && hasAgent && agent.available && !waiting,
+    askHint: hasAgent && agent.available ? `Asks ${agent.name}` : 'No agent is connected',
+    removeBackground: () => void removeNoteBackground(id),
+    reset: () => resetNoteToOriginal(id),
   };
 }
 

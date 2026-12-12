@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { namesMissingArtboard, placeFromHash, placeSlug, type PlaceIndex } from '../src/lib/place-link.ts';
+import { artboardFragment, namesMissingArtboard, placeFromHash, placeSlug, type PlaceIndex } from '../src/lib/place-link.ts';
 
 const index: PlaceIndex = {
   pages: [{ id: 'flows', name: 'User Flows' }, { id: 'Home_2', name: 'Home' }],
@@ -58,6 +58,16 @@ describe('place links', () => {
     assert.equal(namesMissingArtboard('#page-nowhere', index), false);
     assert.equal(namesMissingArtboard('#artboard-', index), false);
     assert.equal(namesMissingArtboard('#page=flows', index), false);
+  });
+
+  it('links an artboard by its readable name, or by its whole path when the name fits another too', () => {
+    assert.equal(artboardFragment('screens/Sign In.dc.html', index), '#artboard-screens-sign-in');
+    assert.equal(artboardFragment('Checkout v2.dc.html', index, 'play'), '#play-checkout-v2');
+    const clash: PlaceIndex = { pages: [], boards: { 'Checkout v2.dc.html': {}, 'checkout-v2.dc.html': {} } };
+    const hash = artboardFragment('Checkout v2.dc.html', clash);
+    assert.equal(hash, '#artboard-Checkout%20v2.dc.html');
+    assert.deepEqual(placeFromHash(hash, clash), { kind: 'artboard', path: 'Checkout v2.dc.html' });
+    assert.equal(namesMissingArtboard(hash, clash), false);
   });
 
   it('leaves other addresses alone', () => {

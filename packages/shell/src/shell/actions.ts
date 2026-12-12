@@ -16,7 +16,7 @@ import {
   appendSent,
   askOpensByItself,
   deliveryOf,
-  designPageFragment,
+  designPlaceFragment,
   destinationRequest,
   devBoot,
   finishedBoot,
@@ -55,7 +55,7 @@ const bootOf = (): ShellBoot => {
 function shareFragment(boot: ShellBoot | null, fragment: string): string {
   if (boot?.type === 'docs' && DOC_FRAGMENT.test(fragment)) return fragment;
   if (boot?.type === 'sheets') return sheetPageFragment(fragment);
-  if (boot?.type === 'design') return designPageFragment(fragment);
+  if (boot?.type === 'design') return designPlaceFragment(fragment);
   return boot?.type === 'slides' && SLIDE_FRAGMENT.test(fragment) ? fragment : '';
 }
 

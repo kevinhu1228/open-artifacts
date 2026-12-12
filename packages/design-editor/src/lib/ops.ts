@@ -53,6 +53,7 @@ import { knownWords } from './text-edit.ts';
 import { lockSplices, withoutLocks } from './locks.ts';
 import { pageFillSplices, type PageFillEdit } from './page-fill.ts';
 import { PICTURE_SLOT_ATTRIBUTE, slotTakenBy } from './picture-slot.ts';
+import { toolSplices, type ToolsPlan } from './tweaks/apply.ts';
 
 /** Where an element sits in a template: both must agree for it to resolve. */
 export interface Address {
@@ -117,7 +118,9 @@ export type BoardOp =
   /** `rootCovers`: the root element covers the page, which shows its background (see page-fill.ts). */
   | { kind: 'pageFill'; edits: PageFillEdit[]; rootCovers?: boolean }
   /** The whole source replaced (restoring unsaved work): undoable, and replayed over remote changes as a whole. */
-  | { kind: 'source'; text: string };
+  | { kind: 'source'; text: string }
+  /** An element's tweaks written again (lib/tweaks/apply.ts): what they are, its measured box, a request to the agent. */
+  | { kind: 'tools'; target: Address; plan: ToolsPlan };
 
 /** The outcome of applying an operation. */
 export interface OpResult {
@@ -360,6 +363,12 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
         splices = unwrapElement(model, element);
         break;
       }
+      case 'tools': {
+        const element = resolveElement(model, op.target.tid, op.target.path);
+        if (!element) return null;
+        splices = toolSplices(model, element, op.plan);
+        break;
+      }
       case 'pageFill': {
         const fill = pageFillSplices(model, op.edits, { rootCovers: op.rootCovers });
         if (!fill) return null;
@@ -382,7 +391,7 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
   const template = applySplices(model.text, splices);
   const after = parseTemplate(template);
   let created =
-    op.kind === 'style' || op.kind === 'styles' || op.kind === 'attr' || op.kind === 'lock' || op.kind === 'text' || op.kind === 'importText' || op.kind === 'pageFill'
+    op.kind === 'style' || op.kind === 'styles' || op.kind === 'attr' || op.kind === 'lock' || op.kind === 'text' || op.kind === 'importText' || op.kind === 'pageFill' || op.kind === 'tools'
       ? []
       : elementsStartingIn(after, insertedRanges(splices)).filter((address) => !inHelmet(after.elements[address.tid]));
   if (op.kind === 'richText') {

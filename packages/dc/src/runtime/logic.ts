@@ -20,6 +20,8 @@ export type TemplateRenderer = (values: Record<string, unknown>, logic: MountHol
 export interface LogicBaseOptions {
   /** The logic replaces an earlier one: a component waits for failing imports before it mounts. */
   remade?: boolean;
+  /** Called after each draw of a component is in the page (mounted or updated, held or not). */
+  onDraw?(): void;
 }
 
 type Lifecycle = ((...args: unknown[]) => void) | undefined;
@@ -36,7 +38,7 @@ export type DCLogicClass = new (props: Record<string, unknown>) => DCLogicInstan
  * Creates the `DCLogic` base for one artboard. The renderer is read on every
  * render, so a template change shows without remounting (state survives).
  */
-export function createLogicBase(getRenderer: () => TemplateRenderer, { remade = false }: LogicBaseOptions = {}): DCLogicClass {
+export function createLogicBase(getRenderer: () => TemplateRenderer, { remade = false, onDraw }: LogicBaseOptions = {}): DCLogicClass {
   class DCLogic extends ReactComponent<Record<string, unknown>, Record<string, unknown>> implements MountHolder {
     override state: Record<string, unknown> = {};
     /** Imports in the content that are failing now. */
@@ -62,8 +64,13 @@ export function createLogicBase(getRenderer: () => TemplateRenderer, { remade = 
         this.#owed = false;
         didMount?.call(this);
       };
-      self.componentDidMount = mount;
+      // The page is marked first: the author's code may measure what the components drew.
+      self.componentDidMount = (): void => {
+        onDraw?.();
+        mount();
+      };
       self.componentDidUpdate = (...args: unknown[]): void => {
+        onDraw?.();
         if (this.#owed) mount();
         else didUpdate?.apply(this, args);
       };

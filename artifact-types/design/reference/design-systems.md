@@ -132,7 +132,13 @@ alone is then what you read and install.
    of its `style="…"`, the box around the component honours `position`,
    `top`/`right`/`bottom`/`left`/`inset`, `width`, `height`, `z-index` and
    `transform` and nothing else: wrap it in a `<div>` for flex sizing,
-   margins, a grid cell or a min or max size. A system whose
+   margins, a grid cell or a min or max size. A component placed
+   straight inside another (the nearest element above it, past `sc-if`
+   and `sc-for`, is an `x-import`) has no box when its `style` holds
+   only `width` and `height`: it is drawn as its own root element at
+   that size, so the outer component lays it out as one of its own
+   children (a button in a toolbar's flex row, a card in a grid). Any
+   other style keeps the box. A system whose
    components need a provider gets the artboard's content wrapped in it —
    CDS: everything inside
    `<x-import component-from-global-scope="Cds.CdsRoot">…</x-import>` (tokens

@@ -17,6 +17,8 @@
 
 import { FontSizes } from './FontSizes.tsx';
 import { TweakAsk } from './TweakAsk.tsx';
+import { ElementTweaks } from './ElementTweaks.tsx';
+import { boardTweaks } from '../services/tweaks.ts';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import {
   AlignCenter,
@@ -51,6 +53,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   attributeValue,
   elementKind,
+  elementLabel,
   elementPath,
   hasDynamicStyle,
   parseDcDocument,
@@ -107,6 +110,7 @@ import { loneShapeOf } from '../lib/lone-shape.ts';
 import { removeFill } from '../services/paint.ts';
 import { boardBackgrounds, PAGE_UNREADABLE, setBoardBackground } from '../services/properties.ts';
 import {
+  PANEL_SLIDER,
   PButton,
   PColor,
   PIconButton,
@@ -966,13 +970,6 @@ function BorderRows({ ctx }: { ctx: ElementContext }) {
   );
 }
 
-/** The look a slider has in the panel. */
-const PANEL_SLIDER: SliderLook = {
-  root: 'flex h-6 min-w-0 flex-1 items-center px-1 data-[disabled]:opacity-40',
-  track: 'h-[3px] w-full rounded-full bg-chrome-selected',
-  indicator: 'rounded-full bg-chrome-accent',
-  thumb: 'size-3.5 rounded-full bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.2)] outline-none focus-visible:outline-2 focus-visible:outline-[#257de0]',
-};
 
 /** A drag's edits share one key, so the drag is one undo step. */
 let dragSerial = 0;
@@ -2119,23 +2116,58 @@ function TweakControl({ board, name, spec, value }: { board: string; name: strin
   }
 }
 
+/** The element tweaks on an artboard, each a way to its element. */
+function BoardTweakList({ board, source }: { board: string; source: string }) {
+  const listed = useMemo(() => boardTweaks(board), [board, source]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!listed.length) return null;
+  const model = templateOf(source);
+  return (
+    <div data-board-tweaks="">
+      <PSection title="On this artboard">
+        <div className="flex flex-col items-start gap-0.5">
+          {listed.flatMap(({ address, names }) => {
+            const element = resolveElement(model, address.tid, address.path);
+            const where = element ? (elementLabel(element) ?? describeElement(element).name) : '';
+            return names.map((name, at) => (
+              <button
+                key={`${address.tid}:${at}`}
+                type="button"
+                className="flex max-w-full items-center gap-2 rounded-[6px] px-1.5 py-1 text-left text-[12px] text-chrome-fg hover:bg-chrome-hover"
+                onClick={() => useView.getState().select({ kind: 'elements', board, items: [{ ...address, instance: 0 }] })}
+              >
+                <span className="shrink-0">{name}</span>
+                <span className="min-w-0 truncate text-chrome-muted">{where}</span>
+              </button>
+            ));
+          })}
+        </div>
+      </PSection>
+    </div>
+  );
+}
+
 function TweaksBody() {
   const board = useTweakBoard();
   const source = useDocument((s) => (board ? (s.boards[board]?.source ?? null) : null));
   const readOnly = useDocument((s) => s.readOnly);
   const overrides = useView((s) => (board ? s.overrides[board] : undefined));
+  const selection = useView((s) => s.selection);
   const doc = useMemo(() => (source ? parseDcDocument(source) : null), [source]);
 
   const empty = (text: string) => <div className="px-6 py-10 text-center text-[11.5px] leading-[1.5] text-chrome-muted">{text}</div>;
   if (!board) return empty('Select an artboard to see its tweakable controls.');
   if (!doc) return null;
-  if (doc.propsError) return <PNote className="text-danger">{doc.propsError}</PNote>;
+  // One element selected: its own tweaks come first, above the artboard's.
+  const item = selection.kind === 'elements' && selection.board === board && selection.items.length === 1 && !readOnly ? selection.items[0]! : null;
+  const seat = item ? <ElementTweaks key={`${item.tid}:${item.path.join('.')}`} target={{ board, tid: item.tid, path: item.path }} /> : null;
+  if (doc.propsError) return <>{seat}<PNote className="text-danger">{doc.propsError}</PNote></>;
   const entries = tweakEntries(doc.props);
   if (!entries.length) {
     return (
       <>
-        <TweakAsk disabled={readOnly} />
-        {empty('This design has no tweaks yet. Ask the agent in chat to add some, and they show up here.')}
+        {seat ?? <TweakAsk disabled={readOnly} />}
+        {seat ? null : <BoardTweakList board={board} source={source!} />}
+        {seat ? null : empty('This design has no tweaks yet. Ask the agent in chat to add some, and they show up here.')}
       </>
     );
   }
@@ -2147,7 +2179,8 @@ function TweaksBody() {
   const changed = Boolean(overrides && Object.keys(overrides).length > 0);
   return (
     <div className="flex min-h-full flex-col">
-      <TweakAsk disabled={readOnly} />
+      {seat ?? <TweakAsk disabled={readOnly} />}
+      {seat ? <div className="border-t border-chrome-sep px-3 pt-3 text-[11px] font-medium text-chrome-muted">Whole artboard</div> : null}
       <div className="flex-1">
         {[...groups].map(([section, list]) => (
           <PSection key={section || '_'} title={section || undefined}>
@@ -2158,6 +2191,7 @@ function TweaksBody() {
             ))}
           </PSection>
         ))}
+        {seat ? null : <BoardTweakList board={board} source={source!} />}
       </div>
       <div className="sticky bottom-0 flex justify-end gap-1.5 border-t border-chrome-sep bg-chrome px-2 py-3">
         <PButton disabled={!changed} onClick={() => useView.getState().clearOverrides(board)}>

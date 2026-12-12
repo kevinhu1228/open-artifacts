@@ -90,6 +90,8 @@ export interface ShellConnection {
   copyGroupLink(group: string): void;
   /** Has the Shell copy the link to a page of a whiteboard or a design canvas (its address at `#page-<id>`). */
   copyBoardPageLink(page: string): void;
+  /** Has the Shell copy the link to a place on a design canvas: `#page-<id>`, `#artboard-<name>` or `#play-<name>`. */
+  copyDesignPlaceLink(hash: string): void;
   /** Has the Shell copy the link to a moment of a film (its address at `#t<seconds>`). */
   copyMomentLink(hash: string): void;
   /** Says where a film is, `#watch` or `''`, so a reload or a copied address opens it the same way. */
@@ -271,6 +273,9 @@ export function connectShell(): ShellConnection | null {
     },
     copyBoardPageLink(page) {
       post({ openArtifacts: 'copy_board_page_link', page });
+    },
+    copyDesignPlaceLink(hash) {
+      post({ openArtifacts: 'copy_design_place_link', hash });
     },
     copyMomentLink(hash) {
       post({ openArtifacts: 'copy_moment_link', hash });

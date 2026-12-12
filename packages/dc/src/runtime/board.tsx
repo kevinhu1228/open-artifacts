@@ -32,6 +32,8 @@ import type {
 import { TextEditor, textNodeAt } from './text-edit.ts';
 import { guardFocus } from './focus-guard.ts';
 import { createLogicBase, evaluateLogic, type DCLogicClass, type MountHolder, type TemplateRenderer } from './logic.ts';
+import { MountMarker } from './mount-marks.ts';
+import { elementsFor, idsOf, isMount, standsFor, stripMarks } from '../mounts.ts';
 
 /** Deepest chain of nested `<dc-import>`s. */
 const MAX_IMPORT_DEPTH = 8;
@@ -230,6 +232,8 @@ class Board implements BoardApi {
   private booted = false;
   private readonly text = new TextEditor((event) => this.report(event));
   private previews = new Map<number, { element: HTMLElement; style: string | null }[]>();
+  /** Marks the elements of components drawn without a box. */
+  private readonly marks: MountMarker;
 
   constructor(private readonly boot: BoardBoot) {
     this.overrides = { ...(boot.props ?? {}) };
@@ -241,6 +245,7 @@ class Board implements BoardApi {
     this.root = createRoot(container, {
       onUncaughtError: (error) => this.addRenderError('render', error),
     });
+    this.marks = new MountMarker(this.root, { skip: (element) => [...this.previews.values()].some((list) => list.some((entry) => entry.element === element)) });
     this.installEvents();
     this.setSource(boot.source);
   }
@@ -271,7 +276,7 @@ class Board implements BoardApi {
     rendererRef.current = (values, logic) => renderTemplate(unit.model, values, this.host(unit, depth, logic));
 
     if (scriptChanged) {
-      const Base = createLogicBase(() => rendererRef.current, { remade: previous !== null });
+      const Base = createLogicBase(() => rendererRef.current, { remade: previous !== null, onDraw: () => this.marks.afterDraw() });
       try {
         unit.Logic = doc.script ? evaluateLogic(doc.script.body.text, Base, React, path) : Base;
       } catch (error) {
@@ -289,6 +294,8 @@ class Board implements BoardApi {
       holder,
       head: document.head,
       stamp: depth === 0,
+      directMounts: this.marks.available,
+      redraw: holder ? () => (holder as unknown as ReactComponent).forceUpdate() : undefined,
       streaming: false,
       importComponent: (name) => this.importComponent(unit, name, depth),
       globalComponent: (path) => this.globalComponent(path),
@@ -512,9 +519,23 @@ class Board implements BoardApi {
     return { width: Math.ceil(doc.scrollWidth), height: Math.ceil(doc.scrollHeight) };
   }
 
-  /** Instances of a template node in document order. */
+  /** Instances of a template node in document order (a component drawn without a box: its root). */
   private instances(tid: number): HTMLElement[] {
-    return Array.from(document.querySelectorAll<HTMLElement>(`[${TID_ATTRIBUTE}="${tid}"]`));
+    return elementsFor<HTMLElement>(document, tid);
+  }
+
+  /**
+   * What the box around an import would compute, for the root of a component drawn without one: the editor lays out
+   * and moves the import, not the component's own element.
+   */
+  private asImport(element: HTMLElement, tid: number, computed: Record<string, string>): Record<string, string> {
+    if (!isMount(element) || !idsOf(element).includes(tid)) return computed;
+    const box = this.marks.boxOf(element) ?? null;
+    const out = { ...computed };
+    if ('display' in out) out.display = box ? 'block' : 'contents';
+    if ('position' in out) out.position = typeof box?.position === 'string' ? box.position : 'static';
+    for (const side of ['top', 'right', 'bottom', 'left']) if (side in out) out[side] = 'auto';
+    return out;
   }
 
   /**
@@ -526,7 +547,9 @@ class Board implements BoardApi {
    * unstamped, so it resolves to the import as a whole.
    */
   private owner(node: Element | null): HTMLElement | null {
-    return node?.closest<HTMLElement>(`[${TID_ATTRIBUTE}]`) ?? null;
+    // The letters of a word a tweak split are part of their text: a pick on one lands on the text.
+    const word = node?.closest('[data-tool-word]');
+    return (word ? word.parentElement : node)?.closest<HTMLElement>(`[${TID_ATTRIBUTE}]`) ?? null;
   }
 
   private rectOf(element: Element): BoardRect {
@@ -594,14 +617,21 @@ class Board implements BoardApi {
       start = null;
       for (const hit of document.elementsFromPoint(x, y)) {
         const owner = this.owner(hit);
-        if (owner && !skipped.has(Number(owner.getAttribute(TID_ATTRIBUTE)))) {
+        if (owner && !idsOf(owner).every((tid) => skipped.has(tid))) {
           start = owner;
           break;
         }
       }
     }
     for (let element = start; element; element = this.owner(element.parentElement)) {
-      out.push(this.toPick(element));
+      // A component's root stands for each import it is the root of, innermost first, like nested boxes.
+      const ids = idsOf(element);
+      if (ids.length < 2) {
+        out.push(this.toPick(element));
+        continue;
+      }
+      const rect = this.rectOf(element);
+      for (const tid of ids.toReversed()) out.push({ tid, rect, instance: Math.max(0, this.instances(tid).indexOf(element)) });
     }
     return out;
   }
@@ -632,9 +662,11 @@ class Board implements BoardApi {
       const stamp = `[${TID_ATTRIBUTE}="${layer.tid}"]`;
       return `${stamp}:nth-child(${layer.at} of ${stamp})`;
     });
-    if (layers.at(-1)?.tid !== tid) path.push(`[${TID_ATTRIBUTE}="${tid}"]`);
-    const matches = document.querySelectorAll(path.join(' '));
-    return matches.length === 1 ? this.rectOf(matches[0]!) : null;
+    const at = `:is(${standsFor(tid)})`;
+    // The node is in the last row's copy, or is that copy itself (a component's root standing for several imports).
+    const selectors = layers.at(-1)?.tid === tid ? [path.join(' ')] : [[...path, at].join(' '), ...(path.length ? [`${path.join(' ')}${at}`] : [])];
+    const matches = new Set(selectors.flatMap((selector) => Array.from(document.querySelectorAll(selector))));
+    return matches.size === 1 ? this.rectOf([...matches][0]!) : null;
   }
 
   importValues(name: string, props: Record<string, unknown>): Record<string, unknown> | null {
@@ -655,8 +687,9 @@ class Board implements BoardApi {
     const element = this.instances(tid)[0];
     if (!element) return null;
     const style = getComputedStyle(element);
-    const computed: Record<string, string> = {};
+    let computed: Record<string, string> = {};
     for (const name of INSPECTED) computed[name] = style.getPropertyValue(name);
+    computed = this.asImport(element, tid, computed);
     const vars: Record<string, string> = {};
     const authored = element.getAttribute('style') ?? '';
     for (let at = authored.indexOf('var('); at >= 0; at = authored.indexOf('var(', at + 4)) {
@@ -665,7 +698,7 @@ class Board implements BoardApi {
     }
     return {
       tid,
-      tag: element.tagName.toLowerCase(),
+      tag: isMount(element) && idsOf(element).includes(tid) ? 'div' : element.tagName.toLowerCase(),
       rect: this.rectOf(element),
       computed,
       vars,
@@ -734,7 +767,7 @@ class Board implements BoardApi {
     const parent = there.parent === null ? document.querySelector<HTMLElement>('[data-dc-root]') : (this.instances(there.parent)[0] ?? null);
     if (!parent) return null;
     const copy = element.cloneNode(false) as HTMLElement;
-    copy.removeAttribute(TID_ATTRIBUTE);
+    stripMarks(copy);
     if (element.firstChild) copy.appendChild(document.createTextNode('x'));
     copy.style?.setProperty('transition', 'none', 'important');
     copy.style?.setProperty('animation', 'none', 'important');
@@ -768,7 +801,7 @@ class Board implements BoardApi {
       const element = this.instances(tid)[0];
       if (!element) return null;
       const style = getComputedStyle(element);
-      const computed = readMeasured(style);
+      const computed = this.asImport(element, tid, readMeasured(style));
       let transformed = false;
       for (let up = element.parentElement; up && up !== container; up = up.parentElement) if (turnsOrScales(getComputedStyle(up))) transformed = true;
       // The box before its own transform: its layout size around the centre a
@@ -836,7 +869,11 @@ class Board implements BoardApi {
       }
       this.previews.delete(tid);
     }
-    if (!style) return;
+    if (!style) {
+      // The sizes the previewed elements were given come back.
+      this.marks.mark();
+      return;
+    }
     const elements = this.instances(tid);
     this.previews.set(tid, elements.map((element) => ({ element, style: element.getAttribute('style') })));
     for (const element of elements) for (const [name, value] of Object.entries(style)) element.style.setProperty(name, value);

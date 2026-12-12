@@ -199,7 +199,8 @@ export async function replacePicture(id: string, file: File): Promise<void> {
   }
   const picture = await uploadPicture(file, (why) => `The picture was not replaced: ${why}.`);
   if (!picture || !useDocument.getState().canvas.notes[id]) return;
-  patchNote(id, { src: picture.url, alt: file.name, crop: undefined }, MEDIA_UNDO.picture);
+  // A new picture drops an outline the agent wrote for the old one.
+  patchNote(id, { src: picture.url, alt: file.name, crop: undefined, cutout: undefined }, MEDIA_UNDO.picture);
   announce(MEDIA_MESSAGES.pictureReplaced);
 }
 

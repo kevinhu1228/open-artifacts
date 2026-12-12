@@ -31,6 +31,7 @@ import {
   withBrief,
   ownerState,
   pageAddress,
+  designPlaceFragment,
   pageOriginOf,
   panelOf,
   parseSent,
@@ -122,6 +123,14 @@ describe('shell model', () => {
     }
     assert.equal(new URL(pageAddress(boot, address + '#page=review&x=1')!).hash, '#page=review');
     assert.equal(new URL(pageAddress(boot, address + '#artboard-a=b')!).hash, '');
+  });
+
+  it('keeps a design place link in a link given out, and only the page of any other fragment', () => {
+    for (const hash of ['#page-review', '#page-Page%201', '#artboard-screens-sign-in', '#play-main']) assert.equal(designPlaceFragment(hash), hash);
+    assert.equal(designPlaceFragment('#page=review'), '#page=review');
+    assert.equal(designPlaceFragment('#page=review&x=1'), '#page=review');
+    assert.equal(designPlaceFragment('#artboard-a=b'), '');
+    assert.equal(designPlaceFragment('#comment-1'), '');
   });
 
   it('hands a sheet the page of a sheet link, with the cells it points at', () => {

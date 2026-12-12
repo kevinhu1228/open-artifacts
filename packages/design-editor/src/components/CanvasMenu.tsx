@@ -42,7 +42,7 @@ import { groupSelection, ungroupMenuRefusal, ungroupSelection } from '../service
 import { resolveElement } from '@openartifactsai/dc';
 import { templateOf } from '../services/agent.ts';
 import { describeElement } from '../lib/outline.ts';
-import { copyPageLink, linkablePage } from '../services/page-link.ts';
+import { ARTBOARD_LINK_ONE, copyArtboardLink, copyPageLink, currentArtboard, linkablePage } from '../services/page-link.ts';
 import { usePathEdit } from '../services/path-edit.ts';
 import { CROP_MESSAGES } from '../lib/note-crop.ts';
 
@@ -284,6 +284,8 @@ function MenuItems() {
   const blocked = readOnly || Boolean(lockedWhy);
   // One artboard: its title can be renamed in place. A piece has no title on the canvas: the layers list renames it.
   const loneBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0]! : null;
+  // Artboards a link can go to: the selected ones, or the one the selected elements are in.
+  const linkBoards = selection.kind === 'elements' ? [selection.board] : selection.kind === 'objects' ? selection.boards : [];
   const loosePiece = loneBoard !== null && Boolean(useDocument.getState().canvas.boards[loneBoard]?.frameless);
   // With an unlocked artboard selected, restacking and moving to another page share a Move submenu.
   const movable = objects && !readOnly && canMoveToPage();
@@ -300,7 +302,16 @@ function MenuItems() {
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         Copy
       </ChromeMenuItem>
-      {objects && linkablePage() ? (
+      {linkBoards.length ? (
+        <ChromeMenuItem
+          shortcut={linkBoards.length === 1 && currentArtboard()?.path === linkBoards[0] ? '⌥⌘L' : undefined}
+          disabled={linkBoards.length > 1}
+          title={linkBoards.length > 1 ? ARTBOARD_LINK_ONE : undefined}
+          onSelect={() => void copyArtboardLink(linkBoards[0]!)}
+        >
+          Copy link to artboard
+        </ChromeMenuItem>
+      ) : objects && linkablePage() ? (
         <ChromeMenuItem shortcut="⌥⌘L" onSelect={() => void copyPageLink()}>
           Copy link to page
         </ChromeMenuItem>

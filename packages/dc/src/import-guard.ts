@@ -66,6 +66,8 @@ export interface ImportGuardProps {
   onError?(message: string, failing: boolean): void;
   /** The component whose content this is, told whether it fails (it waits for it to mount). */
   holder?: MountHolder;
+  /** Told when it catches a failure (components drawn without boxes inside it fall back to boxes). */
+  onCrash?(): void;
   children: ReactNode;
 }
 
@@ -86,6 +88,7 @@ export class ImportGuard extends Component<ImportGuardProps, GuardState> {
 
   override componentDidCatch(error: unknown, info: ErrorInfo): void {
     console.error(`${this.props.label} could not draw:`, error, info.componentStack ?? '');
+    this.props.onCrash?.();
   }
 
   override componentDidMount(): void {

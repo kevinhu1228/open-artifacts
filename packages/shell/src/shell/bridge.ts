@@ -37,7 +37,7 @@
  */
 
 import { copyGivenLink, frameDenied } from './actions.ts';
-import { BOARD_PAGE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, HOST_PROTOCOL, MOMENT_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, DESIGN_PLACE_FRAGMENT, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, HOST_PROTOCOL, MOMENT_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
 import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
 import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
@@ -419,6 +419,11 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       } else if (store.boot?.type === 'design' && typeof message.page === 'string' && message.page.length > 0 && message.page.length <= 200) {
         // A design page's id is any text: the link carries it encoded (the canvas reads `#page-<id>`).
         void copyGivenLink('#page-' + encodeURIComponent(message.page));
+      }
+      break;
+    case 'copy_design_place_link':
+      if (store.boot?.type === 'design' && typeof message.hash === 'string' && DESIGN_PLACE_FRAGMENT.test(message.hash)) {
+        void copyGivenLink(message.hash);
       }
       break;
     case 'copy_moment_link':
