@@ -1,14 +1,13 @@
 /**
  * Copying words that hold pending suggestions: the clipboard gets the document as it stands until they are decided.
  * Words a suggestion adds are left out, words it crosses out go as plain words, and blocks lose the suggestion they
- * were part of. Only a copy or a cut does this; a drag moves what it holds. With nothing but suggested words selected,
+ * were part of. Only a copy does this; a cut or a drag takes what it holds. With nothing but suggested words selected,
  * nothing is copied.
  */
 import { Fragment, type Node as PMNode, Slice } from 'prosemirror-model';
 import { Plugin } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { isSuggestionMark } from '../editor/schema.ts';
-import { suggestingNow } from './mode.ts';
 import { showNotice } from './store.ts';
 
 export const COPY_WORDS = {
@@ -66,38 +65,37 @@ export function standingCopy(slice: Slice): StandingCopy {
   });
   const content = Fragment.from(children);
   const open = Slice.maxOpen(content);
-  const cut = new Slice(content, Math.min(slice.openStart, open.openStart), Math.min(slice.openEnd, open.openEnd));
-  return { slice: cut, leftOut: found.leftOut, held: found.held };
+  const trimmed = new Slice(content, Math.min(slice.openStart, open.openStart), Math.min(slice.openEnd, open.openEnd));
+  return { slice: trimmed, leftOut: found.leftOut, held: found.held };
 }
 
-/** Leaves suggested words out of what a copy or a cut puts on the clipboard, and says so. */
+/** Leaves suggested words out of what a copy puts on the clipboard, and says so. */
 export function copyStandingPlugin(): Plugin {
   let copying = false;
   return new Plugin({
     props: {
       handleDOMEvents: {
-        copy: (view, event) => begin(view, event, false),
-        cut: (view, event) => begin(view, event, true),
+        copy: (view, event) => begin(view, event),
       },
       transformCopied: slice => (copying ? standingCopy(slice).slice : slice),
     },
   });
 
-  function begin(view: EditorView, event: ClipboardEvent, cut: boolean): boolean {
+  function begin(view: EditorView, event: ClipboardEvent): boolean {
     const { selection } = view.state;
     if (selection.empty) return false;
     const copy = standingCopy(selection.content());
-    if (!copy.leftOut || (cut && !copy.held)) return false;
+    if (!copy.leftOut) return false;
     if (!copy.held) {
       event.preventDefault();
-      showNotice(suggestingNow() ? COPY_WORDS.leftOut : COPY_WORDS.onlySuggested);
+      showNotice(COPY_WORDS.onlySuggested);
       return true;
     }
     copying = true;
     queueMicrotask(() => {
       copying = false;
     });
-    if (!cut) showNotice(COPY_WORDS.leftOut);
+    showNotice(COPY_WORDS.leftOut);
     return false;
   }
 }
