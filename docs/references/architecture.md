@@ -1607,4 +1607,7 @@ page), reports that come before the next `load` are the old document's and are i
 out a write debounce (the Shell shows it after `SAVING_SHOWN_AFTER_MS`); `unsaved` means a save failed. The runtime's
 `shellArtifactId()` (also `ShellConnection.artifactId`) reads the artifact id the Shell puts on the page address: on a
 cloud host the page path carries a page token that changes on every load, so per-artifact memory in the page's browser
-storage is keyed by that id (the whiteboard keeps its camera, saved copy, load marker and agent status this way).
+storage is keyed by that id (the whiteboard keeps its camera, saved copy, load marker and agent status this way). A page that keeps its notices
+in a corner column reports `toastPlace` (the column's foot, from the frame's top and end edges); the Shell's own toasts
+then stack down from there (`frame-toasts.ts`), and go back to the Shell's corner while the page reports none or is
+hidden under a Shell dialog.

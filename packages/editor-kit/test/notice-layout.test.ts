@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
 import { PRESS_HOLD_MS, PRESS_SETTLE_MS, holdWhilePressed } from '../src/notice-corner.ts';
-import { clearOfPopups, noticeColumn, noticeFloor, planCorner, type CornerBox, type CornerMeasure, type CornerNotice, type CornerScene } from '../src/notice-layout.ts';
+import { clearOfPopups, cornerFoot, noticeColumn, noticeFloor, planCorner, sameFoot, type CornerBox, type CornerMeasure, type CornerNotice, type CornerPlan, type CornerScene } from '../src/notice-layout.ts';
 
 const view = { width: 1200, height: 800, safeTop: 0, safeSide: 0 };
 /** A box from its left, top, right and bottom in a 1200 by 800 left-to-right window. */
@@ -147,6 +147,43 @@ describe('laying out the corner', () => {
     const plan = planCorner(scene([], { popups: [box(950, 50, 1180, 240)] }), measuring([]).measure);
     assert.equal(plan.toasts.top, 252);
     assert.equal(plan.toasts.room, 700 - 252);
+  });
+
+  describe('its foot, where more toasts would go', () => {
+    it('is a gap under the last toast, at the toasts\' end', () => {
+      const plan = planCorner(scene([plain]), measuring([50], 80).measure);
+      assert.deepEqual(cornerFoot(plan, 9999), { top: 60 + 50 + 12 + 80 + 12, end: 12 });
+    });
+
+    it('is the toasts\' top while there are none, under the notices or at the column\'s top', () => {
+      assert.deepEqual(cornerFoot(planCorner(scene([plain]), measuring([50]).measure), 9999), { top: 122, end: 12 });
+      assert.deepEqual(cornerFoot(planCorner(scene([]), measuring([]).measure), 9999), { top: 60, end: 12 });
+    });
+
+    it('goes where the toasts go clear of a popup: under it, or beside it toward the start', () => {
+      assert.deepEqual(cornerFoot(planCorner(scene([], { popups: [box(950, 50, 1180, 240)] }), measuring([]).measure), 9999), { top: 252, end: 12 });
+      assert.deepEqual(cornerFoot(planCorner(scene([], { popups: [box(900, 50, 1180, 600)] }), measuring([]).measure), 9999), { top: 60, end: 312 });
+    });
+
+    it('goes under a control with the focus that the notices cover', () => {
+      const plan = planCorner(scene([plain], { focus: box(900, 70, 1150, 100) }), measuring([50], 40).measure);
+      assert.deepEqual(cornerFoot(plan, 9999), { top: 174 + 40 + 12, end: 12 });
+    });
+
+    it('is rounded and held between 0 and the limit', () => {
+      const plan = (bottom: number, end: number): CornerPlan => ({ notices: [], toasts: { top: 0, end, width: 360, room: 0 }, bottom });
+      assert.deepEqual(cornerFoot(plan(120.4, 11.6), 9999), { top: 120, end: 12 });
+      assert.deepEqual(cornerFoot(plan(-3, -0.4), 9999), { top: 0, end: 0 });
+      assert.deepEqual(cornerFoot(plan(20000, 12), 9999), { top: 9999, end: 12 });
+    });
+
+    it('tells the same place from a new one', () => {
+      assert.equal(sameFoot({ top: 60, end: 12 }, { top: 60, end: 12 }), true);
+      assert.equal(sameFoot(null, null), true);
+      assert.equal(sameFoot({ top: 60, end: 12 }, { top: 61, end: 12 }), false);
+      assert.equal(sameFoot({ top: 60, end: 12 }, { top: 60, end: 16 }), false);
+      assert.equal(sameFoot({ top: 60, end: 12 }, null), false);
+    });
   });
 });
 

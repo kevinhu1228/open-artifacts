@@ -11,6 +11,7 @@ import { copyText } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { attachFrame, embedded, frameLoaded } from '../bridge.ts';
 import { ask, checkWritten, frameShown, markPhase, newSession, retryBoot, startBlank } from '../actions.ts';
+import { placeToastsOver } from '../frame-toasts.ts';
 import { useAgentName, useCloud, useMayAsk, useRole } from '../hooks.ts';
 import { COVER_FADE_MS, addressWithoutThread, pageAddress, pageOriginOf, withBrief } from '../model.ts';
 import { alignSpin } from '../preboot.ts';
@@ -77,6 +78,7 @@ export function PageFrame() {
   const origin = pageOriginOf(boot.page, location.href);
   const ref = useCallback((element: HTMLIFrameElement | null): void => {
     attachFrame(element, origin);
+    placeToastsOver(element);
     if (element) markPhase('oa:frame-src');
   }, [origin]);
   const onLoad = (): void => {

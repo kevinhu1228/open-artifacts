@@ -8481,4 +8481,210 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       }
     });
   });
+
+  describe('whiteboard polish: Shell toasts in the notice corner', { skip: noBrowser }, () => {
+    let daemon, previous, board, design;
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const near = (a, b) => Math.abs(a - b) <= 1;
+    const meet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const round = r => ({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) });
+    /** The box of `selector` in the framed board, on the Shell's page; null while it has none. */
+    const onBoard = async (p, selector) => {
+      const inner = (await p.evaluateAll(`${surface} ? (r => r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width } : null)(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect()) : undefined`))
+        .find(value => value !== undefined);
+      if (!inner) return null;
+      const [x, y] = await p.evaluate(`(r => [r.left, r.top])(document.querySelector('iframe').getBoundingClientRect())`);
+      return round({ left: inner.left + x, top: inner.top + y, right: inner.right + x, bottom: inner.bottom + y, width: inner.width });
+    };
+    /** The Shell's own toasts: whether the page placed them, how many, their words and their column's box. */
+    const shellToasts = p => p.evaluate(`(v => v && {
+      placed: v.style.getPropertyValue('--toast-top') !== '',
+      count: v.querySelectorAll('[data-toast]').length,
+      words: v.textContent,
+      box: (r => ({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) }))(v.getBoundingClientRect()),
+    })(document.querySelector('[data-toast-viewport]'))`);
+    const settled = p => p.evaluateAll('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    /** Copy link in the Shell's artifact options; resolves once its toast shows. */
+    const copyLink = async p => {
+      await clickOn(p, `document.querySelector('header [aria-label="Artifact options"]')`, 'the artifact options');
+      const item = `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === 'Copy link')`;
+      assert.ok(await until(() => p.evaluate(`!!${item}`), 5000), 'no Copy link in the artifact options');
+      await clickOn(p, item, 'Copy link');
+      assert.ok(await until(async () => (await shellToasts(p))?.words.includes('Link copied'), 5000), `Copy link showed no toast: ${JSON.stringify(await shellToasts(p))}`);
+    };
+    const deleteOne = async (p, id) => {
+      const shape = await onBoard(p, `#wb-${id}`);
+      await p.click((shape.left + shape.right) / 2, shape.top + 12);
+      assert.ok(await p.waitFor(`${surface} && document.querySelector('[role="toolbar"][data-wb-bar="selection"]')`, 5000), `${id} is not selected`);
+      await p.press('Backspace');
+      assert.ok(await p.waitFor(`${surface} && !document.querySelector('#wb-${id}')`, 5000), `${id} was not deleted`);
+    };
+    const twoFingerTap = async (p, x, y) => {
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }, { x: x + 60, y, id: 2 }] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const undoNotice = '[data-notice][data-brief]';
+    /** Opens `artifact` in the Shell, with the clipboard granted to the Shell and its frame. */
+    const open = async (artifact, ready) => {
+      const p = await browser.load(daemon.viewUrl(artifact.id), { ready });
+      const frame = (await p.evaluateAll(`window.parent !== window ? location.origin : undefined`)).find(Boolean);
+      for (const origin of new Set([new URL(daemon.viewUrl(artifact.id)).origin, frame].filter(Boolean))) {
+        await p.cdp('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+      }
+      return p;
+    };
+
+    before(async () => {
+      const home = tmpDir('whiteboard-shell-toasts-home');
+      const env = {
+        HOME: home,
+        OPEN_ARTIFACTS_HOME: path.join(home, 'daemon'),
+        OPEN_ARTIFACTS_USER_TYPES: path.join(home, 'types'),
+        OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'servers'),
+      };
+      previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+      Object.assign(process.env, env);
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
+      const boardRoot = tmpDir('whiteboard-shell-toasts-board');
+      for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(boardRoot, sub), { recursive: true });
+      const elements = {
+        a: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'First' },
+        b: { type: 'shape', kind: 'rect', x: 300, y: 0, w: 160, h: 100, color: 'blue', text: 'Second' },
+      };
+      fs.writeFileSync(path.join(boardRoot, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Toasts', order: Object.keys(elements) }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(boardRoot, 'db/elements', id + '.json'), JSON.stringify(el));
+      board = daemon.store.create({ root: boardRoot, type: 'whiteboard', title: 'Toasts' });
+      const designRoot = tmpDir('whiteboard-shell-toasts-design');
+      fs.cpSync(path.join(fixtures, 'design'), designRoot, { recursive: true });
+      design = daemon.store.create({ root: designRoot, type: 'design', title: 'Canvas' });
+    });
+    after(async () => {
+      try { await daemon?.close(); } finally {
+        for (const [key, value] of Object.entries(previous ?? {})) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
+    it('puts a Shell toast at the top of the board\'s column, then under the undo notice, never over the zoom', { timeout: 60000 }, async () => {
+      const p = await open(board, ready);
+      try {
+        assert.ok(await p.waitFor(`${surface} && document.querySelector('#wb-a')`, 10000), 'the framed board shows no items');
+        assert.ok(await until(async () => (await shellToasts(p))?.placed, 5000), 'the board never said where the Shell\'s toasts go');
+        await deleteOne(p, 'a');
+        const zoom = await onBoard(p, '.wb-corner-zoom');
+        assert.ok(zoom, 'the board shows no zoom');
+
+        // No notice: the toast hangs where the notices would start, under the view bar, at its end.
+        await copyLink(p);
+        await settled(p);
+        const bar = await onBoard(p, '.wb-pill');
+        let toasts = (await shellToasts(p)).box;
+        assert.ok(near(toasts.top, bar.bottom + 12) && near(toasts.right, bar.right) && toasts.width === 360, `the Shell's toasts are at ${JSON.stringify(toasts)}, the view bar at ${JSON.stringify(bar)}`);
+        assert.ok(!meet(toasts, zoom), `the Shell's toast at ${JSON.stringify(toasts)} covers the zoom at ${JSON.stringify(zoom)}`);
+
+        // The undo notice takes the top of the column: the toast moves under it.
+        await twoFingerTap(p, 600, 620);
+        assert.ok(await p.waitFor(`${surface} && document.querySelector('#wb-a') && document.querySelector('${undoNotice}')?.textContent === 'Last change undone'`, 5000), 'no undo notice after a two-finger tap');
+        await settled(p);
+        assert.ok(await until(async () => {
+          const notice = await onBoard(p, undoNotice);
+          toasts = (await shellToasts(p)).box;
+          return notice && near(toasts.top, notice.bottom + 12);
+        }, 3000), `the Shell's toasts stay at ${JSON.stringify(toasts)}`);
+        const notice = await onBoard(p, undoNotice);
+        const shown = await shellToasts(p);
+        assert.equal(shown.count, 1, 'the Shell\'s toast went before the notice came');
+        assert.ok(near(shown.box.right, notice.right) && shown.box.width === notice.width && !meet(shown.box, notice), `the Shell's toasts at ${JSON.stringify(shown.box)}, the notice at ${JSON.stringify(notice)}`);
+        assert.ok(!meet(shown.box, zoom), `the Shell's toast at ${JSON.stringify(shown.box)} covers the zoom at ${JSON.stringify(zoom)}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('stacks a Shell toast under the board\'s own toasts, and keeps it still while the pointer rests on it', { timeout: 60000 }, async () => {
+      const p = await open(board, ready);
+      try {
+        assert.ok(await p.waitFor(`${surface} && document.querySelector('#wb-b')`, 10000), 'the framed board shows no items');
+        assert.ok(await until(async () => (await shellToasts(p))?.placed, 5000), 'the board never said where the Shell\'s toasts go');
+        await deleteOne(p, 'b');
+        // A toast of the board's own: copy a link with nothing selected.
+        const apple = process.platform === 'darwin';
+        const key = apple ? { key: '\u00ac', modifiers: 5 } : { key: 'l', modifiers: 3 };
+        for (const type of ['rawKeyDown', 'keyUp']) await p.cdp('Input.dispatchKeyEvent', { type, key: key.key, code: 'KeyL', windowsVirtualKeyCode: 76, modifiers: key.modifiers });
+        assert.ok(await p.waitFor(`${surface} && [...document.querySelectorAll('[data-toast]')].some(t => t.textContent.includes('Select one item or group to copy a link to it.'))`, 3000), 'no toast of the board\'s');
+        await copyLink(p);
+        await settled(p);
+        const own = await onBoard(p, '[data-toast-viewport]');
+        let toasts = (await shellToasts(p)).box;
+        assert.ok(near(toasts.top, own.bottom + 12) && near(toasts.right, own.right) && toasts.width === own.width, `the Shell's toasts are at ${JSON.stringify(toasts)}, the board's at ${JSON.stringify(own)}`);
+
+        // The pointer on the Shell's toast holds it there while the undo notice pushes the column down; off it, it moves.
+        const held = { ...toasts };
+        await p.hover((toasts.left + toasts.right) / 2, (toasts.top + toasts.bottom) / 2);
+        await twoFingerTap(p, 600, 620);
+        assert.ok(await p.waitFor(`${surface} && document.querySelector('#wb-b') && document.querySelector('${undoNotice}')`, 5000), 'no undo notice after a two-finger tap');
+        await settled(p);
+        assert.ok(await until(async () => {
+          const moved = await onBoard(p, '[data-toast-viewport]');
+          return moved && moved.top > own.top;
+        }, 3000), 'the board\'s toasts did not move under the notice');
+        await settled(p);
+        assert.deepEqual((await shellToasts(p)).box, held, 'the Shell\'s toast moved from under the pointer');
+        await p.hover(200, 300);
+        assert.ok(await until(async () => {
+          const ownNow = await onBoard(p, '[data-toast-viewport]');
+          toasts = (await shellToasts(p)).box;
+          return ownNow && near(toasts.top, ownNow.bottom + 12);
+        }, 3000), `the Shell's toast stays at ${JSON.stringify(toasts)} once the pointer left it`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('moves the Shell\'s toasts beside the Share panel while it is open, and to the corner under a dialog', { timeout: 60000 }, async () => {
+      const p = await open(board, ready);
+      try {
+        assert.ok(await until(async () => (await shellToasts(p))?.placed, 10000), 'the board never said where the Shell\'s toasts go');
+        const bar = await onBoard(p, '.wb-pill');
+        const column = async () => (await shellToasts(p)).box;
+        await clickOn(p, `[...document.querySelectorAll('header button')].find(b => b.textContent.trim().startsWith('Share'))`, 'Share');
+        assert.ok(await p.waitFor(`document.querySelector('[data-share-pop]')`, 5000), 'the Share panel did not open');
+        const panel = await p.evaluate(`(r => ({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) }))(document.querySelector('[data-share-pop]').getBoundingClientRect())`);
+        let box;
+        assert.ok(await until(async () => {
+          box = await column();
+          return near(box.right, panel.left - 16) && box.width === 360;
+        }, 3000), `the Shell's toasts at ${JSON.stringify(box)} are not beside the Share panel at ${JSON.stringify(panel)}`);
+        assert.ok(near(box.top, bar.bottom + 12), 'beside the panel, the toasts keep their top');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!document.querySelector('[data-share-pop]')`, 5000), 'the Share panel did not close');
+        assert.ok(await until(async () => near((await column()).right, bar.right), 3000), `the Shell's toasts stay at ${JSON.stringify(await column())} once the panel closed`);
+
+        // A dialog of the Shell's over the board (Delete asks first): its toasts go back to the corner until it closes.
+        await clickOn(p, `document.querySelector('header [aria-label="Artifact options"]')`, 'the artifact options');
+        const remove = `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === 'Delete')`;
+        assert.ok(await until(() => p.evaluate(`!!${remove}`), 5000), 'no Delete in the artifact options');
+        await clickOn(p, remove, 'Delete');
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('[role=dialog]')].some(d => !d.hasAttribute('data-share-pop'))`, 5000), 'Delete asked nothing');
+        assert.ok(await until(async () => (await shellToasts(p)).placed === false, 3000), 'the Shell\'s toasts stayed in the board\'s column under the dialog');
+        await p.press('Escape');
+        assert.ok(await until(async () => (await shellToasts(p)).placed && near((await column()).right, bar.right), 3000), 'the Shell\'s toasts did not come back to the board\'s column');
+        assert.ok(fs.existsSync(board.root), 'Escape deleted the board');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps a Shell toast in its corner over another editor', { timeout: 60000 }, async () => {
+      const p = await open(design, `document.querySelector('[data-board-title]')`);
+      try {
+        await copyLink(p);
+        const [width, height] = await p.evaluate('[document.documentElement.clientWidth, document.documentElement.clientHeight]');
+        const shown = await shellToasts(p);
+        assert.equal(shown.placed, false, 'a design canvas placed the Shell\'s toasts');
+        assert.ok(near(shown.box.right, width - 16) && near(shown.box.bottom, height - 16), `the Shell's toasts are at ${JSON.stringify(shown.box)} in a ${width} by ${height} window`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
 });

@@ -370,6 +370,11 @@ function ToastList({ viewport, returnTo }: { viewport: HTMLElement | null; retur
  * else to tell show what they did with typed text here too. It also keeps a
  * popup with a field being typed in above an on-screen keyboard
  * (`keyboard-lift.ts`): one watcher per page.
+ *
+ * The toasts sit in the bottom corner (`--toast-foot` from the bottom). A
+ * page that places them itself sets `--toast-top`, `--toast-end`,
+ * `--toast-width` and `--toast-room` on the column (`[data-toast-viewport]`):
+ * they then stack down from there (`styles.css`).
  */
 export function Toaster({ children }: { children?: ReactNode }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);

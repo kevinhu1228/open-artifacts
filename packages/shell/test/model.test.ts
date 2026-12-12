@@ -576,6 +576,24 @@ describe('peers and following', async () => {
   });
 });
 
+describe('where the page has the Shell\'s toasts go', async () => {
+  const { MAX_TOAST_PLACE } = await import('@openartifactsai/protocol');
+  const { normalizeReport, toastPlaceOf } = await import('../src/shell/model.ts');
+
+  it('keeps a place of two numbers, rounded and cut to the largest', () => {
+    assert.deepEqual(normalizeReport({ toastPlace: { top: 172, end: 12 } }).toastPlace, { top: 172, end: 12 });
+    assert.deepEqual(toastPlaceOf({ top: 171.6, end: 0 }), { top: 172, end: 0 });
+    assert.deepEqual(toastPlaceOf({ top: 50_000, end: MAX_TOAST_PLACE + 1 }), { top: MAX_TOAST_PLACE, end: MAX_TOAST_PLACE });
+  });
+
+  it('counts anything else as no place: null, a missing or negative side, one that is not a finite number', () => {
+    for (const raw of [null, undefined, 'top', [172, 12], {}, { top: 172 }, { top: -1, end: 12 }, { top: 172, end: -0.5 }, { top: '172', end: 12 }, { top: Number.NaN, end: 12 }, { top: 172, end: Number.POSITIVE_INFINITY }]) {
+      assert.equal(toastPlaceOf(raw), null, JSON.stringify(raw));
+      assert.equal('toastPlace' in normalizeReport({ toastPlace: raw }), false, JSON.stringify(raw));
+    }
+  });
+});
+
 describe('the Ask pane for an artifact no session owns', () => {
   it('lists the sessions online now, busy first, then by name; not offline ones or ones with no session id', () => {
     const at = (key: string, harness: string, session: string | null, live: boolean, status: 'running' | 'idle' | 'offline', title?: string) => ({

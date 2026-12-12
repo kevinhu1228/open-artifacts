@@ -156,8 +156,25 @@ export interface CornerPlan {
   /** Per notice, as given: where it goes, `null` for one that shows nothing. */
   notices: (NoticeSpot | null)[];
   toasts: ToastSpot;
-  /** Where the corner's content ends, px from the top. */
+  /** Where the corner's content ends, px from the top: a gap under the last toast, or the toasts' top when there are none. */
   bottom: number;
+}
+
+/** Where more toasts would go under the corner: the top of the room under the column, and that column's end, whole px. */
+export interface CornerFoot {
+  top: number;
+  end: number;
+}
+
+/** The corner's foot in `plan`, each side rounded and held between 0 and `limit`. */
+export function cornerFoot(plan: CornerPlan, limit: number): CornerFoot {
+  const hold = (value: number): number => Math.min(limit, Math.max(0, Math.round(value)));
+  return { top: hold(plan.bottom), end: hold(plan.toasts.end) };
+}
+
+/** Two feet (or none) are at the same place. */
+export function sameFoot(a: CornerFoot | null, b: CornerFoot | null): boolean {
+  return a === b || (a !== null && b !== null && a.top === b.top && a.end === b.end);
 }
 
 /**

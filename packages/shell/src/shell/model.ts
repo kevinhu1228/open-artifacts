@@ -8,6 +8,7 @@ import {
   CHROME_PEER_KEY,
   FRAME_DENIED_REASONS,
   MAX_CHROME_PEERS,
+  MAX_TOAST_PLACE,
   SHELL_PARAMS,
   type ArtifactView,
   type ChromeAction,
@@ -17,6 +18,7 @@ import {
   type ChromeRenameState,
   type ChromeReport,
   type ChromeSaved,
+  type ChromeToastPlace,
   type ChromeWhy,
   type FrameDeniedReason,
   type HarnessesResponse,
@@ -937,7 +939,17 @@ export function normalizeReport(raw: unknown): ChromeReport {
   if (Array.isArray(raw.peers)) out.peers = peersOf(raw.peers);
   if (raw.following === null) out.following = null;
   else if (typeof raw.following === 'string' && CHROME_PEER_KEY.test(raw.following)) out.following = raw.following;
+  const toastPlace = toastPlaceOf(raw.toastPlace);
+  if (toastPlace) out.toastPlace = toastPlace;
   return out;
+}
+
+/** Where the page has the Shell's toasts go: both sides finite and not negative, rounded, cut to {@link MAX_TOAST_PLACE}; else none. */
+export function toastPlaceOf(raw: unknown): ChromeToastPlace | null {
+  if (!isRecord(raw)) return null;
+  const { top, end } = raw;
+  if (typeof top !== 'number' || typeof end !== 'number' || ![top, end].every((side) => Number.isFinite(side) && side >= 0)) return null;
+  return { top: Math.min(MAX_TOAST_PLACE, Math.round(top)), end: Math.min(MAX_TOAST_PLACE, Math.round(end)) };
 }
 
 /** The peers of a report: valid keys, once each, at most {@link MAX_CHROME_PEERS}. */

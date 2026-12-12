@@ -7,13 +7,17 @@
  */
 
 import { create } from 'zustand';
+import { MAX_TOAST_PLACE } from '@openartifactsai/runtime';
 import {
   NOTICE_ROOM_MIN,
   TOP_TOOLBAR_REACH,
+  cornerFoot,
   noticeColumn,
   noticeFloor,
   planCorner,
+  sameFoot,
   type CornerBox,
+  type CornerFoot,
   type CornerNotice,
   type CornerView,
   type ToastSpot,
@@ -58,9 +62,14 @@ export interface NoticeCornerParts {
 interface NoticeCornerState {
   /** Whether a corner is on the page: notices are placed by it, not by their own classes. */
   on: boolean;
+  /**
+   * Where more toasts would go under the corner as it was last laid out (see {@link cornerFoot}), for a Shell to put
+   * its own toasts; `null` while there is no corner.
+   */
+  foot: CornerFoot | null;
 }
 
-export const useNoticeCornerState = create<NoticeCornerState>()(() => ({ on: false }));
+export const useNoticeCornerState = create<NoticeCornerState>()(() => ({ on: false, foot: null }));
 
 const notices = new Set<HTMLElement>();
 let corner: { place(): void; stop(): void } | null = null;
@@ -101,7 +110,7 @@ export function holdNoticeCorner(parts: NoticeCornerParts, doc: Document = docum
     if (holders > 0) return;
     corner?.stop();
     corner = null;
-    useNoticeCornerState.setState({ on: false });
+    useNoticeCornerState.setState({ on: false, foot: null });
   };
 }
 
@@ -256,6 +265,8 @@ function startCorner(doc: Document, view: Window & typeof globalThis, parts: Not
       setPx(notice, '--notice-y', px(notice.style.getPropertyValue('--notice-y')) + spot.top - rect.top);
       notice.toggleAttribute(NOTICE_NO_ROOM_ATTRIBUTE, spot.hidden);
     });
+    const reached = cornerFoot(plan, MAX_TOAST_PLACE);
+    if (!sameFoot(reached, useNoticeCornerState.getState().foot)) useNoticeCornerState.setState({ foot: reached });
   };
 
   const press = holdWhilePressed(view, (target) => target instanceof Element && target.closest(`${TOASTS}, [${NOTICE_ATTRIBUTE}]`) !== null, layOut);

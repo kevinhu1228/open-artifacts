@@ -173,6 +173,20 @@ export const CHROME_PEER_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** Most peers a report lists. */
 export const MAX_CHROME_PEERS = 24;
 
+/** The largest value either side of a {@link ChromeToastPlace} takes, px: larger ones are cut to it. */
+export const MAX_TOAST_PLACE = 9999;
+
+/**
+ * Where the Shell's own toasts go over the page: under the column the page keeps its notices and its toasts in, so
+ * they cover neither those nor the page's controls. Whole CSS pixels, measured in the frame: `top` from its top edge
+ * (the column's foot, a gap below its last notice or toast), `end` from its end edge (the right in a left-to-right
+ * page) to the column's end side.
+ */
+export interface ChromeToastPlace {
+  top: number;
+  end: number;
+}
+
 /**
  * Someone else viewing the artifact, as the page knows them (another tab
  * of the viewer's own counts too). The Shell draws them beside History and
@@ -290,6 +304,12 @@ export interface ChromeReport {
    * where the page does not offer it.
    */
   following?: string | null;
+  /**
+   * Where the Shell puts its own toasts while the page shows: they stack down from there, as wide as the page's (see
+   * {@link ChromeToastPlace}). `null` or absent: the Shell keeps them in its corner. A side past
+   * {@link MAX_TOAST_PLACE} is cut to it; a negative side, or one that is not a finite number, counts as no place.
+   */
+  toastPlace?: ChromeToastPlace | null;
 }
 
 /** One export entry shown by the Shell's Export tab. */

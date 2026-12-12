@@ -16,6 +16,7 @@ import {
   CHROME_PROTOCOL,
   LEGACY_SHELL_PARAMS,
   MAX_CHROME_PEERS,
+  MAX_TOAST_PLACE,
   SHELL_PARAMS,
   adoptLegacyEnvelope,
   withLegacyEnvelope,
@@ -27,6 +28,7 @@ import {
   type ChromePeer,
   type ChromeRenameState,
   type ChromeReport,
+  type ChromeToastPlace,
 } from '@openartifactsai/protocol';
 
 /** A request the Shell never answered: it went away, or the page lost its line to it. */
@@ -38,8 +40,8 @@ export class ShellNoAnswerError extends Error {
   }
 }
 
-export type { ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport };
-export { CHROME_PEER_KEY, MAX_CHROME_PEERS };
+export type { ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport, ChromeToastPlace };
+export { CHROME_PEER_KEY, MAX_CHROME_PEERS, MAX_TOAST_PLACE };
 
 /** A connected Shell. */
 export interface ShellConnection {
