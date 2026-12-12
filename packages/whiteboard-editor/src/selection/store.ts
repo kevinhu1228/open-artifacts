@@ -22,11 +22,13 @@ export interface ConnectTarget {
   side?: ArrowSide;
 }
 
-/** An arrow being drawn (board units). */
+/** An arrow being drawn (board units), straight unless it has a `bow`, at the default weight unless it has one. */
 export interface ArrowDraft {
   from: Point;
   to: Point;
   color: InkColor;
+  bow?: number;
+  weight?: number;
 }
 
 /** A guide line to draw, board units: a vertical (`x`) or horizontal (`y`) line spanning `from`–`to`. */

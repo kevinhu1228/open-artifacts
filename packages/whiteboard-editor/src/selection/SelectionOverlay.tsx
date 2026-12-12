@@ -19,8 +19,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type P
 import { useShallow } from 'zustand/react/shallow';
 import { Check, RotateCcw, RotateCw, SlidersHorizontal, Type } from 'lucide-react';
 import {
-  ARROW_STROKE,
   ELEMENT_KIND_AFFORDANCES,
+  arrowBow,
   arrowLegHandles,
   arrowStrokeLook,
   drawingPlacement,
@@ -47,6 +47,7 @@ import {
   wouldExceedElementLimit,
   type ArrowElement,
   type ArrowGeometry,
+  type ArrowLabelBox,
   type ArrowLegHandle,
   type ArrowSide,
   type BoardElement,
@@ -63,6 +64,7 @@ import {
   type RoutePoint,
 } from '@openartifactsai/whiteboard-core';
 import { TABLE_RADIUS, elementInkColor, paperTextColor } from '../export/look.ts';
+import { draftArrowLook } from '../lib/arrow-draft.ts';
 import type { Camera, Point } from '../lib/camera.ts';
 import { screenToBoard } from '../lib/camera.ts';
 import { useSectionHover } from '../tools/hover.ts';
@@ -180,16 +182,6 @@ function polylinePath(points: readonly (readonly [number, number])[]): string {
   return points.map(([x, y], index) => `${index === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ');
 }
 
-/** SVG `d` of an open arrow head at `tip`, pointing away from `from`. */
-function arrowHeadPath(tip: Point, from: Point): string {
-  const length = Math.hypot(tip.x - from.x, tip.y - from.y) || 1;
-  const ux = (tip.x - from.x) / length;
-  const uy = (tip.y - from.y) / length;
-  const back = { x: tip.x - ux * ARROW_STROKE.head, y: tip.y - uy * ARROW_STROKE.head };
-  const wing = ARROW_STROKE.head * ARROW_STROKE.wing;
-  return `M ${back.x - uy * wing} ${back.y + ux * wing} L ${tip.x} ${tip.y} L ${back.x + uy * wing} ${back.y - ux * wing}`;
-}
-
 /** The ring under a long press on empty board, screen pixels across. */
 const HOLD_RING_PX = 64;
 
@@ -288,6 +280,7 @@ interface DotOffer {
 /** The passive marks: guides, rubber band, outlines, the pen stroke and the arrow being drawn. */
 function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairlines, groups, arrowLines, draft, ink, offer, lasso, holdRing }: MarksProps): ReactNode {
   const zoom = camera.zoom;
+  const draftLook = draft ? draftArrowLook(draft.from, draft.to, draft.bow, draft.weight) : undefined;
   return (
     <svg className="wb-sel-marks" aria-hidden="true">
       <g transform={`scale(${zoom}) translate(${-camera.x} ${-camera.y})`}>
@@ -330,10 +323,10 @@ function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairl
         {marquee ? <AreaMarquee className="wb-sel-marquee" box={marquee} zoom={zoom} /> : null}
         {lasso ? <path className="wb-sel-lasso" d={lassoPath(lasso)} strokeWidth={2 / zoom} strokeDasharray={`${6 / zoom} ${6 / zoom}`} /> : null}
         {holdRing ? <circle className="wb-sel-hold-ring" cx={holdRing.x} cy={holdRing.y} r={HOLD_RING_PX / 2 / zoom} vectorEffect="non-scaling-stroke" /> : null}
-        {draft ? (
-          <g className="wb-sel-draft" stroke={inkPaint(draft.color, scheme)} strokeWidth={ARROW_STROKE.width}>
-            <path d={`M ${draft.from.x} ${draft.from.y} L ${draft.to.x} ${draft.to.y}`} />
-            {Math.hypot(draft.to.x - draft.from.x, draft.to.y - draft.from.y) > ARROW_STROKE.head ? <path d={arrowHeadPath(draft.to, draft.from)} /> : null}
+        {draftLook && draft ? (
+          <g className="wb-sel-draft" stroke={inkPaint(draft.color, scheme)} strokeWidth={draftLook.width}>
+            <path d={draftLook.line} />
+            {draftLook.head !== undefined ? <path d={draftLook.head} /> : null}
           </g>
         ) : null}
         {/* The pen preview: its `d` is written straight from the pen gesture (no render per sample). */}
@@ -522,6 +515,18 @@ interface ArrowLegs {
 }
 
 const NO_LEGS: ArrowLegs = { route: [], handles: [] };
+
+/** Width of the "Add a label" button on an arrow without a label, screen pixels. */
+const ADD_LABEL_HANDLE_PX = 20;
+
+/** Where a label goes on `arrow`: its own, or, on a straight or curved arrow without one, the "Add a label" button (its handle slides off it). */
+function labelRoom(arrow: ArrowElement, line: ArrowGeometry, byId: ReadonlyMap<ElementId, BoardElement>, measures: ElementMeasures, zoom: number): ArrowLabelBox | undefined {
+  if (arrow.label) return measuredArrowLabelBox(arrow, line, byId, measures);
+  if (line.elbow) return undefined;
+  const at = polylineMidpoint(arrowPoints(line));
+  const size = ADD_LABEL_HANDLE_PX / zoom;
+  return { x: at.x - size / 2, y: at.y - size / 2, w: size, h: size, onLine: true };
+}
 
 /** An arrow's end handles, its leg handles (drag a leg to bend the route) and its label handle. */
 function ArrowHandles({ arrow, camera, line, legs, labelAt, editable }: { arrow: ArrowElement; camera: Camera; line: ArrowGeometry; legs: ArrowLegs; labelAt: Point; editable: boolean }): ReactNode {
@@ -864,11 +869,9 @@ export function SelectionOverlay(): ReactNode {
   // as they were when it started (hidden), so the pressed one keeps its
   // pointer capture however the route changes.
   const legsNow = useMemo((): ArrowLegs => {
-    const elbow = loneArrow?.line.elbow;
-    if (!loneArrow || !elbow || typing) return NO_LEGS;
+    if (!loneArrow || typing || (!loneArrow.line.elbow && arrowBow(loneArrow.arrow) === undefined)) return NO_LEGS;
     const { arrow, line } = loneArrow;
-    const label = arrow.label ? measuredArrowLabelBox(arrow, line, byId, measures) : undefined;
-    return { route: elbow, handles: arrowLegHandles(arrow, line, byId, layoutBoxResolver(measures), label, camera.zoom, coarse) };
+    return { route: line.elbow ?? [], handles: arrowLegHandles(arrow, line, byId, layoutBoxResolver(measures), labelRoom(arrow, line, byId, measures, camera.zoom), camera.zoom, coarse) };
   }, [loneArrow, typing, byId, measures, camera.zoom, coarse]);
   const legsHeld = useRef(legsNow);
   if (transform !== 'arrow') legsHeld.current = legsNow;

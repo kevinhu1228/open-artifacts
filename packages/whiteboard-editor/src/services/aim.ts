@@ -13,6 +13,7 @@
 
 import {
   appendElement,
+  arrowBow,
   arrowEndIds,
   arrowGeometry,
   arrowOppositeEnd,
@@ -53,6 +54,7 @@ import {
   placeBy,
   placedByMessage,
   sideWords,
+  smallestStep,
   steppedDrop,
   type AimCommand,
   type AimDrop,
@@ -60,6 +62,8 @@ import {
   type AimWalk,
   type CarryHow,
 } from '../lib/aim.ts';
+import { newArrowLabel } from '../lib/arrow-bow.ts';
+import { bowAimedAt, bowHandleStart, nextBowSpot } from './aim-bow.ts';
 import type { Point } from '../lib/camera.ts';
 import { itemHintTexts } from '../lib/item-hints.ts';
 import { describeElement } from '../elements/describe.ts';
@@ -71,7 +75,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
-import { newArrowWeight, useTool } from '../state/tool.ts';
+import { newArrowBow, newArrowWeight, useTool } from '../state/tool.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { useCurrentItemHints } from '../state/item-hints.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
@@ -203,12 +207,14 @@ function offLeg(point: Point, a: RoutePoint, b: RoutePoint): number {
   return Math.hypot(outside(point.x, a[0], b[0]), outside(point.y, a[1], b[1]));
 }
 
-/** Whether an arrow has a leg "Bend arrow…" can move. */
+/** Whether an arrow has a leg (or, bowed, a middle) "Bend arrow…" can move. */
 export function arrowBends(element: BoardElement): boolean {
-  return element.type === 'arrow' && movableLegs(element).length > 0;
+  return element.type === 'arrow' && (bowHandleStart(element) !== undefined || movableLegs(element).length > 0);
 }
 
 function startBend(arrow: ArrowElement, near: Point | undefined): AimBend | undefined {
+  const handle = bowHandleStart(arrow);
+  if (handle !== undefined) return { arrow, leg: 0, at: handle, moved: false };
   const legs = movableLegs(arrow);
   if (legs.length === 0) return undefined;
   const middle = (legs[0]!.route.length - 2) / 2;
@@ -379,7 +385,8 @@ function showDrop(aim: AimState | null): void {
   const from = arrowEndPoint(context, { end: fixed });
   const to = aim.drop ? arrowEndPoint(context, aim.drop) : aim.pointer;
   const arrow = elementOf(aim.origin);
-  interaction.setArrowDraft(from && to ? { from, to, color: arrow?.type === 'arrow' ? arrow.color : useTool.getState().ink } : null);
+  const look = arrow?.type === 'arrow' ? { color: arrow.color } : { color: useTool.getState().arrowInk, ...newArrowBow(), ...newArrowWeight() };
+  interaction.setArrowDraft(from && to ? { from, to, ...look } : null);
   interaction.setConnect(aim.drop && typeof aim.drop.end === 'string' ? { id: aim.drop.end, ...(aim.drop.side !== undefined ? { side: aim.drop.side } : {}) } : null);
 }
 
@@ -390,7 +397,7 @@ function placeDrop(aim: AimState, drop: AimDrop | undefined, fromKey: boolean): 
   let arrow: ArrowElement | undefined;
   const adding = aim.end === undefined;
   if (valid && adding && !sameArrowEnd(aim.origin, valid.end)) {
-    arrow = { type: 'arrow', id: createElementId(), from: aim.origin, to: valid.end, ...(valid.side !== undefined ? { toSide: valid.side } : {}), head: 'end', dash: false, ...newArrowWeight(), color: useTool.getState().ink };
+    arrow = { type: 'arrow', id: createElementId(), from: aim.origin, to: valid.end, ...(valid.side !== undefined ? { toSide: valid.side } : {}), ...newArrowBow(), head: 'end', dash: false, ...newArrowWeight(), color: useTool.getState().arrowInk };
   } else if (valid && !adding && origin?.type === 'arrow' && aim.end !== undefined) arrow = setArrowEnd(origin, aim.end, valid);
   if (!arrow) {
     if (fromKey) announce(endAimWords(aim.end ?? 'to'));
@@ -400,7 +407,7 @@ function placeDrop(aim: AimState, drop: AimDrop | undefined, fromKey: boolean): 
   if (adding && !ensureRoom()) return cancelAim();
   const made = arrow;
   const written = adding
-    ? editContent((content) => appendElement(content, made), { label: arrowEndIds(made).length === 2 ? 'Connect' : 'Draw arrow' })
+    ? editContent((content) => appendElement(content, made), { label: newArrowLabel(arrowEndIds(made).length === 2, useTool.getState().arrowRoute) })
     : editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === made.id ? made : element)) }), { label: 'Move arrow end' });
   if (!written) return cancelAim();
   useAim.getState().set(null);
@@ -431,10 +438,17 @@ function showBend(aim: AimState, bend: AimBend, at: Point, bends: ArrowElement['
   useAim.getState().set({ ...aim, bend: { ...bend, at, bends, moved: true } });
 }
 
-/** The route shape of `arrow`, to tell whether a bend changed it. */
+/** Shows the bowed arrow curved by its handle aimed at `at`. */
+function showBow(aim: AimState, bend: AimBend, at: Point, keyboard: boolean): void {
+  const next = bowAimedAt(bend.arrow, at, keyboard);
+  editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === next.id ? next : element)) }), { label: 'Move arrow route', coalesce: bendKey(bend) });
+  useAim.getState().set({ ...aim, bend: { ...bend, at, moved: true } });
+}
+
+/** The route shape of `arrow` (its bow, when bowed), to tell whether a bend changed it. */
 function routeShape(arrow: ArrowElement): string {
   const route = arrowGeometry(arrow, useBoard.getState().byId, layoutBoxResolver(currentMeasures()))?.elbow;
-  return route ? route.map(([x, y]) => `${Math.round(x)},${Math.round(y)}`).join(' ') : '';
+  return route ? route.map(([x, y]) => `${Math.round(x)},${Math.round(y)}`).join(' ') : `${arrowBow(arrow) ?? ''}`;
 }
 
 /** The bends `arrow` takes with its leg `leg` dragged to (`x`, `y`); `undefined` when it cannot go there. */
@@ -443,24 +457,16 @@ function bendAt(arrow: ArrowElement, route: readonly RoutePoint[], leg: number, 
   return bends === 'same' ? undefined : bends;
 }
 
-/** The smallest step, up to 1024, that `changes` accepts: doubling until one does, then halving back. */
-export function smallestStep(changes: (step: number) => boolean): number | undefined {
-  let high = 1;
-  while (high <= 1024 && !changes(high)) high *= 2;
-  if (high > 1024) return undefined;
-  let low = high / 2;
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (changes(middle)) high = middle;
-    else low = middle;
-  }
-  return high;
-}
-
 /** Moves the aimed leg the smallest step that changes the route, along the key's way. */
 function stepBend(aim: AimState, bend: AimBend, dx: number, dy: number): void {
   const live = elementOf(bend.arrow.id);
   if (live?.type !== 'arrow') return;
+  if (arrowBow(bend.arrow) !== undefined) {
+    const spot = nextBowSpot(bend.arrow, live.bow, bend.at, dx, dy);
+    if (spot === undefined) return announce(ARROW_CANT_BEND_MESSAGE);
+    showBow(aim, bend, spot, true);
+    return announce(movedWords(dx, dy));
+  }
   const legs = movableLegs(live)
     .filter((entry) => entry.across === (dx === 0))
     .sort((a, b) => offLeg(bend.at, a.route[a.leg]!, a.route[a.leg + 1]!) - offLeg(bend.at, b.route[b.leg]!, b.route[b.leg + 1]!));
@@ -489,6 +495,7 @@ function stepBend(aim: AimState, bend: AimBend, dx: number, dy: number): void {
 
 /** Aims the leg at the pointer. */
 function bendTo(aim: AimState, bend: AimBend, point: Point): void {
+  if (arrowBow(bend.arrow) !== undefined) return showBow(aim, bend, point, false);
   const legs = movableLegs(bend.arrow);
   const entry = legs.find((each) => each.leg === bend.leg) ?? legs[0];
   if (!entry) return;

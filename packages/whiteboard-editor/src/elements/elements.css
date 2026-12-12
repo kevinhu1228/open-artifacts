@@ -512,7 +512,7 @@
 
 @keyframes wb-arrow-flow {
   to {
-    stroke-dashoffset: var(--wb-flow-offset, -11px);
+    stroke-dashoffset: var(--wb-flow-offset, -16px);
   }
 }
 

@@ -1,8 +1,9 @@
 /**
  * The Shapes button and what it offers: every shape kind, the arrow and the
- * table (and on a phone the section). The button shows the last choice. On a
- * touch screen it is one button with a tray above the bar; with a mouse it
- * is split, its caret opening a grid of the choices.
+ * table (and on a phone the section). The button shows the last choice (the
+ * arrow as the shape new arrows take). On a touch screen it is one button
+ * with a tray above the bar; with a mouse it is split, its caret opening a
+ * grid of the choices.
  */
 
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
@@ -13,6 +14,7 @@ import { maybeSession } from '../services/session.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useTool } from '../state/tool.ts';
 import { ChromePopover, SplitToolButton, ToolButton } from './chrome.tsx';
+import { ArrowRouteIcon } from './ArrowRouteIcon.tsx';
 import { ShapeKindIcon, TOOL_ICONS, ToolPickIcon, toolPickLabel } from './icons.tsx';
 import { Tray, focusTrayOnOpen } from './Tray.tsx';
 
@@ -35,9 +37,10 @@ function toolChoice(tool: Exclude<ToolName, 'shape'>, label: string): ShapesChoi
   return { pick: { tool }, label, icon: <Icon aria-hidden="true" /> };
 }
 
-/** What the Shapes button offers, in order (the section only on a phone). */
-function shapesChoices(phone: boolean): ShapesChoice[] {
-  return [...SHAPE_MENU_KINDS.map(shapeChoice), toolChoice('arrow', 'Arrow'), ...(phone ? [toolChoice('container', 'Section')] : []), toolChoice('table', 'Table')];
+/** What the Shapes button offers, in order (the section only on a phone), the arrow drawn as `arrowIcon` when given. */
+function shapesChoices(phone: boolean, arrowIcon?: ReactNode): ShapesChoice[] {
+  const arrow = toolChoice('arrow', 'Arrow');
+  return [...SHAPE_MENU_KINDS.map(shapeChoice), arrowIcon === undefined ? arrow : { ...arrow, icon: arrowIcon }, ...(phone ? [toolChoice('container', 'Section')] : []), toolChoice('table', 'Table')];
 }
 
 /** The Shapes button's last choice: the arrow, a section (phone only) or the table, else the shape kind in hand. */
@@ -104,12 +107,14 @@ function ChoiceGrid({ choices, current, inTray, onPicked }: { choices: readonly 
 export function ShapesButton({ touch, phone, shown, onToggle }: { touch: boolean; phone: boolean; shown: ToolName; onToggle: (pick: ToolPick) => void }) {
   const keysOn = usePreferences((state) => state.letterKeys);
   const pick = useShapesButtonPick(phone);
+  const route = useTool((state) => state.arrowRoute);
+  const arrowIcon = <ArrowRouteIcon route={route} />;
   const [open, setOpen] = useState(false);
   const pressed = shapesButtonTools(phone).includes(shown) || shown === 'arrow';
   const main = {
     label: 'Shapes',
     tip: `Shapes: ${toolPickLabel(pick)}`,
-    icon: <ToolPickIcon pick={pick} />,
+    icon: pick.tool === 'arrow' ? arrowIcon : <ToolPickIcon pick={pick} />,
     shortcut: choiceKey(pick, keysOn),
     pressed,
     'aria-description': phone ? 'Shows all the shapes, Arrow, Section, and Table' : 'Shows all the shapes, Arrow, and Table',
@@ -120,7 +125,7 @@ export function ShapesButton({ touch, phone, shown, onToggle }: { touch: boolean
   };
   const drags: Record<`data-${string}`, string> = pick.tool === 'arrow' ? {} : { 'data-wb-drags': pick.tool };
   if (touch) return <ToolButton data-wb-opener="shapes" {...drags} {...main} />;
-  const choices = shapesChoices(false);
+  const choices = shapesChoices(false, arrowIcon);
   return (
     <SplitToolButton
       {...main}

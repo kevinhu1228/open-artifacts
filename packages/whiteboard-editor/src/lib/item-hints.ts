@@ -2,7 +2,7 @@
  * The key hint read after the item a keyboard user is on: which keys do what
  * to it right now. One hint names the main key (edit, open, play, use, place
  * with the armed tool, comment); further ones add the item's extra keys
- * (unlock, resize, move an arrow's bends, its menu). Hints the viewer has
+ * (unlock, resize, curve an arrow or move its bends, its menu). Hints the viewer has
  * already acted on stop being said: the edit key once used, the way off the
  * board once taken.
  */
@@ -27,6 +27,7 @@ export type ItemHintKey =
   | 'again'
   | 'turn'
   | 'unlock'
+  | 'bend'
   | 'legs'
   | 'resize'
   | 'ends'
@@ -155,6 +156,7 @@ export function itemHintTexts(names: HintKeyNames = hintKeyNames()): Readonly<Re
     again: `It kept taking over the keyboard. Press ${enter} to run it again.`,
     turn: `Arrow keys to move, ${alt} with Left or Right to turn, ${leave}`,
     unlock: `Press Shift with ${mod} and L to unlock.`,
+    bend: 'Press Alt or Option with Up or Down to curve it.',
     legs: `${alt} with arrow keys to move its bends.`,
     resize: `${mod} with arrow keys to resize.`,
     ends: 'Shift with F10 opens a menu to move its start or end.',

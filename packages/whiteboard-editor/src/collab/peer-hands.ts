@@ -179,7 +179,7 @@ export type HandSketch =
   /** The pen stroke being drawn, absolute board coordinates. */
   | { kind: 'ink'; d: string; color: InkColor; width: number; filled: boolean }
   /** The arrow being drawn. */
-  | { kind: 'draft'; x1: number; y1: number; x2: number; y2: number; color: InkColor };
+  | { kind: 'draft'; x1: number; y1: number; x2: number; y2: number; color: InkColor; bow?: number };
 
 /** The sketches of a frame. */
 export function handSketches(frame: GestureFrame): HandSketch[] {
@@ -190,8 +190,8 @@ export function handSketches(frame: GestureFrame): HandSketch[] {
     sketches.push({ kind: 'ink', d: drawing.d, color, width, filled: drawing.filled });
   }
   if (frame.draft) {
-    const { from, to, color } = frame.draft;
-    sketches.push({ kind: 'draft', x1: from[0], y1: from[1], x2: to[0], y2: to[1], color });
+    const { from, to, color, bow } = frame.draft;
+    sketches.push({ kind: 'draft', x1: from[0], y1: from[1], x2: to[0], y2: to[1], color, ...(bow !== undefined ? { bow } : {}) });
   }
   return sketches;
 }

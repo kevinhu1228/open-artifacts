@@ -143,6 +143,7 @@ import {
   LINE_THICKNESS_LABEL,
   toggleLockSelection,
 } from '../services/actions.ts';
+import { ArrowRouteIcon } from './ArrowRouteIcon.tsx';
 import { ColorPopover, TextColorChip, hexOf, useInkSwatches } from './ColorPopover.tsx';
 import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
 import { CustomSizeRow, useInlineCustomSize } from './CustomTextSize.tsx';
@@ -1336,25 +1337,6 @@ function LineStylePopover({ stroke, thickness, side }: SideProps & { stroke: Str
         <ThicknessField thickness={thickness} />
       ) : null}
     </ChromePopover>
-  );
-}
-
-/** An arrow running round a corner, straight or curved (or a broken line for mixed), drawn like a lucide icon. */
-function ArrowRouteIcon({ route }: { route: ArrowRoute | undefined }) {
-  const paths =
-    route === 'elbow'
-      ? ['M4 19h4a2 2 0 0 0 2-2V9a2 2 0 0 1 2-2h8', 'm16 3 4 4-4 4']
-      : route === 'straight'
-        ? ['M5 19 19 5', 'M10 5h9v9']
-        : route === 'curved'
-          ? ['M4 20C4.5 12 10 7 20 7', 'm16 3 4 4-4 4']
-          : ['m5 19 5-5', 'M13 11h.01', 'M16 8h.01', 'M19 5h.01'];
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {paths.map((d) => (
-        <path key={d} d={d} />
-      ))}
-    </svg>
   );
 }
 

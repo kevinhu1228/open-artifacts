@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { DEFAULT_STICKER_SIZE, TEXT_SIZE_STYLES, type BoardElement, type ImageElement, type ShapeElement } from '@openartifactsai/whiteboard-core';
 import { SHAPE_MENU_KINDS, TOOL_SHORTCUTS, gridStep, shownShapeKind } from '../src/lib/tools.ts';
-import { DEFAULT_PEN_PREFS, penPrefsText, readPenPrefs } from '../src/lib/pen-prefs.ts';
+import { DEFAULT_PEN_PREFS, penPrefsText, readPenPrefs, withOwnInk } from '../src/lib/pen-prefs.ts';
 import { DEFAULT_INK_LABEL, inkSwatches } from '../src/lib/color-rows.ts';
-import { removedInkMessage } from '../src/lib/draw-tray.ts';
+import { arrowInkOptions, removedInkMessage } from '../src/lib/draw-tray.ts';
 import { textSizeName, textStyleChip, textStyleChipText } from '../src/lib/text-style-chip.ts';
 import { PICTURE_COPY_SIZE, boardPictures, pictureCopyAt, pictureCopySize } from '../src/lib/sticker-pictures.ts';
 import { describeElementKind } from '../src/elements/describe.ts';
@@ -62,16 +62,24 @@ describe('grid keys', () => {
 describe('the pen kept between visits', () => {
   it('stores only what differs from the defaults', () => {
     assert.equal(penPrefsText(DEFAULT_PEN_PREFS), null);
-    assert.deepEqual(JSON.parse(penPrefsText({ ink: 'blue', penWidth: 8, arrowWeight: 3 }) ?? ''), { ink: 'blue', penPx: 8, arrowPx: 3 });
+    assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, ink: 'blue', penWidth: 8, arrowWeight: 4 }) ?? ''), { ink: 'blue', penPx: 8, arrowPx: 4 });
+    assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, arrowInk: 'green', ownInks: ['#a1b2c3'] }) ?? ''), { arrowInk: 'green', ownInks: ['#a1b2c3'] });
     assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, penWidth: 2 }) ?? ''), { penPx: 2 });
   });
 
   it('reads back what it stored, and the defaults for what it cannot read', () => {
-    assert.deepEqual(readPenPrefs(penPrefsText({ ink: '#A1B2C3', penWidth: 2, arrowWeight: 4 })), { ink: '#a1b2c3', penWidth: 2, arrowWeight: 4 });
+    assert.deepEqual(readPenPrefs(penPrefsText({ ...DEFAULT_PEN_PREFS, ink: '#A1B2C3', penWidth: 2, arrowWeight: 4 })), { ...DEFAULT_PEN_PREFS, ink: '#a1b2c3', penWidth: 2, arrowWeight: 4 });
+    assert.deepEqual(readPenPrefs(penPrefsText({ ...DEFAULT_PEN_PREFS, arrowInk: '#0000FF', ownInks: ['#111111', '#222222'] })), { ...DEFAULT_PEN_PREFS, arrowInk: '#0000ff', ownInks: ['#111111', '#222222'] });
     assert.deepEqual(readPenPrefs(null), DEFAULT_PEN_PREFS);
     assert.deepEqual(readPenPrefs('not json'), DEFAULT_PEN_PREFS);
     assert.deepEqual(readPenPrefs('[1]'), DEFAULT_PEN_PREFS);
-    assert.deepEqual(readPenPrefs(JSON.stringify({ ink: 'chartreuse', penPx: 0, arrowPx: 99 })), DEFAULT_PEN_PREFS);
+    assert.deepEqual(readPenPrefs(JSON.stringify({ ink: 'chartreuse', penPx: 0, arrowPx: 99, arrowInk: 7, ownInks: 'red' })), DEFAULT_PEN_PREFS);
+  });
+
+  it('keeps the last three colors of one\u2019s own, each once', () => {
+    assert.deepEqual(readPenPrefs(JSON.stringify({ ownInks: ['#111111', 'red', '#222222', '#111111', '#333333', '#444444'] })).ownInks, ['#222222', '#333333', '#444444']);
+    assert.deepEqual(withOwnInk(['#111111', '#222222', '#333333'], '#444444'), ['#222222', '#333333', '#444444']);
+    assert.deepEqual(withOwnInk(['#111111', '#222222'], '#111111'), ['#222222', '#111111']);
   });
 });
 
@@ -87,6 +95,21 @@ describe('pen and arrow colors', () => {
     assert.equal(removedInkMessage('#abcdef', undefined), 'Removed #ABCDEF from the board\u2019s colors.');
     assert.equal(removedInkMessage('#abcdef', 'arrow'), 'Removed #ABCDEF from the board\u2019s colors. The arrow is back to Default.');
   });
+
+  it('lays out the arrow\u2019s colors: the palette, then the board\u2019s, one\u2019s own and a custom one in hand, each once', () => {
+    const options = arrowInkOptions('#0000ff', ['#123456', '#abcdef'], ['#abcdef', '#fedcba'], (ink) => ink);
+    assert.equal(options[0]?.label, DEFAULT_INK_LABEL);
+    assert.deepEqual(
+      options.slice(10).map((option) => [option.label, option.removeLabel]),
+      [
+        ['#123456', 'Remove color #123456 for everyone'],
+        ['#ABCDEF', 'Remove color #ABCDEF for everyone'],
+        ['#FEDCBA', undefined],
+        ['#0000FF', undefined],
+      ],
+    );
+    assert.equal(arrowInkOptions('ink', [], [], (ink) => ink).length, 10);
+  });
 });
 
 describe('the tool store', () => {
@@ -99,12 +122,12 @@ describe('the tool store', () => {
   });
 
   it('gives new arrows a weight only when it is not the default', () => {
-    useTool.getState().setArrowWeight(1.5);
+    useTool.getState().setArrowWeight(3);
     assert.equal(useTool.getState().arrowWeight, undefined);
     assert.deepEqual(newArrowWeight(), {});
-    useTool.getState().setArrowWeight(3);
-    assert.deepEqual(newArrowWeight(), { weight: 3 });
     useTool.getState().setArrowWeight(1.5);
+    assert.deepEqual(newArrowWeight(), { weight: 1.5 });
+    useTool.getState().setArrowWeight(3);
   });
 });
 

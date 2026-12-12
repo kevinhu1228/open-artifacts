@@ -11,8 +11,8 @@ import { memo, useEffect, useId } from 'react';
 import {
   ARROW_FLOW,
   ARROW_LABEL_LINE_HEIGHT,
-  ARROW_STROKE,
   TEXT_PROFILES,
+  THIN_ARROW_STROKE,
   arrowEndBoxes,
   arrowEndNeighbor,
   arrowFlowsBackward,
@@ -115,11 +115,6 @@ function sameDrawing(a: ArrowDrawing | undefined, b: ArrowDrawing | undefined): 
   return a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b));
 }
 
-/** The open chevron of an arrow head at `tip`, pointing away from `from`. */
-export function arrowHeadPath(tip: { x: number; y: number }, from: { x: number; y: number }): string {
-  return arrowHeadPathData(tip, from);
-}
-
 /** The head at one end of an arrow. */
 function ArrowHead({ kind, line, end, color, look, dashed }: { kind: ArrowHeadKind; line: ArrowGeometry; end: 'from' | 'to'; color: string; look: ArrowStrokeLook; dashed: boolean }) {
   if (kind === 'none') return null;
@@ -177,7 +172,7 @@ export const ArrowView = memo(function ArrowView({ element }: { element: ArrowEl
   const color = elementInkColor(element, scheme);
   const labelInk = labelInkColor(element, scheme);
   const bounds = arrowLineBounds(drawing.line);
-  const pad = LINE_PAD + Math.max(0, look.width - ARROW_STROKE.width) * 2;
+  const pad = LINE_PAD + Math.max(0, look.width - THIN_ARROW_STROKE.width) * 2;
   const x0 = Math.min(bounds.x0, label?.x ?? Infinity) - pad;
   const y0 = Math.min(bounds.y0, label?.y ?? Infinity) - pad;
   const x1 = Math.max(bounds.x1, label ? label.x + label.w : -Infinity) + pad;

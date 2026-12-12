@@ -105,7 +105,7 @@ import { focusAfterKeyCommand } from '../lib/key-focus.ts';
 import { textSizeKeyStep } from '../lib/text-size-step.ts';
 import { pageZooms } from './page-zoom.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
-import { keyBentArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
+import { bowArrowByKeys, keyBentArrow, keyBowedArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
 import { noteHintUsed } from '../state/item-hints.ts';
 import { useShortcutSheet } from './shortcut-sheet.ts';
 
@@ -882,6 +882,12 @@ export function installKeyboard(): () => void {
     if (arrowKeyDirection(event.key) && !onChrome) {
       const commenting = useTool.getState().commentMode;
       const way = commenting || !editable ? undefined : routeKeyWay(event);
+      const bowed = way === undefined ? undefined : keyBowedArrow(event.key);
+      if (bowed !== undefined) {
+        run();
+        if (useInteraction.getState().transform === null) bowArrowByKeys(bowed, event.key === 'ArrowUp', event.shiftKey, event.repeat);
+        return;
+      }
       const bent = way === undefined ? undefined : keyBentArrow(event.key);
       if (way !== undefined && bent !== undefined) {
         run();

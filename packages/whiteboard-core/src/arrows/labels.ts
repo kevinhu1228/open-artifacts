@@ -41,8 +41,10 @@ export const ARROW_LABEL_END_MARGIN = 12;
 export const ARROW_LABEL_HEAD_MARGIN = 5;
 /** Vertical padding of a label's hit box. */
 export const ARROW_LABEL_PAD_Y = 3.5;
-/** How arrows are stroked. */
-export const ARROW_STROKE = { width: 1.5, dash: [6, 5] as readonly number[], head: 7, wing: 0.62 } as const;
+/** How an arrow without a weight is stroked. */
+export const ARROW_STROKE = { width: 3, dash: [8, 8] as readonly number[], head: 10, wing: 0.6 } as const;
+/** The thin line a weighted arrow's look is scaled from. */
+export const THIN_ARROW_STROKE = { width: 1.5, dash: [6, 5] as readonly number[], head: 7, wing: 0.62 } as const;
 /**
  * How a flowing arrow moves: its dashes travel one dash period (a dash and
  * a gap) every `seconds`, so every flowing line on a board repeats together.

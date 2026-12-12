@@ -5455,7 +5455,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.equal(await p.evaluate(item('Rounded rectangle')), null, 'no rounded rectangle');
         await clickOn(p, item('Arrow'));
         assert.ok(await p.waitFor(`document.querySelector('.wb-surface')?.classList.contains('wb-tool-arrow')`, 3000), 'the arrow is in hand');
-        assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Arrow"] [data-testid="wb-ink"]')`, 3000), 'the arrow tray offers its ink');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Arrow"] [role="radiogroup"][aria-label="Ink color"]')`, 3000), 'the arrow tray offers its colors');
         assert.ok(await p.evaluate(`document.querySelector('${tools} button[aria-label="Shapes"]').getAttribute('aria-pressed') === 'true'`), 'Shapes is on for the arrow');
         await p.evaluate(`document.querySelector('.wb-tray button').focus()`);
         await p.press('Escape');
@@ -7484,6 +7484,205 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.ok(await p.waitFor(`/^Move canceled\\. .+ tool$/.test(${lastSaid} ?? '')`, 3000), `the tool key said ${await p.evaluate('JSON.stringify(window.__said)')}`);
         await new Promise(resolve => setTimeout(resolve, 1200));
         assert.equal(await p.evaluate(`window.__said.includes('Canceled')`), false, 'Canceled was said over the tool');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
+  // The arrow tray: the shape new arrows take (a curve follows the drag), their own color laid out with Any color, and
+  // their thickness; a straight or curved arrow curves with Alt and Up or Down and from the handle at its middle.
+  describe('whiteboard draw tools: arrows', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const tools = '[aria-label="Board tools"]';
+    const tray = '.wb-tray[aria-label="Arrow"]';
+    const saved = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'), 'utf8'));
+    const drawnArrows = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name !== 'bent.json' && name !== 'far.json').map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8'))).filter(el => el.type === 'arrow');
+    const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
+    const prefs = p => p.evaluate(`JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}')`);
+    const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && buttons === 0 ? 'none' : 'left', buttons, clickCount: 1 });
+    const surfaceAt = async (p, x, y) => {
+      const [left, top] = await p.evaluate(`(() => { const r = document.querySelector('[data-testid="board-surface"]').getBoundingClientRect(); return [r.left, r.top]; })()`);
+      return [left + x, top + y];
+    };
+    const fresh = async () => {
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      assert.ok(await p.waitFor(`document.querySelector('#wb-bent')`, 10000));
+      await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+      await p.evaluate('window.__openArtifactsWhiteboard.setCamera({ x: -200, y: -200, zoom: 1 })');
+      return p;
+    };
+    const takeArrow = async p => {
+      await clickOn(p, `document.querySelector('${tools} button[aria-label="More shapes"]')`, 'More shapes');
+      await clickOn(p, `document.querySelector('[role="dialog"] button[aria-label="Arrow"]')`, 'Arrow');
+      assert.ok(await p.waitFor(`document.querySelector('${tray}')`, 3000), 'the arrow tray is open');
+    };
+    const drag = async (p, from, to, bulge = 0) => {
+      await mouse(p, 'mouseMoved', ...from, 0);
+      await mouse(p, 'mousePressed', ...from, 1);
+      for (let i = 1; i <= 24; i++) {
+        const t = i / 24;
+        await mouse(p, 'mouseMoved', from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t + bulge * Math.sin(Math.PI * t), 1);
+        await p.evaluate('new Promise(done => requestAnimationFrame(() => done()))');
+      }
+      await mouse(p, 'mouseReleased', ...to, 0);
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-draw-arrows');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const elements = {
+        bent: { type: 'arrow', from: [0, 0], to: [300, 0], bow: 0, head: 'end', dash: false, color: 'ink' },
+        far: { type: 'shape', kind: 'rect', x: 0, y: 500, w: 100, h: 60, color: 'white', text: 'Far' },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Arrows', order: Object.keys(elements) }));
+      fs.writeFileSync(path.join(board, 'db/board/inks.json'), JSON.stringify({ colors: { '3366cc': 1, 'aa5500': 2 } }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(async () => {
+      await run.run(['stop', board]);
+    });
+
+    it('lays out the shape, the colors, Any color and the thickness, and draws in the shape and color picked', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      try {
+        await takeArrow(p);
+        const parts = await p.evaluate(`[...document.querySelector('${tray}').children].map(el => el.getAttribute('aria-label') ?? el.querySelector('button')?.getAttribute('aria-label') ?? (el.getAttribute('aria-hidden') === 'true' ? '|' : el.tagName)).filter(part => part !== 'Remove color (pick a color you added first)')`);
+        assert.deepEqual(parts, ['Arrow shape', '|', 'Ink color', 'Any color', '|', 'Line thickness'], `the tray is ${JSON.stringify(parts)}`);
+        assert.equal(await p.evaluate(`document.querySelector('${tray} button[aria-label="Add a color for everyone"]')`), null, 'no Add a color for everyone');
+        const shapes = `[...document.querySelectorAll('${tray} [role="radiogroup"][aria-label="Arrow shape"] [role="radio"]')]`;
+        assert.deepEqual(await p.evaluate(`${shapes}.map(b => b.getAttribute('aria-label') + (b.getAttribute('aria-checked') === 'true' ? '*' : '') + b.tabIndex)`), ['Elbow*0', 'Straight-1', 'Curved-1'], 'Elbow is picked and the only Tab stop');
+        await p.evaluate(`${shapes}[0].focus()`);
+        await p.press('ArrowLeft');
+        assert.ok(await p.waitFor(`${shapes}[2].getAttribute('aria-checked') === 'true' && document.activeElement === ${shapes}[2]`, 3000), 'Left from the first wraps to Curved');
+        const inks = `[...document.querySelectorAll('${tray} [role="radiogroup"][aria-label="Ink color"] [role="radio"]')]`;
+        assert.deepEqual(await p.evaluate(`${inks}.map(b => b.getAttribute('aria-label')).slice(-3)`), ['Pink', '#3366CC', '#AA5500'], 'the board\u2019s colors follow the palette');
+        await clickOn(p, `${inks}.find(b => b.getAttribute('aria-label') === 'Blue')`, 'Blue');
+        assert.ok(await p.waitFor(`${inks}.find(b => b.getAttribute('aria-label') === 'Blue')?.getAttribute('aria-checked') === 'true'`, 3000), 'Blue is picked');
+        const kept = await prefs(p);
+        assert.ok(kept.arrowInk && kept.arrowInk !== 'ink' && kept.ink === undefined, `the arrow color is kept apart from the pen's: ${JSON.stringify(kept)}`);
+
+        await drag(p, await surfaceAt(p, 300, 330), await surfaceAt(p, 600, 330), -60);
+        assert.ok(await until(() => drawnArrows().length === 1), 'an arrow is drawn');
+        const up = drawnArrows()[0];
+        assert.ok(up.bow < -0.04 && up.bow >= -0.7, `a drag bulging up curves it up: ${up.bow}`);
+        assert.equal(up.color, kept.arrowInk, 'it takes the arrow color');
+        assert.equal(up.weight, undefined, 'at the default thickness');
+
+        await takeArrow(p);
+        await drag(p, await surfaceAt(p, 300, 430), await surfaceAt(p, 600, 430), 60);
+        assert.ok(await until(() => drawnArrows().length === 2), 'a second arrow is drawn');
+        const down = drawnArrows().find(el => el.bow !== up.bow);
+        assert.ok(down && down.bow > 0.04 && down.bow <= 0.7, `a drag bulging down curves it down: ${down?.bow}`);
+
+        await takeArrow(p);
+        await clickOn(p, `${shapes}[1]`, 'Straight');
+        await drag(p, await surfaceAt(p, 300, 600), await surfaceAt(p, 600, 600), -40);
+        assert.ok(await until(() => drawnArrows().some(el => el.bow === 0)), `a straight arrow stays straight: ${JSON.stringify(drawnArrows().map(el => el.bow))}`);
+        assert.ok(await p.waitFor(`document.querySelector('${tools} button[aria-label="Shapes"] svg path')?.getAttribute('d') === 'M5 19 19 5'`, 3000), 'the Shapes button shows the straight arrow');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('takes a color from Any color and removes the board\u2019s color with Delete', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      try {
+        await takeArrow(p);
+        const any = `document.querySelector('${tray} button[aria-label="Any color"]')`;
+        await p.evaluate(`${any}.focus()`);
+        await p.press('Enter');
+        const field = `document.querySelector('[role="dialog"] input[aria-label="Color value"]')`;
+        assert.ok(await p.waitFor(`${field} && document.activeElement?.closest('[role="dialog"]')`, 3000), 'opened from the keyboard, the picker takes the focus');
+        await p.evaluate(`(() => { const f = ${field}; f.focus(); f.select(); })()`);
+        await p.type('#12ab34');
+        await p.press('Enter');
+        if (await p.evaluate(`!!${field}`)) await p.press('Escape');
+        assert.ok(await p.waitFor(`!${field}`, 3000), 'the picker closes');
+        assert.ok(await until(async () => (await prefs(p)).arrowInk === '#12ab34'), `the color is taken on close: ${JSON.stringify(await prefs(p))}`);
+        assert.deepEqual((await prefs(p)).ownInks, ['#12ab34'], 'and kept among one\u2019s own colors');
+        const inks = `[...document.querySelectorAll('${tray} [role="radiogroup"][aria-label="Ink color"] [role="radio"]')]`;
+        assert.ok(await p.waitFor(`${inks}.find(b => b.getAttribute('aria-label') === '#12AB34')?.getAttribute('aria-checked') === 'true'`, 3000), 'the color shows among the swatches, picked');
+
+        const added = `${inks}.find(b => b.getAttribute('aria-label') === '#3366CC')`;
+        assert.equal(await p.evaluate(`${added}.getAttribute('aria-keyshortcuts')`), 'Delete');
+        await clickOn(p, added, 'the board\u2019s color');
+        assert.ok(await until(async () => (await prefs(p)).arrowInk === '#3366cc'));
+        const cross = (hex) => `getComputedStyle(${inks}.find(b => b.getAttribute('aria-label') === '${hex}').parentElement.querySelector('button[aria-label="Remove color ${hex} for everyone"]').parentElement).display`;
+        assert.notEqual(await p.evaluate(cross('#3366CC')), 'none', 'the picked board color shows its cross');
+        assert.equal(await p.evaluate(cross('#AA5500')), 'none', 'another board color hides its cross until pointed at or focused');
+        await p.evaluate(`${added}.focus()`);
+        await p.press('Delete');
+        assert.ok(await p.waitFor(`!${added}`, 3000), 'Delete removes the board\u2019s color');
+        assert.ok(await p.waitFor(said('Removed #3366CC from the board\u2019s colors. The arrow is back to Default.'), 3000), 'and says so');
+        assert.ok(await until(() => !fs.readFileSync(path.join(board, 'db/board/inks.json'), 'utf8').includes('3366cc')), 'the board no longer has it');
+        assert.ok(await p.waitFor(`${inks}[0].getAttribute('aria-checked') === 'true'`, 3000), 'Default is picked again');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('curves an arrow with Alt and Up or Down, saying how, from the handle at its middle and with Bend arrow', { timeout: 60000 }, async () => {
+      const p = await fresh();
+      try {
+        assert.equal(await p.evaluate(`document.querySelector('#wb-bent g > path').getAttribute('stroke-width')`), '3', 'an arrow without a weight is 3 pixels');
+        await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+        const onArrow = "document.querySelector('[data-wb-id=bent]')?.hasAttribute('aria-describedby')";
+        for (let i = 0; i < 6 && !await p.evaluate(onArrow); i++) await p.press('Tab');
+        const hints = await p.evaluate("document.querySelector('[data-wb-id=bent]')?.getAttribute('aria-describedby')");
+        assert.ok(hints?.includes('wb-item-hint-bend') && !hints.includes('legs'), `the arrow names the keys that curve it: ${hints}`);
+        assert.ok(await p.waitFor(`document.getElementById('wb-item-hint-bend')?.textContent === 'Press Alt or Option with Up or Down to curve it.'`, 3000));
+        await p.press('ArrowUp', { alt: true });
+        assert.ok(await p.waitFor(said('Curved up 10%'), 3000), 'Up curves it up');
+        assert.ok(await until(() => saved('bent').bow === -0.1), `saved: ${saved('bent').bow}`);
+        await p.press('ArrowDown', { alt: true });
+        assert.ok(await p.waitFor(said('Arrow shape: Straight'), 3000), 'back to straight');
+        assert.ok(await until(() => saved('bent').bow === 0));
+        await p.press('ArrowDown', { alt: true, shift: true });
+        assert.ok(await p.waitFor(said('Curved down 2%'), 3000), 'Shift takes a small step');
+        assert.ok(await until(() => saved('bent').bow === 0.02));
+
+        const handle = "document.querySelector('.wb-arrow-leg')";
+        assert.ok(await p.waitFor(handle, 3000), 'the curved arrow has a handle at its middle');
+        const start = await p.evaluate(`(() => { const r = ${handle}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+        await drag(p, start, [start[0], start[1] + 60]);
+        assert.ok(await until(() => Math.abs(saved('bent').bow - 0.42) <= 0.02), `the middle follows the handle: ${saved('bent').bow}`);
+        assert.ok(await p.waitFor(said('Arrow route moved'), 3000));
+
+        assert.ok(await p.waitFor(handle, 3000));
+        const back = await p.evaluate(`(() => { const r = ${handle}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+        await drag(p, back, [back[0], back[1] - 61]);
+        assert.ok(await until(() => saved('bent').bow === 0), `near the line it snaps straight: ${saved('bent').bow}`);
+
+        await p.evaluate("document.querySelector('[data-testid=\"board-surface\"]').focus()");
+        for (let i = 0; i < 6 && !await p.evaluate(onArrow); i++) await p.press('Tab');
+        assert.ok(await p.evaluate(onArrow), 'the keys are on the arrow again');
+        const bend = async () => {
+          await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+          await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+          assert.ok(await p.waitFor(`document.activeElement?.getAttribute('role')?.startsWith('menuitem') === true`, 5000), 'Shift+F10 opens the menu');
+          const reshape = `document.activeElement?.textContent?.startsWith('Reshape arrow') === true`;
+          for (let i = 0; i < 40 && !await p.evaluate(reshape); i++) await p.press('ArrowDown');
+          assert.ok(await p.evaluate(reshape), 'the menu offers Reshape arrow');
+          await p.press('ArrowRight');
+          const on = `document.activeElement?.textContent?.startsWith('Bend arrow') === true`;
+          assert.ok(await p.waitFor(`document.activeElement?.closest('[role="menu"]')?.textContent.includes('Bend arrow')`, 3000), `a straight arrow can be bent from the menu: ${await p.evaluate("JSON.stringify([...document.querySelectorAll('[role^=menuitem]')].map(n => n.textContent))")}`);
+          for (let i = 0; i < 5 && !await p.evaluate(on); i++) await p.press('ArrowDown');
+          assert.ok(await p.evaluate(on));
+          await p.press('Enter');
+          assert.ok(await p.waitFor("document.querySelector('[data-wb-aim-bar]') && !document.querySelector('[role=\"menu\"]')", 3000), 'bending starts');
+        };
+        await bend();
+        await p.press('ArrowLeft');
+        assert.ok(await p.waitFor(said('The arrow can\u2019t bend further that way'), 3000), 'along the line it does not bend');
+        await p.press('ArrowDown');
+        assert.ok(await until(() => saved('bent').bow > 0), `Down curves it: ${saved('bent').bow}`);
+        await p.press('Escape');
+        assert.ok(await until(() => saved('bent').bow === 0), `Escape puts it back: ${saved('bent').bow}`);
+        await bend();
+        await p.press('ArrowDown');
+        await p.press('ArrowDown');
+        await p.press('Enter');
+        assert.ok(await p.waitFor("!document.querySelector('[data-wb-aim-bar]')", 3000), 'Return ends bending');
+        assert.ok(await until(() => saved('bent').bow > 0), `and keeps the curve: ${saved('bent').bow}`);
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

@@ -8,9 +8,9 @@
  */
 
 import { memo, useMemo } from 'react';
-import { ARROW_STROKE, FIRST_PAGE_ID, type ColorScheme } from '@openartifactsai/whiteboard-core';
+import { FIRST_PAGE_ID, type ColorScheme } from '@openartifactsai/whiteboard-core';
 import { elementInkColor } from '../export/look.ts';
-import { arrowHeadPath } from '../elements/LineViews.tsx';
+import { draftArrowLook } from '../lib/arrow-draft.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useBoard } from '../state/board.ts';
 import { usePeerGestures } from './live-gestures.ts';
@@ -26,12 +26,11 @@ const PeerSketch = memo(function PeerSketch({ hand, scheme }: { hand: PeerHand; 
         const ink = elementInkColor(sketch, scheme);
         if (sketch.kind === 'ink')
           return sketch.filled ? <path key="ink" d={sketch.d} style={{ fill: ink, stroke: 'none' }} /> : <path key="ink" d={sketch.d} stroke={ink} strokeWidth={sketch.width} />;
-        const tip = { x: sketch.x2, y: sketch.y2 };
-        const from = { x: sketch.x1, y: sketch.y1 };
+        const look = draftArrowLook({ x: sketch.x1, y: sketch.y1 }, { x: sketch.x2, y: sketch.y2 }, sketch.bow, undefined);
         return (
-          <g key="draft" stroke={ink} strokeWidth={ARROW_STROKE.width}>
-            <path d={`M ${from.x} ${from.y} L ${tip.x} ${tip.y}`} />
-            {Math.hypot(tip.x - from.x, tip.y - from.y) > ARROW_STROKE.head ? <path d={arrowHeadPath(tip, from)} /> : null}
+          <g key="draft" stroke={ink} strokeWidth={look.width}>
+            <path d={look.line} />
+            {look.head !== undefined ? <path d={look.head} /> : null}
           </g>
         );
       })}

@@ -1,13 +1,14 @@
 /**
  * The tool store: the active tool and the options new content gets (ink
- * color, pen width, arrow weight, shape kind, note color). Tools are per
- * tab; the pen (ink, width, arrow weight) is kept in this browser.
+ * color, pen width, arrow color, shape and weight, shape kind, note color).
+ * Tools and the arrow's shape are per tab; the pen (ink, width, the arrow's
+ * color and weight, one's own colors) is kept in this browser.
  */
 
 import { create } from 'zustand';
-import type { FillColor, ImageElement, InkColor, NoteColor, ShapeKind, StickerDrawing } from '@openartifactsai/whiteboard-core';
-import { ARROW_STROKE, NEW_NOTE_TILT_RANGE } from '@openartifactsai/whiteboard-core';
-import { loadPenPrefs, savePenPrefs } from '../lib/pen-prefs.ts';
+import type { ArrowRoute, FillColor, HexColor, ImageElement, InkColor, NoteColor, ShapeKind, StickerDrawing } from '@openartifactsai/whiteboard-core';
+import { ARROW_STROKE, NEW_NOTE_TILT_RANGE, arrowRouteBow } from '@openartifactsai/whiteboard-core';
+import { loadPenPrefs, savePenPrefs, withOwnInk } from '../lib/pen-prefs.ts';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
 /** A random tilt for a new note, never exactly 0. */
@@ -29,12 +30,18 @@ export interface ToolState {
   shapeKind: ShapeKind;
   /** The Shapes button's last pick (shape kind, arrow, table or section). */
   shapesPick: ToolPick;
-  /** Pen and arrow color: a named ink or a custom `#rrggbb`. */
+  /** Pen color: a named ink or a custom `#rrggbb`. */
   ink: InkColor;
   /** Width of new strokes, px. */
   penWidth: number;
   /** Weight of new arrows, px (`undefined`: the arrows' default). */
   arrowWeight: number | undefined;
+  /** Color of new arrows: a named ink or a custom `#rrggbb`. */
+  arrowInk: InkColor;
+  /** How new arrows run. */
+  arrowRoute: ArrowRoute;
+  /** Colors of one's own picked with Any color, oldest first. */
+  ownInks: readonly HexColor[];
   /** Color of new notes. */
   noteColor: NoteColor;
   /** Fill of new shapes. */
@@ -56,6 +63,12 @@ export interface ToolState {
   setPenWidth(width: number): void;
   /** Sets the weight of new arrows (the default weight is stored as none). */
   setArrowWeight(weight: number): void;
+  setArrowInk(ink: InkColor): void;
+  setArrowRoute(route: ArrowRoute): void;
+  /** Keeps `hex` among one's own colors (last). */
+  keepOwnInk(hex: HexColor): void;
+  /** A color gone from the board: the pen and the arrow holding it go back to the plain ink, and it leaves one's own colors. */
+  forgetInk(hex: HexColor): void;
   setNoteColor(color: NoteColor): void;
   setShapeColor(color: FillColor): void;
   setHandOverride(on: boolean): void;
@@ -75,6 +88,9 @@ export const useTool = create<ToolState>()((set, get) => ({
   ink: pen.ink,
   penWidth: pen.penWidth,
   arrowWeight: pen.arrowWeight,
+  arrowInk: pen.arrowInk,
+  arrowRoute: 'elbow',
+  ownInks: pen.ownInks,
   noteColor: 'yellow',
   shapeColor: 'white',
   sticky: false,
@@ -107,6 +123,22 @@ export const useTool = create<ToolState>()((set, get) => ({
     set({ arrowWeight: weight === ARROW_STROKE.width ? undefined : weight });
     keepPen();
   },
+  setArrowInk(ink) {
+    set({ arrowInk: ink });
+    keepPen();
+  },
+  setArrowRoute(route) {
+    set({ arrowRoute: route });
+  },
+  keepOwnInk(hex) {
+    set({ ownInks: withOwnInk(get().ownInks, hex) });
+    keepPen();
+  },
+  forgetInk(hex) {
+    const { ink, arrowInk, ownInks } = get();
+    set({ ink: ink === hex ? 'ink' : ink, arrowInk: arrowInk === hex ? 'ink' : arrowInk, ownInks: ownInks.filter((entry) => entry !== hex) });
+    keepPen();
+  },
   setNoteColor(color) {
     set({ noteColor: color });
   },
@@ -127,16 +159,22 @@ export const useTool = create<ToolState>()((set, get) => ({
   },
 }));
 
-/** Keeps the pen (ink, width, arrow weight) in this browser. */
+/** Keeps the pen (ink, width, the arrow's color and weight, one's own colors) in this browser. */
 function keepPen(): void {
-  const { ink, penWidth, arrowWeight } = useTool.getState();
-  savePenPrefs({ ink, penWidth, arrowWeight });
+  const { ink, penWidth, arrowWeight, arrowInk, ownInks } = useTool.getState();
+  savePenPrefs({ ink, penWidth, arrowWeight, arrowInk, ownInks });
 }
 
 /** The weight field of a new arrow (none for the default weight). */
 export function newArrowWeight(): { weight?: number } {
   const weight = useTool.getState().arrowWeight;
   return weight === undefined ? {} : { weight };
+}
+
+/** The bow of a new arrow, from the shape picked in the arrow tray (none for the elbow route). */
+export function newArrowBow(): { bow?: number } {
+  const bow = arrowRouteBow(useTool.getState().arrowRoute);
+  return bow === undefined ? {} : { bow };
 }
 
 /** The tool a press acts with right now (the hand while Space is held). */

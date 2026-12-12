@@ -1,14 +1,17 @@
 /**
  * Changing the selection's shape from the keyboard: ⌘/Ctrl with the arrow
  * keys resizes it from its right and bottom edges (one unit a press, ten with
- * Shift; a table grows by at least a unit per column or row), and ⌥/Alt with
+ * Shift; a table grows by at least a unit per column or row), ⌥/Alt with
  * the arrow keys moves a leg of a lone elbow arrow across (ten units, one with
- * Shift), trying the next leg that can move when one cannot.
+ * Shift), trying the next leg that can move when one cannot, and ⌥/Alt with
+ * Up or Down curves a lone straight or curved arrow.
  */
 
 import {
+  MAX_ARROW_BOW,
   MAX_ELEMENT_SIZE,
   applyResizeDrag,
+  arrowBow,
   arrowEndClearances,
   arrowEndIds,
   arrowGeometry,
@@ -22,6 +25,7 @@ import {
   resizeRotatedRect,
   rotatePointAround,
   setArrowBends,
+  setArrowBow,
   tableColumnIds,
   tableRowIds,
   withoutLockedIds,
@@ -34,7 +38,8 @@ import {
   type RoutePoint,
 } from '@openartifactsai/whiteboard-core';
 import { ARROW_ROUTE_MOVED_MESSAGE, LOCKED_MESSAGE, announce, refuse } from '../services/announce.ts';
-import { boardElements, editContent, ensureEditable, selectedIds } from '../services/actions.ts';
+import { arrowShapeLabel, boardElements, editContent, ensureEditable, selectedIds } from '../services/actions.ts';
+import { curvedBowMessage, keyedBow } from '../lib/arrow-bow.ts';
 import { useBoard } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { currentMeasures } from '../state/measures.ts';
@@ -172,6 +177,31 @@ export function keyBentArrow(key: string): { arrow: ArrowElement; route: readonl
   if (arrow?.type !== 'arrow' || (arrowEndIds(arrow).length === 0 && (key === 'ArrowLeft' || key === 'ArrowRight'))) return undefined;
   const route = arrowGeometry(arrow, useBoard.getState().byId, layoutBoxResolver(currentMeasures()))?.elbow;
   return route ? { arrow, route } : undefined;
+}
+
+/** The lone selected straight or curved arrow that ⌥/Alt with Up or Down curves, if any. */
+export function keyBowedArrow(key: string): ArrowElement | undefined {
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return undefined;
+  const ids = selectedIds();
+  if (ids.size !== 1) return undefined;
+  const [id] = ids;
+  const arrow = id === undefined ? undefined : useBoard.getState().byId.get(id);
+  return arrow?.type === 'arrow' && arrowBow(arrow) !== undefined ? arrow : undefined;
+}
+
+/** Curves a straight or curved arrow one step (`up`: Up; `fine`: Shift, a smaller step) and says how it curves now. */
+export function bowArrowByKeys(arrow: ArrowElement, up: boolean, fine: boolean, repeat = false): boolean {
+  if (!ensureEditable()) return false;
+  if (withoutLockedIds(boardElements(), new Set([arrow.id])).size === 0) return repeat ? false : refuse(LOCKED_MESSAGE);
+  const straight = arrowGeometry({ ...arrow, bow: 0 }, useBoard.getState().byId, layoutBoxResolver(currentMeasures()));
+  if (straight === undefined) return false;
+  const [from, to] = [{ x: straight.x1, y: straight.y1 }, { x: straight.x2, y: straight.y2 }];
+  const bow = arrow.bow ?? 0;
+  const next = keyedBow(bow, up, fine, from, to);
+  const unchanged = next === bow && Math.abs(next) === MAX_ARROW_BOW;
+  const curved = unchanged || editContent((content) => ({ ...content, elements: content.elements.map((element) => (element.id === arrow.id && element.type === 'arrow' ? setArrowBow(element, next) : element)) }), { label: 'Move arrow route' });
+  if (curved) announce(next === 0 ? arrowShapeLabel('straight') : curvedBowMessage(next, from, to));
+  return curved;
 }
 
 /** Whether a lone elbow arrow has legs to move with ⌥/Alt and the arrow keys (its hint is said). */

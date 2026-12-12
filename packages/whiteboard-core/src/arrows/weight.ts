@@ -7,7 +7,7 @@
 
 import type { ArrowHeadKind } from '../schema.ts';
 import { arrowEndNeighbor } from './bow.ts';
-import { ARROW_CIRCLE_RADIUS, ARROW_STROKE } from './labels.ts';
+import { ARROW_CIRCLE_RADIUS, ARROW_STROKE, THIN_ARROW_STROKE } from './labels.ts';
 import type { ArrowGeometry } from './layout.ts';
 import { roundedRouteCorners, type RoutePoint } from './routing.ts';
 
@@ -43,20 +43,20 @@ const LEAST_DASH_SCALE = 0.75;
 /** The look of an arrow drawn at `weight` (the plain look without one). */
 export function arrowStrokeLook(weight: number | undefined): ArrowStrokeLook {
   if (weight === undefined) return PLAIN_ARROW_LOOK;
-  const extra = weight - ARROW_STROKE.width;
+  const extra = weight - THIN_ARROW_STROKE.width;
   return {
     width: weight,
-    dash: ARROW_STROKE.dash.map((length) => length + extra * 2),
-    head: ARROW_STROKE.head + extra * 2,
-    wing: ARROW_STROKE.wing,
+    dash: THIN_ARROW_STROKE.dash.map((length) => length + extra * 2),
+    head: THIN_ARROW_STROKE.head + extra * 2,
+    wing: THIN_ARROW_STROKE.wing,
     ring: ARROW_CIRCLE_RADIUS + extra * 0.75,
     stem: true,
   };
 }
 
-/** How much wider than the plain line a thick line is. */
+/** How much wider than the thin line a thick line is. */
 function extraWidth(look: ArrowStrokeLook): number {
-  return look.stem ? Math.max(0, look.width - ARROW_STROKE.width) : 0;
+  return look.stem ? Math.max(0, look.width - THIN_ARROW_STROKE.width) : 0;
 }
 
 /**
@@ -88,7 +88,7 @@ export function weightedArrowLine(
 
 /** `look` with its head and circle no bigger than `room` allows (never smaller than the plain ones). */
 function headWithin(look: ArrowStrokeLook, room: number): ArrowStrokeLook {
-  const head = Math.min(look.head, Math.max(ARROW_STROKE.head, room));
+  const head = Math.min(look.head, Math.max(THIN_ARROW_STROKE.head, room));
   const ring = Math.min(look.ring, Math.max(ARROW_CIRCLE_RADIUS, room / 2));
   return { ...look, head, ring };
 }

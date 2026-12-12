@@ -9,6 +9,7 @@
  */
 
 import {
+  arrowBow,
   arrowEndIds,
   expandSelectionToGroups,
   groupSelectionFor,
@@ -73,7 +74,8 @@ export function itemHintKeys(element: BoardElement): ItemHintKey[] {
   if (locked && !readOnly && !commentMode && !aiming) keys.push('unlock');
   if (readOnly || commentMode || aiming || tool !== 'select' || !selected.has(element.id)) return keys;
   if (!used.resize && canResizeByKeys()) keys.push('resize');
-  if (element.type === 'arrow' && hasKeyBentLegs(element)) keys.push('legs');
+  if (element.type === 'arrow' && !used.leave && arrowBow(element) !== undefined) keys.push('bend');
+  else if (element.type === 'arrow' && hasKeyBentLegs(element)) keys.push('legs');
   if (!used.menu) {
     if (element.type === 'arrow') keys.push('ends');
     else if (selected.size === 1 && isFramedBoxElement(element)) keys.push('joins');

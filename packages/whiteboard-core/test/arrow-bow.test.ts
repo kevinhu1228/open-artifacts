@@ -160,6 +160,7 @@ describe('bowed arrow geometry', () => {
 describe('arrow weight', () => {
   it('scales dashes, heads and circles with the weight', () => {
     assert.equal(arrowStrokeLook(undefined), PLAIN_ARROW_LOOK);
+    assert.deepEqual(PLAIN_ARROW_LOOK, { width: 3, dash: [8, 8], head: 10, wing: 0.6, ring: 5, stem: false });
     const look = arrowStrokeLook(4);
     assert.equal(look.width, 4);
     assert.deepEqual(look.dash, [11, 10]);

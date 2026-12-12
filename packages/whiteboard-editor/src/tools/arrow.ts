@@ -2,7 +2,9 @@
  * The Arrow tool, and arrow drawing from an item's side dots: press where
  * the arrow starts (on an item it attaches there), drag to where it ends
  * (snapping onto items, their side dots, or a straight line from the start;
- * Shift keeps it on 45° lines, ⌘ turns snapping off) and release.
+ * Shift keeps it on 45° lines, ⌘ turns snapping off) and release. The new
+ * arrow runs as the arrow tray says (routed, straight or curved); a curved
+ * one bows the way the drag leans.
  *
  * The arrow being drawn is previewed in the overlay; it is written once, on
  * release. A click with the tool and no drag hands the tool back to Select.
@@ -13,13 +15,16 @@
 import {
   alignArrowEndPoint,
   appendElement,
+  appendPenPoint,
   arrowEndIds,
+  arrowRouteBow,
   createElementId,
   newArrowEnds,
   type ArrowElement,
   type ArrowEndChoice,
   type InkColor,
 } from '@openartifactsai/whiteboard-core';
+import { keptBow, newArrowLabel, trailBow } from '../lib/arrow-bow.ts';
 import type { Point } from '../lib/camera.ts';
 import { addedMessage, announce } from '../services/announce.ts';
 import { editContent } from '../services/actions.ts';
@@ -56,8 +61,12 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
   const start = sample.board;
   const interaction = useInteraction.getState();
   const origin = (): Point => arrowEndPoint(hitContext(), from) ?? start;
+  const route = useTool.getState().arrowRoute;
+  let bow = arrowRouteBow(route);
+  const trail = bow !== undefined && bow !== 0 ? [start.x, start.y] : undefined;
+  const look = (): { bow?: number; weight?: number } => ({ ...(bow !== undefined ? { bow: keptBow(bow) } : {}), ...newArrowWeight() });
   interaction.setTransform('arrow');
-  interaction.setArrowDraft({ from: origin(), to: start, color: options.color });
+  interaction.setArrowDraft({ from: origin(), to: start, color: options.color, ...look() });
   let drop: ArrowEndChoice | undefined;
   let moved = false;
 
@@ -83,10 +92,12 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
       const point = endPoint(next);
       moved ||= movedPastDrawSlop(start, next.board, context.zoom);
       if (moved) scrollAtEdges();
-      drop = movedPastDrawSlop(start, point, context.zoom) ? arrowEndAt(context, point, next.event.pointerType, from.end) : undefined;
+      const drawing = movedPastDrawSlop(start, point, context.zoom);
+      if (trail && bow !== undefined && appendPenPoint(trail, next.board.x, next.board.y) && drawing) bow = trailBow(trail, bow);
+      drop = drawing ? arrowEndAt(context, point, next.event.pointerType, from.end) : undefined;
       const target = drop && typeof drop.end === 'string' ? drop.end : undefined;
       useInteraction.getState().setConnect(target !== undefined ? { id: target, ...(drop?.side !== undefined ? { side: drop.side } : {}) } : null);
-      useInteraction.getState().setArrowDraft({ from: origin(), to: (drop && arrowEndPoint(context, drop)) ?? point, color: options.color });
+      useInteraction.getState().setArrowDraft({ from: origin(), to: (drop && arrowEndPoint(context, drop)) ?? point, color: options.color, ...look() });
     },
     up(end) {
       useInteraction.getState().reset();
@@ -97,8 +108,8 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
       }
       const ends = newArrowEnds({ from, drop, start, byTool: options.byTool });
       if (!ends || !ensureRoom()) return;
-      const arrow: ArrowElement = { type: 'arrow', id: createElementId(), ...ends, head: 'end', dash: false, ...newArrowWeight(), color: options.color };
-      const label = arrowEndIds(arrow).length === 2 ? 'Connect' : 'Draw arrow';
+      const arrow: ArrowElement = { type: 'arrow', id: createElementId(), ...ends, ...look(), head: 'end', dash: false, color: options.color };
+      const label = newArrowLabel(arrowEndIds(arrow).length === 2, route);
       if (!editContent((content) => appendElement(content, arrow), { label })) return;
       useSelection.getState().select([arrow.id]);
       if (options.byTool) useTool.getState().placed();
@@ -116,5 +127,5 @@ export function arrowPress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const from = arrowEndAt(hitContext(), sample.board, sample.event.pointerType);
-  return arrowDrawGesture(sample, from, { byTool: true, color: useTool.getState().ink });
+  return arrowDrawGesture(sample, from, { byTool: true, color: useTool.getState().arrowInk });
 }

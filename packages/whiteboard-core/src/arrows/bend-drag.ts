@@ -1,11 +1,16 @@
 /**
- * Dragging one leg of an elbow arrow sideways to bend its route.
+ * Dragging one leg of an elbow arrow sideways to bend its route, or the
+ * middle of a bowed arrow to curve it.
  *
  * A selected elbow arrow shows a handle on each leg that can move. Dragging
  * it slides the leg across its own direction (neighboring legs stretch) and
  * stores the new route as manual `bends`. A drag that lands back on the
  * automatic route, or on the straight line between the ends, clears the
  * bends instead, so an arrow straightens by being dragged back into line.
+ *
+ * A selected bowed arrow (straight or curved) shows one handle on the middle
+ * of its line; dragging it across the line sets the bow that takes the
+ * middle there, and near the straight line it snaps straight.
  *
  * The leg handle and clearance math runs in WebAssembly
  * (`crates/open-artifacts-wb-geom/src/bend_drag.rs`). The drag itself stays here: it
@@ -15,8 +20,9 @@
 import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { encodePoints } from '../geom-codec.ts';
 import { distanceToSegmentSq } from '../hit-test.ts';
-import { MAX_ARROW_BENDS, arrowHeads, findArrowSide, type ArrowBends, type ArrowElement } from '../schema.ts';
-import type { ArrowLabelBox } from './labels.ts';
+import { MAX_ARROW_BENDS, MAX_ARROW_BOW, arrowBow, arrowHeads, findArrowSide, type ArrowBends, type ArrowElement } from '../schema.ts';
+import { arrowLineMiddle, curvePoint } from './bow.ts';
+import { ARROW_LABEL_HEIGHT, type ArrowLabelBox } from './labels.ts';
 import {
   NO_ARROW_SPREAD,
   arrowEndAsBox,
@@ -180,22 +186,78 @@ export interface ArrowLegHandle {
   level: boolean;
 }
 
+/** Room a bow handle keeps from a label on the line, past half the label. */
+const BOW_HANDLE_LABEL_ROOM = 18;
+/** Farthest a bow handle slides off the middle for a label, as a share of the way along the line. */
+const BOW_HANDLE_MOST_SLIDE = 0.3;
+
+/** The handle of a bowed arrow drawn as `line`: on the middle of its line, slid back off a label on it; none within `reach` of an end. */
+function bowHandle(line: ArrowGeometry, label: ArrowLabelBox | undefined, reach: number): ArrowLegHandle[] {
+  const from = { x: line.x1, y: line.y1 };
+  const to = { x: line.x2, y: line.y2 };
+  const span = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+  const level = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
+  const slide = label?.onLine ? Math.min(BOW_HANDLE_MOST_SLIDE, ((level ? label.w : ARROW_LABEL_HEIGHT) / 2 + BOW_HANDLE_LABEL_ROOM) / span) : 0;
+  const at = curvePoint(from, line.curve?.c ?? arrowLineMiddle(line), to, 0.5 - slide);
+  const nearEnd = [from, to].some((end) => Math.hypot(at.x - end.x, at.y - end.y) < reach);
+  return nearEnd ? [] : [{ leg: 0, x: at.x, y: at.y, level }];
+}
+
 /**
  * The leg handles of a selected arrow drawn as `line`: one at the middle of
  * each leg that can move, slid along the leg off the label and away from the
- * end handles. A straight arrow gets no handle too close to its ends.
+ * end handles. A straight arrow gets no handle too close to its ends. A
+ * bowed arrow has one handle, on the middle of its line.
  *
  * `zoom` is the camera zoom; `coarse` is a touch pointer (wider reach).
  */
 export function arrowLegHandles(arrow: ArrowElement, line: ArrowGeometry, board: BoardIndex, layoutBox: ElementLayoutBoxResolver, label: ArrowLabelBox | undefined, zoom: number, coarse: boolean): ArrowLegHandle[] {
   const elbow = line.elbow;
-  if (!elbow) return [];
-  const clearances = arrowEndClearances(arrow, elbow, board, layoutBox);
   const reach = (coarse ? ARROW_LEG_HANDLE_REACH.coarse : ARROW_LEG_HANDLE_REACH.fine) / zoom;
+  if (!elbow) return arrowBow(arrow) === undefined ? [] : bowHandle(line, label, reach);
+  const clearances = arrowEndClearances(arrow, elbow, board, layoutBox);
   const labelValues = label ? Float64Array.of(1, label.onLine ? 1 : 0, label.x, label.y, label.w, label.h) : new Float64Array(6);
   const lineValues = Float64Array.of(line.x1, line.y1, line.x2, line.y2, line.bent ? 1 : 0);
   const values = wbGeom().arrow_leg_handles(encodePoints(elbow), typeof arrow.from === 'string', typeof arrow.to === 'string', clearances[0], clearances[1], labelValues, reach, zoom, lineValues);
   const handles: ArrowLegHandle[] = [];
   for (let index = 0; index + 3 < values.length; index += 4) handles.push({ leg: values[index]!, x: values[index + 1]!, y: values[index + 2]!, level: values[index + 3] === 1 });
   return handles;
+}
+
+/** How close a dragged bow handle's bow is found. */
+const BOW_FOUND_WITHIN = 0.005;
+/** Least sideways drag of a bow handle that changes the bow, board units. */
+const LEAST_BOW_PULL = 1;
+
+/**
+ * The bow `arrow` takes when its bow handle is dragged by (`dx`, `dy`): the
+ * bow (within {@link MAX_ARROW_BOW}, to two decimals) that takes the middle
+ * of its line as far across the straight line as the handle went; 0 when
+ * that lands within `snap` of the straight line; the bow it has for a drag
+ * along the line. `undefined` for an arrow without a bow, or ends that
+ * cannot be placed.
+ */
+export function bowForDraggedHandle(arrow: ArrowElement, dx: number, dy: number, snap: number, board: BoardIndex, layoutBox: ElementLayoutBoxResolver): number | undefined {
+  const bow = arrowBow(arrow);
+  const straight = arrowGeometry({ ...arrow, bow: 0 }, board, layoutBox);
+  if (bow === undefined || straight === undefined) return undefined;
+  const chord = { x: straight.x2 - straight.x1, y: straight.y2 - straight.y1 };
+  const span = Math.hypot(chord.x, chord.y) || 1;
+  const across = (x: number, y: number): number => (y * chord.x - x * chord.y) / span;
+  const middleAcross = (tried: number): number => {
+    const middle = arrowLineMiddle(arrowGeometry({ ...arrow, bow: tried }, board, layoutBox) ?? straight);
+    return across(middle.x, middle.y);
+  };
+  const pull = across(dx, dy);
+  if (Math.abs(pull) < LEAST_BOW_PULL) return bow;
+  const wanted = middleAcross(bow) + pull;
+  if (Math.abs(wanted - middleAcross(0)) < snap) return 0;
+  let low = -MAX_ARROW_BOW;
+  let high = MAX_ARROW_BOW;
+  while (high - low > BOW_FOUND_WITHIN) {
+    const tried = (low + high) / 2;
+    if (middleAcross(tried) < wanted) low = tried;
+    else high = tried;
+  }
+  return Math.round(((low + high) / 2) * 100) / 100 + 0;
 }

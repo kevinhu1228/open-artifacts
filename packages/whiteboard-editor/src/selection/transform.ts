@@ -13,7 +13,9 @@ import {
   ELEMENT_KIND_AFFORDANCES,
   MAX_ELEMENT_SIZE,
   applyResizeDrag,
+  arrowBow,
   bendsForDraggedSegment,
+  bowForDraggedHandle,
   captureRotationStart,
   carriedArrowEnds,
   elementLayoutBox,
@@ -37,6 +39,7 @@ import {
   rotateElements,
   rotationAngle,
   setArrowBends,
+  setArrowBow,
   snapResizeEdgesToGuides,
   unionBounds,
   withoutLockedIds,
@@ -297,6 +300,8 @@ export function arrowEndGesture(sample: PointerSample, arrowId: ElementId, end: 
 
 /** Screen pixels a leg drag must travel before it bends the route, per pointer type. */
 export const ARROW_LEG_START_SLOP_PX = { mouse: 6, touch: 16 } as const;
+/** How close (screen pixels) the middle of a bowed arrow dragged by its handle snaps onto the straight line. */
+const BOW_SNAP_PX = 8;
 
 /** True when two arrows have the same manual route. */
 function sameRoute(a: ArrowElement, b: ArrowElement): boolean {
@@ -307,6 +312,7 @@ function sameRoute(a: ArrowElement, b: ArrowElement): boolean {
  * Starts dragging leg `leg` of an arrow sideways to bend its route
  * ({@link bendsForDraggedSegment}); `route` is the route drawn when the
  * press started. Dragging back onto the automatic route clears the bends.
+ * A bowed arrow's one handle curves it instead ({@link bowForDraggedHandle}).
  */
 export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: number, route: readonly RoutePoint[]): Gesture | null {
   const arrow = useBoard.getState().byId.get(arrowId);
@@ -331,6 +337,11 @@ export function arrowLegGesture(sample: PointerSample, arrowId: ElementId, leg: 
       moved ||= Math.hypot(next.screen.x - start.x, next.screen.y - start.y) >= slop;
       if (!moved) return;
       scrollAtEdges();
+      if (arrowBow(arrow) !== undefined) {
+        const bow = bowForDraggedHandle(arrow, next.board.x - sample.board.x, next.board.y - sample.board.y, BOW_SNAP_PX / currentZoom(), useBoard.getState().byId, layoutBoxResolver(currentMeasures()));
+        write(setArrowBow(arrow, bow ?? arrow.bow));
+        return;
+      }
       const bends = bendsForDraggedSegment(arrow, route, leg, next.board.x, next.board.y, ARROW_LEG_GRAB_PX / currentZoom(), useBoard.getState().byId, layoutBoxResolver(currentMeasures()));
       // No valid route here: keep the last one.
       if (bends === undefined) return;
@@ -425,7 +436,7 @@ export function sideDotGesture(sample: PointerSample, elementId: ElementId, side
   if (useSelection.getState().editing !== null) useSelection.getState().edit(null);
   return arrowDrawGesture(sample, { end: elementId, side }, {
     byTool: false,
-    color: useTool.getState().ink,
+    color: useTool.getState().arrowInk,
     onClick: () => {
       const current = useBoard.getState().byId.get(elementId);
       if (current) addNextItemAtDot(current, side, tilt);

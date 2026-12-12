@@ -322,3 +322,17 @@ export function grabOffset(box: Box, view: Box): { x: number; y: number } {
   };
   return { x: along(box.x, box.w, view.x, view.w), y: along(box.y, box.h, view.y, view.h) };
 }
+
+/** The smallest step, up to 1024, that `changes` accepts: doubling until one does, then halving back. */
+export function smallestStep(changes: (step: number) => boolean): number | undefined {
+  let high = 1;
+  while (high <= 1024 && !changes(high)) high *= 2;
+  if (high > 1024) return undefined;
+  let low = high / 2;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (changes(middle)) high = middle;
+    else low = middle;
+  }
+  return high;
+}
