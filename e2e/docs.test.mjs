@@ -1614,6 +1614,96 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('the undo keys take back an Accept and the redo keys make it again; once its line has changed since, the undo says it couldn’t be made', T, async () => {
+    const root = path.join(tmpDir('docs-decision-keys'), 'keys');
+    const source = path.join(tmpDir('docs-decision-keys-src'), 'keys.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\nThe budget is $95k.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const meet = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('We meet'))`;
+    const open = async () => {
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      return (Array.isArray(listed) ? listed : listed.suggestions ?? []).length;
+    };
+    const accept = async page => {
+      await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => (await open()) === 0, 8000), 'the Accept did not reach the disk');
+      await clickInEditor(page, meet);
+      await new Promise(resolve => setTimeout(resolve, 300));
+    };
+    try {
+      const page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, meet);
+      await accept(page);
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await open()) === 1, 8000), 'the undo keys did not bring the suggestion back');
+      await page.press('z', { ...mod, shift: true });
+      assert.ok(await until(async () => (await open()) === 0, 8000), 'the redo keys did not accept it again');
+      assert.match((await ctx.cli.run(['read', root, tab])).stdout, /We meet on Tuesday\./);
+      // Written over since: the undo can't be made, and says why.
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await open()) === 1, 8000), 'the undo keys did not bring it back a second time');
+      await page.waitFor(`!!document.querySelector('[data-suggest-card]')`, 8000);
+      await accept(page);
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'find', text: 'Tuesday' }, source: { text: 'Friday' } }] })]);
+      assert.ok(await page.waitFor(`(${meet})?.textContent.includes('Friday')`, 8000), 'the page did not read the change in');
+      await clickInEditor(page, meet);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('z', mod);
+      assert.ok(
+        await until(async () => (await page.evaluateAll(notice)).includes('That undo couldn’t be made because that part has changed, so the page shows what’s saved.'), 8000),
+        `not said: ${await page.evaluateAll(notice)}`,
+      );
+      assert.equal(await open(), 0);
+      assert.match((await ctx.cli.run(['read', root, tab])).stdout, /We meet on Friday\./);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('in Suggesting, Undo says when the person’s suggestion was already decided elsewhere', T, async () => {
+    const root = path.join(tmpDir('docs-closed-undo'), 'closed');
+    const source = path.join(tmpDir('docs-closed-undo-src'), 'closed.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: textIn('The budget'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'))`);
+      await page.press('End');
+      await page.type(' Firm.');
+      assert.ok(await until(async () => /<ins [^>]*>[^<]*Firm/.test(await onDisk()), 8000), `not suggested: ${await onDisk()}`);
+      // Another page accepts it.
+      const other = await browser.load(url, { ready: `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`, ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(other, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
+      assert.ok(await until(async () => !/<ins /.test(await onDisk()), 8000), `not accepted: ${await onDisk()}`);
+      assert.ok(await page.waitFor(`!document.querySelector('.doc-text ins[data-suggest-id]')`, 8000), 'the first page did not read it in');
+      await page.press('z', mod);
+      assert.ok(
+        await until(async () => (await page.evaluateAll(notice)).includes('That suggestion was already decided or removed, so there was nothing here to undo.'), 5000),
+        `not said: ${await page.evaluateAll(notice)}`,
+      );
+      assert.match(await onDisk(), /\$95k\. Firm\./);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a kept crop swaps the picture for a file of just the cropped part; cropping again starts from the whole picture', T, async () => {
     const root = path.join(tmpDir('docs-crop'), 'crop');
     const source = path.join(tmpDir('docs-crop-src'), 'crop.md');

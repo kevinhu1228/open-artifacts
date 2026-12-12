@@ -23,7 +23,7 @@ import { isSyncedTransaction, pmDocOf, posOfIdPlace } from '../editor/binding.ts
 import { FOOTNOTE_WORDS, freshFootnoteKey, notePlace, setFootnoteSuggester } from '../editor/footnotes.ts';
 import { useEditor } from '../editor/format.ts';
 import { schema } from '../editor/schema.ts';
-import { decide, undoDecisionByKeys, undoLastDecision } from './decide.ts';
+import { decide, redoDecisionByKeys, undoDecisionByKeys, undoLastDecision } from './decide.ts';
 import { mineIn, newSuggestionId, suggestingNow } from './mode.ts';
 import { markDecidedHere } from './focused-card.ts';
 import { getSuggest, setSuggest, showNotice } from './store.ts';
@@ -94,6 +94,10 @@ function noteRecent(tab: string, id: string, rejected: readonly string[] = []): 
   withdrawn = null;
 }
 
+/** Said when Undo in Suggesting finds the person's suggestion already decided or removed. */
+export const CLOSED = 'That suggestion was already decided or removed, so there was nothing here to undo.';
+export const CLOSED_PASSED = 'That suggestion was already decided or removed, so undo passed over it.';
+
 export const UNDO_SHARED = 'Undo can\u2019t take back that suggestion now: someone else has added to it. Accept or reject it on its card.';
 
 /** Whether suggestion `id` adds anything this page did not write: someone else added to it. */
@@ -106,12 +110,19 @@ function undoSuggestion(open: OpenTab): void {
   if (undoing) return;
   const list = recent.get(open.id) ?? [];
   const live = new Set(proposalIds(open.sync.shadow.blocks));
+  let passed = false;
   while (list.length) {
     const top = list[list.length - 1]!;
     if (typeof top === 'string' ? live.has(top) : !live.has(top.rejected)) break;
+    passed ||= typeof top === 'string';
     list.pop();
   }
   const id = list.pop();
+  if (passed) {
+    const line = id ? CLOSED_PASSED : CLOSED;
+    said(line);
+    announce(line);
+  }
   if (!id) return;
   if (typeof id !== 'string') {
     // Someone else's suggestion this person's formatting rejected: the decision is taken back, one at a time.
@@ -239,8 +250,9 @@ function handleKey(view: EditorView, event: KeyboardEvent): boolean {
   const key = event.key;
   if (mod && !event.altKey && (key === 'z' || key === 'Z' || key === 'y')) {
     const redo = key === 'y' || event.shiftKey;
-    if (redo) redoSuggestion(open);
-    else if (!undoDecisionByKeys(state)) undoSuggestion(open);
+    if (redo) {
+      if (!redoDecisionByKeys(state)) redoSuggestion(open);
+    } else if (!undoDecisionByKeys(state)) undoSuggestion(open);
     return true;
   }
   if (key === 'Backspace' || key === 'Delete') {

@@ -11,7 +11,7 @@ const words = (text: string) => schema.nodes.paragraph!.create(null, schema.text
 
 /** The doc after an undo step puts `container` back at the end of a one-paragraph doc. */
 function afterUndoPutsBack(container: PMNode): Array<[string, string]> {
-  const state = EditorState.create({ doc: schema.nodes.doc!.create(null, [words('Before.')]), plugins: suggestPlugins({ undoDecision: () => false }) });
+  const state = EditorState.create({ doc: schema.nodes.doc!.create(null, [words('Before.')]), plugins: suggestPlugins({ undoDecision: () => false, redoDecision: () => false }) });
   const tr = state.tr.insert(state.doc.content.size, container).setMeta('history$', { redo: false });
   return state.applyTransaction(tr).state.doc.content.content.map(node => [node.type.name, node.textContent]);
 }

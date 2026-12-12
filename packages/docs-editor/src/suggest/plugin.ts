@@ -264,6 +264,8 @@ function pointAt(id: string | null): void {
 export interface SuggestPluginOptions {
   /** The undo keys right after a decision: takes it back and answers true, or answers false to undo text. */
   undoDecision(state: EditorState): boolean;
+  /** The redo keys right after the undo keys took a decision back: makes it again and answers true. */
+  redoDecision(state: EditorState): boolean;
 }
 
 export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
@@ -361,5 +363,6 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
       };
     },
   });
-  return [keymap({ 'Mod-z': state => options.undoDecision(state) }), ui];
+  const redoDecision = (state: EditorState) => options.redoDecision(state);
+  return [keymap({ 'Mod-z': state => options.undoDecision(state), 'Mod-Shift-z': redoDecision, 'Mod-y': redoDecision }), ui];
 }

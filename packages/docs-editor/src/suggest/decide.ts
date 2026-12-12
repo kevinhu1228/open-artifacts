@@ -177,6 +177,7 @@ interface Undone {
   suggestId: string;
   outcome: string;
   why?: string;
+  kept?: true;
 }
 
 function undoneIn(answer: Json, ids: ReadonlySet<string>): Undone[] {
@@ -184,7 +185,12 @@ function undoneIn(answer: Json, ids: ReadonlySet<string>): Undone[] {
   const take = (value: unknown) => {
     if (!isRecord(value) || typeof value.suggestId !== 'string' || !ids.has(value.suggestId)) return;
     if (found.some(item => item.suggestId === value.suggestId)) return;
-    found.push({ suggestId: value.suggestId, outcome: String(value.outcome ?? ''), ...(typeof value.why === 'string' ? { why: value.why } : {}) });
+    found.push({
+      suggestId: value.suggestId,
+      outcome: String(value.outcome ?? ''),
+      ...(typeof value.why === 'string' ? { why: value.why } : {}),
+      ...(Array.isArray(value.kept) && value.kept.length ? { kept: true as const } : {}),
+    });
   };
   if (Array.isArray(answer.results)) for (const result of answer.results) if (isRecord(result)) take(result.undecided);
   take(answer.undecided);
@@ -192,9 +198,13 @@ function undoneIn(answer: Json, ids: ReadonlySet<string>): Undone[] {
 }
 
 /** Takes the last decision back: its suggestions open again where nothing was written over them since. */
-export async function undoLastDecision(): Promise<void> {
+export async function undoLastDecision(byKeys = false): Promise<void> {
   const last = getSuggest().last;
-  if (!last || getSuggest().busy || !getDocs().writable) return;
+  if (!last || getSuggest().busy) return;
+  if (!getDocs().writable) {
+    if (byKeys) sayKeys(NOT_MADE.rights);
+    return;
+  }
   setSuggest({ busy: true, restoring: true, last: null });
   showNotice('Undoing…');
   const ids = new Set(last.ids);
@@ -224,11 +234,16 @@ export async function undoLastDecision(): Promise<void> {
     if (back === count) line = backLine;
     else if (back) line = `${stopped ? 'Undo stopped, to keep your other changes. ' : ''}${backLine}. ${stays(count - back, past)}.`;
     else line = `${stopped ? 'Undo stopped, to keep your other changes' : 'Couldn’t undo'}. ${stays(count, past)}.`;
+    if (byKeys) {
+      line = keysLine(back, outcomes) ?? line;
+      if (back) keepForRedo(last.tab, reopened, last.verdict);
+    }
     showNotice(line);
     announce(line);
     if (reopened[0] && useEditor.getState().tab === last.tab) setDocs({ focusedSuggestion: reopened[0] });
   } catch (error) {
-    showNotice(error instanceof Error ? `Couldn’t undo: ${error.message}` : 'Couldn’t undo');
+    if (byKeys) sayKeys(DECISION_NOT_UNDONE);
+    else showNotice(error instanceof Error ? `Couldn’t undo: ${error.message}` : 'Couldn’t undo');
   } finally {
     off();
     setSuggest({ busy: false, restoring: false });
@@ -239,7 +254,8 @@ export async function undoLastDecision(): Promise<void> {
 export function undoDecisionByKeys(state: Parameters<typeof editSerialOf>[0]): boolean {
   const { last, busy } = getSuggest();
   if (!last || busy || last.tab !== useEditor.getState().tab || last.editSerial !== editSerialOf(state)) return false;
-  void undoLastDecision();
+  redoable = null;
+  void undoLastDecision(true);
   return true;
 }
 
@@ -270,4 +286,49 @@ export function stepSuggestion(step: 1 | -1, focusText = false): string | null {
   const next = at < 0 ? order[step > 0 ? 0 : order.length - 1]! : order[(at + step + order.length) % order.length]!;
   revealSuggestion(next, focusText);
   return next;
+}
+
+// ---- the undo keys over a decision -------------------------------------------------------------------------------
+
+/** Said when the undo keys could not take a decision back, by what stopped it. */
+export const NOT_MADE = {
+  any: 'That undo couldn’t be made, so the page shows what’s saved.',
+  rights: 'That undo couldn’t be made because you can no longer edit this document, so the page shows what’s saved.',
+  since: 'That undo couldn’t be made because that part has changed, so the page shows what’s saved.',
+} as const;
+export const DECISION_NOT_UNDONE = 'That decision can’t be undone here, so this undo didn’t change anything.';
+export const REOPENED_IN_PART = 'Only part of that decision was undone because some of its text has changed since; its card now covers just the undone part.';
+export const REDO_NOT_MADE = 'That redo couldn’t be made, so the page shows what’s saved.';
+
+function sayKeys(line: string): void {
+  showNotice(line);
+  announce(line);
+}
+
+/** The keys' own line for an undone decision, or null to keep the usual one. */
+function keysLine(back: number, outcomes: readonly Undone[]): string | null {
+  if (back) return outcomes.some(item => item.kept) ? REOPENED_IN_PART : null;
+  const why = outcomes.find(item => item.outcome === 'not_restored')?.why;
+  if (why === 'all_written_since' || why === 'written_since') return NOT_MADE.since;
+  return NOT_MADE.any;
+}
+
+/** The decision the undo keys took back last, which the redo keys make again while the person has not edited since. */
+let redoable: { tab: string; ids: string[]; verdict: Verdict; editSerial: number } | null = null;
+
+function keepForRedo(tab: string, ids: string[], verdict: Verdict): void {
+  const view = currentView();
+  redoable = view && useEditor.getState().tab === tab ? { tab, ids, verdict, editSerial: editSerialOf(view.state) } : null;
+}
+
+/** The redo keys right after the undo keys took a decision back: the same decision again. */
+export function redoDecisionByKeys(state: Parameters<typeof editSerialOf>[0]): boolean {
+  const kept = redoable;
+  if (!kept || getSuggest().busy || kept.tab !== useEditor.getState().tab || kept.editSerial !== editSerialOf(state)) return false;
+  redoable = null;
+  const open = new Set(proposalIds(docClient().openTabOf(kept.tab)?.sync.shadow.blocks ?? []));
+  const still = kept.ids.filter(id => open.has(id));
+  if (!still.length || !getDocs().writable) sayKeys(REDO_NOT_MADE);
+  else void decide(kept.tab, still, kept.verdict);
+  return true;
 }

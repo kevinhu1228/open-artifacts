@@ -9,7 +9,7 @@ import { fillSlot } from '../app/slots.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
 import { addEditorExtension } from '../editor/DocEditor.tsx';
 import { currentView, useEditor } from '../editor/format.ts';
-import { undoDecisionByKeys } from './decide.ts';
+import { redoDecisionByKeys, undoDecisionByKeys } from './decide.ts';
 import { DecisionNotice } from './DecisionNotice.tsx';
 import { clipboardSuggestionsPlugin } from './copy.ts';
 import { suggestingPlugin } from './in-doc.ts';
@@ -33,7 +33,7 @@ addEditorExtension({ plugins: () => [suggestingPlugin()] });
 
 addEditorExtension({ plugins: () => [clipboardSuggestionsPlugin()] });
 
-addEditorExtension({ plugins: () => suggestPlugins({ undoDecision: undoDecisionByKeys }) });
+addEditorExtension({ plugins: () => suggestPlugins({ undoDecision: undoDecisionByKeys, redoDecision: redoDecisionByKeys }) });
 
 fillSlot('layer', 'suggestion-margin', SuggestionMargin, 20);
 fillSlot('layer', 'suggestion-column', SuggestionColumnFeed, 21);
