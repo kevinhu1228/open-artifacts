@@ -43,6 +43,14 @@ import {
   moveRefusalText,
   planMove,
   replaceRows,
+  ROWS_REFUSED,
+  type RowSpan,
+  rowBoundaryClear,
+  rowsLanding,
+  rowsReach,
+  rowsRefusal,
+  rowsStay,
+  rowsWithRowsMoved,
   rowsSortedBy,
   rowsWithColumnMoved,
   rowsWithRowMoved,
@@ -361,6 +369,56 @@ export function moveTo(view: EditorView, target: CellTarget, kind: 'row' | 'col'
   const step: MoveDir = dir ?? (kind === 'row' ? (landed < from ? 'up' : 'down') : landed < from ? 'left' : 'right');
   say(moveDoneText(step, landed + 1, kind === 'row' ? map.height : map.width));
   return true;
+}
+
+/** A suggestion waits on the table, on something round it, or on one of rows `[top, bottom)` or their cells. */
+function pendingOverRows(state: EditorState, target: CellTarget, [top, bottom]: RowSpan): boolean {
+  const $table = state.doc.resolve(target.tablePos);
+  for (let depth = $table.depth; depth > 0; depth--) if ($table.node(depth).attrs.suggestId) return true;
+  if (target.table.attrs.suggestId) return true;
+  for (let row = top; row < bottom; row++) {
+    const line = target.table.child(row);
+    if (line.attrs.suggestId) return true;
+    let held = false;
+    line.forEach(cell => {
+      if (cell.attrs.suggestId) held = true;
+    });
+    if (held) return true;
+  }
+  return false;
+}
+
+/**
+ * Moves rows `[top, bottom)` of the target's table together to the line `boundary`, keeping them selected; or says why
+ * they can't go. A drop among the rows themselves does nothing.
+ */
+export function moveRowsTo(view: EditorView, target: CellTarget, span: RowSpan, boundary: number, say: Say): boolean {
+  if (rowsStay(span, boundary)) return false;
+  const table = target.table;
+  const [up, down] = rowsReach(table, span);
+  const refused =
+    rowsRefusal(table, span) ??
+    (pendingOverRows(view.state, target, span) ? 'pending' : null) ??
+    (boundary < headerRowCount(table) || !rowBoundaryClear(table, boundary) ? 'table' : null) ??
+    (boundary < up || boundary > down ? 'pastMerged' : null) ??
+    (suggestingNow() ? 'table' : null);
+  if (refused) {
+    say(ROWS_REFUSED[refused]);
+    return false;
+  }
+  const rows = rowsWithRowsMoved(table, span, boundary);
+  const moved = rows.slice(rowsLanding(span, boundary), rowsLanding(span, boundary) + span[1] - span[0]);
+  const tr = view.state.tr.setMeta(MOVED_PARTS, moved.map(row => row.attrs.bid).filter((bid): bid is string => typeof bid === 'string'));
+  replaceRows(tr, target.tablePos, rows);
+  const now = tr.doc.nodeAt(target.tablePos);
+  if (now) {
+    const map = TableMap.get(now);
+    const first = rowsLanding(span, boundary);
+    const last = first + span[1] - span[0] - 1;
+    const start = target.tablePos + 1;
+    tr.setSelection(CellSelection.rowSelection(tr.doc.resolve(start + map.map[first * map.width]!), tr.doc.resolve(start + map.map[last * map.width + map.width - 1]!)));
+  }
+  return dispatchLanded(view, tr.scrollIntoView());
 }
 
 export function sortAction(ref: CellRef, dir: SortDir, say: Say): TableAction {

@@ -1798,6 +1798,68 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     };
     const TABLE = '# Plan\n\nAbove the table.\n\n| Item | Cost |\n| --- | --- |\n| Pens | 4 |\n| Ink | 9 |\n| Tape | 2 |\n';
 
+    it('a row grip drags several selected rows together; too few rows apart from merged cells, or a suggestion over them, keeps them where they are', T, async () => {
+      const doc = await start('rows-together', '# Plan\n\nAbove the table.\n\n| Item | Cost |\n| --- | --- |\n| A | 1 |\n| B | 2 |\n| C | 3 |\n| D | 4 |\n| E | 5 |\n| F | 6 |\n');
+      const browser = await launch();
+      const grip = "document.querySelector('[data-table-grip][data-kind=row]')";
+      const order = async () => (await doc.onDisk()).split('\n').filter(line => line.startsWith('| ') && !line.startsWith('| ---') && !line.startsWith('| Item')).map(line => line.split('|')[1].trim());
+      try {
+        const page = await browser.load(doc.url, { ready: textIn('Above the table.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+        const selectRows = async (from, to) => {
+          await page.dragMouse(await page.evaluate(placeOf(cell(from))), await page.evaluate(placeOf(cell(to))));
+          await sleep(200);
+        };
+        const dragRowsFrom = async (name, to) => {
+          await page.hover(...await page.evaluate(placeOf(cell(name))));
+          assert.ok(await page.waitFor(grip, 5000), 'no row grip');
+          const [x, y] = await page.evaluate(placeOf(grip));
+          await page.dragMouse([x, y], [x, to], { steps: 8 });
+          await sleep(300);
+        };
+        const rowEdge = (name, below) => page.evaluate(`(() => {
+          const frame = document.querySelector('iframe[name="open-artifacts-shell"]');
+          const row = (document => (${cell(name)})?.closest('tr')?.getBoundingClientRect())(frame.contentDocument);
+          return row ? frame.getBoundingClientRect().y + (${below} ? row.bottom + 4 : row.top - 4) : null;
+        })()`);
+        const bottomOf = name => rowEdge(name, true);
+        const topOf = name => rowEdge(name, false);
+
+        // A and B selected whole, dragged by A's grip below F: both go there, in order, and stay selected.
+        await selectRows('A', '2');
+        await dragRowsFrom('A', await bottomOf('F'));
+        assert.ok(await until(async () => JSON.stringify(await order()) === JSON.stringify(['C', 'D', 'E', 'F', 'A', 'B']), 8000), `the rows did not move together: ${await order()}`);
+
+        // D and E merged in the first column: rows dragged past them, and rows with them, stay where they are.
+        await selectRows('D', 'E');
+        await page.rightClick(...await page.evaluate(placeOf(cell('E'))));
+        assert.ok(await page.waitFor(`!!${item('Merge cells')}`, 5000), 'the cell menu has no Merge cells');
+        await clickInEditor(page, item('Merge cells'));
+        assert.ok(await page.waitFor(`!!document.querySelector('.doc-text td[rowspan="2"]')`, 8000), 'the cells were not merged');
+        await sleep(1000);
+        const merged = await order();
+        await selectRows('A', '2');
+        await dragRowsFrom('A', await topOf('C'));
+        assert.ok(await page.waitFor(`(${notice}).includes('These rows can\u2019t move together past cells merged across rows')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+        assert.deepEqual(await order(), merged);
+        await selectRows('C', '4');
+        await dragRowsFrom('C', await bottomOf('B'));
+        assert.ok(await page.waitFor(`(${notice}).includes('Some cells in these rows are merged across rows')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+        assert.deepEqual(await order(), merged);
+
+        // A row the agent suggested among them: they stay, and the sentence says why.
+        const rows = await doc.ids('tableRow');
+        await ctx.cli.json(['update', doc.root, JSON.stringify({ tab: doc.tab, suggest: true, ops: [{ op: 'insert', target: { kind: 'blocks', ids: [rows.at(-1)] }, side: 'after', source: { as: 'blocks', from: { kind: 'blocks', content: [ROW('New', '7')] } } }] })]);
+        assert.ok(await page.waitFor(`!!${cell('New')}`, 8000), 'the suggested row is not on the page');
+        await selectRows('A', '7');
+        await dragRowsFrom('A', await topOf('F'));
+        assert.ok(await page.waitFor(`(${notice}).includes('A suggestion that covers these rows is still waiting for an answer')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', doc.root]);
+      }
+    });
+
     it('Merge cells over a row the agent suggested moves that row below the merged cell, still the agent\u2019s suggestion', T, async () => {
       const doc = await start('merge-around', TABLE);
       const rows = await doc.ids('tableRow');

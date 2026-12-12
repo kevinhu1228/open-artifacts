@@ -4,15 +4,16 @@
  */
 import { announce } from '@openartifactsai/editor-kit';
 import { Tip } from '@openartifactsai/editor-kit/react';
-import { cellAround } from 'prosemirror-tables';
+import { CellSelection, TableMap, cellAround, selectedRect } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useEditor } from '../editor/format.ts';
+import { showNotice } from '../suggest/store.ts';
 import { AnchoredMenu } from './AnchoredMenu.tsx';
 import { GripMenuItems } from './CellMenu.tsx';
 import { cellElement, lineOffsets, nearestLine, tableElement } from './geometry.ts';
-import { type CellRef, moveTo, refOf, resolveRef, selectLine, targetOf } from './table-menu.ts';
-import { type MoveKind, landingIndex, moveRefusalText, planDrop } from './table-ops.ts';
+import { type CellRef, type CellTarget, moveRowsTo, moveTo, refOf, resolveRef, selectLine, targetOf } from './table-menu.ts';
+import { type MoveKind, type RowSpan, landingIndex, moveRefusalText, planDrop, rowsHeld, rowsMayLand, rowsStay } from './table-ops.ts';
 
 /** How far the pointer goes before a press on a grip becomes a drag. */
 const DRAG_SLOP = 4;
@@ -28,6 +29,17 @@ interface Drag {
   kind: MoveKind;
   ref: CellRef;
   boundary: number;
+  /** Selected rows the row grip takes together. */
+  rows?: RowSpan;
+}
+
+/** The selected whole rows a press on the grip of `target`'s row picks up together, if any. */
+function selectedRows(view: EditorView, target: CellTarget): RowSpan | null {
+  const { selection } = view.state;
+  if (!(selection instanceof CellSelection) || !selection.isRowSelection()) return null;
+  const rect = selectedRect(view.state);
+  if (rect.tableStart !== target.tablePos + 1 || rect.left !== 0 || rect.right !== TableMap.get(target.table).width) return null;
+  return rowsHeld(target.table, rect.top, rect.bottom, target.row);
 }
 
 type Hover = CellRef | 'keep' | null;
@@ -103,7 +115,8 @@ export function TableGrips(): ReactNode {
   const press = (event: ReactPointerEvent, kind: MoveKind) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    const selected = selectLine(view.state, kind, target.cellPos);
+    const rows = kind === 'row' ? selectedRows(view, target) : null;
+    const selected = rows ? null : selectLine(view.state, kind, target.cellPos);
     if (selected) view.dispatch(selected);
     view.focus();
     const start = { x: event.clientX, y: event.clientY };
@@ -113,7 +126,7 @@ export function TableGrips(): ReactNode {
       const now = resolveRef(view.state, ref);
       if (!now) return;
       boundary = nearestLine(lineOffsets(view, now, kind), kind === 'row' ? move.clientY : move.clientX);
-      setDrag({ kind, ref, boundary });
+      setDrag({ kind, ref, boundary, ...(rows ? { rows } : {}) });
     };
     const stop = () => {
       window.removeEventListener('pointermove', onMove);
@@ -126,6 +139,7 @@ export function TableGrips(): ReactNode {
     const onUp = () => {
       stop();
       if (boundary === null) setMenu({ kind, ref });
+      else if (rows) dropRows(view, ref, rows, boundary);
       else drop(view, ref, kind, boundary);
     };
     const onCancel = () => stop();
@@ -207,15 +221,25 @@ function drop(view: EditorView, ref: CellRef, kind: MoveKind, boundary: number):
   moveTo(view, target, kind, boundary, announce);
 }
 
+/** Drops selected rows together on the line `boundary`, or says why they can't go there. */
+function dropRows(view: EditorView, ref: CellRef, rows: RowSpan, boundary: number): void {
+  const target = resolveRef(view.state, ref);
+  if (!target) return;
+  moveRowsTo(view, target, rows, boundary, text => {
+    showNotice(text);
+    announce(text);
+  });
+}
+
 /** The line a dragged row or column would land on. */
 function DropLine({ view, drag, page, table }: { view: EditorView; drag: Drag; page: DOMRect; table: DOMRect }): ReactNode {
   const target = resolveRef(view.state, drag.ref);
   if (!target) return null;
   const from = drag.kind === 'row' ? target.row : target.col;
-  if (landingIndex(from, drag.boundary) === from) return null;
+  if (drag.rows ? rowsStay(drag.rows, drag.boundary) : landingIndex(from, drag.boundary) === from) return null;
   const line = lineOffsets(view, target, drag.kind)[drag.boundary];
   if (line === undefined) return null;
-  const ok = planDrop(target.table, drag.kind, from, drag.boundary).ok;
+  const ok = drag.rows ? rowsMayLand(target.table, drag.rows, drag.boundary) : planDrop(target.table, drag.kind, from, drag.boundary).ok;
   const row = drag.kind === 'row';
   return (
     <div
