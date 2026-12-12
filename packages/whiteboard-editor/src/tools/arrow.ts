@@ -101,10 +101,9 @@ export function arrowDrawGesture(sample: PointerSample, from: ArrowEndChoice, op
       const label = arrowEndIds(arrow).length === 2 ? 'Connect' : 'Draw arrow';
       if (!editContent((content) => appendElement(content, arrow), { label })) return;
       useSelection.getState().select([arrow.id]);
-      announce(addedMessage('arrow'));
       if (options.byTool) useTool.getState().placed();
-      // Drawn from an item into empty board: offer a next item at the free end.
-      offerNextItem(arrow);
+      // Drawn from an item into empty board: offer a next item at the free end, saying only how to add it.
+      if (!offerNextItem(arrow)) announce(addedMessage('arrow'));
     },
     cancel() {
       useInteraction.getState().reset();

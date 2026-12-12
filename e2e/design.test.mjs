@@ -234,7 +234,7 @@ async function postShellComment(shell, root) {
     assert.equal(after.height, before.height);
     if (deltaY === -24) assert.ok(Math.abs(after.left - before.left) > 0.5 || Math.abs(after.top - before.top) > 0.5, 'the pin follows the anchor during zoom');
   }
-  await clickOn(shell, buttonNamed('Comment options'));
+  await clickOn(shell, buttonNamed('More comment options'));
   await clickOn(shell, "[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
   assert.ok(await shell.waitFor("document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')?.innerText.includes('Frame shell review')"));
 }

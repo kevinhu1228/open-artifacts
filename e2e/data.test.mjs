@@ -1460,12 +1460,12 @@ dash.draw('no-filter', el => { const d = dash.data('signups_count'); el.textCont
 
       // All comments: "Add comment" opens a composer in the panel.
       const button = "document.querySelector('[data-comments-button]')?.shadowRoot";
-      await page.evaluate(`${button}.querySelector('button[aria-label="Comment options"]').click()`);
+      await page.evaluate(`${button}.querySelector('button[aria-label="More comment options"]').click()`);
       const showAll = `[...(${button}?.querySelectorAll('[role=menuitem]') ?? [])].find(el => el.textContent.includes('Show all comments'))`;
       assert.ok(await page.waitFor(showAll, 5000), 'the comments menu has no Show all comments');
       await page.evaluate(`${showAll}.click()`);
       // The closing menu hands the focus back to its button: let it, before the composer takes it.
-      await page.waitFor(`${button}?.activeElement?.matches('[aria-label="Comment options"]')`, 2000);
+      await page.waitFor(`${button}?.activeElement?.matches('[aria-label="More comment options"]')`, 2000);
       const panelRoot = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot";
       const panel = `${panelRoot}?.querySelector('[data-comments-panel]')`;
       assert.ok(await page.waitFor(`${panel}?.querySelector('[data-comments-compose]')`, 5000), 'the panel has no Add comment');

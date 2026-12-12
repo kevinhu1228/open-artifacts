@@ -32,7 +32,7 @@
  * bar, the keyboard and the context menu refuse and announce alike.
  */
 
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, MessageCircle, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, MessageCircle, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type, Unlink } from 'lucide-react';
 import { forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
@@ -167,7 +167,8 @@ import { ScreenLayersMenuButton, ScreenPartToolbar } from './ScreenPartBar.tsx';
 import { StyleMenuButton } from './StyleMenu.tsx';
 import { isUnreadableDrawing } from '../export/drawn-svg.ts';
 import { sharedDrawingStyle, styleMenuDrawings } from '../lib/style-menu.ts';
-import { FormatBar } from './FormatBar.tsx';
+import { FormatBar, LINK_FIELD_MESSAGES } from './FormatBar.tsx';
+import { hintKeyNames } from '../lib/item-hints.ts';
 import { textSizeName, textStyleChip, textStyleChipText, type TextStyleChip } from '../lib/text-style-chip.ts';
 import { useAnyCoarsePointer, useCoarsePointer } from './hooks.ts';
 import { LineWeightIcon, ShapeKindIcon } from './icons.tsx';
@@ -1429,6 +1430,7 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
       setDraft(href ?? '');
       setBad(false);
       setOpen(true);
+      announce(href !== undefined ? LINK_FIELD_MESSAGES.edit() : LINK_FIELD_MESSAGES.field());
     };
     document.addEventListener(PICTURE_LINK_KEY_EVENT, onKey);
     return () => document.removeEventListener(PICTURE_LINK_KEY_EVENT, onKey);
@@ -1441,6 +1443,7 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
         if (next) {
           setDraft(image.href ?? '');
           setBad(false);
+          announce(image.href !== undefined ? LINK_FIELD_MESSAGES.edit() : LINK_FIELD_MESSAGES.field());
         }
       }}
       side={side}
@@ -1481,6 +1484,12 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
             setDraft(event.target.value);
             setBad(false);
           }}
+          onKeyDown={(event) => {
+            // Return submits even while Save link is disabled (a disabled default button blocks implicit submission).
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }}
           ref={(input) => {
             if (input === null || input.dataset.opened !== undefined) return;
             input.dataset.opened = '';
@@ -1493,20 +1502,20 @@ function PictureLinkButton({ image, side }: SideProps & { image: ImageElement })
           aria-label="Link address"
           className="h-8 w-60 max-w-[calc(100vw-200px)] rounded-[8px] bg-chrome-field px-2 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent"
         />
-        <ChromeButton type="submit" size="lg">
-          Save
-        </ChromeButton>
         {image.href !== undefined ? (
-          <ChromeButton
+          <ToolButton
             size="lg"
+            label="Remove link"
+            tip="Remove the link"
+            tipSide={side}
+            icon={<Unlink aria-hidden="true" />}
             onClick={() => {
               setImageLink(image.id, null);
               setOpen(false);
             }}
-          >
-            Remove
-          </ChromeButton>
+          />
         ) : null}
+        <ToolButton type="submit" size="lg" label="Save link" shortcut={hintKeyNames().enter} tipSide={side} disabled={bad || draft.trim() === ''} icon={<Check aria-hidden="true" />} />
         {bad ? (
           <p id={hintId} className="basis-full px-1 text-[12px] text-chrome-muted">
             {NOT_A_LINK_MESSAGE}

@@ -64,6 +64,7 @@ import type { Point } from '../lib/camera.ts';
 import { itemHintTexts } from '../lib/item-hints.ts';
 import { describeElement } from '../elements/describe.ts';
 import { ARROW_CANT_BEND_MESSAGE } from '../selection/key-shape.ts';
+import { offerNextItem } from '../selection/next-offer.ts';
 import { useInteraction } from '../selection/store.ts';
 import { useAim, type AimBend, type AimCarry, type AimState } from '../state/aim.ts';
 import { useBoard } from '../state/board.ts';
@@ -79,7 +80,7 @@ import { panGesture } from '../tools/hand.ts';
 import { arrowEndAt, arrowEndPoint, hitContext, pressTargetAt } from '../tools/hit.ts';
 import { ensureRoom } from '../tools/place.ts';
 import { hasModifier, startMove, stepMove } from '../tools/select.ts';
-import { ARROW_ROUTE_MOVED_MESSAGE, LOCKED_MESSAGE, addedMessage, announce, announceItem, refuse } from './announce.ts';
+import { ARROW_ROUTE_MOVED_MESSAGE, LOCKED_MESSAGE, addedMessage, announce, announceIfIdle, announceItem, refuse } from './announce.ts';
 import { boardElements, canEditBoard, editContent } from './actions.ts';
 import { revealElements } from './navigation.ts';
 
@@ -275,16 +276,30 @@ function rest(id: ElementId | undefined): void {
   if (id !== undefined && elementOf(id)) hintsForCurrentItem(id);
 }
 
-/** Ends the aim: puts back what it showed, says Canceled (or how many are selected after selecting). */
-export function cancelAim(): void {
+/**
+ * Ends the aim: puts back what it showed, says Canceled (or how many are
+ * selected after selecting). `quietly` (a key the aim passed on) says it a
+ * moment later, and only if that key said nothing itself.
+ */
+export function cancelAim(quietly = false): void {
   const aim = currentAim();
   if (aim === null) return;
   const selection = useSelection.getState().ids;
   const back = aim.gather ? (aim.at !== undefined && selection.includes(aim.at) ? aim.at : selection.find((id) => elementOf(id) !== undefined)) : aim.origin;
   useAim.getState().set(null);
   putBack(aim);
-  announce(aim.gather ? gatheredMessage('done', useSelection.getState().ids.length) : aimWords().canceled);
+  const said = (): string => (aim.gather ? gatheredMessage('done', useSelection.getState().ids.length) : aimWords().canceled);
+  if (quietly) setTimeout(() => announceIfIdle(said()));
+  else announce(said());
   rest(back);
+}
+
+/** Set while the key that ended a move by passing through is handled. */
+let moveCanceledByKey = false;
+
+/** `said` (what a key that ended a move did), prefixed with the move's end while that key is handled. */
+export function afterMoveCanceled(said: string): string {
+  return moveCanceledByKey ? aimWords().moveCanceled(said) : said;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -392,7 +407,8 @@ function placeDrop(aim: AimState, drop: AimDrop | undefined, fromKey: boolean): 
   if (useTool.getState().tool !== 'select') useTool.getState().pick({ tool: 'select' });
   useSelection.getState().select([made.id]);
   rest(made.id);
-  announce(adding ? addedMessage('arrow') : endMovedMessage(aim.end ?? 'to'));
+  const said = adding ? addedMessage('arrow') : endMovedMessage(aim.end ?? 'to');
+  if (!offerNextItem(made, said)) announce(said);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -636,7 +652,11 @@ export function aimKeyDown(event: KeyboardEvent): boolean {
   }
   const undoKey = (event.metaKey || event.ctrlKey) && /^[zy]$/i.test(event.key);
   const taken = aim.carry ? undoKey : !aim.gather && ((undoKey && aim.bend !== undefined) || !mod || event.key.startsWith('Arrow'));
-  cancelAim();
+  if (aim.carry && !taken) {
+    moveCanceledByKey = true;
+    setTimeout(() => (moveCanceledByKey = false));
+  }
+  cancelAim(!taken);
   return taken;
 }
 

@@ -9,6 +9,9 @@ import { FROM_BLOCK_MENU } from '../suggest/whole-blocks.ts';
 import { LanguagePicker } from './LanguagePicker.tsx';
 import { type LiveKind, findLanguage, languageLabel } from './languages.ts';
 
+/** A code block's More actions menu is asked for with this event on its bar (by the dots beside the block). */
+export const CODE_MENU_EVENT = 'doc-code-menu';
+
 /** How long the copy button shows its check. */
 const COPIED_MS = 1200;
 
@@ -54,8 +57,17 @@ function deleteBlock(view: EditorView, getPos: () => number | undefined, done: s
 
 export function CodeBar({ view, getPos, language, detected, live, sourceShown, sourceLocked, onToggleSource, text }: CodeBarProps): ReactNode {
   const [copied, setCopied] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const timer = useRef(0);
+  const spot = useRef<HTMLSpanElement>(null);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    const bar = spot.current?.closest('.code-block-bar');
+    if (!bar) return undefined;
+    const open = () => setMoreOpen(true);
+    bar.addEventListener(CODE_MENU_EVENT, open);
+    return () => bar.removeEventListener(CODE_MENU_EVENT, open);
+  }, []);
   const writable = view.editable;
   const deleteWords = DELETE_WORDS[live === 'mermaid' ? 'diagram' : live ? 'live' : 'code'];
 
@@ -83,7 +95,7 @@ export function CodeBar({ view, getPos, language, detected, live, sourceShown, s
           if (writable) requestAnimationFrame(() => !view.isDestroyed && view.focus());
         }}
       />
-      <span className="flex-1" />
+      <span ref={spot} className="flex-1" />
       {live ? (
         <ChromeButton className="h-6 px-1.5 text-[12px] text-chrome-muted" aria-pressed={sourceShown} disabled={sourceLocked} onClick={onToggleSource}>
           {sourceShown ? 'Hide source' : 'Show source'}
@@ -97,6 +109,8 @@ export function CodeBar({ view, getPos, language, detected, live, sourceShown, s
       {writable ? (
         <ChromeMenu
           align="end"
+          open={moreOpen}
+          onOpenChange={setMoreOpen}
           tip={{ label: 'More actions' }}
           trigger={
             <ChromeButton square aria-label="More actions" className="size-6 text-chrome-muted">

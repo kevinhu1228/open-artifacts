@@ -744,7 +744,7 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
             <SlidersHorizontal size={14} aria-hidden="true" />
           </button>
         ) : null}
-        <button type="button" data-primary onClick={finishCrop}>
+        <button type="button" data-primary title={CROP_FIELD_WORDS.doneTitle()} onClick={finishCrop}>
           <Check size={14} aria-hidden="true" />
           Done
         </button>

@@ -1173,12 +1173,12 @@ function ButtonBody<A>({ comments, shortcut, side }: Required<CommentsButtonProp
   const on = comments.store((s) => s.on);
   const panelOpen = comments.store((s) => s.listOpen);
   const waiting = !on && count > 0;
-  const tip = on ? 'Done commenting' : count > 0 ? `${count} open ${count === 1 ? 'comment' : 'comments'}` : 'Comments';
+  const tip = on ? 'Done commenting' : count > 0 && !panelOpen ? `Comment, ${count} open` : 'Comments';
   const setPanel = (open: boolean): void => {
     setMenuOpen(false);
     comments.store.getState().setListOpen(open);
   };
-  const item: MenuItemSpec = panelOpen ? { label: 'Hide comments', onSelect: () => setPanel(false) } : { label: 'Show all comments', trailing: count, onSelect: () => setPanel(true) };
+  const item: MenuItemSpec = panelOpen ? { label: 'Hide comments', onSelect: () => setPanel(false) } : { label: 'Show all comments', ...(count > 0 ? { name: `Show all comments, ${count} open` } : {}), trailing: count, onSelect: () => setPanel(true) };
   return (
     <span className="flex shrink-0 items-center">
       {comments.canComment() ? (
@@ -1202,10 +1202,10 @@ function ButtonBody<A>({ comments, shortcut, side }: Required<CommentsButtonProp
         </Tooltip>
       ) : null}
       <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
-        <Tooltip content="Comment options" disabled={menuOpen} side={side}>
+        <Tooltip content="More comment options" disabled={menuOpen} side={side}>
           <Menu.Trigger
             render={
-              <Button variant="ghost" aria-label="Comment options" style={{ paddingInline: 2 }}>
+              <Button variant="ghost" aria-label="More comment options" style={{ paddingInline: 2 }}>
                 <Icon name="CaretDown" size="xs" />
               </Button>
             }

@@ -205,6 +205,7 @@ export const TABLE_CELL_MENU_WORDS = {
   insertRow: { 'row-above': 'Row above', 'row-below': 'Row below', 'col-left': 'Column left', 'col-right': 'Column right' },
   removeLine: { 'row-delete': 'Row', 'col-delete': 'Column' },
   table: 'Table',
+  deleteTable: 'Delete table',
   moveTable: 'Move table\u2026',
   changed: 'The table changed. Open the menu again.',
 } as const;

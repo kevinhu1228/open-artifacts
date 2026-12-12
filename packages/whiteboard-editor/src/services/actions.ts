@@ -472,7 +472,7 @@ export function rotateSelectionBy(degrees: number, coalesce?: string): boolean {
   if (elements.some((element) => ids.has(element.id) && isElementLocked(element))) return refuse(LOCKED_MESSAGE);
   const turnables = rotatableSelection(elements, ids);
   if (turnables.upright.length > 0) return refuse(cannotTurnMessage(turnables.upright));
-  if (turnables.items.length === 0) return refuse(cannotTurnMessage(['arrow']));
+  if (turnables.items.length === 0) return false;
   const start = captureRotationStart(turnables.items, elements, currentMeasures());
   const turned = editElements((current) => rotateElements(current, start, degrees), { label: 'Turn', ...(coalesce !== undefined ? { coalesce } : {}) });
   if (turned) {

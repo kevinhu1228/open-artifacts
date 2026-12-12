@@ -17,6 +17,7 @@ import {
   type ImageCrop,
   type Size,
 } from '@openartifactsai/whiteboard-core';
+import { hintKeyNames } from './item-hints.ts';
 
 /** A side of the crop frame. */
 export type CropSide = 'w' | 'n' | 'e' | 's';
@@ -29,6 +30,7 @@ export const CROP_FIELD_WORDS = {
   name: 'Exact crop',
   moves: 'Arrow keys move the picture.',
   canceled: 'Cropping canceled.',
+  doneTitle: (key: string = hintKeyNames().enter): string => `Done cropping (or press ${key})`,
   zoom: { label: 'Zoom', said: 'Zoom, percent' },
   w: { label: 'Left', said: 'Left, percent cropped' },
   n: { label: 'Top', said: 'Top, percent cropped' },

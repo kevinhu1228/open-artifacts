@@ -53,7 +53,7 @@ export const PAGE_MESSAGES = {
   tipEdit: 'Pages: switch, add, rename, or delete a page',
   tipView: 'Pages: switch pages',
   add: 'New page',
-  rename: 'Rename',
+  rename: 'Rename page',
   name: 'Page name',
   addUnder: 'Add subpage',
   addUnderNamed: (name: string): string => `Add subpage to “${name}”`,

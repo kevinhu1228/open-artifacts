@@ -50,6 +50,7 @@ import {
   visibleLinkHref,
   type EditorBlock,
 } from '../elements/rich-text.ts';
+import { hintKeyNames } from '../lib/item-hints.ts';
 import { isApplePlatform } from '../lib/tools.ts';
 import { LINK_EDIT_MESSAGES, announce } from '../services/announce.ts';
 import { titledSections } from '../services/navigation.ts';
@@ -60,10 +61,10 @@ import { useSelection } from '../state/selection.ts';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ToolButton, type ChromeSide } from './chrome.tsx';
 import { LineMarksControl } from './LineMarks.tsx';
 
-/** Said when the link field opens. */
+/** Said when a link field opens: on a link, or on none. */
 export const LINK_FIELD_MESSAGES = {
-  edit: 'Edit the link, then press Return',
-  field: 'Type a web address, then press Return',
+  edit: (): string => `Change the address, then press ${hintKeyNames().enter}`,
+  field: (): string => `Type the address, then press ${hintKeyNames().enter}`,
 } as const;
 
 /** The format buttons, for the selection bar to place. */
@@ -326,7 +327,7 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
     const target = captureLinkTarget(document);
     if (target === null) return;
     setLinking({ ...target, url: visibleLinkHref(target.chips[0]?.dataset.href ?? ''), bad: '' });
-    announce(target.chips.length > 0 ? LINK_FIELD_MESSAGES.edit : LINK_FIELD_MESSAGES.field);
+    announce(target.chips.length > 0 ? LINK_FIELD_MESSAGES.edit() : LINK_FIELD_MESSAGES.field());
   };
   openLink.current = startLinking;
 

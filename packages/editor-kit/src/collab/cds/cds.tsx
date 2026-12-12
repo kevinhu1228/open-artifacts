@@ -320,6 +320,8 @@ const MENU_ITEM_VARIANT = {
 
 export interface MenuItemSpec {
   label: string;
+  /** Read instead of the label and the trailing text, when they say less. */
+  name?: string;
   icon?: IconName;
   variant?: 'default' | 'danger';
   separatorBefore?: boolean;
@@ -341,6 +343,7 @@ export function MenuItems({ items }: { items: readonly MenuItemSpec[] }) {
             className={cn(MENU_ITEM, MENU_ITEM_VARIANT[item.variant ?? 'default'])}
             data-cds-icon-row={item.icon ? '' : undefined}
             disabled={item.disabled}
+            aria-label={item.name}
             title={item.disabled ? item.disabledReason : undefined}
             aria-description={item.disabled ? item.disabledReason : undefined}
             onClick={item.onSelect}

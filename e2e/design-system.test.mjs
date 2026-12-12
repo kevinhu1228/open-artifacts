@@ -177,7 +177,7 @@ editorSuite({
         await clickOn(page, shellButton);
         assert.ok(await page.waitFor("document.querySelector('[data-comments-dot]')"), 'the shell shows the new comment');
         assert.ok(await page.waitFor("document.querySelector('.ds-pages') && !document.querySelector('[data-comments-layer]')"), 'leaving comment mode closes the thread card');
-        await clickOn(page, buttonNamed('Comment options'));
+        await clickOn(page, buttonNamed('More comment options'));
         await clickOn(page, "[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
         assert.ok(await page.waitFor("document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')?.textContent.includes('Review this token')"));
       } finally {
@@ -218,7 +218,7 @@ editorSuite({
         assert.ok(await page.waitFor(itemLayer + "?.querySelector('[data-comment-card] textarea')"));
         await page.type('Darker ink');
         // The panel's composer opens with nothing refused; the words wait on the token's badge.
-        await clickOn(page, buttonNamed('Comment options'));
+        await clickOn(page, buttonNamed('More comment options'));
         await clickOn(page, "[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
         assert.ok(await page.waitFor(`${panel}?.querySelector('[data-comments-compose]')`, 5000), 'the panel has no Add comment');
         await page.evaluateAll(`${panel}?.querySelector('[data-comments-compose]')?.click()`);

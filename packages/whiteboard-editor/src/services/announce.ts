@@ -167,7 +167,6 @@ export const UNTURNABLE_TYPE_PLURALS: Readonly<Partial<Record<ElementType, strin
   table: 'tables',
   html: 'web embeds',
   timer: 'shared timers',
-  arrow: 'arrows',
 };
 
 /** Refusal shown when locked items would change. */
@@ -256,10 +255,10 @@ export function movedMessage(dx: number, dy: number): string {
 /** Said after turning: by `delta`, or to an `absolute` turn. */
 export function turnedMessage(delta: number, absolute?: number): string {
   const degrees = absolute ?? delta;
-  if (degrees === 0) return 'Turned upright';
+  if (degrees === 0) return 'Rotated to 0 degrees';
   const size = Math.abs(degrees);
   return (
-    'Turned ' +
+    'Rotated ' +
     (absolute !== undefined ? 'to ' : '') +
     String(size) +
     (size === 1 ? ' degree' : ' degrees') +
@@ -267,11 +266,12 @@ export function turnedMessage(delta: number, absolute?: number): string {
   );
 }
 
-/** Refusal for a selection with kinds that cannot be turned. */
+/** Refusal for a selection with kinds that cannot be turned: the first four are named, nothing without any. */
 export function cannotTurnMessage(types: readonly ElementType[]): string {
-  const plurals = types.map((type) => UNTURNABLE_TYPE_PLURALS[type] ?? ELEMENT_TYPE_LABELS[type].toLowerCase() + 's');
+  const plurals = types.slice(0, 4).map((type) => UNTURNABLE_TYPE_PLURALS[type] ?? ELEMENT_TYPE_LABELS[type].toLowerCase() + 's');
+  if (plurals.length === 0) return '';
   const list = plurals.length < 2 ? plurals.join('') : plurals.slice(0, -1).join(', ') + ' and ' + String(plurals.at(-1));
-  return list.charAt(0).toUpperCase() + list.slice(1) + ' can’t be turned.';
+  return list.charAt(0).toUpperCase() + list.slice(1) + ' can\u2019t be rotated.';
 }
 
 /** Said after adding one element. */

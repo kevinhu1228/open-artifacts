@@ -16,7 +16,8 @@ import { LIVE_MESSAGES, hasFlowingArrow } from '@openartifactsai/whiteboard-core
 import { ChevronDown, CloudOff, Loader2, Lock, MessageCircle, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MAX_ZOOM, ZOOM_PRESETS, zoomPercent } from '../lib/camera.ts';
-import { modKey } from '../lib/tools.ts';
+import { isApplePlatform, modKey } from '../lib/tools.ts';
+import { zoomKeysDescription } from '../lib/zoom-keys.ts';
 import { redo, undo } from '../services/commands.ts';
 import { useShellDraws } from '../services/shell.ts';
 import { fitBoard, fitSelection, goToSection, titledSections } from '../services/navigation.ts';
@@ -165,9 +166,9 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
     <ChromeMenu
       side={corner ? 'top' : 'bottom'}
       align="end"
-      tip={{ label: <ZoomTip mod={mod} keysOn={keysOn} wheelZooms={wheelZooms} browserZooms={browserZooms} /> }}
+      tip={{ label: <ZoomTip mod={mod} wheelZooms={wheelZooms} browserZooms={browserZooms} /> }}
       trigger={
-        <ChromeButton className="pl-2 pr-1.5 tabular-nums" aria-label={`Zoom ${percent}`}>
+        <ChromeButton className="pl-2 pr-1.5 tabular-nums" aria-label={`Zoom ${percent}`} aria-description={zoomKeysDescription({ apple: isApplePlatform(), singleKeys: keysOn, browserZooms })}>
           <span className="grid">
             <span className="invisible col-start-1 row-start-1" aria-hidden="true">
               100%
@@ -253,25 +254,17 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
   );
 }
 
-/** The zoom readout's tooltip: what it opens, and the zoom keys. */
-function ZoomTip({ mod, keysOn, wheelZooms, browserZooms }: { mod: string; keysOn: boolean; wheelZooms: boolean; browserZooms: boolean }) {
-  // With the browser's zoom on, the zoom keys and pinching enlarge the page: only the single keys and plain scrolling stay the board's.
-  const rows: [string, string][] = browserZooms
-    ? [
-        ...(keysOn ? [['Fit the board', '⇧1'] as [string, string], ['Zoom to selection', '⇧2'] as [string, string]] : []),
-        ...(wheelZooms ? [['Zoom at the pointer', 'Scroll'] as [string, string]] : []),
-        ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
-      ]
-    : [
-        ['Zoom to 100%', `${mod}0`],
-        ...(keysOn ? [['Fit the board', '⇧1'] as [string, string], ['Zoom to selection', '⇧2'] as [string, string]] : []),
-        ['Zoom in / out', `${mod}+ / ${mod}−`],
-        ['Zoom at the pointer', wheelZooms ? 'Scroll or pinch' : `${mod}scroll or pinch`],
-        ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
-      ];
+/** The zoom readout's tooltip: what it opens, and how the wheel zooms and pans with Scroll to zoom on or off (the keys are in its description). */
+function ZoomTip({ mod, wheelZooms, browserZooms }: { mod: string; wheelZooms: boolean; browserZooms: boolean }) {
+  // With the browser's zoom on, pinching and the modified wheel enlarge the page: only plain scrolling stays the board's.
+  const zoomAt = wheelZooms ? (browserZooms ? 'Scroll' : 'Scroll or pinch') : browserZooms ? undefined : `${mod}scroll or pinch`;
+  const rows: [string, string][] = [
+    ...(zoomAt === undefined ? [] : [['Zoom at the pointer', zoomAt] as [string, string]]),
+    ['Pan', wheelZooms ? 'Drag with the right or middle button' : 'Scroll, or drag with the right or middle button'],
+  ];
   return (
     <span className="grid gap-0.5">
-      <span>Zoom and view</span>
+      <span>Zoom</span>
       {rows.map(([label, keys]) => (
         <span key={label} className="flex justify-between gap-3 text-tip-fg/70">
           <span>{label}</span>

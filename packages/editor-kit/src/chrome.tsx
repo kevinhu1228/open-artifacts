@@ -228,6 +228,7 @@ export function ChromeMenu({
   tabCloses = false,
   onClosed,
   finalFocus,
+  label,
 }: {
   trigger: ReactElement<Record<string, unknown>>;
   children: ReactNode;
@@ -250,6 +251,8 @@ export function ChromeMenu({
   onClosed?: () => void;
   /** Where the focus goes once the menu closes (default: the trigger). */
   finalFocus?: ComponentProps<typeof BaseMenu.Popup>['finalFocus'];
+  /** The menu's name, for a menu opened from something that names it no other way. */
+  label?: string;
 }): ReactNode {
   const triggerElement = <BaseMenu.Trigger render={trigger} />;
   const { tree, popupProps } = useMenuShortcutPopup();
@@ -277,6 +280,7 @@ export function ChromeMenu({
             ref={keepFocus}
             {...(finalFocus === undefined ? {} : { finalFocus })}
             {...marked(mark)}
+            {...(label === undefined ? {} : { 'aria-label': label })}
             {...popupProps}
             onKeyDown={(event) => {
               if (tabCloses && open === true && event.key === 'Tab' && !event.metaKey && !event.ctrlKey) {
