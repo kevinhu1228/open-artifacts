@@ -1,9 +1,10 @@
 //! A take-back: not the reverses of the edits taken back, but the operations that
 //! take the workbook now to the workbook they leave (the target), found by comparing the two, in this order:
 //!
-//! 1. Cells that hold something now and nothing in the target, emptied (in the order of the sheets now): an edit of
-//!    their own when a sheet is then deleted, removed, brought back, made anew or renamed, else the first operations
-//!    of the one edit.
+//! 1. Cells that hold something now and nothing in the target, emptied (in the order of the sheets now; not on sheets
+//!    made anew when they take along those the edits taken back changed, nor on those made anew for an id not well
+//!    formed or only for a dropdown's): an edit of their own when a sheet is then deleted, removed, brought back, made
+//!    anew or renamed, else the first operations of the one edit.
 //! 2. The sheets: those deleted and kept, in the order now; those undeleted (a deleted one made anew too), in the order
 //!    of every sheet now (one that places views now is removed for good); those removed for good (`removedAs`: the
 //!    target does not have them, or makes them anew), in
@@ -16,7 +17,8 @@
 //!    change, in the target's order: merged ranges unmerged (those the target does not have, and those whose lines
 //!    differ there, in the order of every line, deleted ones too, among the lines both have had; not merged again;
 //!    every one when lines move and one the target has differs so, the cell tables the target has then taken away
-//!    too), groups and cell tables taken away (not those the lines take away), formats
+//!    too, and not taken back at all when the sheet has a group whose id is not well formed), groups and cell tables
+//!    taken away (not those the lines take away), formats
 //!    on lines the edits taken back made put back to none, frozen lines unfrozen; rows and columns undeleted,
 //!    columns and rows moved (as few as can be: the longest run already in order stays, the earliest one among
 //!    equals, lines that cannot move in it), rows and columns deleted.
@@ -108,7 +110,7 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
     let mut anew: HashSet<String> = HashSet::new();
     for t in &target.sheets {
         match live(now, &t.id) {
-            Some(n) if cannot_be_set(now, target, n, t) => {
+            Some(n) if cannot_be_set(now, target, n, t, true) => {
                 anew.insert(t.id.clone());
             }
             None if !deleted(now, &t.id) => {
@@ -131,7 +133,8 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
         _ => false,
     };
     let no_lines = differing.iter().any(|id| !taken.iter().any(|ops| ops.iter().any(|op| moves_lines_of(op, id))));
-    if no_lines || differing.iter().any(|id| same_lines(id)) {
+    let take_along = no_lines || differing.iter().any(|id| same_lines(id));
+    if take_along {
         for ops in taken {
             for op in ops.iter() {
                 let Some(id) = rebuild::sheet_of(op) else { continue };
@@ -147,7 +150,12 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
 
     // 1. Cells emptied.
     let mut emptied = Vec::new();
-    for s in &now.sheets {
+    // (Not on those made anew when others go along, nor on those made anew for an id, or only for a dropdown's.)
+    let for_dropdowns = |id: &String| {
+        matches!((live(now, id), live(target, id)), (Some(n), Some(t)) if !cannot_be_set(now, target, n, t, false))
+    };
+    let left = |id: &String| anew.contains(id) && (take_along || forced.contains(id) || for_dropdowns(id));
+    for s in now.sheets.iter().filter(|s| !left(&s.id)) {
         let Some(t) = live(target, &s.id) else { continue };
         let mut cells: Vec<(LineId, LineId)> = s
             .cells
@@ -267,7 +275,7 @@ fn take_back_with(now: &Workbook, target: &Workbook, taken: &[&[Op]], forced: &H
     // What goes before a sheet's lines, when they change: else first among what it holds.
     let mut before_held: HashMap<String, Vec<Op>> = HashMap::new();
     for t in target.sheets.iter().filter(|t| !made.contains_key(&t.id)) {
-        let (first, ops) = lines_of(&w, live(&w, &t.id)?, t, &made_lines(&w.bases, taken, &t.id));
+        let (first, ops) = lines_of(&w, live(&w, &t.id)?, t, &made_lines(&w.bases, taken, &t.id))?;
         if ops.is_empty() {
             before_held.insert(t.id.clone(), first);
             continue;
@@ -460,7 +468,7 @@ fn with_views(w: &Workbook, target: &Workbook, ops: Vec<Op>) -> Vec<Op> {
 /// Whether what differs on the sheet cannot be set by operations: a group, a dropdown, a cell table or a named view
 /// whose id (or an option's) is not well formed, or its protections or connected table. (A cell table that differs
 /// counts only when one of the two shows it.)
-fn cannot_be_set(wa: &Workbook, wb: &Workbook, a: &Sheet, b: &Sheet) -> bool {
+fn cannot_be_set(wa: &Workbook, wb: &Workbook, a: &Sheet, b: &Sheet, dropdowns: bool) -> bool {
     let is_id = crate::session::new_ids::is_id;
     let same = |x: &dyn std::fmt::Debug, y: &dyn std::fmt::Debug| format!("{x:?}") == format!("{y:?}");
     let dropdown_ill = |(id, d): &(String, Option<&(String, Vec<crate::workbook::objects::DropdownOption>, bool)>)| {
@@ -468,7 +476,7 @@ fn cannot_be_set(wa: &Workbook, wb: &Workbook, a: &Sheet, b: &Sheet) -> bool {
     };
     changed_objects(&a.row_groups, &b.row_groups).iter().any(|(id, _)| !is_id(id, "rgr"))
         || changed_objects(&a.column_groups, &b.column_groups).iter().any(|(id, _)| !is_id(id, "cgr"))
-        || changed_entries(&a.dropdowns, &b.dropdowns).iter().any(dropdown_ill)
+        || dropdowns && changed_entries(&a.dropdowns, &b.dropdowns).iter().any(dropdown_ill)
         || {
             let seen = |w: &Workbook, s: &Sheet, k: &IdKey| s.cell_tables.get(k).is_some_and(|(_, t)| shown(&w.bases, s, t));
             let keys: std::collections::BTreeSet<&IdKey> = a.cell_tables.keys().chain(b.cell_tables.keys()).collect();
@@ -628,8 +636,8 @@ fn still_there(sheet: &Sheet, op: Op) -> Option<Op> {
 }
 
 /// What goes first (frozen lines unfrozen, merged ranges unmerged, groups and cell tables taken away), and the lines
-/// undeleted, moved and deleted, as the target has them.
-fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<Op>, Vec<Op>) {
+/// undeleted, moved and deleted, as the target has them (none: not taken back).
+fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> Option<(Vec<Op>, Vec<Op>)> {
     let bases = &w.bases;
     let id = || s.id.clone();
     let mut first = Vec::new();
@@ -678,14 +686,51 @@ fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<
     }
     let column_moves = moves(&s.columns, &t.columns, &columns, made);
     let row_moves = moves(&s.rows, &t.rows, &rows, made);
+    // Groups whose ids are not well formed (they cannot be set again).
+    let ill = |id: &str| !(crate::session::new_ids::is_id(id, "rgr") || crate::session::new_ids::is_id(id, "cgr"));
+    let ill_grouped = s.row_groups.values().chain(s.column_groups.values()).any(|(id, _)| ill(id));
     // When lines move and the cells of a merged range the target has differ there, every merged range is unmerged,
     // and the cell tables the target has are taken away too (and set again with the others).
     if differing && !(column_moves.is_empty() && row_moves.is_empty()) {
+        // Not on a sheet with a group whose id is not well formed: that is not taken back.
+        if ill_grouped {
+            return None;
+        }
         unmerged = s.merged_ranges.clone();
         for (k, (cell_table_id, table)) in &s.cell_tables {
             if t.cell_tables.contains_key(k) && shown(bases, s, table) {
                 tables.push(CellTableToSet { cell_table_id: cell_table_id.clone(), cell_table: None });
             }
+        }
+    } else {
+        // An end of a group moved, or the last frozen line moved (frozen there still) on a sheet with a group or
+        // that keeps a cell table it shows, of an id not well formed: not taken back.
+        let moved = |moves: &[(Vec<LineId>, Option<LineId>)], line: LineId| moves.iter().any(|(lines, _)| lines.contains(&line));
+        // (An end moved without the whole group.)
+        let ends_moved = |moves: &[(Vec<LineId>, Option<LineId>)], axis: &Axis, groups: &BTreeMap<IdKey, (String, Group)>| {
+            groups.values().filter(|(id, _)| ill(id)).any(|(_, g)| {
+                let at = |end: &str| bases.parse(end).and_then(|l| axis.position(l));
+                let (Some(a), Some(b)) = (at(&g.ends.first), at(&g.ends.last)) else { return false };
+                let lines: Vec<LineId> = (a.min(b)..=a.max(b)).filter_map(|p| axis.line(p)).collect();
+                moves.iter().any(|(moving, _)| {
+                    [lines[0], lines[lines.len() - 1]].iter().any(|end| moving.contains(end))
+                        && !lines.iter().all(|l| moving.contains(l))
+                })
+            })
+        };
+        let frozen_moved = |moves: &[(Vec<LineId>, Option<LineId>)], now: Option<LineId>, then: Option<LineId>| {
+            now == then && now.is_some_and(|f| moved(moves, f))
+        };
+        let kept_table = s.cell_tables.iter().any(|(k, (id, table))| {
+            t.cell_tables.contains_key(k) && shown(bases, s, table) && !crate::session::new_ids::is_id(id, "ctb")
+        });
+        if ends_moved(&column_moves, &s.columns, &s.column_groups)
+            || ends_moved(&row_moves, &s.rows, &s.row_groups)
+            || (kept_table || ill_grouped)
+                && (frozen_moved(&column_moves, s.last_frozen_column, t.last_frozen_column)
+                    || frozen_moved(&row_moves, s.last_frozen_row, t.last_frozen_row))
+        {
+            return None;
         }
     }
     // By the texts of their ids, as cells are.
@@ -747,7 +792,7 @@ fn lines_of(w: &Workbook, s: &Sheet, t: &Sheet, made: &HashSet<LineId>) -> (Vec<
     if !ops.is_empty() && (unfrozen.last_frozen_row.is_some() || unfrozen.last_frozen_column.is_some()) {
         first.push(Op::SetSheetSettings { sheets: vec![SheetToSet { sheet_id: id(), settings: unfrozen }] });
     }
-    (first, ops)
+    Some((first, ops))
 }
 
 /// The moves that put the lines in the target's order. Every line the sheet has had, deleted or not, is looked at
