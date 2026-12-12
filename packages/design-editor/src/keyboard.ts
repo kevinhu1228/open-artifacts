@@ -32,7 +32,7 @@ import { screenFills } from './services/prototype.ts';
 import { commitNoteTyping, focusNoteTyping } from './services/note-typing.ts';
 import { frameKeyPressed } from './services/follow.ts';
 import { openFind, useFind } from './services/find.ts';
-import { leaveCommentMode, runCollabShortcut } from './services/collab.ts';
+import { commentModeOffered, leaveCommentMode, runCollabShortcut, toggleCommentMode } from './services/collab.ts';
 import { FOLD_OWNS_ESCAPE, isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
 import { copyAs } from './services/capture.ts';
 import { historyShortcutOf, isCopyPngKey, isSaveKey, paintKeyOf, zoomKeyOf } from './lib/physical-keys.ts';
@@ -58,7 +58,7 @@ import { boardsReached, elementGroupsOf } from './lib/selection.ts';
 import { groupSelection, ungroupSelection } from './services/structure.ts';
 import { noteCropKey } from './services/note-crop.ts';
 import { stepArtboard } from './services/artboard-steps.ts';
-import { isCharacterPress, isHelpPress } from './lib/shortcut-sheet.ts';
+import { isCharacterPress, isCommentChord, isHelpPress } from './lib/shortcut-sheet.ts';
 import { toggleShortcutSheet, useSingleKeys } from './services/single-keys.ts';
 import { copyCurrentPlaceLink, currentArtboard, linkablePage } from './services/page-link.ts';
 
@@ -98,6 +98,12 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
   // ⌘/ opens and closes the keyboard shortcuts sheet.
   if (isHelpPress({ key, meta, alt })) {
     toggleShortcutSheet();
+    return true;
+  }
+  // ⌥⌘M turns comment mode on or off, whether single keys are on or off (C does while they are on).
+  if (isCommentChord({ key, code, meta, shift, alt })) {
+    if (!commentModeOffered() || document.querySelector(BLOCKING_POPUP)) return false;
+    if (!repeat) toggleCommentMode();
     return true;
   }
   // Single-key shortcuts turned off: a character alone does nothing on the canvas.
@@ -413,6 +419,11 @@ export function installKeyboard(): () => void {
     if (isHelpPress(press) && isTextField(event.target)) {
       event.preventDefault();
       toggleShortcutSheet();
+      return;
+    }
+    // So does ⌥⌘M (comment mode).
+    if (isCommentChord(press) && isTextField(event.target)) {
+      if (!event.defaultPrevented && runShortcut(press)) event.preventDefault();
       return;
     }
     // F6 / ⇧F6 step between the page's regions (Escape in the selection bar: `escapeHome`).

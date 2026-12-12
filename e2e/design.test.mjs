@@ -1375,7 +1375,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       } finally { await page.close(); }
     });
 
-    // ⌘/ or Keyboard shortcuts in the zoom menu lists the keys; single-key shortcuts can be turned off there.
+    // ⌘/ or Keyboard shortcuts in the zoom menu lists the keys; single-key shortcuts can be turned off there, and ⌥⌘M still comments.
     it('the keyboard shortcuts sheet lists the keys, and its switch turns single-key shortcuts off', T, async () => {
       const { url } = await ctx.openNew('shortcut-sheet');
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: `document.querySelector('[data-board-title="Main.dc.html"]')`, settle: 400 });
@@ -1390,11 +1390,21 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.match(await page.evaluate(`${sheet}.innerText`), /Rectangle[\s\S]*R/);
         await page.evaluate(`document.querySelector('[data-single-keys-switch] [role=switch], [data-single-keys-switch] input').click()`);
         assert.ok(await page.waitFor(`![...${sheet}.querySelectorAll('h3')].some(h => h.textContent === 'Tools')`, 5000), 'with single keys off, the letter-only Tools rows go');
+        const chord = process.platform === 'darwin' ? '⌥⌘M' : 'Ctrl+Alt+M';
+        assert.ok(await page.evaluate(`[...${sheet}.querySelectorAll('*')].some(el => el.children.length === 0 && el.textContent.trim() === ${JSON.stringify(chord)})`), 'Comment keeps its chord');
         await page.press('/', mod);
         assert.ok(await page.waitFor(`!${sheet}`, 5000), '⌘/ closes it');
         await page.press('h');
         await new Promise(resolve => setTimeout(resolve, 300));
         assert.equal(await page.evaluate(tool('Hand')), false, 'H does nothing while single keys are off');
+        const capture = `document.querySelector('[data-comment-capture]')`;
+        await page.press('c');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await page.evaluate(`Boolean(${capture})`), false, 'C does nothing while single keys are off');
+        await page.press('m', { ...mod, alt: true });
+        assert.ok(await page.waitFor(capture, 5000), '⌥⌘M turns comment mode on');
+        await page.press('m', { ...mod, alt: true });
+        assert.ok(await page.waitFor(`!${capture}`, 5000), '⌥⌘M again turns it off');
         // From the zoom menu, and back on.
         await clickOn(page, `document.querySelector('button[aria-label^="Zoom "]')`, 'the zoom menu');
         await clickOn(page, `[...document.querySelectorAll('[role=menuitem]')].find(item => item.textContent.includes('Keyboard shortcuts'))`, 'Keyboard shortcuts');

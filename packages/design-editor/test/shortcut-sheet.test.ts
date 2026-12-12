@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isCharacterPress, isHelpPress, shownGroups, type SheetOffer } from '../src/lib/shortcut-sheet.ts';
+import { commentKeyLabel, isCharacterPress, isCommentChord, isHelpPress, shownGroups, type SheetOffer } from '../src/lib/shortcut-sheet.ts';
 
 const all: SheetOffer = { editable: true, comments: true, steps: true, tables: true };
 const titles = (groups: { title: string }[]): string[] => groups.map((group) => group.title);
@@ -22,7 +22,7 @@ describe('the keyboard shortcuts sheet', () => {
     const shown = shownGroups(all, false, true);
     assert.equal(titles(shown).includes('Tools'), false, 'every tool key is a letter, ⇧P included');
     assert.equal(row(shown, 'Select'), undefined);
-    assert.equal(row(shown, 'Comment'), undefined);
+    assert.deepEqual(row(shown, 'Comment')?.keys, ['⌥⌘M'], 'comments keep their chord');
     assert.deepEqual(row(shown, 'Bring to front')?.keys, ['⌥⌘]']);
     assert.deepEqual(row(shown, 'Scale')?.keys, ['⌘K']);
   });
@@ -37,6 +37,10 @@ describe('the keyboard shortcuts sheet', () => {
   it('writes Ctrl chords away from Apple', () => {
     assert.deepEqual(row(shownGroups(all, true, false), 'Duplicate')?.keys, ['Ctrl+D']);
   });
+
+  it('gives Comment both its keys while single keys are on', () => {
+    assert.deepEqual(row(shownGroups(all, true, true), 'Comment')?.keys, ['C', '⌥⌘M']);
+  });
 });
 
 describe('single-key presses', () => {
@@ -49,6 +53,20 @@ describe('single-key presses', () => {
     assert.equal(isCharacterPress({ key: ' ', meta: false, alt: false }), false);
     assert.equal(isCharacterPress({ key: 'Escape', meta: false, alt: false }), false);
     assert.equal(isCharacterPress({ key: 'Backspace', meta: false, alt: false }), false);
+  });
+
+  it('⌥⌘M (Ctrl+Alt+M) is comment mode, told by the key as well as the place', () => {
+    assert.equal(isCommentChord({ key: 'µ', code: 'KeyM', meta: true, shift: false, alt: true }), true, 'a Mac types µ');
+    assert.equal(isCommentChord({ key: 'm', meta: true, shift: false, alt: true }), true);
+    assert.equal(isCommentChord({ key: 'm', code: 'KeyM', meta: true, shift: true, alt: true }), false);
+    assert.equal(isCommentChord({ key: 'm', code: 'KeyM', meta: true, shift: false, alt: false }), false);
+    assert.equal(isCommentChord({ key: 'm', code: 'KeyM', meta: false, shift: false, alt: true }), false);
+  });
+
+  it('the Comment tip names the key that works', () => {
+    assert.equal(commentKeyLabel(true, true), 'C');
+    assert.equal(commentKeyLabel(false, true), '⌥⌘M');
+    assert.match(commentKeyLabel(false, false), /^Ctrl\+Alt\+M$/);
   });
 
   it('⌘/ is the sheet', () => {

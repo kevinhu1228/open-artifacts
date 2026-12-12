@@ -47,9 +47,10 @@ import { dragScrollStep, dropLine, PAGE_DRAG_THRESHOLD, pageAfterDrop, pageDropI
 import { ZOOM_PRESETS, zoomStep, zoomTo, zoomToBoards, zoomToFit } from '../services/viewport.ts';
 import { stepArtboard } from '../services/artboard-steps.ts';
 import { steppableArtboards } from '../lib/artboard-steps.ts';
-import { KEYBOARD_SHORTCUTS } from '../lib/shortcut-sheet.ts';
-import { setShortcutSheet } from '../services/single-keys.ts';
+import { commentKeyLabel, KEYBOARD_SHORTCUTS } from '../lib/shortcut-sheet.ts';
+import { setShortcutSheet, useSingleKeys } from '../services/single-keys.ts';
 import { MAX_ZOOM, MIN_ZOOM } from '../state/view.ts';
+import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { Card, ChromeButton, ChromeDivider, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, Tip, useShellDraw, useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { ErrorsList } from './BoardErrors.tsx';
 import { ArrowIcon, CursorIcon, FrameIcon, LineIcon, NoteIcon, OvalIcon, PencilIcon, RectIcon, TableIcon, TextIcon } from './tool-icons.tsx';
@@ -856,11 +857,12 @@ function AskButton() {
   );
 }
 
-/** Comment, in the toolbar at the bottom (at the top the Shell's Comments button is close by): comment mode, as C. */
+/** Comment, in the toolbar at the bottom (at the top the Shell's Comments button is close by): comment mode, as C or ⌥⌘M. */
 function CommentButton() {
   const on = useComments((s) => s.on);
+  const singleKeys = useSingleKeys((s) => s.on);
   return (
-    <Tip label={on ? 'Done commenting' : 'Comment'} shortcut="C" side="top">
+    <Tip label={on ? 'Done commenting' : 'Comment'} shortcut={commentKeyLabel(singleKeys, isApplePlatform())} side="top">
       <ChromeButton size="lg" square pressed={on} aria-label="Comment" onClick={toggleCommentMode}>
         <MessageCircle {...ICON} fill={on ? 'currentColor' : 'none'} />
       </ChromeButton>

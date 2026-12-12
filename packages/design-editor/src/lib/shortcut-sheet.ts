@@ -11,11 +11,13 @@ import { chordLabel, type KeyChord } from '@openartifactsai/ui/key-chord';
 export const KEYBOARD_SHORTCUTS = 'Keyboard shortcuts';
 export const SINGLE_KEY_SHORTCUTS = 'Single-key shortcuts';
 export const HELP_CHORD: KeyChord = { mod: true, key: '/' };
+/** ⌥⌘M (Ctrl+Alt+M elsewhere): comment mode on or off, whether single-key shortcuts are on or off. */
+export const COMMENT_CHORD: KeyChord = { mod: true, alt: true, key: 'M' };
 
 /** What the canvas offers now, which decides some rows. */
 export interface SheetOffer {
   editable: boolean;
-  /** Comments can be placed (C). */
+  /** Comments can be placed (C, or ⌥⌘M). */
   comments: boolean;
   /** The page has two or more artboards to step through (N, ⇧N). */
   steps: boolean;
@@ -30,7 +32,7 @@ const mod = (name: string, more: Omit<KeyChord, 'key' | 'mod'> = {}): KeyChord =
 export function designHelpGroups(offer: SheetOffer): HelpGroup[] {
   const shared: HelpRow[] = [
     row('Find', mod('F')),
-    ...(offer.comments ? [row('Comment', key('C'))] : []),
+    ...(offer.comments ? [row('Comment', key('C'), COMMENT_CHORD)] : []),
     row('Copy link', mod('L', { alt: true })),
     row('Copy as PNG', mod('C', { shift: true })),
     row(KEYBOARD_SHORTCUTS, HELP_CHORD),
@@ -127,6 +129,15 @@ export const shownGroups = (offer: SheetOffer, singleKeys: boolean, apple: boole
 export function isCharacterPress(press: { key: string; meta: boolean; ctrl?: boolean; alt: boolean }): boolean {
   return [...press.key].length === 1 && press.key !== ' ' && !press.meta && !press.ctrl && !press.alt;
 }
+
+/** The press of {@link COMMENT_CHORD}. Read by the key's place too, since ⌥ turns M into another character on a Mac. */
+export function isCommentChord(press: { key: string; code?: string; meta: boolean; shift: boolean; alt: boolean }): boolean {
+  if (!press.meta || !press.alt || press.shift) return false;
+  return press.code === 'KeyM' || press.key.toLowerCase() === 'm';
+}
+
+/** What the Comment button's tip names: C while single keys work, else the chord. */
+export const commentKeyLabel = (singleKeys: boolean, apple: boolean): string => (singleKeys ? 'C' : chordLabel(COMMENT_CHORD, apple));
 
 /** ⌘/ (Ctrl+/ elsewhere): the shortcuts sheet. */
 export const isHelpPress = (press: { key: string; meta: boolean; alt: boolean }): boolean => press.meta && !press.alt && press.key === '/';

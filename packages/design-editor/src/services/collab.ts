@@ -58,6 +58,11 @@ export function toggleCommentMode(): void {
   else state.setOn(!state.on);
 }
 
+/** Comment mode can be turned on or off from the keyboard: comments work here and the canvas is up (not Prototype view). */
+export function commentModeOffered(): boolean {
+  return useComments.getState().available && canComment() && useView.getState().mode === 'canvas';
+}
+
 /** Ends comment mode (V, or the Select tool picked again). */
 export function leaveCommentMode(): void {
   const comments = useComments.getState();
