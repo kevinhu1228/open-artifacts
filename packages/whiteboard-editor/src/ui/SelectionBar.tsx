@@ -10,16 +10,16 @@
  * being typed into, gets the text bar, groups split by dividers:
  *
  *   [kind] | size, (text color), bold, italic, link | bullets, alignment |
- *   fill, (cell color), border, lock | open link, (delete), (More actions)
+ *   fill, (cell color), border, lock | open link, comment, (delete), (More actions)
  *
  * (kind for shapes and texts only, text color for texts only, cell color
  * and heat maps for a table cell; while typing there is no lock, and the
  * format buttons of `FormatBar.tsx` act on the typed selection rather than
- * the whole text). Anything else gets:
+ * the whole text; no comment button while typing). Anything else gets:
  *
- *   [video] | [kind] | size, text color, alignment |
+ *   [video] | [kind or arrow shape] | size, text color, alignment |
  *   fill, arrow start, border / line / ink, arrow end, crop, picture link,
- *   align items, lock | open link, (delete), (More actions)
+ *   align items, lock | open link, comment, (delete), (More actions)
  *
  * each control only when every selected item takes it (arrows aside).
  * Delete is on the bar for touch only; layer order, group, tidy up,
@@ -32,7 +32,7 @@
  * bar, the keyboard and the context menu refuse and announce alike.
  */
 
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignLeft, AlignCenter, AlignRight, AlignStartHorizontal, AlignStartVertical, Accessibility, ArrowUpRight, Bold, Check, ChevronDown, CircleDot, Crop, Ellipsis, Italic, Link2, LocateFixed, Lock, MessageCircle, Minus, MoveLeft, MoveRight, Shapes, Trash2, Type } from 'lucide-react';
 import { forwardRef, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { FoldDivider, FoldGroup, FoldToolbar } from '@openartifactsai/editor-kit/react';
 import {
@@ -52,6 +52,8 @@ import {
   ARROW_LINE_STYLES,
   arrowHeads,
   arrowLineStyle,
+  arrowRoute,
+  ARROW_ROUTES,
   fillTone,
   noteFillColor,
   normalizeBoardTextSize,
@@ -74,6 +76,7 @@ import {
   withoutLockedIdsUnlessAll,
   type ArrowHeadKind,
   type ArrowLineStyle,
+  type ArrowRoute,
   type BoardElement,
   type BoardTextSize,
   type Box,
@@ -110,6 +113,8 @@ import { ALIGN_SHORTCUT_LETTERS, SHAPE_MENU_KINDS, gridStep, isApplePlatform, sh
 import { blockKindOf, isKindChangeable, type BlockKind } from '../selection/kind-change.ts';
 import { useContextMenu } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
+import { useComments } from '../collab/comments.ts';
+import { canCommentHere, commentOnItem } from '../services/commenting.ts';
 import {
   alignSelectionTo,
   boardElements,
@@ -120,6 +125,9 @@ import {
   selectedIds,
   setArrowLineStyle,
   setArrowHead,
+  setArrowRoute,
+  arrowShapeLabel,
+  ARROW_ROUTE_LABELS,
   setBlockKind,
   setFillColor,
   setImageAlt,
@@ -363,6 +371,8 @@ interface BarModel {
   /** Line thickness of drawings and arrows: a control of its own for drawings (arrows alongside), in the Line popover for arrows alone. */
   thickness: ThicknessModel | undefined;
   arrowEnds: { start: ArrowHeadKind | undefined; end: ArrowHeadKind | undefined } | undefined;
+  /** How the arrows run (arrows alone, not all locked). */
+  arrowRoute: { current: ArrowRoute | undefined } | undefined;
   /** The one selected picture or video (to crop and link). */
   image: ImageElement | undefined;
   /** The agent's drawings the Style menu restyles, with their shared style. */
@@ -503,6 +513,10 @@ function barModel(all: readonly BoardElement[], elements: readonly BoardElement[
             start: sameValue(arrows.map((arrow) => (arrow.type === 'arrow' ? arrowHeads(arrow)[0] : 'none'))),
             end: sameValue(arrows.map((arrow) => (arrow.type === 'arrow' ? arrowHeads(arrow)[1] : 'none'))),
           }
+        : undefined,
+    arrowRoute:
+      !allLocked && arrows.length > 0 && arrows.length === selected.length
+        ? { current: sameValue(arrows.map((arrow) => (arrow.type === 'arrow' ? arrowRoute(arrow) : 'elbow'))) }
         : undefined,
     image: editable && only?.type === 'image' ? only : undefined,
     drawings: editable && !allLocked && styleableBy(drawings, true) ? { list: drawings, style: sharedDrawingStyle(drawings) } : undefined,
@@ -1324,6 +1338,59 @@ function LineStylePopover({ stroke, thickness, side }: SideProps & { stroke: Str
   );
 }
 
+/** An arrow running round a corner, straight or curved (or a broken line for mixed), drawn like a lucide icon. */
+function ArrowRouteIcon({ route }: { route: ArrowRoute | undefined }) {
+  const paths =
+    route === 'elbow'
+      ? ['M4 19h4a2 2 0 0 0 2-2V9a2 2 0 0 1 2-2h8', 'm16 3 4 4-4 4']
+      : route === 'straight'
+        ? ['M5 19 19 5', 'M10 5h9v9']
+        : route === 'curved'
+          ? ['M4 20C4.5 12 10 7 20 7', 'm16 3 4 4-4 4']
+          : ['m5 19 5-5', 'M13 11h.01', 'M16 8h.01', 'M19 5h.01'];
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
+/** Arrow shape: elbow, straight or curved, as a row of icons. */
+function ArrowRoutePicker({ current, side }: SideProps & { current: ArrowRoute | undefined }) {
+  const [open, setOpen] = useState(false);
+  const label = arrowShapeLabel(current);
+  return (
+    <ChromePopover
+      open={open}
+      onOpenChange={setOpen}
+      side={side}
+      label="Arrow shape"
+      className="p-1.5"
+      trigger={<ToolButton label={label} tipSide={side} className="w-auto px-1.5" data-testid="wb-route" icon={<CaretFace><ArrowRouteIcon route={current} /></CaretFace>} />}
+    >
+      <div role="group" aria-label={label} className="flex items-center gap-0.5" onKeyDown={(event) => moveInGrid(event, ARROW_ROUTES.length)}>
+        {ARROW_ROUTES.map((route) => (
+          <ToolButton
+            key={route}
+            size="lg"
+            label={ARROW_ROUTE_LABELS[route]}
+            tipSide={side}
+            data-testid={`wb-route-${route}`}
+            icon={<ArrowRouteIcon route={route} />}
+            pressed={current === route}
+            onClick={() => {
+              setOpen(false);
+              if (route !== current) setArrowRoute(route);
+            }}
+          />
+        ))}
+      </div>
+    </ChromePopover>
+  );
+}
+
 /** One arrow end's style. */
 function ArrowEndPicker({ end, current, side }: SideProps & { end: 'start' | 'end'; current: ArrowHeadKind | undefined }) {
   const label = `${end === 'start' ? 'Arrow start' : 'Arrow end'}: ${current === undefined ? 'mixed' : current === 'arrow' ? 'arrowhead' : current}`;
@@ -1652,6 +1719,7 @@ export function SelectionBar(): ReactNode {
   const pinned = useBoard((state) => state.board.content.pinnedStyle);
   const pinnedStyle = pinned === false ? undefined : pinned;
   const picked = useTableLines((state) => state.picked);
+  const commenting = useComments((state) => state.available) && canCommentHere();
 
   const selected = useMemo(() => ids.flatMap((id) => byId.get(id) ?? []), [ids, byId]);
   const idle = selected.length > 0 && cropping === null && marquee === null && transform === null;
@@ -1723,6 +1791,7 @@ export function SelectionBar(): ReactNode {
 
   const videoControl = model.video !== undefined ? <VideoControls key="video" id={model.video} side={side} /> : null;
   const kindControl = model.kind && !cell ? <KindPicker key="kind" current={model.kind.current} side={side} /> : null;
+  const routeControl = model.arrowRoute ? <ArrowRoutePicker key="route" current={model.arrowRoute.current} side={side} /> : null;
   const sizeControl = model.text ? <TextSizeMenu key="size" current={model.text.size} px={model.text.px} chip={model.text.chip} side={side} /> : null;
   const textColorControl = model.textColor ? <TextColorButton key="text-color" textColor={model.textColor} side={side} /> : null;
   const alignControl = model.text ? <TextAlignMenu key="align" current={model.text.align} side={side} /> : null;
@@ -1795,6 +1864,22 @@ export function SelectionBar(): ReactNode {
       }}
     />
   ) : null;
+  // Not while typing: the comment would be on the item, away from the words.
+  const commentButton =
+    commenting && !typing ? (
+      <ToolButton
+        key="comment"
+        label="Comment"
+        tip="Comment on this element"
+        tipSide={side}
+        data-testid="wb-bar-comment"
+        icon={<MessageCircle aria-hidden="true" />}
+        onClick={() => {
+          const [first] = selected;
+          if (first !== undefined) commentOnItem(first, selected.length > 1 ? new Set(selected.map((element) => element.id)) : undefined);
+        }}
+      />
+    ) : null;
   const actions = [
     model.links.length === 1 && link !== undefined ? (
       <ToolButton
@@ -1809,6 +1894,7 @@ export function SelectionBar(): ReactNode {
         }}
       />
     ) : null,
+    commentButton,
     coarse && !model.allLocked ? (
       <ToolButton
         key="delete"
@@ -1828,7 +1914,7 @@ export function SelectionBar(): ReactNode {
   if (!model.editable) {
     content = videoControl;
   } else if (pickedLayer !== undefined) {
-    content = withDividers([[<LayerToolbar key="layer" picked={pickedLayer} side={side} />], [moreButton]]);
+    content = withDividers([[<LayerToolbar key="layer" picked={pickedLayer} side={side} />], [commentButton, moreButton]]);
   } else if (pickedPart !== undefined) {
     content = withDividers([[<ScreenPartToolbar key="part" picked={pickedPart} side={side} />], [moreButton]]);
   } else if (typing || model.textItem !== undefined) {
@@ -1872,7 +1958,7 @@ export function SelectionBar(): ReactNode {
     const markButtons = viewWidth >= SEVERAL_MARKS_MIN_WIDTH && !model.allLocked ? severalMarkButtons(selected, side, picked) : [];
     content = withDividers([
       [videoControl],
-      [kindControl],
+      [kindControl, routeControl],
       [wide(sizeControl, tablePick !== undefined), ...markButtons, wide(textColorControl, tablePick !== undefined), wide(alignControl, tablePick?.axis === 'rows')],
       [
         linesFillControl ?? fillControl,

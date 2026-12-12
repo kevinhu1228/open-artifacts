@@ -15,7 +15,7 @@
 
 import { create } from 'zustand';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import { boardPointTarget, commentAreaCover, elementBounds, type BoardElement, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
+import { arrowBoundsBox, boardPointTarget, commentAreaCover, elementBounds, type BoardElement, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { areaCommentDraft, boardComments, itemCommentDraft, pointCommentDraft, useCommentDrag, useComments } from '../collab/comments.ts';
 import { currentPickedWords } from '../collab/word-pick.ts';
@@ -294,7 +294,8 @@ function boardInView(): Box {
 export function commentOnItem(element: BoardElement, selection?: ReadonlySet<ElementId>): void {
   if (!canCommentHere()) return;
   const { elements, measures, zoom } = elementsAndMeasures();
-  const box = elementBounds(element, measures);
+  // An arrow has no box of its own: its line's bounds place the pin.
+  const box = element.type === 'arrow' ? arrowBoundsBox(element, useBoard.getState().byId, measures) : elementBounds(element, measures);
   if (!box) return;
   useComments.getState().setDraft(itemCommentDraft(element, itemPinPoint(box, boardInView(), zoom), elements, measures, zoom, currentPickedWords(), selection));
 }

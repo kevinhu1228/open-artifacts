@@ -13,6 +13,9 @@
 
 import {
   ARROW_HEAD_KINDS,
+  arrowRoute,
+  arrowRouteBow,
+  setArrowBow,
   DUPLICATE_OFFSET,
   MAX_ARROW_WEIGHT,
   MAX_PEN_WIDTH,
@@ -62,6 +65,7 @@ import {
   type AlignEdge,
   type ArrowHeadKind,
   type ArrowLineStyle,
+  type ArrowRoute,
   type BoardContent,
   type BoardElement,
   type DrawingStyle,
@@ -729,6 +733,23 @@ export const ARROW_LINE_STYLE_MESSAGES: Readonly<Record<ArrowLineStyle, string>>
 /** Makes the selected arrows solid, dashed or flowing (moving dashes). */
 export function setArrowLineStyle(style: ArrowLineStyle): boolean {
   return restyle((element) => (element.type === 'arrow' ? withArrowLineStyle(element, style) : element), 'Line style', ARROW_LINE_STYLE_MESSAGES[style]);
+}
+
+/** Arrow routes as named on the bar and in what is said. */
+export const ARROW_ROUTE_LABELS: Readonly<Record<ArrowRoute, string>> = { elbow: 'Elbow', straight: 'Straight', curved: 'Curved' };
+
+/** What the arrow shape control is called for a route (`undefined`: the arrows differ). */
+export function arrowShapeLabel(route: ArrowRoute | undefined): string {
+  return `Arrow shape: ${route === undefined ? 'Mixed' : ARROW_ROUTE_LABELS[route]}`;
+}
+
+/** Makes the selected arrows elbow-routed, straight or curved (a hand-set route goes). */
+export function setArrowRoute(route: ArrowRoute): boolean {
+  return restyle(
+    (element) => (element.type === 'arrow' && arrowRoute(element) !== route ? setArrowBow(element, arrowRouteBow(route)) : element),
+    'Arrow shape',
+    arrowShapeLabel(route),
+  );
 }
 
 /** Drops the hand-set route of the selected arrows (they route themselves again). */
