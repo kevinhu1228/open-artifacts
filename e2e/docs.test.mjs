@@ -2489,6 +2489,128 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('dots beside a picture, a code block and a panel open its menu when clicked and move it when dragged', T, async () => {
+    const root = path.join(tmpDir('docs-dots'), 'dots');
+    const source = path.join(tmpDir('docs-dots-src'), 'dots.md');
+    fs.writeFileSync(source, ['# Dots', '', 'The first line.', '', '```js', 'const answer = 42;', '```', '', '> \u2139\ufe0f A note to keep.', '', '> \u26a0\ufe0f A warning to weigh.', '', 'The last line.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Dots'])).lids.f;
+    const picture = path.join(path.dirname(source), 'blue.png');
+    fs.writeFileSync(picture, png([30, 60, 200], { width: 160, height: 80 }));
+    const blob = /\/_blob\/([0-9a-f]+)/.exec((await ctx.cli.run(['upload', root, picture])).stdout)?.[1];
+    assert.ok(blob, 'the picture is uploaded');
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: `![Blue](blob/${blob})` } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const dots = "document.querySelector('[data-block-dots] button')";
+    const paragraph = text => `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    const code = "document.querySelector('.doc-text .code-block pre')";
+    const panel = "document.querySelector('.doc-text blockquote.doc-callout')";
+    const media = "document.querySelector('.doc-text .doc-media img')";
+    const menuWith = words => `[...document.querySelectorAll('[role="menu"]')].find(menu => [...menu.querySelectorAll('[role^="menuitem"]')].some(item => item.textContent.trim() === ${JSON.stringify(words)}))`;
+    const rowsOf = menu => `(list => list.length ? list : null)([...(${menu})?.querySelectorAll('[role^="menuitem"]') ?? []].map(item => item.textContent.trim()))`;
+    const order = `(blocks => blocks.length ? blocks.map(block => block.matches('.code-block') ? 'code' : block.matches('blockquote') ? 'panel' : block.querySelector('.doc-media') ? 'picture' : block.textContent) : null)([...document.querySelectorAll('.doc-text > *')].filter(block => block.offsetHeight))`;
+    const markdown = async () => (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+    const said = async text => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+    let page;
+    const dotsBeside = async (over, kind) => {
+      await page.hover(...await page.evaluate(placeOf(over)));
+      assert.ok(await page.waitFor(`${dots}?.dataset.kind === ${JSON.stringify(kind)}`, 5000), `no dots beside the ${kind}`);
+    };
+    try {
+      page = await browser.load(url, { ready: textIn('The last line.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(`!!(${media})`, 10000), 'the picture shows');
+      assert.deepEqual(await inEditor(page, order), ['Dots', 'The first line.', 'code', 'panel', 'panel', 'The last line.', 'picture']);
+
+      // Over a paragraph: none. Over the picture: dots 6 px left of it, inside the page, saying More actions.
+      await page.hover(...await page.evaluate(placeOf(paragraph('The first line.'))));
+      await sleep(400);
+      assert.equal(await inEditor(page, `${dots} ? true : null`), null, 'dots beside a paragraph');
+      await dotsBeside(media, 'picture');
+      const placed = await inEditor(page, `(() => {
+        const box = ${dots}?.getBoundingClientRect();
+        const picture = document.querySelector('.doc-text .doc-media').getBoundingClientRect();
+        const pane = document.querySelector('[data-doc-scroll]').getBoundingClientRect();
+        return box ? { label: ${dots}.getAttribute('aria-label'), gap: Math.round(picture.left - box.right), size: Math.round(box.width), inPane: box.left >= pane.left } : null;
+      })()`);
+      assert.deepEqual(placed, { label: 'More actions', gap: 6, size: 26, inPane: true });
+
+      // Clicked: the picture's own menu.
+      await page.click(...await page.evaluate(placeOf(dots)));
+      assert.ok(await page.waitFor(`!!${menuWith('View larger')}`, 5000), 'the dots did not open the picture menu');
+      await page.press('Escape');
+      await sleep(300);
+
+      // The code block's dots open its More actions.
+      await dotsBeside(code, 'code');
+      await page.click(...await page.evaluate(placeOf(dots)));
+      assert.ok(await page.waitFor(`!!${menuWith('Delete code block')}`, 5000), 'the dots did not open the code block menu');
+      await page.press('Escape');
+      await sleep(300);
+
+      // The panel's dots open its actions.
+      await dotsBeside(panel, 'panel');
+      await page.click(...await page.evaluate(placeOf(dots)));
+      assert.ok(await page.waitFor(`!!${menuWith('Delete')}`, 5000), 'the dots did not open the panel menu');
+      assert.deepEqual(await inEditor(page, rowsOf(menuWith('Delete'))), ['Comment', 'Add a reaction', 'Delete']);
+      assert.equal(await inEditor(page, `(${menuWith('Delete')})?.getAttribute('aria-label')`), 'Panel actions');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${menuWith('Delete')}`, 5000), 'the panel menu did not close');
+      // The dots left the panel selected whole: Shift+F10 opens the same menu.
+      await page.press('F10', { shift: true });
+      assert.ok(await page.waitFor(`!!${menuWith('Delete')}`, 5000), 'Shift+F10 did not open the panel menu');
+      await page.press('Escape');
+      await sleep(300);
+
+      // Dragged by its dots to the end of the last line, the code block moves there, once, and is saved so.
+      await dotsBeside(code, 'code');
+      const end = await page.evaluate(placeOf(paragraph('The last line.')));
+      await page.dragDrop(await page.evaluate(placeOf(dots)), [end[0] + 150, end[1] + 4]);
+      const moved = ['Dots', 'The first line.', 'panel', 'panel', 'The last line.', 'code', 'picture'];
+      assert.ok(await until(async () => JSON.stringify(await inEditor(page, order)) === JSON.stringify(moved), 5000), `the code block did not move: ${JSON.stringify(await inEditor(page, order))}`);
+      assert.ok(await until(async () => /The last line\.\s*\n\s*```js\nconst answer = 42;\n```/.test(await markdown()), 10000), `the move was not saved: ${await markdown()}`);
+      assert.equal((await markdown()).match(/const answer/g).length, 1);
+
+      // The picture dragged by its dots to the end of the first line goes there, once.
+      await dotsBeside(media, 'picture');
+      const first = await page.evaluate(placeOf(paragraph('The first line.')));
+      await page.dragDrop(await page.evaluate(placeOf(dots)), [first[0] + 150, first[1]]);
+      assert.ok(await until(async () => /The first line\.\s*!\[Blue\]/.test(await markdown()), 10000), `the picture did not move: ${await markdown()}`);
+      assert.equal((await markdown()).match(/!\[Blue\]/g).length, 1);
+
+      // Delete from the panel's menu: it goes, and that is said.
+      await dotsBeside(panel, 'panel');
+      await page.click(...await page.evaluate(placeOf(dots)));
+      assert.ok(await page.waitFor(`!!${menuWith('Delete')}`, 5000), 'the panel menu did not open');
+      await clickInEditor(page, `[...(${menuWith('Delete')}).querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim() === 'Delete')`);
+      assert.ok(await until(async () => !(await markdown()).includes('A note to keep'), 10000), 'the panel was not deleted');
+      assert.ok(await said('Panel deleted'), 'the deletion was not said');
+
+      // In Suggesting, Delete from a panel's menu suggests deleting it (the panel stays until the suggestion is
+      // taken), and a drag by the dots moves nothing, as a drag by a table's handle doesn't.
+      const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Suggesting, mode"]')`, 5000), 'Suggesting did not come on');
+      await dotsBeside(panel, 'panel');
+      await page.click(...await page.evaluate(placeOf(dots)));
+      assert.ok(await page.waitFor(`!!${menuWith('Delete')}`, 5000), 'the panel menu did not open in Suggesting');
+      await clickInEditor(page, `[...(${menuWith('Delete')}).querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim() === 'Delete')`);
+      const open = async () => (await ctx.cli.json(['read', root, tab, '--suggestions'])).suggestions;
+      assert.ok(await until(async () => (await open()).length === 1, 10000), 'deleting the panel in Suggesting made no suggestion');
+      assert.ok((await markdown()).includes('A warning to weigh'), 'the panel went at once in Suggesting');
+      await dotsBeside(code, 'code');
+      const top = await page.evaluate(placeOf(paragraph('The first line.')));
+      await page.dragDrop(await page.evaluate(placeOf(dots)), [top[0] + 150, top[1]]);
+      await sleep(1000);
+      assert.ok(/The last line\.\s*\n\s*```js/.test(await markdown()), `a drag in Suggesting moved the code block: ${await markdown()}`);
+      assert.equal((await open()).length, 1);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a table cut off beside room to spare offers, once, to stretch across the page, and the notice can put it back', T, async () => {
     // A cut-off table used only to scroll: nothing said it could be stretched across the room beside the text.
     const root = path.join(tmpDir('docs-table-tip'), 'tip');

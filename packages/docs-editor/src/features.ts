@@ -14,6 +14,7 @@ import './code/index.ts';
 import './suggest/index.ts';
 import './layouts/index.ts';
 import './callout/index.ts';
+import './dots/index.ts';
 import './paste/index.ts';
 import './saving/index.ts';
 import './ask/index.ts';
