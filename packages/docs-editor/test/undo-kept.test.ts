@@ -82,6 +82,22 @@ describe('undo leaves new table parts another person wrote in', () => {
     assert.deepEqual(grid(now.doc), ['A|theirs|B', '1||2']);
   });
 
+  it('a redo that takes the column out again takes it out, whoever wrote in it', () => {
+    const { before, after, undone, others } = edited(TABLE, '1', addColumnAfter, 'theirs');
+    const redone = after.tr.setMeta('history$', { redo: true });
+    assert.equal(keepOthersCells([redone], before, after, others), null);
+    assert.ok(keepOthersCells([undone], before, after, others));
+  });
+
+  it('a table the undo takes out whole goes, whoever wrote in it', () => {
+    const { before, after, undone } = edited('Before', 'Before', (state, dispatch) => {
+      const table = schema.nodeFromJSON(docToPage(docOf(TABLE))).firstChild!;
+      dispatch(state.tr.insert(state.doc.content.size, table));
+      return true;
+    }, null);
+    assert.equal(keepOthersCells([undone], before, after, () => true), null);
+  });
+
   it('a column nobody else wrote in goes with the undo', () => {
     const { before, after, undone } = edited(TABLE, '1', addColumnAfter, null);
     assert.equal(keepOthersCells([undone], before, after, () => false), null);

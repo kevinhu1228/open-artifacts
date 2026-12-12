@@ -163,7 +163,6 @@ export function runPlan(view: EditorView, open: OpenTab, plan: Plan | null): boo
     return false;
   }
   noteRecent(open.id, plan.id);
-  if (plan.told) said(plan.told);
   // An edit since the last decision: the undo keys no longer take that decision back.
   const last = getSuggest().last;
   if (last && last.editSerial !== -1) setSuggest({ last: { ...last, editSerial: -1 } });

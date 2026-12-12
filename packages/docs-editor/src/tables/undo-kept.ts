@@ -63,6 +63,8 @@ function partsOf(doc: PMNode): Map<string, Part> {
  * and what to say; null when the undo took out nothing of that kind.
  */
 export function keepOthersCells(steps: readonly Transaction[], before: PMNode, state: EditorState, othersIn: (bid: string) => boolean): { tr: Transaction; said: string } | null {
+  // Only an undo: a redo takes out again what it takes out.
+  if (!steps.some(tr => (tr.getMeta('history$') as { redo?: boolean } | undefined)?.redo === false)) return null;
   const was = partsOf(before);
   const now = partsOf(state.doc);
   const gone = [...was.values()].filter(part => !now.has(part.bid));
@@ -70,7 +72,9 @@ export function keepOthersCells(steps: readonly Transaction[], before: PMNode, s
   const goneRows = new Set(gone.filter(part => part.node.type.name === 'tableRow').map(part => part.bid));
   // A cell goes with its row: the row is the part to keep. In a table where any part may hold another person's words,
   // every part the undo took out stays, so the rows keep the same number of cells.
-  const tops = gone.filter(part => !(part.row && goneRows.has(part.row)));
+  // A table the undo took out whole goes whole.
+  const tablesLeft = new Set([...now.values()].map(part => part.table));
+  const tops = gone.filter(part => !(part.row && goneRows.has(part.row)) && tablesLeft.has(part.table));
   const tables = new Set(tops.filter(part => othersIn(part.bid)).map(part => part.table));
   const kept = tops.filter(part => tables.has(part.table));
   if (!kept.length) return null;

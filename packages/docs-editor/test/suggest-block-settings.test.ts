@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { type DocState, proposalIds, readSettingChanges, type Session } from '@openartifactsai/docs-core';
+import { type DocState, proposalIds, readSettingChanges } from '@openartifactsai/docs-core';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { pmDocOf } from '../src/editor/binding.ts';
 import { setBlockStyle, toggleChecked, toggleList } from '../src/editor/commands.ts';
@@ -28,7 +28,7 @@ function planOf(page: Page, started: Set<string>, caret: string, command: (state
   let made: Transaction | null = null;
   command(state, tr => (made = tr));
   assert.ok(made, 'the command ran');
-  const session = (page.sync as unknown as { session: Session }).session;
+  const session = page.session;
   const ctx: PlanContext = {
     state,
     shadow: page.sync.shadow,
@@ -117,7 +117,7 @@ describe('Suggesting whole blocks out, and what a line can\u2019t take yet', () 
     return page;
   };
   const ctxOf = (page: Page, started: Set<string>, state: EditorState): PlanContext => {
-    const session = (page.sync as unknown as { session: Session }).session;
+    const session = page.session;
     return {
       state,
       shadow: page.sync.shadow,

@@ -69,6 +69,28 @@ function suggestionFor(ctx: PlanContext, table: Block): string {
 /** Moving or sorting rows while a column waits to be taken out. */
 export const ROWS_WAIT_EDITING = 'Rows can\u2019t be moved or sorted as a suggestion while a column is suggested for deletion. Switch to Editing to move or sort them.';
 
+/** The columns a suggestion adds or takes out, by index: read off the cells of rows that are not suggestions. */
+function waitingColumns(table: Block): Map<number, 'ins' | 'del'> {
+  const found = new Map<number, 'ins' | 'del'>();
+  for (const row of table.children ?? []) {
+    if (row.suggest) continue;
+    (row.children ?? []).forEach((cell, at) => {
+      const op = cell.suggest?.op;
+      if (op === 'ins' || op === 'del') found.set(at, op);
+    });
+  }
+  return found;
+}
+
+/** A cell's place in its row, by id; -1 when it is not in the table. */
+function cellColumn(table: Block, bid: string): number {
+  for (const row of table.children ?? []) {
+    const at = (row.children ?? []).findIndex(cell => cell.id === bid);
+    if (at >= 0) return at;
+  }
+  return -1;
+}
+
 /** Whether a table has cells waiting to be added or taken out as a column: `del` when any waits to go. */
 export function columnsWait(doc: DocState, tableId: string): 'ins' | 'del' | null {
   const table = findBlock(doc, tableId)?.block;
@@ -94,19 +116,13 @@ export function planTableShape(ctx: PlanContext, tr: Transaction): Plan | null {
   if (!goneTops.length && !made.length) return planReorder(ctx, tr, before, after);
   if (![...goneTops.map(([, seen]) => seen.node), ...made.map(seen => seen.node)].every(node => TABLE_PARTS.has(node.type.name))) return null;
   if (goneTops.length && made.length) return { kind: 'refuse', why: REFUSALS.notYet };
-  // Nothing else changed: the blocks that stay keep their kind, words and settings, but for a cell merged down over
-  // the place a new row went into, which the menu stretched over it.
-  const stretched: Array<{ bid: string; rows: number }> = [];
+  // Nothing else changed: the blocks that stay keep their kind, words and settings.
   for (const [bid, was] of before.byId) {
     const now = after.byId.get(bid);
     if (!now) continue;
     if (now.node.type !== was.node.type) return null;
-    if (was.node.isTextblock ? now.node.eq(was.node) : sameAttrs(was.node, now.node)) continue;
-    const grown = Number(now.node.attrs.rowspan ?? 1) - Number(was.node.attrs.rowspan ?? 1);
-    if (made.length && grown > 0 && sameAttrs(was.node, now.node.type.create({ ...now.node.attrs, rowspan: was.node.attrs.rowspan }))) stretched.push({ bid, rows: Number(was.node.attrs.rowspan ?? 1) });
-    else return { kind: 'refuse', why: REFUSALS.notYet };
+    if (was.node.isTextblock ? !now.node.eq(was.node) : !sameAttrs(was.node, now.node)) return { kind: 'refuse', why: REFUSALS.notYet };
   }
-  if (stretched.length) return belowMerged(ctx, before, made, stretched);
   const tables = new Set([...goneTops.map(([, seen]) => tableOf(ctx.shadow, seen.parent)), ...made.map(seen => tableOf(ctx.shadow, seen.parent))]);
   const [tableId] = [...tables];
   if (tables.size !== 1 || !tableId) return { kind: 'refuse', why: REFUSALS.notYet };
@@ -171,6 +187,8 @@ function sameAttrs(a: PMNode, b: PMNode): boolean {
 
 /** Set on the step of a table's Sort command. */
 export const ROWS_SORTED = 'docRowsSorted';
+/** Meta naming the rows or cells a move took (the menu's Move row / Move column): those, not a guess, moved. */
+export const MOVED_PARTS = 'docTableMoved';
 
 /** Rows (or each row's cells, for a column) in a new order: those that moved, as the fewest that can. */
 function movedIn(was: readonly string[], now: readonly string[]): Set<string> {
@@ -220,15 +238,31 @@ function planReorder(ctx: PlanContext, tr: Transaction, before: { byId: Map<stri
   const tables = new Set(hosts.map(host => (host.now.type.name === 'table' ? host.bid : tableOf(ctx.shadow, host.bid))));
   const [tableId] = [...tables];
   if (tables.size !== 1 || !tableId) return { kind: 'refuse', why: REFUSALS.notYet };
-  const waiting = columnsWait(ctx.shadow, tableId);
-  if (waiting) return { kind: 'refuse', why: !hosts.some(host => host.now.type.name === 'table') ? COLUMN_MOVE_WAITS : waiting === 'del' ? ROWS_WAIT_EDITING : ROWS_WAIT };
   const table = findBlock(ctx.shadow, tableId)!.block;
+  // A sort moves every row whose place changed; the menu's move, the row or cells it took; anything else, the fewest.
+  const named = tr.getMeta(MOVED_PARTS) as readonly string[] | undefined;
+  const movedOf = (host: (typeof hosts)[number]) => {
+    const now = childBids(host.now);
+    if (named) return new Set(now.filter(bid => named.includes(bid)));
+    if (tr.getMeta(ROWS_SORTED) === true && host.now.type.name === 'table') return new Set(now.filter((bid, at) => childBids(host.was)[at] !== bid));
+    return movedIn(childBids(host.was), now);
+  };
+  const waits = waitingColumns(table);
+  if (waits.size) {
+    const moving = hosts.flatMap(host => [...movedOf(host)]);
+    if (hosts.some(host => host.now.type.name === 'table')) {
+      // Rows wait when one that moves holds a cell of a column still proposed (a copy can't carry it).
+      const held = moving.some(bid => {
+        const row = findBlock(ctx.shadow, bid)?.block;
+        return !!row && !row.suggest && (row.children ?? []).some((_cell, at) => waits.has(at));
+      });
+      if (held) return { kind: 'refuse', why: [...waits.values()].includes('ins') ? ROWS_WAIT : ROWS_WAIT_EDITING };
+    } else if (moving.every(bid => waits.get(cellColumn(table, bid)) === 'del')) return { kind: 'refuse', why: COLUMN_MOVE_WAITS };
+  }
   const ops: Json[] = [];
   const struck: string[] = [];
   for (const host of hosts) {
-    const now = childBids(host.now);
-    // A sort moves every row whose place changed; a single move, the fewest rows that can.
-    const moved = tr.getMeta(ROWS_SORTED) === true && host.now.type.name === 'table' ? new Set(now.filter((bid, at) => childBids(host.was)[at] !== bid)) : movedIn(childBids(host.was), now);
+    const moved = movedOf(host);
     for (const bid of moved) {
       const block = findBlock(ctx.shadow, bid)?.block;
       if (!block) return { kind: 'refuse', why: REFUSALS.notYet };
@@ -265,37 +299,36 @@ function copyOp(nodes: readonly PMNode[], beside: { bid: string; side: 'after' |
   return { op: 'insert', target: { kind: 'blocks', ids: [beside.bid] }, side: beside.side, with: { as: 'blocks', from: { kind: 'blocks', content: nodes.map(node => blockToJson(node.toJSON() as PageNode)) } } };
 }
 
-/** A row moved below a cell merged down over the place it was added, and so still a suggestion there. */
-export const ROW_MOVED_BELOW = 'A suggested row was moved below the merged cell; it is still a suggestion.';
-export const ROWS_MOVED_BELOW = 'Suggested rows were moved below the merged cell; they are still suggestions.';
+/** Tables by id, in a doc of the page. */
+function tablesIn(doc: PMNode): Map<string, PMNode> {
+  const out = new Map<string, PMNode>();
+  doc.descendants(node => {
+    if (node.isTextblock) return false;
+    if (node.type.name === 'table' && typeof node.attrs.bid === 'string') out.set(node.attrs.bid, node);
+    return true;
+  });
+  return out;
+}
+
+/** Whether a page table has a column still proposed to be added or taken out: a cell of a row that stays, marked. */
+const columnsWaitIn = (table: PMNode): boolean =>
+  table.children.some(row => !row.attrs.suggestId && row.children.some(cell => !!cell.attrs.suggestId && (cell.attrs.suggestOp === 'ins' || cell.attrs.suggestOp === 'del')));
 
 /**
- * New rows added inside the rows a merged cell covers go in below it instead, as full rows, so the merged cell keeps
- * its rows.
+ * In Editing, rows moved or sorted, or a column moved, in a table where a column is still proposed: what to say, or
+ * null when the step moves nothing of that kind.
  */
-function belowMerged(ctx: PlanContext, before: { byId: Map<string, Seen> }, made: Seen[], stretched: ReadonlyArray<{ bid: string; rows: number }>): Plan {
-  if (made.some(seen => seen.node.type.name !== 'tableRow')) return { kind: 'refuse', why: REFUSALS.notYet };
-  // The last row any of the merged cells covers.
-  let last: { bid: string; index: number } | null = null;
-  for (const { bid, rows } of stretched) {
-    const cell = before.byId.get(bid)!;
-    const row = before.byId.get(cell.parent ?? '');
-    if (!row) return { kind: 'refuse', why: REFUSALS.notYet };
-    const end = row.index + rows - 1;
-    const endRow = row.host.child(end);
-    const endBid = endRow?.attrs.bid;
-    if (typeof endBid !== 'string' || !endBid) return { kind: 'refuse', why: REFUSALS.notYet };
-    if (!last || end > last.index) last = { bid: endBid, index: end };
+export function editingMoveWaits(before: PMNode, after: PMNode): string | null {
+  const was = tablesIn(before);
+  for (const [bid, table] of tablesIn(after)) {
+    const old = was.get(bid);
+    if (!old || !columnsWaitIn(old)) continue;
+    if (childBids(old).join() !== childBids(table).join() && childBids(old).length === childBids(table).length) return ROWS_WAIT;
+    const rows = new Map(old.children.map(row => [row.attrs.bid, row] as const));
+    for (const row of table.children) {
+      const prior = rows.get(row.attrs.bid);
+      if (prior && childBids(prior).join() !== childBids(row).join() && childBids(prior).length === childBids(row).length) return COLUMN_MOVE_WAITS;
+    }
   }
-  const tableNode = before.byId.get(stretched[0]!.bid)!;
-  const host = before.byId.get(tableNode.parent ?? '')?.host;
-  const tableId = host?.attrs.bid;
-  const table = typeof tableId === 'string' ? findBlock(ctx.shadow, tableId)?.block : null;
-  if (!last || !host || !table) return { kind: 'refuse', why: REFUSALS.notYet };
-  let width = 0;
-  host.firstChild?.forEach(cell => (width += Number(cell.attrs.colspan ?? 1)));
-  const row = { type: 'tableRow', content: Array.from({ length: width }, () => ({ type: 'cell', content: [{ type: 'paragraph' }] })) };
-  const id = suggestionFor(ctx, table);
-  const ops = made.map(() => ({ op: 'insert', target: { kind: 'blocks', ids: [last!.bid] }, side: 'after', with: { as: 'blocks', from: { kind: 'blocks', content: [row] } }, suggest: id }));
-  return { kind: 'write', ops, id, caret: { stay: true }, told: made.length > 1 ? ROWS_MOVED_BELOW : ROW_MOVED_BELOW };
+  return null;
 }

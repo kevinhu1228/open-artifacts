@@ -1900,9 +1900,16 @@ class Writer {
     const asked = [this.op.attrs, this.op.set].find(isRecord);
     if (!asked) throw new Refusal('bad_op', 'set needs attrs');
     const named = this.targetBlocks(this.target());
-    if (named.length !== 1) throw new Refusal('op_not_proposable', 'a suggested setting changes one block: a set for each');
-    const values = Object.fromEntries(Object.entries(asked).map(([key, value]) => [key, key === 'heading' && !value ? null : value]));
-    const block = this.settingHolder(named[0]!.block, Object.keys(values));
+    // Several blocks in one set: only cells (a column's or a selection's), each with its own proposal.
+    if (named.length > 1 && !named.every(place => place.block.type === 'cell')) throw new Refusal('op_not_proposable', 'a suggested setting changes one block, or several cells: a set for each other block');
+    const values = Object.fromEntries(Object.entries(asked).map(([key, value]) => [key, (key === 'heading' || key === 'header') && !value ? null : value]));
+    let changed = false;
+    for (const place of named) if (this.proposeOneSetting(place.block, values)) changed = true;
+    return changed;
+  }
+
+  private proposeOneSetting(target: Block, values: Record<string, unknown>): boolean {
+    const block = this.settingHolder(target, Object.keys(values));
     const held = block.suggest;
     if (held && held.id !== this.mine) throw this.pending(block.id, held.id);
     if (held?.op === 'ins') return this.setBlock(block, values);
@@ -1914,7 +1921,7 @@ class Writer {
     const shown = attrsWithSettings(own, already);
     const carried = Object.fromEntries(Object.keys(already).map(key => [key, shown[key] ?? null]));
     const changes = settingChanges(own, { ...carried, ...values });
-    if (!changes) throw new Refusal('op_not_proposable', 'a suggested setting is a heading level, a code block, a list\'s kind or numbering, a task\'s tick or a code block\'s language');
+    if (!changes) throw new Refusal('op_not_proposable', 'a suggested setting is a heading level, a code block, a list\'s kind or numbering, a task\'s tick, a code block\'s language or a cell\'s header, alignment, colour or width');
     const op = settingOp(changes);
     if (op === (held?.op ?? null)) return false;
     if (op) block.suggest = { id: this.mine, op };
@@ -1929,7 +1936,7 @@ class Writer {
     if (keys.length && holds(block)) return block;
     const chain = ancestors(this.doc, block.id);
     for (let at = chain.length - 1; at >= 0; at--) if (keys.length && holds(chain[at]!)) return chain[at]!;
-    throw new Refusal('op_not_proposable', 'a suggested setting is a heading level, a code block, a list\'s kind or numbering, a task\'s tick or a code block\'s language, all on one block');
+    throw new Refusal('op_not_proposable', 'a suggested setting is a heading level, a code block, a list\'s kind or numbering, a task\'s tick, a code block\'s language or a cell\'s header, alignment, colour or width, all on one block');
   }
 
   /** The text block right before this one, reading the tab in order. */

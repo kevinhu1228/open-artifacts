@@ -124,3 +124,19 @@ test("a struck first line of a list item that holds more isn't accepted; a join 
   assert.ok(after.notices.some(notice => notice.code === "kept_apart"));
   assert.equal(after.doc.blocks.length, 3);
 });
+
+test("a cell's alignment, colour, header and column width proposed: several cells in one set, each its own until accepted", () => {
+  const { doc, session } = start("| A | B |\n| --- | --- |\n| 1 | 2 |");
+  const rows = doc.blocks[0]!.children!;
+  const column = rows.map(row => row.children![1]!.id);
+  const after = applyOps(doc, [{ op: "set", target: { kind: "blocks", ids: column }, attrs: { align: "center", background: "#f9bebe" }, suggest: "sg_c" }], session, { author: "u1" }).doc;
+  for (const row of after.blocks[0]!.children!) assert.deepEqual(readSettingChanges(row.children![1]!.suggest?.op), { align: "center", background: "#f9bebe" });
+  assert.equal(after.blocks[0]!.children![1]!.children![1]!.attrs?.align, undefined);
+  const accepted = applyOps(after, [{ op: "decide", suggestId: "sg_c", verdict: "accept" }], session).doc;
+  for (const row of accepted.blocks[0]!.children!) assert.deepEqual({ align: row.children![1]!.attrs?.align, background: row.children![1]!.attrs?.background, open: row.children![1]!.suggest }, { align: "center", background: "#f9bebe", open: undefined });
+  const rejected = applyOps(after, [{ op: "decide", suggestId: "sg_c", verdict: "reject" }], session).doc;
+  assert.equal(rejected.blocks[0]!.children![1]!.children![1]!.attrs?.align, undefined);
+  const header = applyOps(doc, [{ op: "set", target: blocks(rows[1]!.children![0]!.id), attrs: { header: true, colwidth: [200] }, suggest: "sg_h" }], session, { author: "u1" }).doc;
+  assert.deepEqual(readSettingChanges(header.blocks[0]!.children![1]!.children![0]!.suggest?.op), { header: true, colwidth: [200] });
+  assert.match(refusal(() => applyOps(doc, [{ op: "set", target: { kind: "blocks", ids: [doc.blocks[0]!.id, column[0]!] }, attrs: { align: "center" }, suggest: "sg_x" }], session)), /op_not_proposable/);
+});

@@ -660,10 +660,37 @@ function settingItems(values: Record<string, unknown>, type: string): SettingIte
   return items.length ? items : undefined;
 }
 
+/** The settings a cell may have proposed, each read as its name and value. */
+const CELL_SETTINGS: Readonly<Record<string, string>> = { header: 'Header', align: 'Align', background: 'Background', colwidth: 'Column width' };
+
+/** A cell setting's value as a card reads it: on or off, none, a width in px, or the value itself. */
+function cellValue(value: unknown): string {
+  if (Array.isArray(value)) return value.length ? `${value.join(', ')} px` : 'none';
+  if (value === true) return 'on';
+  if (value === false) return 'off';
+  return value === null || value === undefined || value === '' ? 'none' : String(value);
+}
+
+/** A cell's settings proposed, one after another: each its name, what it was and what it becomes. */
+function cellSettingWords(changes: Record<string, unknown>, was: Record<string, unknown>): string | null {
+  const keys = Object.keys(changes);
+  if (!keys.length || !keys.every(key => key in CELL_SETTINGS)) return null;
+  return keys
+    .map(key => {
+      const before = key === 'header' ? was.header === true : was[key];
+      const after = key === 'header' ? changes.header === true : changes[key];
+      const [from, to] = [cellValue(before), cellValue(after)];
+      return from === to ? `${CELL_SETTINGS[key]}: ${to}` : `${CELL_SETTINGS[key]}: ${from} \u2192 ${to}`;
+    })
+    .join('; ');
+}
+
 /** A block's setting proposed: what it becomes, after what it was where that reads differently. */
 function blockSettingSentence(part: BlockPart): Sentence {
   const changes = readSettingChanges(part.change) ?? {};
   const was = part.was ?? {};
+  const cell = part.name === 'cell' ? cellSettingWords(changes, was) : null;
+  if (cell) return words(`Format: ${cell}`);
   const type = String(was.type ?? '');
   const next = settingItems(changes, type);
   if (!next) return words(`Format: ${part.name.charAt(0).toUpperCase()}${part.name.slice(1)}`);

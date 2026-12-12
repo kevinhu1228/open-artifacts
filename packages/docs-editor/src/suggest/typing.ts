@@ -68,7 +68,7 @@ export interface PlanContext {
 export type Caret = { bid: string; after: string | null } | { near: number; bias: -1 | 1 } | { stay: true };
 
 export type Plan =
-  | { kind: 'write'; ops: Json[]; id: string; caret: Caret; told?: string }
+  | { kind: 'write'; ops: Json[]; id: string; caret: Caret }
   | { kind: 'move'; caret: Caret }
   | { kind: 'refuse'; why: string };
 

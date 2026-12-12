@@ -20,7 +20,11 @@ import {
   splitCell,
 } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
-import { ROWS_SORTED } from '../suggest/table-shape.ts';
+import { startedHere, suggestingNow } from '../suggest/mode.ts';
+import { showNotice } from '../suggest/store.ts';
+import { MOVED_PARTS, ROWS_SORTED } from '../suggest/table-shape.ts';
+import { drawnWidths, planDistribute } from './distribute.ts';
+import { mergeAroundSuggested } from './merge-around.ts';
 import {
   CELL_COLORS,
   COLUMN_WIDTHS,
@@ -45,6 +49,7 @@ import {
   setCellsAttr,
   setColumnWidths,
   sortedBodyOrder,
+  tableCells,
   toggleHeaderColumn,
   toggleHeaderRow,
 } from './table-ops.ts';
@@ -204,8 +209,14 @@ function runTableCommand(view: EditorView, command: PMCommand, after?: (tr: Tran
   if (!ran || !done) return false;
   const tr = done as Transaction;
   after?.(tr);
-  view.dispatch(tr.scrollIntoView());
-  return true;
+  return dispatchLanded(view, tr.scrollIntoView());
+}
+
+/** Dispatches `tr`; false when it was turned away (a refusal said why), so no success line follows. */
+function dispatchLanded(view: EditorView, tr: Transaction): boolean {
+  const before = view.state.doc;
+  view.dispatch(tr);
+  return !tr.docChanged || view.state.doc !== before;
 }
 
 export interface SwatchModel {
@@ -341,10 +352,11 @@ export function moveTo(view: EditorView, target: CellTarget, kind: 'row' | 'col'
   const landed = landingIndex(from, boundary);
   if (landed === from) return false;
   const rows = kind === 'row' ? rowsWithRowMoved(target.table, from, boundary) : rowsWithColumnMoved(target.table, from, boundary);
-  const tr = view.state.tr;
+  const moved = kind === 'row' ? [target.table.child(from).attrs.bid] : tableCells(target.table).filter(cell => cell.left === from).map(cell => cell.node.attrs.bid);
+  const tr = view.state.tr.setMeta(MOVED_PARTS, moved.filter((bid): bid is string => typeof bid === 'string'));
   replaceRows(tr, target.tablePos, rows);
   caretAt(tr, target.tablePos, kind === 'row' ? landed : target.row, kind === 'row' ? target.col : landed);
-  view.dispatch(tr.scrollIntoView());
+  if (!dispatchLanded(view, tr.scrollIntoView())) return false;
   const map = TableMap.get(target.table);
   const step: MoveDir = dir ?? (kind === 'row' ? (landed < from ? 'up' : 'down') : landed < from ? 'left' : 'right');
   say(moveDoneText(step, landed + 1, kind === 'row' ? map.height : map.width));
@@ -368,8 +380,7 @@ export function sortAction(ref: CellRef, dir: SortDir, say: Say): TableAction {
       const headers = headerRowCount(target.table);
       const landed = target.row < headers ? target.row : headers + order.indexOf(target.row);
       caretAt(tr, target.tablePos, landed, target.col);
-      view.dispatch(tr.scrollIntoView());
-      say(done);
+      if (dispatchLanded(view, tr.scrollIntoView())) say(done);
     },
   };
 }
@@ -379,20 +390,6 @@ const ALIGNS = [
   { value: 'center', label: 'Align center', icon: 'alignCenter', done: 'Aligned center' },
   { value: 'right', label: 'Align right', icon: 'alignRight', done: 'Aligned right' },
 ] as const;
-
-/** Evening out columns while a row or column waits as a suggestion. */
-export const DISTRIBUTE_WAITS = 'A row or column suggested in this table is still waiting for an answer, so the columns were not changed. Accept or reject that suggestion, then try again.';
-
-/** Whether a row or a cell of the table is an open suggestion to add or take out. */
-function rowsOrColumnsWait(table: PMNode): boolean {
-  let found = false;
-  table.descendants(node => {
-    if (found) return false;
-    if ((node.type.name === 'tableRow' || node.type.name === 'cell') && node.attrs.suggestId && (node.attrs.suggestOp === 'ins' || node.attrs.suggestOp === 'del' || node.attrs.suggestOp == null)) found = true;
-    return node.type.name === 'tableRow';
-  });
-  return found;
-}
 
 /** Builds the cell menu for the cell at `cellPos` (or the selection's cell). */
 export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMenuModel | null {
@@ -462,6 +459,12 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
       label: 'Merge cells',
       icon: 'merge',
       run: view => {
+        const around = suggestingNow() ? null : mergeAroundSuggested(view.state);
+        if (around) {
+          if (!dispatchLanded(view, around.tr.scrollIntoView())) return;
+          if (around.said) showNotice(around.said);
+          return say(around.said ?? 'Cells merged');
+        }
         if (runTableCommand(view, mergeCells)) say('Cells merged');
       },
     });
@@ -477,7 +480,7 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
         if (runTableCommand(view, splitCell)) say('Cell split');
       },
     });
-  if (cols.length > 1)
+  if (TableMap.get(target.table).width > 1)
     structure.push({
       key: 'distribute',
       label: 'Distribute columns',
@@ -485,11 +488,15 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
       run: view => {
         const now = resolveRef(view.state, ref);
         if (!now) return say('That cell is gone.');
-        if (rowsOrColumnsWait(now.table)) return say(DISTRIBUTE_WAITS);
-        const known = cols.map(col => columnWidth(now.table, col)).filter((px): px is number => px !== null);
-        const each = known.length ? Math.round(known.reduce((sum, px) => sum + px, 0) / known.length) : Math.floor(FULL_WIDTH / Math.max(1, now.table.firstChild?.childCount ?? cols.length));
+        const width = TableMap.get(now.table).width;
+        const drawn = drawnWidths(view.nodeDOM(now.tablePos), width);
+        const known = drawn.length ? drawn : Array.from({ length: width }, (_, col) => columnWidth(now.table, col) ?? FULL_WIDTH / width);
+        const plan = planDistribute(now.table, known, suggestingNow(), startedHere);
+        if (!plan) return;
+        if ('refused' in plan) return say(plan.refused);
         const tr = view.state.tr;
-        if (setColumnWidths(tr, now.tablePos, cols, each)) view.dispatch(tr);
+        plan.cols.forEach((col, at) => setColumnWidths(tr, now.tablePos, [col], plan.px[at]!));
+        if (tr.docChanged) view.dispatch(tr);
         say('Columns distributed');
       },
     });

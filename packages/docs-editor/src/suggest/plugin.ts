@@ -12,6 +12,7 @@ import { maybeDocClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { keepOthersCells } from '../tables/undo-kept.ts';
+import { editingMoveWaits } from './table-shape.ts';
 import { isSyncedTransaction } from '../editor/binding.ts';
 import { isBreakNode, schema } from '../editor/schema.ts';
 import { refreshOpenSuggestions } from './model.ts';
@@ -234,6 +235,16 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
     state: {
       init: (_config, state) => ({ highlight: null, editSerial: 0, selectSerial: 0, signs: signsOf(state.doc), marks: DecorationSet.empty }),
       apply,
+    },
+    filterTransaction(tr) {
+      if (!tr.docChanged || useSuggestMode.getState().suggesting || isSyncedTransaction(tr) || isHistory(tr)) return true;
+      const why = editingMoveWaits(tr.before, tr.doc);
+      if (!why) return true;
+      queueMicrotask(() => {
+        showNotice(why);
+        announce(why);
+      });
+      return false;
     },
     appendTransaction(transactions, before, state) {
       if (useSuggestMode.getState().suggesting || !transactions.some(tr => tr.docChanged && isHistory(tr) && !isSyncedTransaction(tr))) return null;

@@ -21,13 +21,14 @@ suggestions", "so I can review"); otherwise write directly.
 - A setting: `{"op": "set", "target": {"kind": "blocks", "ids": ["…"]}, "attrs": {"heading": 2}}` in a suggesting
   call. It takes a heading level (1–6, `null` for body text), a list's `kind` (`bullet`, `ordered`, `check`),
   `start` or `numbering`, an item's `checked`, a code block's `language`, and `type` (`paragraph` or `codeBlock`)
-  to turn one into the other; at a picture (`chars`), its `align`, `width`, `dims` or `crop`. The block keeps its
+  to turn one into the other; a cell's `header` (`true`, `null` for off), `align`, `background` or `colwidth`
+  (several cells in one `set`: all their ids); at a picture (`chars`), its `align`, `width`, `dims` or `crop`. The block keeps its
   look until the person accepts. A block takes one open change: another of yours of a different kind on it is
   `op_not_proposable`, one on a block someone else's suggestion holds is `others_pending`, and a block holding any
   open suggestion can't become a code block or stop being one.
 - Rows and columns: a row is a block, so a suggestion adds one with an `insert` of a `tableRow` (a cell for each
   column) beside a row and takes one out with a `delete` of its id. A column is its cells: `delete` every cell of it
-  in one op, or `insert` an empty cell beside each of its cells, one op each, all in one call. A row moves as a
+  in one op, or one `insert` of an empty cell with `"each": true` at every row's cell beside it. A row moves as a
   `delete` of it and an `insert` of a copy where it goes, in one call.
 - The view marks its words `<del s='sg_…'>` and `<ins s='sg_…'>`, and a block it adds or deletes carries
   `suggest='ins'` or `'del'` and `s='sg_…'`. Both end with `<suggestions>`: each open one with `by`, `at`,

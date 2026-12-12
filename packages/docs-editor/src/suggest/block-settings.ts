@@ -1,6 +1,7 @@
 /**
  * In Suggesting, a block's settings changed with the toolbar, a menu or a key: a heading level, a paragraph turned into
- * a code block or back, a list's kind or numbering, a task's tick, a code block's language. They go up as a setting
+ * a code block or back, a list's kind or numbering, a task's tick, a code block's language, a cell's header, alignment,
+ * colour or column width. They go up as a setting
  * suggestion on the block (`set` with `suggest`); the block keeps its own look until the suggestion is accepted.
  */
 import { type Block, findBlock, walk } from '@openartifactsai/docs-core';
@@ -19,7 +20,11 @@ const WATCHED: Readonly<Record<string, readonly string[]>> = {
   codeBlock: ['language'],
   list: ['kind', 'start', 'numbering'],
   listItem: ['checked'],
+  cell: ['header', 'align', 'background', 'colwidth'],
 };
+
+/** What a cell setting reads as when it has none: a value equal to it changes nothing. */
+const CELL_PLAIN: Readonly<Record<string, unknown>> = { header: false, align: 'left' };
 
 const TURNS = new Set(['paragraph', 'codeBlock']);
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -36,12 +41,13 @@ function settingsChanged(was: PMNode, now: PMNode): Json | null {
   const keys = new Set([...Object.keys(was.attrs), ...Object.keys(now.attrs)]);
   const attrs: Json = retyped ? { type: now.type.name } : {};
   for (const key of keys) {
-    if (key === 'bid' || key === 'suggestId' || key === 'suggestOp' || same(was.attrs[key], now.attrs[key])) continue;
+    const plain = now.type.name === 'cell' ? CELL_PLAIN[key] : undefined;
+    if (key === 'bid' || key === 'suggestId' || key === 'suggestOp' || same(was.attrs[key] ?? plain, now.attrs[key] ?? plain)) continue;
     if (!WATCHED[now.type.name]?.includes(key)) {
       if (retyped) continue;
       return null;
     }
-    attrs[key] = now.attrs[key] ?? null;
+    attrs[key] = plain !== undefined && same(now.attrs[key], plain) ? null : (now.attrs[key] ?? null);
   }
   return attrs;
 }

@@ -1683,11 +1683,112 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await page.waitFor(`document.querySelector('[data-suggest-notice]')?.textContent.includes('Your undo left the new table column in place')`, 8000), `no sentence: ${await page.evaluateAll(`document.querySelector('[data-suggest-notice]')?.textContent`)}`);
       await sleep(1500);
       assert.match(await onDisk(), /\| Pens \| theirs \| 4 \|/);
+      // Redo after it adds no second column.
+      await page.press('z', { ...mod, shift: true });
+      await sleep(1500);
+      assert.match(await onDisk(), /^\| Pens \| theirs \| 4 \|$/m);
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
       await ctx.cli.run(['stop', root]);
     }
+  });
+
+  describe('table suggestions and the table menus', () => {
+    const ROW = (a, b) => ({ type: 'tableRow', content: [a, b].map(text => ({ type: 'cell', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })) });
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const cell = text => `[...document.querySelectorAll('.doc-text td p, .doc-text th p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const start = async (name, markdown) => {
+      const root = path.join(tmpDir(`docs-${name}`), name);
+      const source = path.join(tmpDir(`docs-${name}-src`), `${name}.md`);
+      fs.writeFileSync(source, markdown);
+      const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+      const { url } = await ctx.cli.json(['open', root, '--json']);
+      const view = async () => (await ctx.cli.run(['read', root, tab, '--view'])).stdout;
+      const ids = async tag => [...(await view()).matchAll(new RegExp(`<${tag} id='([^']+)'`, 'g'))].map(match => match[1]);
+      return { root, tab, url, view, ids, onDisk: async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout };
+    };
+    const TABLE = '# Plan\n\nAbove the table.\n\n| Item | Cost |\n| --- | --- |\n| Pens | 4 |\n| Ink | 9 |\n| Tape | 2 |\n';
+
+    it('Merge cells over a row the agent suggested moves that row below the merged cell, still the agent\u2019s suggestion', T, async () => {
+      const doc = await start('merge-around', TABLE);
+      const rows = await doc.ids('tableRow');
+      const made = await ctx.cli.json(['update', doc.root, JSON.stringify({ tab: doc.tab, suggest: true, ops: [{ op: 'insert', target: { kind: 'blocks', ids: [rows[1]] }, side: 'after', source: { as: 'blocks', from: { kind: 'blocks', content: [ROW('New', '1')] } } }] })]);
+      const browser = await launch();
+      try {
+        const page = await browser.load(doc.url, { ready: textIn('Above the table.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+        assert.ok(await page.waitFor(`!!${cell('New')}`, 8000), 'the suggested row is not on the page');
+        // Pens down to Ink, across the suggested row.
+        await page.dragMouse(await page.evaluate(placeOf(cell('Pens'))), await page.evaluate(placeOf(cell('Ink'))));
+        await page.rightClick(...await page.evaluate(placeOf(cell('Ink'))));
+        assert.ok(await page.waitFor(`!!${item('Merge cells')}`, 5000), 'the cell menu has no Merge cells');
+        await clickInEditor(page, item('Merge cells'));
+        const cellsNow = `(() => [...document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelectorAll('.doc-text tr')].map(row => [...row.children].map(td => td.textContent + (td.rowSpan > 1 ? '^' + td.rowSpan : '')).join('|')).join(' / '))()`;
+        assert.ok(await page.waitFor(`(${notice}).includes('A suggested row was moved below the merged cell')`, 8000), `no sentence: ${await page.evaluateAll(notice)} ${await page.evaluate(cellsNow)}`);
+        // On the server the row is still the agent\u2019s suggestion, below the merged rows.
+        assert.ok(
+          await until(async () => {
+            const order = (await doc.view()).match(/<tableRow id='[^']+'[^>]*>/g) ?? [];
+            return order.length === 5 && order[3].includes(`s='${made.suggestId}'`) && order[3].includes("suggest='ins'");
+          }, 8000),
+          `the row is not the suggestion below the merged cell: ${await doc.view()}`,
+        );
+        assert.match(await doc.view(), new RegExp(`<suggestion id='${made.suggestId}'[^>]*via='agent'`));
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', doc.root]);
+      }
+    });
+
+    it('in Editing, Move row down waits while a column is suggested for deletion', T, async () => {
+      const doc = await start('move-waits', TABLE);
+      const cells = await doc.ids('cell');
+      await ctx.cli.json(['update', doc.root, JSON.stringify({ tab: doc.tab, suggest: true, ops: [{ op: 'delete', target: { kind: 'blocks', ids: cells.filter((_, at) => at % 2 === 1) } }] })]);
+      const before = await doc.onDisk();
+      const browser = await launch();
+      try {
+        const page = await browser.load(doc.url, { ready: textIn('Above the table.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+        await clickInEditor(page, cell('Pens'));
+        await page.rightClick(...await page.evaluate(placeOf(cell('Pens'))));
+        assert.ok(await page.waitFor(`!!${item('Move row or column')}`, 5000), 'the cell menu has no Move row or column');
+        await clickInEditor(page, item('Move row or column'));
+        assert.ok(await page.waitFor(`!!${item('Move row down')}`, 5000), 'the menu has no Move row down');
+        await clickInEditor(page, item('Move row down'));
+        assert.ok(await page.waitFor(`(${notice}).includes('Rows can\u2019t be moved or sorted until this table\u2019s suggestions to add or delete columns')`, 8000), `no sentence: ${await page.evaluateAll(notice)}`);
+        await sleep(1500);
+        assert.equal(await doc.onDisk(), before);
+        assert.equal(await page.evaluate(`(() => [...document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelectorAll('.doc-text td p')].map(p => p.textContent).join(','))()`), 'Pens,4,Ink,9,Tape,2');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', doc.root]);
+      }
+    });
+
+    it('in Suggesting, Align center from the cell menu waits on a Format card', T, async () => {
+      const doc = await start('cell-align', TABLE);
+      const browser = await launch();
+      try {
+        const page = await browser.load(doc.url, { ready: textIn('Above the table.'), settle: 1500, ignore: [/\/favicon\.ico$/] });
+        await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+        await clickInEditor(page, item('Suggesting'));
+        await clickInEditor(page, cell('Ink'));
+        await page.rightClick(...await page.evaluate(placeOf(cell('Ink'))));
+        assert.ok(await page.waitFor(`!!${item('Align center')}`, 5000), 'the cell menu has no Align center');
+        await clickInEditor(page, item('Align center'));
+        const card = `document.querySelector('[data-suggest-card]')`;
+        assert.ok(await page.waitFor(`${card}?.textContent.includes('Format: Align: none \u2192 center')`, 8000), `no Format card: ${await page.evaluateAll(`${card}?.textContent ?? ''`)}`);
+        assert.doesNotMatch(await doc.view(), /<cell id='[^']+' h='[^']+' align='center'>/);
+        await clickInEditor(page, `${card}.querySelector('button[aria-label="Accept suggestion"]')`);
+        assert.ok(await until(async () => /<cell id='[^']+' h='[^']+' align='center'>/.test(await doc.view()), 8000), `the alignment is not saved: ${await doc.view()}`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', doc.root]);
+      }
+    });
   });
 
   it('Accept on a suggestion that strikes a list item\u2019s first line while the item holds more says why and leaves it open', T, async () => {

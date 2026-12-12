@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { blocksToMarkdown, committed, proposalIds, type Session } from '@openartifactsai/docs-core';
+import { blocksToMarkdown, committed, proposalIds } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { addColumnAfter, addRowAfter, deleteColumn, deleteRow } from 'prosemirror-tables';
 import { pmDocOf } from '../src/editor/binding.ts';
 import { describeSuggestion, sentenceText } from '../src/suggest/summary.ts';
-import { COLUMN_MOVE_WAITS, columnsWait, planTableShape, ROW_MOVED_BELOW, ROWS_SORTED, ROWS_WAIT } from '../src/suggest/table-shape.ts';
+import { COLUMN_MOVE_WAITS, columnsWait, editingMoveWaits, MOVED_PARTS, planTableShape, ROWS_SORTED, ROWS_WAIT, ROWS_WAIT_EDITING } from '../src/suggest/table-shape.ts';
 import { replaceRows, rowsSortedBy, rowsWithColumnMoved, rowsWithRowMoved } from '../src/tables/table-ops.ts';
 import { intentOf, type Plan, type PlanContext } from '../src/suggest/typing.ts';
 import { planBlockDelete } from '../src/suggest/whole-blocks.ts';
+import { planBlockSettings } from '../src/suggest/block-settings.ts';
+import { setCellsAttr, setColumnWidths } from '../src/tables/table-ops.ts';
 import { type DocServer, type Page, startDocServer } from './harness.ts';
 
 // In Suggesting, a row or column added from the table's menu, or one taken out, waits as a suggestion.
@@ -29,7 +31,7 @@ function planOf(page: Page, started: Set<string>, cellText: string, command: (st
   command(state, tr => (made = tr));
   assert.ok(made, 'the command ran');
   const tr: Transaction = made;
-  const session = (page.sync as unknown as { session: Session }).session;
+  const session = page.session;
   const ctx: PlanContext = {
     state,
     shadow: page.sync.shadow,
@@ -43,7 +45,7 @@ function planOf(page: Page, started: Set<string>, cellText: string, command: (st
   };
   const intent = intentOf(tr);
   if (intent.kind === 'remove') return planBlockDelete(ctx, intent.from, intent.to, false);
-  return planTableShape(ctx, tr);
+  return planBlockSettings(ctx, tr) ?? planTableShape(ctx, tr);
 }
 
 describe('Suggesting rows and columns', () => {
@@ -98,28 +100,6 @@ describe('Suggesting rows and columns', () => {
     assert.equal(md(page), '| A | B |  |\n| --- | --- | --- |\n| 1 | 2 |  |\n| 3 | 4 |  |');
   });
 
-  it('a row added inside a merged cell goes in below it, as a full row, and that is said', async () => {
-    const page = await open('merged');
-    const cell = (text: string, attrs: Record<string, unknown> = {}) => ({ type: 'cell', ...(Object.keys(attrs).length ? { attrs } : {}), content: [{ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }] });
-    page.sync.write([
-      {
-        op: 'replace',
-        target: { kind: 'blocks', ids: [page.sync.shadow.blocks[0]!.id] },
-        with: { as: 'blocks', from: { kind: 'blocks', content: [{ type: 'table', content: [{ type: 'tableRow', content: [cell('A'), cell('B')] }, { type: 'tableRow', content: [cell('M', { rowspan: 2 }), cell('1')] }, { type: 'tableRow', content: [cell('2')] }, { type: 'tableRow', content: [cell('x'), cell('y')] }] }] } },
-      },
-    ]);
-    await doc.settle(page);
-    const plan = planOf(page, new Set(), '1', addRowAfter);
-    assert.equal(plan?.kind, 'write', JSON.stringify(plan));
-    if (plan?.kind !== 'write') return;
-    assert.equal(plan.told, ROW_MOVED_BELOW);
-    page.sync.write(plan.ops);
-    const rows = page.sync.shadow.blocks[0]!.children!;
-    assert.deepEqual(rows.map(row => row.children!.length), [2, 2, 1, 2, 2]);
-    assert.equal(rows[3]!.suggest?.op, 'ins');
-    await doc.settle(page);
-  });
-
   it('Delete column strikes its cells until accepted', async () => {
     const page = await open('delcol');
     const id = write(page, planOf(page, new Set(), '2', deleteColumn));
@@ -129,6 +109,68 @@ describe('Suggesting rows and columns', () => {
     page.sync.write([{ op: 'decide', suggestId: id, verdict: 'accept' }]);
     await doc.settle(page);
     assert.equal(md(page), '| A |\n| --- |\n| 1 |\n| 3 |');
+  });
+});
+
+describe('Suggesting a cell\u2019s settings', () => {
+  let doc: DocServer;
+  let pages: Page[] = [];
+  beforeEach(async () => {
+    doc = await startDocServer('| A | B |\n| --- | --- |\n| 1 | 2 |');
+  });
+  afterEach(async () => {
+    for (const page of pages) await page.stop().catch(() => {});
+    pages = [];
+    await doc.stop();
+  });
+  const cellsOf = (root: PMNode, text: string) => {
+    const out: Array<{ pos: number; node: PMNode }> = [];
+    root.descendants((node, pos) => {
+      if (node.type.name === 'cell' && node.textContent === text) out.push({ pos, node });
+      return true;
+    });
+    return out;
+  };
+
+  it('a cell aligned and coloured waits as Format: Align and Background; accepted, it takes them', async () => {
+    const page = await doc.open('cell');
+    pages.push(page);
+    const plan = planOf(page, new Set(), '2', (state, dispatch) => {
+      const tr = state.tr;
+      setCellsAttr(tr, cellsOf(tr.doc, '2'), 'align', 'center');
+      setCellsAttr(tr, cellsOf(tr.doc, '2'), 'background', '#f9bebe');
+      dispatch(tr);
+      return true;
+    });
+    assert.equal(plan?.kind, 'write', JSON.stringify(plan));
+    if (plan?.kind !== 'write') return;
+    page.sync.write(plan.ops);
+    assert.equal(sentenceText(describeSuggestion(page.sync.shadow, plan.id)), 'Format: Align: none \u2192 center; Background: none \u2192 #f9bebe');
+    page.sync.write([{ op: 'decide', suggestId: plan.id, verdict: 'accept' }]);
+    await doc.settle(page);
+    const cell = page.sync.shadow.blocks[0]!.children![1]!.children![1]!;
+    assert.deepEqual([cell.attrs?.align, cell.attrs?.background, cell.suggest], ['center', '#f9bebe', undefined]);
+  });
+
+  it('a column widened waits as Column width on each of its cells', async () => {
+    const page = await doc.open('width');
+    pages.push(page);
+    const plan = planOf(page, new Set(), '2', (state, dispatch) => {
+      let tablePos = -1;
+      state.doc.forEach((node, offset) => {
+        if (node.type.name === 'table') tablePos = offset;
+      });
+      const tr = state.tr;
+      setColumnWidths(tr, tablePos, [1], 200);
+      dispatch(tr);
+      return true;
+    });
+    assert.equal(plan?.kind, 'write', JSON.stringify(plan));
+    if (plan?.kind !== 'write') return;
+    assert.equal(plan.ops.length, 2);
+    page.sync.write(plan.ops);
+    assert.match(sentenceText(describeSuggestion(page.sync.shadow, plan.id)), /Column width: none \u2192 200 px/);
+    await doc.settle(page);
   });
 });
 
@@ -148,14 +190,17 @@ describe('Suggesting rows moved or sorted, and a column moved', () => {
     pages.push(page);
     return page;
   };
-  const tableCommand = (change: (table: PMNode) => PMNode[] | null, sorted = false) => (state: EditorState, dispatch: (tr: Transaction) => void) => {
+  const tableCommand = (change: (table: PMNode) => PMNode[] | null, sorted = false, column?: number) => (state: EditorState, dispatch: (tr: Transaction) => void) => {
     let pos = -1;
     state.doc.forEach((node, offset) => {
       if (node.type.name === 'table') pos = offset;
     });
-    const rows = change(state.doc.nodeAt(pos)!);
+    const table = state.doc.nodeAt(pos)!;
+    const rows = change(table);
     if (!rows) return false;
     const tr = sorted ? state.tr.setMeta(ROWS_SORTED, true) : state.tr;
+    // As the menu's Move column does: name the cells that moved.
+    if (column !== undefined) tr.setMeta(MOVED_PARTS, table.children.map(row => row.child(column).attrs.bid));
     replaceRows(tr, pos, rows);
     dispatch(tr);
     return true;
@@ -192,7 +237,7 @@ describe('Suggesting rows moved or sorted, and a column moved', () => {
     assert.equal(blocksToMarkdown(page.sync.shadow.blocks), '| Name | N |\n| --- | --- |\n| d | 4 |\n| c | 3 |\n| b | 2 |\n| a | 1 |');
   });
 
-  it('a column moved waits as Move column; while a column waits to be added, rows and columns don\u2019t move', async () => {
+  it('a column moved waits as Move column; while a column waits to be added, rows don\u2019t move; a column proposed to go doesn\u2019t move', async () => {
     const page = await open('column');
     const said = await accept(page, planOf(page, new Set(), 'b', tableCommand(table => rowsWithColumnMoved(table, 1, 0))));
     assert.equal(said, 'Move column');
@@ -201,6 +246,30 @@ describe('Suggesting rows moved or sorted, and a column moved', () => {
     if (added?.kind === 'write') page.sync.write(added.ops);
     await doc.settle(page);
     assert.deepEqual(planOf(page, new Set(), 'b', tableCommand(table => rowsWithRowMoved(table, 1, 3))), { kind: 'refuse', why: ROWS_WAIT });
-    assert.deepEqual(planOf(page, new Set(), 'b', tableCommand(table => rowsWithColumnMoved(table, 0, 2))), { kind: 'refuse', why: COLUMN_MOVE_WAITS });
+    assert.equal(planOf(page, new Set(), 'b', tableCommand(table => rowsWithColumnMoved(table, 0, 2)))?.kind, 'write');
+    // In Editing, the same moves wait for the column too.
+    const pm = pmDocOf(page.sync.shadow);
+    let pos = -1;
+    pm.forEach((node, offset) => {
+      if (node.type.name === 'table') pos = offset;
+    });
+    const moveRow = EditorState.create({ doc: pm }).tr;
+    replaceRows(moveRow, pos, rowsWithRowMoved(pm.nodeAt(pos)!, 1, 3)!);
+    assert.equal(editingMoveWaits(pm, moveRow.doc), ROWS_WAIT);
+    const moveColumn = EditorState.create({ doc: pm }).tr;
+    replaceRows(moveColumn, pos, rowsWithColumnMoved(pm.nodeAt(pos)!, 0, 2)!);
+    assert.equal(editingMoveWaits(pm, moveColumn.doc), COLUMN_MOVE_WAITS);
+  });
+
+  it('a column proposed for deletion doesn\u2019t move as a suggestion', async () => {
+    const page = await open('struck-column');
+    const struck = planOf(page, new Set(), 'b', deleteColumn);
+    if (struck?.kind === 'write') page.sync.write(struck.ops);
+    await doc.settle(page);
+    assert.deepEqual(planOf(page, new Set(), 'b', tableCommand(table => rowsWithColumnMoved(table, 0, 2), false, 0)), { kind: 'refuse', why: COLUMN_MOVE_WAITS });
+    // The column beside it moves past it as a suggestion.
+    assert.equal(planOf(page, new Set(), 'b', tableCommand(table => rowsWithColumnMoved(table, 1, 0), false, 1))?.kind, 'write');
+    // A row moves while a column waits to go: it holds a cell of that column.
+    assert.deepEqual(planOf(page, new Set(), 'b', tableCommand(table => rowsWithRowMoved(table, 1, 3))), { kind: 'refuse', why: ROWS_WAIT_EDITING });
   });
 });
