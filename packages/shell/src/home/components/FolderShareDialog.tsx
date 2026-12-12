@@ -11,7 +11,7 @@
  */
 
 import type { ShareRequest } from '@openartifactsai/protocol';
-import { ConfirmDialog, Dialog } from '@openartifactsai/ui';
+import { ConfirmDialog, Dialog, errorToast } from '@openartifactsai/ui';
 import { Link } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddPeople, Circle, CloudAccess, CloudOwnerRow, CopyLinkButton, GuestRow, Label, LayersContext, LinkRow, MemberRow, ROLE_NAME, ROW, type AskSpec, type Layers, type ShareActions } from '../../components/CloudShare.tsx';
@@ -128,7 +128,8 @@ function FolderShareBody({ folder }: { folder: SharingFolder }) {
       me: homeBoot.cloud?.user?.id,
       copied,
       copy(which, url) {
-        void copyText(url).then(() => {
+        void copyText(url).then((done) => {
+          if (!done) return void errorToast(t('linkNotCopied'));
           setCopied(which);
           clearTimeout(copyTimer);
           copyTimer = setTimeout(() => setCopied(null), 1600);

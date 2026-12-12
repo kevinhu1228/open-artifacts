@@ -44,6 +44,7 @@ import type { PointerSample } from '../tools/gesture.ts';
 import { pressKind } from '../tools/pen-input.ts';
 import { canEditBoard } from './actions.ts';
 import { announce, fail, notify } from './announce.ts';
+import { clipboardMoved } from './copy-picture.ts';
 import { goToElement, goToPage, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { maybeSession } from './session.ts';
 
@@ -352,6 +353,7 @@ async function copyLink(text: string, place: CopiedPlace | undefined, toast: boo
   if (toast && placeCopyRunning) return false;
   const shell = maybeSession()?.shell;
   if (toast) placeCopyRunning = true;
+  clipboardMoved();
   try {
     if (place !== undefined && shell?.artifactId) {
       // The Shell copies the link it gives out for this board (an invite link when it is shared) and says so.

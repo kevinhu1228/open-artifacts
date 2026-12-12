@@ -167,10 +167,7 @@ function TakeOverPrompt({ choices }: { choices: HandOverChoices }) {
         <Button
           size="md"
           icon={<Copy className="size-3.5" />}
-          onClick={async () => {
-            await copyText(prompt);
-            setStatus(t('promptCopied'));
-          }}
+          onClick={async () => setStatus(t((await copyText(prompt)) ? 'promptCopied' : 'promptNotCopied'))}
         >
           {t('copyTakeOver')}
         </Button>

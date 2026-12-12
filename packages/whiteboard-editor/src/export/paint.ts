@@ -183,6 +183,8 @@ export interface PaintOptions {
    * line has them.
    */
   flowPhase?: number;
+  /** A picture of some items rather than of the board: no title bar or grid, and the paper behind them only when `paper`. */
+  itemsOnly?: { paper: boolean };
 }
 
 /** What a card of one of the board's pages shows. */
@@ -934,26 +936,31 @@ export function drawBoardCanvas(options: PaintOptions): HTMLCanvasElement {
     palette,
   };
 
-  // Title bar.
-  ctx.fillStyle = palette.paper;
-  ctx.fillRect(0, 0, frame.width, frame.height);
-  ctx.fillStyle = boardInkColor(scheme);
-  ctx.font = canvasFontFor(24, 600);
-  ctx.textBaseline = 'middle';
-  ctx.fillText(options.title || 'Whiteboard', 24, frame.titleBar / 2, frame.width - 48);
-  ctx.strokeStyle = palette.grid;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, frame.titleBar - 0.5);
-  ctx.lineTo(frame.width, frame.titleBar - 0.5);
-  ctx.stroke();
+  const items = options.itemsOnly;
+  if (items === undefined || items.paper) {
+    ctx.fillStyle = palette.paper;
+    ctx.fillRect(0, 0, frame.width, frame.height);
+  }
+  if (items === undefined) {
+    // Title bar.
+    ctx.fillStyle = boardInkColor(scheme);
+    ctx.font = canvasFontFor(24, 600);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(options.title || 'Whiteboard', 24, frame.titleBar / 2, frame.width - 48);
+    ctx.strokeStyle = palette.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, frame.titleBar - 0.5);
+    ctx.lineTo(frame.width, frame.titleBar - 0.5);
+    ctx.stroke();
+  }
 
   // The board.
   ctx.save();
   ctx.translate(0, frame.titleBar);
   ctx.scale(frame.scale, frame.scale);
   ctx.translate(-frame.board.x, -frame.board.y);
-  paintBoardGrid(ctx, frame.board, frame.scale, scheme);
+  if (items === undefined) paintBoardGrid(ctx, frame.board, frame.scale, scheme);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (const el of elements) {

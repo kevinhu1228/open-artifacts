@@ -103,10 +103,15 @@ export function plainTextClipboardHtml(text: string): string {
  * there is no HTML of the copy.
  */
 export function artifactClipboardHtml(payload: ClipboardPayload, text: string, html?: string): string {
+  return `<span ${artifactClipboardAttributes(payload)}>${html ?? plainTextClipboardHtml(text)}</span>`;
+}
+
+/** The attributes that carry a payload on an element of clipboard HTML (the copy's `<span>`, or a picture of it). */
+export function artifactClipboardAttributes(payload: ClipboardPayload): string {
   const stored: StoredClipboardPayload = { appifact: ARTIFACT_CLIPBOARD_VERSION, openArtifacts: ARTIFACT_CLIPBOARD_VERSION, kind: payload.kind, data: payload.data };
   if (payload.from !== undefined) stored.from = payload.from;
   const encoded = encodeClipboardUtf8(JSON.stringify(stored));
-  return `<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encoded}" data-open-artifacts-object="${encoded}">${html ?? plainTextClipboardHtml(text)}</span>`;
+  return `${ARTIFACT_CLIPBOARD_ATTRIBUTE}="${encoded}" data-open-artifacts-object="${encoded}"`;
 }
 
 /** The payload inside clipboard HTML, or `undefined` when it carries none (or a broken one). */

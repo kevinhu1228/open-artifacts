@@ -24,6 +24,7 @@ import {
   MAX_ELEMENT_SIZE,
   TABLE_LIMITS,
   TEXT_CUT_NOTICE,
+  artifactClipboardAttributes,
   artifactClipboardHtml,
   arrowNeedsEndsMessage,
   boardClipboardCopy,
@@ -79,6 +80,7 @@ import {
   type ListedPage,
 } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
+import { copyWithPicture } from '../lib/copy-picture.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
 import { pastedPictureAlt, tidyPaste, type PastedFlavors } from '../lib/paste-tidy.ts';
 import { RICH_TEXT_CLIPBOARD_TYPE } from '../lib/rich-clipboard.ts';
@@ -98,6 +100,7 @@ import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
 import { roomForNewItem, type RoomPlacer } from './room.ts';
 import { convertElementKind } from '../selection/kind-change.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
+import { clipboardMoved, copyPictureLater, markedCopyItems, type PictureCopy } from './copy-picture.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Messages                                                                 */
@@ -218,22 +221,34 @@ export function canPasteFromMenu(): boolean {
 /* Copy and cut                                                             */
 /* ------------------------------------------------------------------------ */
 
+/** What copying the selection puts on the clipboard: the copy, and the picture that follows it when there is one. */
+interface SelectionCopy {
+  copy: BoardClipboardCopy;
+  picture?: PictureCopy;
+}
+
 /** What copying the selection puts on the clipboard; `undefined` (with a reason when there is one) when nothing can be copied. */
-function copyOfSelection(cut = false): BoardClipboardCopy | undefined {
+function copyOfSelection(cut = false): SelectionCopy | undefined {
   const selected = selectedIds();
   if (selected.size === 0) return undefined;
   const elements = boardElements();
+  const measures = currentMeasures();
   // A cut leaves locked items (and the stickers on them) where they are.
-  const copied = cut ? elementsToCopy(elements, withoutLockedIds(elements, selected), currentMeasures(), true) : elementsToCopy(elements, selected, currentMeasures());
+  const copied = cut ? elementsToCopy(elements, withoutLockedIds(elements, selected), measures, true) : elementsToCopy(elements, selected, measures);
   if (copied.length === 0) {
     refuse(arrowNeedsEndsMessage('copy'));
     return undefined;
   }
-  return boardClipboardCopy(copied, elements, currentMeasures());
+  const carried = copyWithPicture(copied, selected, cut);
+  const copy = boardClipboardCopy(carried.items, elements, measures);
+  if (carried.picture === undefined) return { copy };
+  // The picture is drawn after the event, a cut's items already gone: it keeps what it needs now.
+  const payload = artifactClipboardAttributes(boardClipboardPayload(copy, thisBoardId()));
+  return { copy, picture: { picture: carried.picture, words: copy.text, payload, items: copy.data, alone: carried.alone, keepsWords: carried.keepsWords, measures: new Map(measures) } };
 }
 
-/** Writes a copy into a clipboard event; `false` when the event carries no clipboard. */
-function writeCopy(event: ClipboardEvent, copy: BoardClipboardCopy): boolean {
+/** Writes a copy into a clipboard event, then starts its picture; `false` when the event carries no clipboard. */
+function writeCopy(event: ClipboardEvent, { copy, picture }: SelectionCopy): boolean {
   const data = event.clipboardData;
   if (!data) return false;
   try {
@@ -243,6 +258,7 @@ function writeCopy(event: ClipboardEvent, copy: BoardClipboardCopy): boolean {
     return false;
   }
   lastCopy = copy;
+  copyPictureLater(picture);
   return true;
 }
 
@@ -301,10 +317,10 @@ export function copySelectionCommand(kind: 'copy' | 'cut'): boolean {
   cutIds = undefined;
   cutLeft = {};
   if (kind === 'cut' && !mayCut()) return false;
-  const copy = copyOfSelection(kind === 'cut');
-  if (!copy) return false;
-  if (!copyThroughCommand(copy.text, (event) => writeCopy(event, copy))) return refuse(clipboardCommandFailedMessage(kind));
-  if (kind === 'cut') finishCut(copy);
+  const selection = copyOfSelection(kind === 'cut');
+  if (!selection) return false;
+  if (!copyThroughCommand(selection.copy.text, (event) => writeCopy(event, selection))) return refuse(clipboardCommandFailedMessage(kind));
+  if (kind === 'cut') finishCut(selection.copy);
   else announce('Copied');
   return true;
 }
@@ -635,10 +651,10 @@ export function installClipboard(): () => void {
     if (event.defaultPrevented || belongsToText(event) || hasPageTextSelection()) return;
     cutIds = undefined;
     cutLeft = {};
-    const copy = copyOfSelection();
-    if (!copy) return;
+    const selection = copyOfSelection();
+    if (!selection) return;
     event.preventDefault();
-    writeCopy(event, copy);
+    writeCopy(event, selection);
   };
 
   const onCut = (event: ClipboardEvent): void => {
@@ -648,8 +664,8 @@ export function installClipboard(): () => void {
     if (selectedIds().size === 0) return;
     event.preventDefault();
     if (!mayCut()) return;
-    const copy = copyOfSelection(true);
-    if (copy && writeCopy(event, copy)) finishCut(copy);
+    const selection = copyOfSelection(true);
+    if (selection && writeCopy(event, selection)) finishCut(selection.copy);
   };
 
   const onPaste = (event: ClipboardEvent): void => {
@@ -677,6 +693,13 @@ export function installClipboard(): () => void {
       event.preventDefault();
       const picture = files.find((file) => file.type.startsWith('image/'));
       void pasteBoardElements(readBoardClipboardElements(payload.data), null, picture, payload.from);
+      return;
+    }
+    // The picture of a copy made here that stands for its items: the items themselves.
+    const marked = html === '' ? undefined : markedCopyItems(html);
+    if (marked !== undefined) {
+      event.preventDefault();
+      void pasteBoardElements(marked, null, files.find((file) => file.type.startsWith('image/')));
       return;
     }
     // Some clipboards keep only the text: a copy made here pastes as elements still.
@@ -718,6 +741,9 @@ export function installClipboard(): () => void {
   window.addEventListener('pointerdown', forgetMenuPoint, true);
   const stopWatchingPasteKeys = watchPasteKeys(window);
   window.addEventListener('paste', tidyPasteEvent, true);
+  // Any copy or cut in the page, the board's own included, drops a picture still being drawn for an earlier one.
+  document.addEventListener('copy', clipboardMoved, true);
+  document.addEventListener('cut', clipboardMoved, true);
   document.addEventListener('copy', onCopy);
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
@@ -728,6 +754,8 @@ export function installClipboard(): () => void {
     window.removeEventListener('pointerdown', forgetMenuPoint, true);
     stopWatchingPasteKeys();
     window.removeEventListener('paste', tidyPasteEvent, true);
+    document.removeEventListener('copy', clipboardMoved, true);
+    document.removeEventListener('cut', clipboardMoved, true);
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);

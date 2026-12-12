@@ -380,10 +380,10 @@ export async function sendToDestination(destination: HostDestination, agent: str
   }
 }
 
-/** Copies the Shell's link. */
+/** Copies the Shell's link; says it failed when the clipboard would not take it. */
 export async function copyShellLink(fragment?: string): Promise<void> {
-  await copyText(shellLink(fragment));
-  notify(t('linkCopied'));
+  if (await copyText(shellLink(fragment))) notify(t('linkCopied'));
+  else errorToast(t('linkNotCopied'));
 }
 
 /**
@@ -399,7 +399,9 @@ export async function copyGivenLink(fragment = location.hash): Promise<void> {
   const given = view ? givenLink(view) : null;
   if (!view || !given) return copyShellLink(fragment);
   const opens = !view.lan && !view.cloud;
-  if (!(await copyShareLink(given.which, given.url, fragment))) return notify(useShell.getState().share.error || t('linkCopied'));
+  const copied = await copyShareLink(given.which, given.url, fragment);
+  if (copied === 'not_copied') return;
+  if (copied === 'not_shared') return notify(useShell.getState().share.error || t('linkCopied'));
   notify(t(opens ? 'linkCopiedNetwork' : 'linkCopied'));
 }
 
@@ -416,10 +418,10 @@ export async function loadGivenLink(): Promise<boolean> {
   return shares;
 }
 
-/** Copies the artifact's folder path. */
+/** Copies the artifact's folder path; says it failed when the clipboard would not take it. */
 export async function copyPath(): Promise<void> {
-  await copyText(bootOf().root);
-  notify(t('pathCopied'));
+  if (await copyText(bootOf().root)) notify(t('pathCopied'));
+  else errorToast(t('pathNotCopied'));
 }
 
 // ---- sharing -----------------------------------------------------------------------------------------------------
@@ -460,17 +462,23 @@ async function readShare(change?: Omit<ShareRequest, 'id'>): Promise<boolean> {
 
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** How {@link copyShareLink} went: copied, not copied (it said so), or copied but the network sharing did not turn on. */
+export type ShareLinkCopy = 'copied' | 'not_copied' | 'not_shared';
+
 /**
  * Copies a link and shows "Copied" on its button for a moment. A role's
  * link answers only once the artifact is shared on the network, so copying
  * one turns that on. A role's link carries `fragment` (the slide, the
- * sheet, the design page) as far as the type shares it. Resolves `false`
- * when turning it on failed.
+ * sheet, the design page) as far as the type shares it. A link the
+ * clipboard would not take is said to have failed, and nothing is turned on.
  */
-export async function copyShareLink(which: string, url: string, fragment = location.hash): Promise<boolean> {
+export async function copyShareLink(which: string, url: string, fragment = location.hash): Promise<ShareLinkCopy> {
   const store = useShell.getState();
   const page = which === 'page' ? '' : shareFragment(store.boot, fragment);
-  await copyText(url + page);
+  if (!(await copyText(url + page))) {
+    errorToast(t('linkNotCopied'));
+    return 'not_copied';
+  }
   store.patchShare({ copied: which });
   if (copiedTimer) clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => {
@@ -479,8 +487,8 @@ export async function copyShareLink(which: string, url: string, fragment = locat
   const view = store.share.view;
   // A cloud host's links work wherever its general access lets them: there is no network to open. Neither does the
   // web address of a published artifact.
-  if (which !== 'page' && which !== 'web' && view && !view.lan && !view.cloud) return refreshShare({ lan: true });
-  return true;
+  if (which !== 'page' && which !== 'web' && view && !view.lan && !view.cloud) return (await refreshShare({ lan: true })) ? 'copied' : 'not_shared';
+  return 'copied';
 }
 
 /**

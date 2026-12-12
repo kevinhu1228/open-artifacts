@@ -67,7 +67,9 @@ export const siteStore = createPageStore({
     app: () => useHome.getState().host,
     toApp: toHost,
     navigate: (url) => location.assign(url),
-    copy: copyText,
+    copy: async (text) => {
+      if (!(await copyText(text))) throw new Error('the clipboard refused it');
+    },
     visible: () => document.visibilityState === 'visible',
     storage,
     typeOf: (id) => siteStore.getState().artifacts.find((a) => a.id === id)?.type ?? '',

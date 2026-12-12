@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ago, avatarColor, bytesText, fileNameOf, formatKind, initials } from '../src/lib/format.ts';
+import { ago, avatarColor, bytesText, copyText, fileNameOf, formatKind, initials, type TextCopier } from '../src/lib/format.ts';
 import { fill, localeOf, translate } from '../src/lib/i18n.ts';
 
 describe('format', () => {
@@ -67,5 +67,52 @@ describe('fileNameOf', () => {
     assert.equal(fileNameOf(`attachment; filename="ok.zip"; filename*=UTF-8''%E0%A4%A`), 'ok.zip');
     assert.equal(fileNameOf(null), '');
     assert.equal(fileNameOf('inline'), '');
+  });
+});
+
+describe('copyText', () => {
+  /** A copier whose clipboard and copy command answer as told, and that notes which ways were tried. */
+  const copier = (clipboard: boolean, command: boolean) => {
+    const tried: string[] = [];
+    const ways: TextCopier = {
+      writeText: async (text) => {
+        tried.push(`clipboard:${text}`);
+        if (!clipboard) throw Object.assign(new Error('refused'), { name: 'NotAllowedError' });
+      },
+      copyCommand: (text) => {
+        tried.push(`command:${text}`);
+        return command;
+      },
+    };
+    return { ways, tried };
+  };
+
+  it('copies through the clipboard when it takes the text', async () => {
+    const { ways, tried } = copier(true, false);
+    assert.equal(await copyText('https://a.example/x', ways), true);
+    assert.deepEqual(tried, ['clipboard:https://a.example/x']);
+  });
+
+  it('falls back to the copy command when the clipboard refuses', async () => {
+    const { ways, tried } = copier(false, true);
+    assert.equal(await copyText('/tmp/board', ways), true);
+    assert.deepEqual(tried, ['clipboard:/tmp/board', 'command:/tmp/board']);
+  });
+
+  it('tells the caller when neither way copied', async () => {
+    const { ways } = copier(false, false);
+    assert.equal(await copyText('https://a.example/x', ways), false);
+  });
+
+  it('counts a clipboard that is not there at all as refused', async () => {
+    const tried: string[] = [];
+    const missing: TextCopier = {
+      writeText: () => {
+        throw new TypeError('no clipboard');
+      },
+      copyCommand: () => (tried.push('command'), false),
+    };
+    assert.equal(await copyText('x', missing), false);
+    assert.deepEqual(tried, ['command']);
   });
 });

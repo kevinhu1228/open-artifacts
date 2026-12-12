@@ -6,6 +6,7 @@
  * Every route that changes a share answers the artifact's whole `SharesView`, which replaces what the panel shows.
  */
 
+import { errorToast } from '@openartifactsai/ui';
 import { LOCAL_SITE, type ShareRequest, type WebShareProgress, type ShareSiteView, type ShareStartRequest, type SharesView, type SyncMode } from '@openartifactsai/protocol';
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { applyCloudChange, isCloud } from '../lib/cloud.ts';
@@ -340,9 +341,12 @@ export async function copyNetworkLink(role: string, url: string): Promise<void> 
 
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Copies a site's link as it is, and shows "Copied" on the button named `which` for a moment. */
+/** Copies a site's link as it is, and shows "Copied" on the button named `which` for a moment (or says it failed). */
 export async function copySiteLink(which: string, url: string): Promise<void> {
-  await copyText(url);
+  if (!(await copyText(url))) {
+    errorToast(t('linkNotCopied'));
+    return;
+  }
   useShell.getState().patchShare({ copied: which });
   if (copiedTimer) clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => {

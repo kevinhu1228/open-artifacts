@@ -109,7 +109,7 @@ export function PageFrame() {
 const WRITTEN_POLL_MS = 2000;
 
 /** The empty artifact's prompt, to copy by hand, under `label`. */
-function PromptToCopy({ label, prompt, onCopied }: { label: string; prompt: string; onCopied(): void }) {
+function PromptToCopy({ label, prompt, onCopied }: { label: string; prompt: string; onCopied(copied: boolean): void }) {
   return (
     <>
       <p className="mb-1.5 mt-5 text-xs text-fg-muted">{label}</p>
@@ -124,10 +124,7 @@ function PromptToCopy({ label, prompt, onCopied }: { label: string; prompt: stri
         <Button
           size="lg"
           icon={<Copy className="size-3.5" />}
-          onClick={async () => {
-            await copyText(prompt);
-            onCopied();
-          }}
+          onClick={async () => onCopied(await copyText(prompt))}
         >
           {t('copy')}
         </Button>
@@ -197,7 +194,7 @@ export function EmptyArtifact() {
       <div data-testid="empty-artifact" data-owned="" className="max-w-2xl px-8 py-10">
         <h2 className="mb-2 mt-0 text-base font-semibold">{t('emptyOwnedTitle', { agent })}</h2>
         <p className="mb-0 mt-0 text-fg-muted">{t(ownerLive ? 'emptyOwnedBody' : 'emptyOwnedOffline', { agent, harness })}</p>
-        <PromptToCopy label={t('emptyOtherSession')} prompt={prompt} onCopied={() => setStatus(t('promptCopied'))} />
+        <PromptToCopy label={t('emptyOtherSession')} prompt={prompt} onCopied={(copied) => setStatus(t(copied ? 'promptCopied' : 'promptNotCopied'))} />
         {startBlankButton ? <div className="mt-2.5 flex flex-wrap gap-2">{startBlankButton}</div> : null}
         {blank ? <p className="mb-0 mt-2 text-xs text-fg-muted">{t('emptyOrBlank')}</p> : null}
         {said}
@@ -251,7 +248,7 @@ export function EmptyArtifact() {
         </div>
       ) : null}
       {blank ? <p className="mb-0 mt-2 text-xs text-fg-muted">{t('emptyOrBlank')}</p> : null}
-      <PromptToCopy label={t(cloud ? 'emptyPasteCloud' : 'emptyOrPaste')} prompt={prompt} onCopied={() => setStatus(t('promptCopied'))} />
+      <PromptToCopy label={t(cloud ? 'emptyPasteCloud' : 'emptyOrPaste')} prompt={prompt} onCopied={(copied) => setStatus(t(copied ? 'promptCopied' : 'promptNotCopied'))} />
       {said}
     </div>
   );

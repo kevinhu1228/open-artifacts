@@ -7030,4 +7030,215 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
+  describe('whiteboard polish: copies and links', { skip: noBrowser }, () => {
+    let entry, board;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const surface = `document.querySelector('[data-testid="board-surface"]')`;
+    const bench = 'window.__openArtifactsWhiteboard';
+    const photo = (size, extra = {}) => ({ id: 'pic', type: 'image', x: 0, y: 0, w: 212, h: 162, src: 'data:image/png;base64,' + png([40, 120, 200], size).toString('base64'), ...extra });
+    /** Shows `elements` as the board, selects them all and copies them with the keys. */
+    const copyAll = async (p, elements) => {
+      assert.equal(await p.evaluate(`${bench}.show(${JSON.stringify(elements)})`), elements.length, 'the board did not keep every item');
+      const shown = elements.filter(el => el.type !== 'arrow').length;
+      assert.ok(await p.waitFor(`${bench}.state().elementViews >= ${shown}`, 5000), 'the items did not show');
+      const all = `${bench}.state().selection.length === ${elements.length}`;
+      for (let tries = 0; tries < 3 && !(await p.evaluate(all)); tries++) {
+        await p.evaluate(`${surface}.focus()`);
+        await p.press('a', mod);
+        await p.waitFor(all, 1500);
+      }
+      assert.ok(await p.evaluate(all), `select all did not take every item: ${await p.evaluate(`JSON.stringify(${bench}.state().selection)`)}, focus on ${await p.evaluate('document.activeElement?.outerHTML.slice(0, 120)')}`);
+      await p.press('c', { ...mod, commands: ['copy'] });
+    };
+    /** The clipboard's flavors, and its HTML, read once a PNG is among them or after `ms`. */
+    const clipboardAfter = async (p, ms) => {
+      const read = `navigator.clipboard.read().then(async items => {
+        const types = items.flatMap(item => item.types);
+        const html = items.find(item => item.types.includes('text/html'));
+        const picture = items.find(item => item.types.includes('image/png'));
+        const size = picture ? await picture.getType('image/png').then(createImageBitmap).then(b => [b.width, b.height]) : null;
+        const text = items.find(item => item.types.includes('text/plain'));
+        return { types, html: html ? await (await html.getType('text/html')).text() : '', text: text ? await (await text.getType('text/plain')).text() : '', size };
+      })`;
+      const until = Date.now() + ms;
+      let seen = await p.evaluate(read);
+      while (!seen.types.includes('image/png') && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        seen = await p.evaluate(read);
+      }
+      return seen;
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-copies');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Copies', order: ['n'] }));
+      fs.writeFileSync(path.join(board, 'db/elements/n.json'), JSON.stringify({ type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Copies' }));
+      ({ url: entry } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+    after(() => run.run(['stop', board]));
+
+    it('adds a picture of a mostly drawn copy beside its words, and none to words alone', { timeout: 60000 }, async () => {
+      const p = await browser.load(entry + '?open_artifacts_bench=1', { ready });
+      try {
+        await p.cdp('Browser.grantPermissions', { origin: new URL(entry).origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        assert.ok(await p.waitFor(`!!${bench}`, 10000));
+        await copyAll(p, [
+          { id: 'a', type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'Start' },
+          { id: 'b', type: 'shape', kind: 'rect', x: 320, y: 0, w: 160, h: 100, color: 'blue', text: 'End' },
+          { id: 'x', type: 'arrow', from: 'a', to: 'b' },
+        ]);
+        const drawn = await clipboardAfter(p, 8000);
+        assert.deepEqual([...drawn.types].sort(), ['image/png', 'text/html', 'text/plain'], `the flavors were ${drawn.types.join(', ')}`);
+        assert.ok(drawn.text.includes('Start') && drawn.text.includes('End'), `the words beside the picture: ${JSON.stringify(drawn.text)}`);
+        assert.match(drawn.html, /<img [^>]*data-open-artifacts-object="[^"]+"/, 'the picture\u2019s HTML does not carry the copy');
+        assert.ok(drawn.size[0] > drawn.size[1] && drawn.size[0] <= 2560, `the picture is ${drawn.size.join('x')}`);
+        // Pasted back here, the HTML of the picture gives the items again.
+        await p.press('v', { ...mod, commands: ['paste'] });
+        const pastedKinds = `${bench}.elements(${bench}.state().selection).map(el => el?.type).sort().join()`;
+        assert.ok(await p.waitFor(`!${bench}.state().selection.includes('a') && ${pastedKinds} === 'arrow,shape,shape'`, 5000), `the paste gave ${await p.evaluate(pastedKinds)}`);
+
+        await copyAll(p, [
+          { id: 'n1', type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'One' },
+          { id: 'n2', type: 'note', x: 240, y: 0, w: 160, h: 160, color: 'blue', text: 'Two' },
+        ]);
+        const words = await clipboardAfter(p, 2500);
+        assert.ok(!words.types.includes('image/png'), `words alone got a picture: ${words.types.join(', ')}`);
+        assert.ok(words.text.includes('One') && words.text.includes('Two'));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('copies a lone picture as its own file, and pastes a cropped one kept in the board back as itself', { timeout: 60000 }, async () => {
+      const p = await browser.load(entry + '?open_artifacts_bench=1', { ready });
+      try {
+        await p.cdp('Browser.grantPermissions', { origin: new URL(entry).origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        assert.ok(await p.waitFor(`!!${bench}`, 10000));
+        await copyAll(p, [photo({ width: 40, height: 30 }, { alt: 'Blue square' })]);
+        const lone = await clipboardAfter(p, 8000);
+        assert.deepEqual([...lone.types].sort(), ['image/png', 'text/html'], `the flavors were ${lone.types.join(', ')}`);
+        assert.deepEqual(lone.size, [40, 30], 'the picture is not its file\u2019s own size');
+        assert.match(lone.html, /<img [^>]*alt="Blue square"/);
+
+        const crop = { zoom: 2, x: 0.5, y: 0.5 };
+        const cropped = photo({ width: 80, height: 60 }, { crop });
+        await copyAll(p, [cropped]);
+        const kept = await clipboardAfter(p, 8000);
+        assert.ok(kept.types.includes('image/png'), `no picture: ${kept.types.join(', ')}`);
+        assert.match(kept.html, /data-open-artifacts-copy="[^"]+"/, 'the picture carries no mark');
+        assert.doesNotMatch(kept.html, /data-open-artifacts-object/, 'a picture that stands alone carries the items');
+        assert.ok(kept.size[0] < 80, `the crop was not cut from the file: ${kept.size.join('x')}`);
+        await p.press('v', { ...mod, commands: ['paste'] });
+        assert.ok(await p.waitFor(`${bench}.state().selection.length === 1 && ${bench}.state().selection[0] !== 'pic'`, 5000), 'the picture did not paste');
+        const pasted = await p.evaluate(`(() => { const [el] = ${bench}.elements(${bench}.state().selection); return el && { type: el.type, crop: el.crop, same: el.src === ${JSON.stringify(cropped.src)} }; })()`);
+        assert.deepEqual(pasted, { type: 'image', crop, same: true }, 'the paste is not the picture itself');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    describe('in the Shell', () => {
+      let daemon, previous;
+      /** A board of its own with `elements`, opened through the Shell; resolves the page. */
+      const openInShell = async (label, elements) => {
+        const root = tmpDir(label);
+        for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(root, sub), { recursive: true });
+        fs.writeFileSync(path.join(root, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Copies', order: Object.keys(elements) }));
+        for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(root, 'db/elements', id + '.json'), JSON.stringify(el));
+        const shown = daemon.store.create({ root, type: 'whiteboard', title: 'Copies' });
+        return { shown, p: await browser.load(daemon.viewUrl(shown.id), { ready }) };
+      };
+      const toasts = p => p.evaluateAll(`[...document.querySelectorAll('[data-toast]')].map(t => t.textContent).join(' | ')`).then(all => all.filter(Boolean));
+
+      before(async () => {
+        const home = tmpDir('whiteboard-copies-home');
+        const env = {
+          HOME: home,
+          OPEN_ARTIFACTS_HOME: path.join(home, 'daemon'),
+          OPEN_ARTIFACTS_USER_TYPES: path.join(home, 'types'),
+          OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'servers'),
+        };
+        previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+        Object.assign(process.env, env);
+        const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+        daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
+      });
+      after(async () => {
+        try { await daemon?.close(); } finally {
+          for (const [key, value] of Object.entries(previous ?? {})) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        }
+      });
+
+      it('adds the picture to a copy in the framed board, and says nothing when a newer copy drops one', { timeout: 60000 }, async () => {
+        const { shown, p } = await openInShell('whiteboard-copies-framed', {
+          a: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'Start' },
+          b: { type: 'shape', kind: 'rect', x: 320, y: 0, w: 160, h: 100, color: 'blue', text: 'End' },
+          x: { type: 'arrow', from: 'a', to: 'b' },
+        });
+        try {
+          const inBoard = expression => p.evaluateAll(`document.querySelector('[data-testid="board-surface"]') ? (${expression}) : undefined`).then(values => values.find(value => value !== undefined));
+          assert.ok(await p.waitFor(`document.querySelector('[data-wb-id="a"]')`, 10000), 'the framed board shows no items');
+          for (const origin of new Set([new URL(daemon.viewUrl(shown.id)).origin, await inBoard('location.origin')])) {
+            await p.cdp('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+          }
+          const inner = await inBoard(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector('[data-wb-id="a"]').getBoundingClientRect())`);
+          const frame = await p.evaluate(`(r => [r.left, r.top])(document.querySelector('iframe').getBoundingClientRect())`);
+          await p.click(frame[0] + inner[0], frame[1] + inner[1]);
+          await inBoard(`(document.querySelector('[data-testid="board-surface"]').focus(), true)`);
+          await p.press('a', mod);
+          await p.press('c', { ...mod, commands: ['copy'] });
+          const drawn = await clipboardAfter(p, 8000);
+          assert.ok(drawn.types.includes('image/png') && drawn.text.includes('Start') && drawn.text.includes('End'), `the framed copy gave ${drawn.types.join(', ')}: ${JSON.stringify(drawn.text)}`);
+          // Two copies in a row: the first one's picture is dropped without a word.
+          await p.press('c', { ...mod, commands: ['copy'] });
+          await p.press('c', { ...mod, commands: ['copy'] });
+          assert.ok((await clipboardAfter(p, 8000)).types.includes('image/png'), 'the last copy got no picture');
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          assert.deepEqual(await toasts(p), [], 'a dropped picture was reported');
+          assert.deepEqual(p.problems, []);
+        } finally { await p.close(); }
+      });
+
+      it('says so when the Shell could not copy the link', { timeout: 60000 }, async () => {
+        const { shown, p } = await openInShell('whiteboard-copies-link', {
+          n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Copies' },
+        });
+        try {
+          const options = `document.querySelector('button[aria-label="Artifact options"]')`;
+          const copyRow = `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.trim() === 'Copy link')`;
+          assert.ok(await p.waitFor(options, 10000), 'no options menu in the Shell');
+          // Neither the clipboard nor the copy command takes the link.
+          await p.evaluate(`navigator.clipboard.writeText = () => Promise.reject(new DOMException('Refused', 'NotAllowedError')); document.execCommand = () => false; 1`);
+          await p.evaluate(`${options}.click()`);
+          assert.ok(await p.waitFor(copyRow, 5000), 'no Copy link in the menu');
+          await p.evaluate(`${copyRow}.click()`);
+          const failed = `[...document.querySelectorAll('[data-toast]')].find(t => t.textContent.includes('Couldn\u2019t copy the link. Try again in a moment.'))`;
+          assert.ok(await p.waitFor(failed, 5000), `no failure said: ${(await toasts(p)).join(' / ')}`);
+          assert.equal(await p.evaluate(`${failed}.getAttribute('data-type')`), 'error');
+          assert.ok(!(await toasts(p)).some(text => /Link copied/.test(text)), 'the Shell said the link was copied');
+
+          // The board's own copy-link key on a picked item: the Shell copies it, and says it could not.
+          await p.evaluate(`document.querySelectorAll('[data-toast]').forEach(t => t.setAttribute('data-seen', '')); 1`);
+          const inBoard = expression => p.evaluateAll(`document.querySelector('[data-testid="board-surface"]') ? (${expression}) : undefined`).then(values => values.find(value => value !== undefined));
+          const inner = await inBoard(`(r => [r.x + r.width / 2, r.y + 20])(document.querySelector('[data-wb-id="n"]').getBoundingClientRect())`);
+          const frame = await p.evaluate(`(r => [r.left, r.top])(document.querySelector('iframe').getBoundingClientRect())`);
+          await p.click(frame[0] + inner[0], frame[1] + inner[1]);
+          await inBoard(`(document.querySelector('[data-testid="board-surface"]').focus(), true)`);
+          const key = process.platform === 'darwin' ? { key: '\u00ac', modifiers: 5 } : { key: 'l', modifiers: 3 };
+          await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key, code: 'KeyL', windowsVirtualKeyCode: 76 });
+          await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...key, code: 'KeyL', windowsVirtualKeyCode: 76 });
+          const failedAgain = `[...document.querySelectorAll('[data-toast]:not([data-seen])')].find(t => t.textContent.includes('Couldn\u2019t copy the link. Try again in a moment.'))`;
+          assert.ok(await p.waitFor(failedAgain, 5000), `the copy-link key said: ${(await toasts(p)).join(' / ')}`);
+          assert.ok(!(await toasts(p)).some(text => /Link copied/.test(text)), 'a frame said the link was copied');
+
+          const sharing = await p.evaluate(`fetch('/api/open-artifacts.artifact.share?id=${shown.id}').then(r => r.json())`);
+          // The owner copies the invite link, which opens sharing on the network: not when the link was not copied.
+          assert.equal(sharing.lan, false, 'a link that was not copied opened sharing on the network');
+          assert.deepEqual(p.problems, []);
+        } finally { await p.close(); }
+      });
+    });
+  });
 });
