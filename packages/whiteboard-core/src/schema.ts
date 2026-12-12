@@ -736,6 +736,26 @@ export function arrowBow(arrow: Pick<ArrowElement, 'bends' | 'bow'>): number | u
   return arrow.bends === undefined ? arrow.bow : undefined;
 }
 
+/** How an arrow runs between its ends: routed round corners, straight, or curved. */
+export type ArrowRoute = 'elbow' | 'straight' | 'curved';
+
+/** Arrow routes in the order they are offered. */
+export const ARROW_ROUTES: readonly ArrowRoute[] = ['elbow', 'straight', 'curved'];
+
+/** The bow a curved arrow takes when it is made curved. */
+export const CURVED_ARROW_BOW = -0.22;
+
+/** How the arrow runs now. */
+export function arrowRoute(arrow: Pick<ArrowElement, 'bends' | 'bow'>): ArrowRoute {
+  const bow = arrowBow(arrow);
+  return bow === undefined ? 'elbow' : bow === 0 ? 'straight' : 'curved';
+}
+
+/** The bow that makes an arrow run this way (`undefined`: the elbow route). */
+export function arrowRouteBow(route: ArrowRoute): number | undefined {
+  return route === 'elbow' ? undefined : route === 'straight' ? 0 : CURVED_ARROW_BOW;
+}
+
 /** The element's rotation in degrees (0 for types that do not rotate). */
 export function elementTurn(element: BoardElement | undefined): number {
   return element !== undefined && isRotatableElement(element) ? (element.turn ?? 0) : 0;

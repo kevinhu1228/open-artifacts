@@ -8,7 +8,7 @@ import { setArrowBends, setArrowBow } from '../src/edits.ts';
 import { parseBoardContent } from '../src/normalize.ts';
 import { arrowLineBounds, arrowPolyline } from '../src/geometry.ts';
 import { LINKED_FIELD_GROUPS } from '../src/history/board-diff.ts';
-import { arrowBow, MAX_ARROW_BOW, MAX_ARROW_WEIGHT, type ArrowElement, type BoardElement, type ShapeElement } from '../src/schema.ts';
+import { arrowBow, arrowRoute, arrowRouteBow, CURVED_ARROW_BOW, MAX_ARROW_BOW, MAX_ARROW_WEIGHT, type ArrowElement, type BoardElement, type ShapeElement } from '../src/schema.ts';
 
 const layoutBox: ElementLayoutBoxResolver = (element) => ('w' in element && 'h' in element && 'x' in element && 'y' in element ? { x: element.x, y: element.y, w: element.w, h: element.h } : undefined);
 const shape = (id: string, x: number, y: number): ShapeElement => ({ type: 'shape', id, kind: 'rect', color: 'white', text: '', x, y, w: 100, h: 60 });
@@ -36,6 +36,17 @@ describe('arrow bow and weight in files', () => {
   it('draws by the bow only without bends', () => {
     assert.equal(arrowBow({ bow: 0.3 }), 0.3);
     assert.equal(arrowBow({ bow: 0.3, bends: ['h', 40] }), undefined);
+  });
+
+  it('reads an arrow as elbow, straight or curved, and goes back by the same bow', () => {
+    assert.equal(arrowRoute({}), 'elbow');
+    assert.equal(arrowRoute({ bow: 0 }), 'straight');
+    assert.equal(arrowRoute({ bow: 0.3 }), 'curved');
+    assert.equal(arrowRoute({ bow: 0, bends: ['h', 40] }), 'elbow', 'bends win over a bow');
+    assert.equal(arrowRouteBow('elbow'), undefined);
+    assert.equal(arrowRouteBow('straight'), 0);
+    assert.equal(arrowRouteBow('curved'), CURVED_ARROW_BOW);
+    for (const route of ['elbow', 'straight', 'curved'] as const) assert.equal(arrowRoute(setArrowBow(arrow({ bends: ['h', 40], jog: 10 }), arrowRouteBow(route))), route);
   });
 
   it('drops the bow when bends are set, keeps it when they are cleared, and replaces the route when a bow is set', () => {

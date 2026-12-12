@@ -469,6 +469,52 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
+  it('curves, straightens and routes an arrow from Arrow shape, first on its bar, with Comment last', { skip: noBrowser }, async () => {
+    const routeRoot = tmpDir('whiteboard-route');
+    const elements = {
+      s1: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'Start' },
+      s2: { type: 'shape', kind: 'rect', x: 420, y: 200, w: 120, h: 80, color: 'white', text: 'End' },
+      a1: { type: 'arrow', from: 's1', to: 's2', bends: ['h', 60], head: 'end', dash: false, color: 'ink' },
+    };
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(routeRoot, sub), { recursive: true });
+    fs.writeFileSync(path.join(routeRoot, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Route', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(routeRoot, 'db/elements', id + '.json'), JSON.stringify(el));
+    const { url: routeUrl } = await run.json(['open', routeRoot, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(routeUrl + '?open_artifacts_bench=1', { ready });
+    try {
+      assert.ok(await p.waitFor(`document.querySelector('#wb-a1 .wb-hit')`));
+      const middle = await p.evaluate(`(() => {
+        const path = document.querySelector('#wb-a1 .wb-hit');
+        const at = path.getPointAtLength(path.getTotalLength() / 2);
+        const m = path.getScreenCTM();
+        return [at.x * m.a + at.y * m.c + m.e, at.x * m.b + at.y * m.d + m.f];
+      })()`);
+      await p.click(...middle);
+      assert.ok(await p.waitFor('window.__openArtifactsWhiteboard.state().selection[0] === "a1"'), 'the arrow is selected');
+      const bar = `document.querySelector('[data-wb-bar="selection"]')`;
+      assert.ok(await p.waitFor(`${bar}?.querySelector('button')?.dataset.testid === 'wb-route'`), 'Arrow shape comes first on the bar');
+      assert.equal(await p.evaluate(`document.querySelector('[data-testid="wb-route"]').getAttribute('aria-label')`), 'Arrow shape: Elbow');
+      assert.equal(await p.evaluate(`[...${bar}.querySelectorAll('button')].filter(b => b.offsetParent).at(-1)?.dataset.testid`), 'wb-bar-comment', 'Comment is the last button');
+
+      const saved = () => JSON.parse(fs.readFileSync(path.join(routeRoot, 'db/elements/a1.json')));
+      const pick = async route => {
+        await clickOn(p, `document.querySelector('[data-testid="wb-route"]')`, 'Arrow shape');
+        const option = `document.querySelector('[data-testid="wb-route-${route}"]')`;
+        assert.ok(await p.waitFor(option), `Arrow shape offers ${route}`);
+        await clickOn(p, option, route);
+        assert.ok(await p.waitFor(`!${option}`), 'the choice closes the popover');
+      };
+      await pick('curved');
+      assert.ok(await until(() => saved().bow === -0.22 && saved().bends === undefined), 'Curved saves a bow and drops the bends');
+      assert.ok(await p.waitFor(`document.querySelector('[data-testid="wb-route"]').getAttribute('aria-label') === 'Arrow shape: Curved'`));
+      await pick('straight');
+      assert.ok(await until(() => saved().bow === 0), 'Straight saves a zero bow');
+      await pick('elbow');
+      assert.ok(await until(() => !('bow' in saved())), 'Elbow routes it again');
+      assert.deepEqual(p.problems, []);
+    } finally { await p.close(); }
+  });
+
   it('paints a flowing arrow in the PNG exactly like a still dashed one', { skip: noBrowser }, async () => {
     const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     try {
