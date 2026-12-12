@@ -1,13 +1,15 @@
 /**
- * The tool store: the active tool and the options new content gets (ink
- * color, pen width, arrow color, shape and weight, shape kind, note color).
- * Tools and the arrow's shape are per tab; the pen (ink, width, the arrow's
- * color and weight, one's own colors) is kept in this browser.
+ * The tool store: the active tool and the options new content gets (the
+ * drawing tools, arrow color, shape and weight, shape kind, note color).
+ * Tools, the pen in hand, the eraser's way and the arrow's shape are per
+ * tab; each pen's color and size, the arrow's color and weight and one's own
+ * colors are kept in this browser.
  */
 
 import { create } from 'zustand';
 import type { ArrowRoute, FillColor, HexColor, ImageElement, InkColor, NoteColor, ShapeKind, StickerDrawing } from '@openartifactsai/whiteboard-core';
 import { ARROW_STROKE, NEW_NOTE_TILT_RANGE, arrowRouteBow } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_PEN_KIT, withPen, withoutKitInk, type PenKit, type PenSlot } from '../lib/pen-kit.ts';
 import { loadPenPrefs, savePenPrefs, withOwnInk } from '../lib/pen-prefs.ts';
 import type { ToolName, ToolPick } from '../lib/tools.ts';
 
@@ -30,10 +32,8 @@ export interface ToolState {
   shapeKind: ShapeKind;
   /** The Shapes button's last pick (shape kind, arrow, table or section). */
   shapesPick: ToolPick;
-  /** Pen color: a named ink or a custom `#rrggbb`. */
-  ink: InkColor;
-  /** Width of new strokes, px. */
-  penWidth: number;
+  /** The drawing tools: the pen in hand, each pen's color and size, the eraser's way. */
+  kit: PenKit;
   /** Weight of new arrows, px (`undefined`: the arrows' default). */
   arrowWeight: number | undefined;
   /** Color of new arrows: a named ink or a custom `#rrggbb`. */
@@ -59,15 +59,17 @@ export interface ToolState {
   /** Takes the next note's tilt and draws a new one. */
   takeNoteTilt(): number;
   pick(pick: ToolPick, options?: { sticky?: boolean }): void;
-  setInk(ink: ToolState['ink']): void;
-  setPenWidth(width: number): void;
+  /** Replaces the drawing tools. */
+  setKit(kit: PenKit): void;
+  /** Takes up the drawing tools with `pen` in hand. */
+  pickPen(pen: PenSlot): void;
   /** Sets the weight of new arrows (the default weight is stored as none). */
   setArrowWeight(weight: number): void;
   setArrowInk(ink: InkColor): void;
   setArrowRoute(route: ArrowRoute): void;
   /** Keeps `hex` among one's own colors (last). */
   keepOwnInk(hex: HexColor): void;
-  /** A color gone from the board: the pen and the arrow holding it go back to the plain ink, and it leaves one's own colors. */
+  /** A color gone from the board: the pens holding it go back to their own colors, the arrow to the plain ink, and it leaves one's own colors. */
   forgetInk(hex: HexColor): void;
   setNoteColor(color: NoteColor): void;
   setShapeColor(color: FillColor): void;
@@ -104,8 +106,7 @@ export const useTool = create<ToolState>()((set, get) => ({
   tool: 'select',
   shapeKind: 'rect',
   shapesPick: { tool: 'shape', kind: 'rect' },
-  ink: pen.ink,
-  penWidth: pen.penWidth,
+  kit: { ...DEFAULT_PEN_KIT, color: pen.colors, size: pen.sizes, markers: pen.markers },
   arrowWeight: pen.arrowWeight,
   arrowInk: pen.arrowInk,
   arrowRoute: 'elbow',
@@ -129,15 +130,16 @@ export const useTool = create<ToolState>()((set, get) => ({
       next.shapeKind = pick.kind;
       next.shapesPick = pick;
     } else if (pick.tool === 'table' || pick.tool === 'container' || pick.tool === 'arrow') next.shapesPick = { tool: pick.tool };
+    if (pick.tool === 'pen' && pick.pen !== undefined) next.kit = withPen(get().kit, pick.pen);
     set(next);
   },
-  setInk(ink) {
-    set({ ink });
+  setKit(kit) {
+    if (kit === get().kit) return;
+    set({ kit });
     keepPen();
   },
-  setPenWidth(width) {
-    set({ penWidth: width });
-    keepPen();
+  pickPen(pen) {
+    get().pick({ tool: 'pen', pen });
   },
   setArrowWeight(weight) {
     set({ arrowWeight: weight === ARROW_STROKE.width ? undefined : weight });
@@ -155,8 +157,8 @@ export const useTool = create<ToolState>()((set, get) => ({
     keepPen();
   },
   forgetInk(hex) {
-    const { ink, arrowInk, ownInks } = get();
-    set({ ink: ink === hex ? 'ink' : ink, arrowInk: arrowInk === hex ? 'ink' : arrowInk, ownInks: ownInks.filter((entry) => entry !== hex) });
+    const { kit, arrowInk, ownInks } = get();
+    set({ kit: withoutKitInk(kit, hex), arrowInk: arrowInk === hex ? 'ink' : arrowInk, ownInks: ownInks.filter((entry) => entry !== hex) });
     keepPen();
   },
   setNoteColor(color) {
@@ -179,10 +181,10 @@ export const useTool = create<ToolState>()((set, get) => ({
   },
 }));
 
-/** Keeps the pen (ink, width, the arrow's color and weight, one's own colors) in this browser. */
+/** Keeps the pens (each one's color and size, the marker colors, the arrow's color and weight, one's own colors) in this browser. */
 function keepPen(): void {
-  const { ink, penWidth, arrowWeight, arrowInk, ownInks } = useTool.getState();
-  savePenPrefs({ ink, penWidth, arrowWeight, arrowInk, ownInks });
+  const { kit, arrowWeight, arrowInk, ownInks } = useTool.getState();
+  savePenPrefs({ colors: kit.color, sizes: kit.size, markers: kit.markers, arrowWeight, arrowInk, ownInks });
 }
 
 /** The weight field of a new arrow (none for the default weight). */

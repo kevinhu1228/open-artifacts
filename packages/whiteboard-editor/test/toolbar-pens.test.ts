@@ -62,18 +62,26 @@ describe('grid keys', () => {
 describe('the pen kept between visits', () => {
   it('stores only what differs from the defaults', () => {
     assert.equal(penPrefsText(DEFAULT_PEN_PREFS), null);
-    assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, ink: 'blue', penWidth: 8, arrowWeight: 4 }) ?? ''), { ink: 'blue', penPx: 8, arrowPx: 4 });
+    assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, colors: { ...DEFAULT_PEN_PREFS.colors, pen: 'blue' }, sizes: { ...DEFAULT_PEN_PREFS.sizes, marker: 2 }, arrowWeight: 4 }) ?? ''), { color: { pen: 'blue' }, size: { marker: 2 }, arrowPx: 4 });
     assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, arrowInk: 'green', ownInks: ['#a1b2c3'] }) ?? ''), { arrowInk: 'green', ownInks: ['#a1b2c3'] });
-    assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, penWidth: 2 }) ?? ''), { penPx: 2 });
+    assert.deepEqual(JSON.parse(penPrefsText({ ...DEFAULT_PEN_PREFS, markers: [{ color: '#123456', sheer: false }] }) ?? ''), { markers: [{ color: '#123456', sheer: false }] });
   });
 
   it('reads back what it stored, and the defaults for what it cannot read', () => {
-    assert.deepEqual(readPenPrefs(penPrefsText({ ...DEFAULT_PEN_PREFS, ink: '#A1B2C3', penWidth: 2, arrowWeight: 4 })), { ...DEFAULT_PEN_PREFS, ink: '#a1b2c3', penWidth: 2, arrowWeight: 4 });
+    const pens = { ...DEFAULT_PEN_PREFS, colors: { ...DEFAULT_PEN_PREFS.colors, pencil: '#a1b2c3' as const }, sizes: { ...DEFAULT_PEN_PREFS.sizes, eraser: 0 as const }, arrowWeight: 4 };
+    assert.deepEqual(readPenPrefs(penPrefsText(pens)), pens);
     assert.deepEqual(readPenPrefs(penPrefsText({ ...DEFAULT_PEN_PREFS, arrowInk: '#0000FF', ownInks: ['#111111', '#222222'] })), { ...DEFAULT_PEN_PREFS, arrowInk: '#0000ff', ownInks: ['#111111', '#222222'] });
     assert.deepEqual(readPenPrefs(null), DEFAULT_PEN_PREFS);
     assert.deepEqual(readPenPrefs('not json'), DEFAULT_PEN_PREFS);
     assert.deepEqual(readPenPrefs('[1]'), DEFAULT_PEN_PREFS);
-    assert.deepEqual(readPenPrefs(JSON.stringify({ ink: 'chartreuse', penPx: 0, arrowPx: 99, arrowInk: 7, ownInks: 'red' })), DEFAULT_PEN_PREFS);
+    assert.deepEqual(readPenPrefs(JSON.stringify({ ink: 'chartreuse', penPx: 0, arrowPx: 99, arrowInk: 7, ownInks: 'red', color: { pen: 3 }, size: { pen: 5 }, markers: 'x' })), DEFAULT_PEN_PREFS);
+  });
+
+  it('reads what was kept before each pen had its own color and size', () => {
+    const before = readPenPrefs(JSON.stringify({ ink: '#A1B2C3', penPx: 8, arrowPx: 4, arrowInk: 'green', ownInks: ['#111111'] }));
+    assert.deepEqual(before, { ...DEFAULT_PEN_PREFS, colors: { ...DEFAULT_PEN_PREFS.colors, pen: '#a1b2c3' }, arrowWeight: 4, arrowInk: 'green', ownInks: ['#111111'] });
+    assert.deepEqual(JSON.parse(penPrefsText(before) ?? ''), { color: { pen: '#a1b2c3' }, arrowPx: 4, arrowInk: 'green', ownInks: ['#111111'] });
+    assert.equal(readPenPrefs(JSON.stringify({ ink: 'blue', color: { pen: 'green' } })).colors.pen, 'green');
   });
 
   it('keeps the last three colors of one\u2019s own, each once', () => {

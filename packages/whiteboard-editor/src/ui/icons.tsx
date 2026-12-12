@@ -94,12 +94,3 @@ export function LineWeightIcon() {
     </svg>
   );
 }
-
-/** One line drawn at a pen width's weight (1px thin to 8px bold). */
-export function PenWidthIcon({ px }: { px: number }) {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" aria-hidden="true">
-      <path d="M3 8H13" strokeWidth={Math.min(4.5, px / 2 + 0.5)} />
-    </svg>
-  );
-}

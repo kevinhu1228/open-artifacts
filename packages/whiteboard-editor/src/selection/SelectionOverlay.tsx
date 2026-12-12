@@ -88,6 +88,7 @@ import { usePickedLayer, type PickedDrawingLayer } from '../services/drawing-lay
 import { layerCornerGesture, layerHandleCorners, layerPreviewSrc } from '../services/layer-place.ts';
 import { useLayerPreview } from '../state/layer-preview.ts';
 import { useDrawnPen } from '../elements/hooks.ts';
+import { BrushPaint } from '../elements/BrushPaint.tsx';
 import { usePickedScreenPart, type PickedScreenPart } from '../services/screen-parts.ts';
 import { layerFrameBox } from '../lib/layer-picking.ts';
 import { AreaMarquee } from './AreaMarquee.tsx';
@@ -327,6 +328,11 @@ function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairl
           <g className="wb-sel-draft" stroke={inkPaint(draft.color, scheme)} strokeWidth={draftLook.width}>
             <path d={draftLook.line} />
             {draftLook.head !== undefined ? <path d={draftLook.head} /> : null}
+          </g>
+        ) : null}
+        {ink?.brush !== undefined && ink.points !== undefined ? (
+          <g className="wb-sel-brush">
+            <BrushPaint stroke={{ points: ink.points, width: ink.width, color: ink.color, brush: ink.brush }} scheme={scheme} />
           </g>
         ) : null}
         {/* The pen preview: its `d` is written straight from the pen gesture (no render per sample). */}

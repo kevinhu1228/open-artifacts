@@ -1,59 +1,29 @@
 /**
- * The tray above the tool bar while the pen or the arrow is in hand, named
- * after it. The pen's: the ink color (Default, the nine tones and the
- * board's own colors, or a custom color of one's own); its four widths and a
- * custom one; a color added for everyone; and, when the board has colors of
- * its own, a button removing the one in hand. The arrow's: its shape, its
+ * The tray above the tool bar while the arrow is in hand: its shape, its
  * colors laid out (the palette, the board's colors, one's own recent ones)
- * with Any color, and its thickness.
+ * with Any color, and its thickness. The pen has the drawing tools
+ * (`PencilCase.tsx`).
  */
 
 import { Trash2 } from 'lucide-react';
-import { useMemo, useRef } from 'react';
-import { ARROW_ROUTES, ARROW_STROKE, MAX_ARROW_WEIGHT, MAX_PEN_WIDTH, isCustomInkColor, themedInkColor, toneInkFor, type ArrowRoute, type HexColor, type InkColor } from '@openartifactsai/whiteboard-core';
-import { ScrubNumberField, cn } from '@openartifactsai/ui';
-import { currentInkSwatch, inkCode } from '../lib/color-rows.ts';
-import { PEN_WIDTH_PRESETS } from '../lib/pen-prefs.ts';
+import { useMemo } from 'react';
+import { ARROW_ROUTES, ARROW_STROKE, MAX_ARROW_WEIGHT, isCustomInkColor, themedInkColor, toneInkFor, type ArrowRoute, type HexColor, type InkColor } from '@openartifactsai/whiteboard-core';
+import { ScrubNumberField } from '@openartifactsai/ui';
+import { inkCode } from '../lib/color-rows.ts';
 import { ANY_COLOR_LABEL, INK_COLOR_LABEL, REMOVE_INK_IDLE_LABEL, REMOVE_INK_IDLE_TIP, arrowInkOptions, removeInkLabel, removedInkMessage } from '../lib/draw-tray.ts';
 import { ARROW_ROUTE_LABELS, LINE_THICKNESS_LABEL } from '../services/actions.ts';
 import { announce } from '../services/announce.ts';
-import { addBoardInk, removeBoardInk } from '../services/commands.ts';
+import { removeBoardInk } from '../services/commands.ts';
 import { useBoard } from '../state/board.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { useTool } from '../state/tool.ts';
 import { AnyColor } from './AnyColor.tsx';
 import { ArrowRouteIcon } from './ArrowRouteIcon.tsx';
-import { ColorChip, ColorPopover, useInkSwatches } from './ColorPopover.tsx';
+import { ColorChip } from './ColorPopover.tsx';
 import { ChromeDivider, ChromePopover, ToolButton } from './chrome.tsx';
-import { LineWeightIcon, PenWidthIcon } from './icons.tsx';
+import { LineWeightIcon } from './icons.tsx';
 import { RadioOptions, type RadioOption } from './RadioOptions.tsx';
 import { Tray } from './Tray.tsx';
-
-/** Says a pen width ("2 pixels"). */
-function pixelsText(px: number): string {
-  return `${px.toLocaleString()} ${px === 1 ? 'pixel' : 'pixels'}`;
-}
-
-/** The pen's (or arrow's) ink: a chip opening the ink rows and a Custom page. */
-function InkChip() {
-  const ink = useTool((state) => state.ink);
-  const scheme = useColorScheme();
-  const rows = useInkSwatches(ink);
-  const setInk = (next: string) => useTool.getState().setInk(next as InkColor);
-  return (
-    <ColorPopover
-      label="Ink color"
-      side="top"
-      testid="wb-ink"
-      rows={rows}
-      current={currentInkSwatch(ink)}
-      paint={themedInkColor(ink, scheme)}
-      code={inkCode(ink)}
-      custom={{ start: inkCode(ink), onPick: (hex) => setInk(rows.find((row) => inkCode(row.name) === hex)?.name ?? hex) }}
-      onPick={(name) => setInk(toneInkFor(name))}
-    />
-  );
-}
 
 /** A thickness field, px. */
 function ThicknessInput({ value, max, onValue }: { value: number; max: number; onValue: (px: number) => void }) {
@@ -76,49 +46,19 @@ function ThicknessInput({ value, max, onValue }: { value: number; max: number; o
   );
 }
 
-/** A button opening a thickness field over the tray's end: "Line thickness", or "Custom thickness" (pressed when the width is not a preset). */
-function ThicknessButton({ value, max, onValue, custom }: { value: number; max: number; onValue: (px: number) => void; custom?: { picked: boolean } }) {
-  const label = custom === undefined ? LINE_THICKNESS_LABEL : 'Custom thickness';
-  const picked = custom?.picked === true;
+/** A button opening a thickness field over the tray's end. */
+function ThicknessButton({ value, max, onValue }: { value: number; max: number; onValue: (px: number) => void }) {
   return (
     <ChromePopover
       side="top"
       align="end"
-      label={label}
+      label={LINE_THICKNESS_LABEL}
       className="min-w-0 p-2"
       anchor={() => document.querySelector('.wb-tray')}
-      trigger={<ToolButton size="lg" label={label} pressed={picked || undefined} {...(picked ? { 'aria-description': pixelsText(value) } : {})} icon={<LineWeightIcon />} />}
+      trigger={<ToolButton size="lg" label={LINE_THICKNESS_LABEL} icon={<LineWeightIcon />} />}
     >
       <ThicknessInput value={value} max={max} onValue={onValue} />
     </ChromePopover>
-  );
-}
-
-/** The pen's widths: four presets, then a custom width. */
-function PenWidths() {
-  const width = useTool((state) => state.penWidth);
-  const setWidth = (px: number) => useTool.getState().setPenWidth(px);
-  return (
-    <>
-      <ChromeDivider />
-      <span className="flex items-center gap-0.5" data-wb-widths="">
-        <span role="radiogroup" aria-label={LINE_THICKNESS_LABEL} className="flex items-center gap-0.5">
-          {PEN_WIDTH_PRESETS.map((px) => (
-            <ToolButton
-              key={px}
-              size="lg"
-              role="radio"
-              aria-checked={width === px}
-              label={pixelsText(px)}
-              icon={<PenWidthIcon px={px} />}
-              className={cn(width === px && 'bg-chrome-pressed text-chrome-pressed-fg hover:bg-chrome-pressed')}
-              onClick={() => setWidth(px)}
-            />
-          ))}
-        </span>
-        <ThicknessButton value={width} max={MAX_PEN_WIDTH} onValue={setWidth} custom={{ picked: !PEN_WIDTH_PRESETS.includes(width) }} />
-      </span>
-    </>
   );
 }
 
@@ -141,7 +81,7 @@ function ArrowShapes() {
   return <RadioOptions label="Arrow shape" testid="wb-arrow-shape" options={ROUTE_OPTIONS} value={route} onChange={(next) => useTool.getState().setArrowRoute(next as ArrowRoute)} />;
 }
 
-/** Takes one of the board's colors off it, for everyone: the pen and the arrow holding it go back to the plain ink. */
+/** Takes one of the board's colors off it, for everyone: the pens and the arrow holding it go back to their own colors. */
 function removeArrowInk(hex: HexColor): void {
   const held = useTool.getState().arrowInk === hex;
   removeBoardInk(hex);
@@ -199,72 +139,14 @@ function ArrowInks() {
   );
 }
 
-/** Adds a color to the board's colors (for everyone) and takes it in hand. */
-function AddInkButton() {
-  const input = useRef<HTMLInputElement>(null);
+/** The arrow's tray. */
+export function DrawTray() {
   return (
-    <>
-      <ToolButton
-        size="lg"
-        label="Add a color for everyone"
-        icon={<span aria-hidden="true" className="block size-[18px] rounded-full bg-[conic-gradient(#e5484d,#f76b15,#e2a336,#30a46c,#0090ff,#8e4ec6,#e5484d)] ring-1 ring-inset ring-black/10" />}
-        onClick={() => input.current?.click()}
-      />
-      <input
-        ref={input}
-        type="color"
-        hidden
-        onChange={(event) => {
-          const color = event.target.value.toLowerCase() as HexColor;
-          addBoardInk(color);
-          useTool.getState().setInk(color);
-        }}
-      />
-    </>
-  );
-}
-
-/** Removes the board's color in hand, for everyone (disabled while the ink in hand is not one of them). */
-function RemoveInkButton({ tool }: { tool: 'pen' | 'arrow' }) {
-  const ink = useTool((state) => state.ink);
-  const added = useBoard((state) => state.board.content.inks);
-  if (added === undefined || added.length === 0) return null;
-  const removable = added.find((entry) => entry.color === ink)?.color;
-  return (
-    <ToolButton
-      size="lg"
-      label={removable !== undefined ? removeInkLabel(removable) : REMOVE_INK_IDLE_TIP}
-      icon={<Trash2 aria-hidden="true" />}
-      disabled={removable === undefined}
-      onClick={(event) => {
-        event.currentTarget.closest('.wb-tray')?.querySelector<HTMLElement>('button')?.focus();
-        if (removable === undefined) return;
-        removeBoardInk(removable);
-        useTool.getState().forgetInk(removable);
-        announce(removedInkMessage(removable, tool));
-      }}
-    />
-  );
-}
-
-/** The pen's or the arrow's tray. */
-export function DrawTray({ tool }: { tool: 'pen' | 'arrow' }) {
-  if (tool === 'arrow') {
-    return (
-      <Tray label="Arrow" opener="shapes">
-        <ArrowShapes />
-        <ChromeDivider />
-        <ArrowInks />
-        <ArrowWeight />
-      </Tray>
-    );
-  }
-  return (
-    <Tray label="Pen" opener="draw">
-      <InkChip />
-      <PenWidths />
-      <AddInkButton />
-      <RemoveInkButton tool={tool} />
+    <Tray label="Arrow" opener="shapes">
+      <ArrowShapes />
+      <ChromeDivider />
+      <ArrowInks />
+      <ArrowWeight />
     </Tray>
   );
 }

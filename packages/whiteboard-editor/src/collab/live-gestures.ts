@@ -446,7 +446,7 @@ function startTelling(room: RoomCapability): () => void {
     const look = useInteraction.getState().ink;
     const current = look ? begin('ink') : null;
     if (current === null || look === null) return;
-    current.ink = { color: look.color, width: look.width, points, ...(widths !== undefined ? { widths } : {}) };
+    current.ink = { color: look.color, width: look.width, points, ...(look.brush !== undefined ? { brush: look.brush } : widths !== undefined ? { widths } : {}) };
     current.dirty = true;
     schedule();
   });

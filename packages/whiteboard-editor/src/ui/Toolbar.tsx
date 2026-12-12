@@ -5,10 +5,12 @@
  * Draw, Shapes, Media, Stickers; the standalone comment toggle; and pinned at the right end,
  * past a divider, the "Ask <agent>" pill. A viewer gets Select and Hand only.
  *
- * Draw is the pen. Shapes remembers its last pick (a shape kind, the arrow,
- * the table); with a mouse it is split, its caret opening every choice, and
- * on a touch screen a tray above the bar offers them. While the pen or the
- * arrow is in hand a tray offers its ink and thickness. Text, Section, Note
+ * Draw takes up the drawing tools, its face the pen last in hand. Shapes
+ * remembers its last pick (a shape kind, the arrow, the table); with a mouse
+ * it is split, its caret opening every choice, and on a touch screen a tray
+ * above the bar offers them. While the pen is in hand the drawing tools' case
+ * stands above the bar; while the arrow is, a tray offers its shape, ink and
+ * thickness. Text, Section, Note
  * and Shapes can be dragged onto the board. Clicking the active tool again
  * puts it down.
  *
@@ -17,9 +19,11 @@
  * narrow touch screen the bar scrolls instead.
  */
 
-import { ChevronDown, Images, MessageCircle } from 'lucide-react';
+import { ChevronDown, Eraser, Highlighter, Images, MessageCircle, Paintbrush, PenLine, Pencil, Spline } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { shapesButtonTools, isApplePlatform, modKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
+import { shapesButtonTools, isApplePlatform, modKey, penShortcutKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
+import { CASE_LEAVE_MS, DRAW_DESCRIPTION, caseLeavesSlowly } from '../lib/pen-case.ts';
+import { SLOT_NAMES, type PenKit } from '../lib/pen-kit.ts';
 import { VIDEO_FILE_ACCEPT } from '../lib/media.ts';
 import { insertFiles } from '../services/files.ts';
 import { roomForNewItem } from '../services/room.ts';
@@ -30,9 +34,10 @@ import { maybeSession } from '../services/session.ts';
 import { useAsk } from '../state/ask.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
-import { useCoarsePointer, useNarrowTouch } from './hooks.ts';
+import { useCoarsePointer, useLingering, useMediaQuery, useNarrowTouch } from './hooks.ts';
 import { TOOL_ICONS } from './icons.tsx';
 import { DrawTray } from './DrawTray.tsx';
+import { PencilCase } from './PencilCase.tsx';
 import { focusTrayOnOpen } from './Tray.tsx';
 import { JumpBack } from './JumpChrome.tsx';
 import { ShapesButton, ShapesTray } from './ShapesChoices.tsx';
@@ -47,7 +52,7 @@ export const PICTURE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/s
 function pickFromButton(next: ToolPick): void {
   const state = useTool.getState();
   const shown = state.handOverride ? 'hand' : state.tool;
-  if (next.tool !== 'select' && next.tool === state.tool && next.tool === shown && (next.tool !== 'shape' || next.kind === state.shapeKind)) {
+  if (next.tool !== 'select' && next.tool === state.tool && next.tool === shown && (next.tool !== 'shape' || next.kind === state.shapeKind) && (next.pen === undefined || next.pen === state.kit.pen)) {
     state.pick({ tool: 'select' });
     return;
   }
@@ -60,13 +65,17 @@ export function BoardFoot() {
   const phone = useNarrowTouch();
   const touch = useCoarsePointer() || phone;
   const canEdit = maybeSession()?.canEdit ?? false;
-  const drawTool = canEdit && (tool === 'pen' || tool === 'arrow') ? tool : undefined;
+  const drawing = canEdit && tool === 'pen';
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const lingering = useLingering(drawing, CASE_LEAVE_MS);
+  const caseShown = drawing || (lingering && canEdit && caseLeavesSlowly(tool, reducedMotion));
   const trayShapes = canEdit && touch && shapesButtonTools(phone).includes(tool);
   return (
     <div className="wb-foot" data-wb-chrome="" data-wb-region="toolbar">
       <TipGroup>
         <JumpBack />
-        {drawTool !== undefined ? <DrawTray key={drawTool} tool={drawTool} /> : null}
+        {caseShown ? <PencilCase leaving={!drawing} /> : null}
+        {canEdit && tool === 'arrow' ? <DrawTray /> : null}
         {trayShapes ? <ShapesTray phone={phone} /> : null}
         <BoardToolbar touch={touch} phone={phone} />
       </TipGroup>
@@ -79,6 +88,7 @@ function BoardToolbar({ touch, phone }: { touch: boolean; phone: boolean }) {
   const tool = useTool((state) => state.tool);
   const handOverride = useTool((state) => state.handOverride);
   const commentMode = useTool((state) => state.commentMode);
+  const kit = useTool((state) => state.kit);
   const keysOn = usePreferences((state) => state.letterKeys);
   const agent = useAgent();
   const session = maybeSession();
@@ -142,15 +152,15 @@ function BoardToolbar({ touch, phone }: { touch: boolean; phone: boolean }) {
             />
             <ToolButton
               label="Draw"
-              tip="Draw: Pen"
+              tip={`Draw: ${SLOT_NAMES[kit.pen]}`}
               data-wb-opener="draw"
-              aria-description="Shows the ink colors and the thickness"
-              icon={<TOOL_ICONS.pen aria-hidden="true" />}
-              shortcut={toolShortcutKey('pen', keysOn)}
+              aria-description={DRAW_DESCRIPTION}
+              icon={<DrawFace kit={kit} holding={shown === 'pen'} />}
+              shortcut={penShortcutKey(kit.pen, keysOn)}
               pressed={shown === 'pen'}
               onClick={(event) => {
                 if (event.detail === 0 && shown !== 'pen') focusTrayOnOpen();
-                pickFromButton({ tool: 'pen' });
+                pickFromButton({ tool: 'pen', pen: kit.pen });
               }}
             />
             <ShapesButton touch={touch} phone={phone} shown={shown} onToggle={pickFromButton} />
@@ -180,6 +190,17 @@ function BoardToolbar({ touch, phone }: { touch: boolean; phone: boolean }) {
         </>
       ) : null}
     </FoldToolbar>
+  );
+}
+
+/** The Draw button's face: the pen last in hand (filled while it is in hand), the eraser by its way. */
+function DrawFace({ kit, holding }: { kit: PenKit; holding: boolean }) {
+  const face = kit.pen === 'eraser' ? (kit.rubs ? 'rub' : 'whole') : kit.pen;
+  const Icon = { pen: PenLine, pencil: Pencil, marker: Highlighter, highlighter: Highlighter, watercolor: Paintbrush, rub: Eraser, whole: Spline }[face];
+  return (
+    <span key={face} className="wb-case-face">
+      <Icon aria-hidden="true" {...(face === 'pen' && holding ? { fill: 'currentColor' } : {})} />
+    </span>
   );
 }
 

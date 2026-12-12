@@ -177,6 +177,8 @@ describe('keyboard shortcuts sheet', () => {
     assert.deepEqual(tools.find((each) => each.label === 'Rectangle')?.keys, ['R']);
     assert.deepEqual(tools.find((each) => each.label === 'Arrow')?.keys, ['L', '\u21e7L', 'X']);
     assert.deepEqual(tools.find((each) => each.label === 'Table')?.keys, ['\u21e7T']);
+    assert.deepEqual(tools.find((each) => each.label === 'Pen')?.keys, ['P', 'M', '\u21e7P']);
+    assert.deepEqual(tools.find((each) => each.label === 'Eraser')?.keys, ['W']);
   });
 
   it('leaves single keys out while they are off, and the Comment row shows the key that works then', () => {

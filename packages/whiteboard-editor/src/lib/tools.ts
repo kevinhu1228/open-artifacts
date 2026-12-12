@@ -6,14 +6,16 @@
 
 import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { SHAPE_KIND_LABELS, type ShapeKind } from '@openartifactsai/whiteboard-core';
+import { SLOT_NAMES, type PenSlot } from './pen-kit.ts';
 
 /** Every tool. `shape` carries a kind in {@link ToolPick}. */
 export type ToolName = 'select' | 'hand' | 'text' | 'note' | 'pen' | 'arrow' | 'sticker' | 'container' | 'shape' | 'table';
 
-/** A tool choice: a tool, plus the shape kind for `shape`. */
+/** A tool choice: a tool, plus the shape kind for `shape` and the pen in hand for `pen`. */
 export interface ToolPick {
   tool: ToolName;
   kind?: ShapeKind;
+  pen?: PenSlot;
 }
 
 /** A single-key tool shortcut. */
@@ -38,7 +40,7 @@ export const TOOL_SHORTCUTS: readonly ToolShortcut[] = [
   { key: 'H', tool: 'hand', label: 'Hand' },
   { key: 'T', tool: 'text', label: 'Text' },
   { key: 'S', tool: 'note', label: 'Note' },
-  { key: 'P', tool: 'pen', label: 'Pen' },
+  { key: 'P', tool: 'pen', pen: 'pen', label: 'Pen' },
   { key: 'E', tool: 'sticker', label: 'Sticker' },
   { key: 'A', tool: 'container', label: 'Section' },
   { key: 'R', tool: 'shape', kind: 'rect', label: SHAPE_KIND_LABELS.rect },
@@ -51,13 +53,19 @@ export const TOOL_SHORTCUTS: readonly ToolShortcut[] = [
   { key: 'X', tool: 'arrow', label: 'Arrow' },
   { key: 'F', tool: 'container', label: 'Section' },
   { key: 'shift+S', tool: 'container', label: 'Section' },
-  { key: 'M', tool: 'pen', label: 'Pen' },
-  { key: 'shift+P', tool: 'pen', label: 'Pen' },
+  { key: 'M', tool: 'pen', pen: 'pen', label: 'Pen' },
+  { key: 'shift+P', tool: 'pen', pen: 'pen', label: 'Pen' },
+  { key: 'W', tool: 'pen', pen: 'eraser', label: SLOT_NAMES.eraser },
 ];
 
 /** The shortcut shown for a tool (when single keys are on). */
 export function toolShortcutKey(tool: ToolName, keysOn: boolean, kind?: ShapeKind): string | undefined {
   return keysOn ? TOOL_SHORTCUTS.find((shortcut) => shortcut.tool === tool && shortcut.kind === kind)?.key : undefined;
+}
+
+/** The shortcut shown for a pen of the drawing tools (when single keys are on). */
+export function penShortcutKey(pen: PenSlot, keysOn: boolean): string | undefined {
+  return keysOn ? TOOL_SHORTCUTS.find((shortcut) => shortcut.tool === 'pen' && shortcut.pen === pen)?.key : undefined;
 }
 
 /** The tool a key press picks, if single keys are on and the viewer may use it. */

@@ -19,13 +19,26 @@ export function focusTrayOnOpen(): void {
   focusTrayUntil = performance.now() + FOCUS_TRAY_WITHIN_MS;
 }
 
+/** Whether a tray opening now is to take the focus (asked once). */
+export function trayTakesFocus(): boolean {
+  if (performance.now() > focusTrayUntil) return false;
+  focusTrayUntil = 0;
+  return true;
+}
+
+/** Puts the focus back on the tool bar button a tray belongs to; `false` when it is not there. */
+export function focusTrayOpener(opener: TrayOpener): boolean {
+  const button = document.querySelector<HTMLElement>(`.wb-fbar button[data-wb-opener="${opener}"], .wb-fbar [data-wb-opener="${opener}"] button`);
+  if (button === null) return false;
+  button.focus({ preventScroll: true });
+  return true;
+}
+
 /** A tray above the bar. */
 export function Tray({ label, opener, children }: { label: string; opener: TrayOpener; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (performance.now() > focusTrayUntil) return;
-    focusTrayUntil = 0;
-    ref.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    if (trayTakesFocus()) ref.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
   }, []);
   return (
     <Card
@@ -35,10 +48,7 @@ export function Tray({ label, opener, children }: { label: string; opener: TrayO
       className="wb-tray"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
-        const button = document.querySelector<HTMLElement>(`.wb-fbar button[data-wb-opener="${opener}"], .wb-fbar [data-wb-opener="${opener}"] button`);
-        if (button === null) return;
-        event.preventDefault();
-        button.focus();
+        if (focusTrayOpener(opener)) event.preventDefault();
       }}
     >
       {children}

@@ -10,12 +10,14 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { installRightDragPan } from '@openartifactsai/editor-kit';
 import { cameraLayerTransform, panBy } from '../lib/camera.ts';
+import { nibCursor } from '../lib/nib-cursor.ts';
 import { aimPress } from '../services/aim.ts';
 import { areaChoicePress } from '../services/commenting.ts';
 import { useCommentCursor } from '../collab/comment-cursor.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { useTheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
 import { resizeView, watchHeldPointers } from '../services/resize-view.ts';
@@ -255,6 +257,25 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
         else delete element.dataset.wbGrabbing;
       },
     });
+  }, []);
+
+  // The drawing tools' pointer: the nib in hand, as wide as it draws.
+  useEffect(() => {
+    const element = surface.current;
+    if (!element) return;
+    let shown = '';
+    const update = (): void => {
+      const { kit } = useTool.getState();
+      const next = nibCursor(kit, useCamera.getState().camera.zoom, useTheme.getState().scheme);
+      if (next === shown) return;
+      shown = next;
+      element.style.setProperty('--wb-nib-cursor', next);
+    };
+    update();
+    const stops = [useTool.subscribe((state, previous) => state.kit !== previous.kit && update()), useCamera.subscribe((state, previous) => state.camera.zoom !== previous.camera.zoom && update()), useTheme.subscribe(update)];
+    return () => {
+      for (const stop of stops) stop();
+    };
   }, []);
 
   // Pointer position for paste targets and cursor chat.

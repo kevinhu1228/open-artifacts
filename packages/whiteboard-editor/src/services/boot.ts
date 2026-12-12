@@ -39,6 +39,7 @@ import { startAgentTurn } from './agent-turn.ts';
 import { startChangedPages } from './changed-pages.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
+import { keepPensForTab } from './pen-session.ts';
 import { installRegions } from './regions.ts';
 import { installShortcutSheet } from './shortcut-sheet.ts';
 import { startSession } from './session.ts';
@@ -145,6 +146,7 @@ function startServices(stops: Array<() => void>): void {
   stops.push(watchAgent());
   stops.push(startSync({ announce }));
   stops.push(startBoardView());
+  stops.push(keepPensForTab(boardScope()));
   stops.push(startElementDeepLinks());
   stops.push(startCollab());
   stops.push(startEmbedBoard());

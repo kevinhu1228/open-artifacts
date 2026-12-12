@@ -5418,7 +5418,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  // Shapes holds the arrow and opens every shape from its caret; Draw is the pen, with a tray of inks and widths kept
+  // Shapes holds the arrow and opens every shape from its caret; Draw takes up the drawing tools, their sizes kept
   // in this browser (opened from the keyboard, the tray takes the focus); a tool dragged off the bar lands where it is
   // dropped; the agent's pictures are stickers; a narrow window folds the bar.
   describe('whiteboard polish: toolbar and pens', { skip: noBrowser }, () => {
@@ -5464,27 +5464,30 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
 
-    it('draws with the pen width picked in the tray and keeps it for the next visit', async () => {
+    it('draws with the size picked in the drawing tools and keeps it for the next visit', async () => {
       let p = await fresh();
       try {
         await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
         await p.evaluate(`document.querySelector('${tools} button[aria-label="Draw"]').focus()`);
         await p.press('Enter');
-        assert.ok(await p.waitFor(`document.querySelector('.wb-tray[aria-label="Pen"] [role="radio"]')`, 3000), 'the pen tray offers widths');
-        assert.ok(await p.waitFor(`document.activeElement?.closest('.wb-tray[aria-label="Pen"]') !== null`, 3000), 'Draw from the keyboard puts the focus in its tray');
-        await clickOn(p, `[...document.querySelectorAll('.wb-tray [role="radio"]')].at(-1)`);
-        assert.ok(await p.waitFor(`JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}').penPx === 8`, 3000), 'the width is kept');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-case [data-slot="pen"][aria-pressed="true"]')`, 3000), 'the drawing tools stand with the pen in hand');
+        assert.ok(await p.waitFor(`document.activeElement?.matches('.wb-case [data-slot="pen"]')`, 3000), 'Draw from the keyboard puts the focus on the pen in hand');
+        await p.press('Enter');
+        assert.ok(await p.waitFor(`document.activeElement?.closest('[role="radiogroup"][aria-label="Size"]') !== null && document.activeElement?.getAttribute('aria-label') === 'Medium'`, 3000), 'its options open on the size picked');
+        await clickOn(p, `document.querySelector('.wb-case [role="radiogroup"][aria-label="Size"] [aria-label="Thick"]')`);
+        assert.ok(await p.waitFor(`JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}').size?.pen === 2`, 3000), 'the size is kept');
         const before = stored().filter(el => el.type === 'stroke').length;
         const [x, y] = await centre(p, `document.querySelector('[data-testid="board-surface"]')`);
-        await mouse(p, 'mousePressed', x - 200, y + 120, 1);
-        for (let i = 1; i <= 8; i++) await mouse(p, 'mouseMoved', x - 200 + i * 12, y + 120 + (i % 2) * 6, 1);
-        await mouse(p, 'mouseReleased', x - 104, y + 120, 0);
+        await mouse(p, 'mousePressed', x - 200, y - 120, 1);
+        for (let i = 1; i <= 8; i++) await mouse(p, 'mouseMoved', x - 200 + i * 12, y - 120 + (i % 2) * 6, 1);
+        await mouse(p, 'mouseReleased', x - 104, y - 120, 0);
         assert.ok(await until(() => stored().filter(el => el.type === 'stroke').length === before + 1), 'the stroke was saved');
-        assert.equal(stored().find(el => el.type === 'stroke' && el.width === 8)?.width, 8, 'the stroke has the picked width');
+        assert.equal(stored().find(el => el.type === 'stroke' && el.width === 20)?.width, 20, 'the stroke has the picked size');
         await p.close();
         p = await fresh();
         await clickOn(p, `document.querySelector('${tools} button[aria-label="Draw"]')`);
-        assert.ok(await p.waitFor(`[...document.querySelectorAll('.wb-tray [role="radio"]')].at(-1)?.getAttribute('aria-checked') === 'true'`, 3000), 'the width is picked again');
+        await clickOn(p, `document.querySelector('.wb-case [data-slot="pen"]')`);
+        assert.ok(await p.waitFor(`document.querySelector('.wb-case [role="radiogroup"][aria-label="Size"] [aria-label="Thick"]')?.getAttribute('aria-checked') === 'true'`, 3000), 'the size is picked again');
         await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
@@ -8683,6 +8686,357 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const shown = await shellToasts(p);
         assert.equal(shown.placed, false, 'a design canvas placed the Shell\'s toasts');
         assert.ok(near(shown.box.right, width - 16) && near(shown.box.bottom, height - 16), `the Shell's toasts are at ${JSON.stringify(shown.box)} in a ${width} by ${height} window`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+  });
+
+  // The drawing tools: the case's pens and their options, colors and Any color, the wheel and the bracket keys, the
+  // single keys and the Draw button's face, brush strokes, mouse lines that swell, the eraser's two ways, what the tab
+  // and the browser keep, and a double click that does nothing while the pen is in hand.
+  describe('whiteboard draw tools: pencil case', { skip: noBrowser }, () => {
+    let board, boardUrl;
+    const tools = '[aria-label="Board tools"]';
+    const draw = `document.querySelector('${tools} button[aria-label="Draw"]')`;
+    const slot = name => `document.querySelector('.wb-case [data-slot="${name}"]')`;
+    const option = (group, name) => `document.querySelector('.wb-case [role="radiogroup"][aria-label="${group}"] [aria-label="${name}"]')`;
+    const kept = `JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}')`;
+    const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
+    const zoom = 'window.__openArtifactsWhiteboard.state().camera.zoom';
+    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) }));
+    const strokes = () => stored().filter(el => el.type === 'stroke');
+    const centre = (p, expression) => p.evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
+    const item = id => `document.querySelector('.wb-layer [data-wb-id="${id}"]')`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    /** Drags across the board from one point to another in `steps` moves, waiting `ms` between them. */
+    const drag = async (p, [x0, y0], [x1, y1], steps = 12, ms = 0) => {
+      await mouse(p, 'mouseMoved', x0, y0, 0);
+      await mouse(p, 'mousePressed', x0, y0, 1);
+      for (let i = 1; i <= steps; i++) {
+        await mouse(p, 'mouseMoved', x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, 1);
+        if (ms > 0) await new Promise(done => setTimeout(done, ms));
+      }
+      await mouse(p, 'mouseReleased', x1, y1, 0);
+    };
+    const fresh = async () => {
+      const p = await browser.load(boardUrl + '?open_artifacts_bench=1', { ready });
+      assert.ok(await p.waitFor(`${item('s1')} !== null && window.__openArtifactsWhiteboard !== undefined`, 10000));
+      return p;
+    };
+    /** Takes up the drawing tools with the mouse and waits for the case. */
+    const takeDraw = async p => {
+      await clickOn(p, draw);
+      assert.ok(await p.waitFor(`document.querySelector('.wb-case[aria-label="Drawing tools"] [aria-pressed="true"]') !== null`, 3000), 'the drawing tools stand above the bar');
+    };
+    const pickSlot = async (p, name) => {
+      await clickOn(p, slot(name));
+      assert.ok(await p.waitFor(`${slot(name)}?.getAttribute('aria-pressed') === 'true'`, 3000), `${name} is in hand`);
+    };
+    const openOptions = async p => {
+      await clickOn(p, `document.querySelector('.wb-case [aria-pressed="true"]')`);
+      assert.ok(await p.waitFor(`document.querySelector('.wb-case [aria-pressed="true"]')?.getAttribute('aria-expanded') === 'true'`, 3000), 'the options open');
+    };
+
+    before(async () => {
+      board = tmpDir('whiteboard-draw-tools');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+      const elements = {
+        s1: { type: 'stroke', x: -300, y: -40, points: [0, 0, 100, 0, 200, 0, 300, 0], color: 'ink', width: 6 },
+        s2: { type: 'stroke', x: -300, y: 60, points: [0, 0, 150, 0, 300, 0], color: 'blue', width: 6 },
+        n1: { type: 'note', x: 120, y: -80, w: 120, h: 80, color: 'yellow', text: 'One' },
+        n2: { type: 'note', x: 120, y: 120, w: 120, h: 80, color: 'green', text: 'Two' },
+        a1: { type: 'arrow', from: 'n1', to: 'n2', head: 'end', dash: false, color: 'ink' },
+      };
+      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Pencil case', order: Object.keys(elements) }));
+      fs.writeFileSync(path.join(board, 'db/board/inks.json'), JSON.stringify({ colors: { '3366cc': 1, 'aa5500': 2 } }));
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(board, 'db/elements', id + '.json'), JSON.stringify(el));
+      ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
+    });
+
+    after(async () => {
+      await run?.run(['stop', board]);
+    });
+
+    it('stands five pens in the case and opens the options of the one in hand from a second press', async () => {
+      const p = await fresh();
+      try {
+        assert.equal(await p.evaluate(`${draw}.getAttribute('aria-description')`), 'Shows the drawing tools');
+        await p.evaluate("location.hash = '#element=n2'; 1");
+        assert.ok(await p.waitFor(`!!document.querySelector('[data-wb-jump-back]')`, 5000), 'Back shows after a jump');
+        await takeDraw(p);
+        assert.deepEqual(await p.evaluate(`[...document.querySelectorAll('.wb-case [data-slot]')].map(b => b.getAttribute('aria-label'))`), ['Pen', 'Crayon', 'Marker', 'Brush', 'Eraser']);
+        const clear = `document.querySelector('[data-wb-jump-back]').getBoundingClientRect().bottom <= Math.min(...[...document.querySelectorAll('.wb-case-tool')].map(t => t.getBoundingClientRect().top))`;
+        assert.ok(await p.waitFor(clear, 3000), 'Back sits above the pens in hand');
+        const pen = slot('pen');
+        assert.equal(await p.evaluate(`${pen}.getAttribute('aria-expanded')`), 'false');
+        assert.equal(await p.evaluate(`document.getElementById(${pen}.getAttribute('aria-describedby'))?.textContent`), 'Press again for its options');
+        assert.equal(await p.evaluate(`${slot('pencil')}.hasAttribute('aria-expanded')`), false, 'only the pen in hand opens options');
+        await openOptions(p);
+        assert.equal(await p.evaluate(`document.getElementById(${pen}.getAttribute('aria-controls'))?.hasAttribute('inert')`), false, 'the options it controls are live');
+        assert.ok(await p.evaluate(`${option('Size', 'Medium')}?.getAttribute('aria-checked') === 'true'`), 'Medium is the size');
+        assert.ok(await p.evaluate(`document.querySelector('.wb-case [role="radiogroup"][aria-label="Color"]') !== null && document.querySelector('.wb-case [data-testid="wb-case-ink"]') !== null`), 'the colors and Any color are there');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`${pen}.getAttribute('aria-expanded') === 'false'`, 3000), 'Escape closes the options');
+        assert.ok(await p.evaluate(`document.querySelector('.wb-surface').classList.contains('wb-tool-pen')`), 'the pen stays in hand');
+        await pickSlot(p, 'pencil');
+        assert.equal(await p.evaluate(`${pen}.getAttribute('aria-pressed')`), 'false');
+        assert.ok(await p.waitFor(`${draw}.querySelector('.wb-case-face .lucide-pencil') !== null`, 3000), 'the Draw button shows the crayon');
+        await pickSlot(p, 'eraser');
+        await openOptions(p);
+        assert.ok(await p.evaluate(`${option('What it erases', 'Rub out')}?.getAttribute('aria-checked') === 'true'`), 'the eraser rubs out');
+        await clickOn(p, option('What it erases', 'Whole line'));
+        assert.ok(await p.waitFor(`[...document.querySelectorAll('.wb-case [role="radiogroup"][aria-label="Size"] [role="radio"]')].every(r => r.getAttribute('aria-checked') === 'false')`, 3000), 'no size while it takes whole lines');
+        await clickOn(p, option('Size', 'Thick'));
+        assert.ok(await p.waitFor(`${option('What it erases', 'Rub out')}?.getAttribute('aria-checked') === 'true'`, 3000), 'a size makes it rub out');
+        assert.ok(await p.waitFor(`${kept}.size?.eraser === 2`, 3000), 'the eraser size is kept');
+        await pickSlot(p, 'pen');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('steps the size with the wheel over the case, leaving the camera, and with the bracket keys', async () => {
+      const p = await fresh();
+      try {
+        await p.evaluate(`localStorage.setItem('open-artifacts-whiteboard-letter-keys', '1'); localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        await p.cdp('Page.reload', {});
+        assert.ok(await p.waitFor(`${item('s1')} !== null && window.__openArtifactsWhiteboard !== undefined`, 10000));
+        await takeDraw(p);
+        const before = await p.evaluate(zoom);
+        const [x, y] = await centre(p, `document.querySelector('.wb-case-box')`);
+        await p.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: y + 4, deltaX: 0, deltaY: -60 });
+        assert.ok(await p.waitFor(`${kept}.size?.pen === 2`, 3000), 'rolling up makes the pen thicker');
+        assert.ok(await p.waitFor(said('Thick'), 3000), 'it says the size');
+        assert.equal(await p.evaluate(zoom), before, 'the camera did not zoom');
+        await p.evaluate(`document.querySelector('[data-testid="board-surface"]').focus()`);
+        await p.press('[');
+        assert.ok(await p.waitFor(`${kept}.size?.pen === undefined`, 3000), '[ steps back to Medium');
+        await p.press('[');
+        assert.ok(await p.waitFor(`${kept}.size?.pen === 0 && ${said('Thin')}`, 3000), '[ steps to Thin and says so');
+        await p.press(']');
+        assert.ok(await p.waitFor(`${kept}.size?.pen === undefined`, 3000), '] steps thicker');
+        await p.press('w');
+        assert.ok(await p.waitFor(`${slot('eraser')}?.getAttribute('aria-pressed') === 'true'`, 3000), 'W takes the eraser');
+        await p.press('p');
+        assert.ok(await p.waitFor(`${slot('pen')}?.getAttribute('aria-pressed') === 'true'`, 3000), 'P takes the pen back from the eraser');
+        await p.press('x');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-case') === null && document.querySelector('.wb-tray[aria-label="Arrow"]') !== null`, 200), 'the arrow\u2019s tray takes the room at once');
+        await p.press('p');
+        assert.ok(await p.waitFor(`${slot('pen')}?.getAttribute('aria-pressed') === 'true'`, 3000), 'P takes the pen up again');
+        await p.press('p');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-surface').classList.contains('wb-tool-select')`, 3000), 'P again puts the pen down');
+        assert.ok(await p.waitFor(`document.querySelector('.wb-case') === null`, 3000), 'the case goes once its pens have dropped');
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-letter-keys'); localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('picks a color for the pen in hand, its own for each pen', async () => {
+      const p = await fresh();
+      try {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        await takeDraw(p);
+        await openOptions(p);
+        const shown = await p.evaluate(`document.querySelectorAll('.wb-case [role="radiogroup"][aria-label="Color"] [role="radio"]').length`);
+        const wide = await p.evaluate(`document.querySelector('.wb-case-box').getAttribute('data-line') === 'wide'`);
+        assert.equal(shown, wide ? 10 : 5, 'the whole palette when wide, five colors when short');
+        assert.equal(await p.evaluate(`document.querySelector('.wb-case-any').hasAttribute('data-worn')`), false, 'Any color is not worn while the color is laid out');
+        await clickOn(p, option('Color', 'Blue'));
+        assert.ok(await p.waitFor(`${kept}.color?.pen !== undefined`, 3000), 'the pen\u2019s color is kept');
+        await pickSlot(p, 'watercolor');
+        assert.equal(await p.evaluate(`${kept}.color?.watercolor`), undefined, 'the brush keeps its own color');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        await p.close();
+      }
+    });
+
+    it('removes one of the board\u2019s colors from the case and keeps a color of one\u2019s own', async () => {
+      const p = await fresh();
+      try {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        await takeDraw(p);
+        await openOptions(p);
+        const trash = `document.querySelector('.wb-case-options button[aria-label^="Remove color"], .wb-case-options button[aria-label="Pick a color you added to remove it"]')`;
+        assert.equal(await p.evaluate(`${trash}?.getAttribute('aria-label')`), 'Pick a color you added to remove it', 'the trash waits for a color the board added');
+        assert.equal(await p.evaluate(`${trash}.disabled`), true);
+        const any = `document.querySelector('.wb-case-any button[aria-label="Any color"]')`;
+        await clickOn(p, any);
+        const row = hex => `document.querySelector('[role="dialog"] [data-swatch="${hex}"]')`;
+        assert.ok(await p.waitFor(`${row('#3366cc')} !== null && ${row('#aa5500')} !== null`, 3000), 'Any color offers the board\u2019s colors');
+        await clickOn(p, row('#3366cc'));
+        assert.ok(await p.waitFor(`${kept}.color?.pen === '#3366cc'`, 3000), 'the pen takes the board\u2019s color');
+        assert.ok(await p.waitFor(`${trash}?.getAttribute('aria-label') === 'Remove color #3366CC for everyone' && !${trash}.disabled`, 3000), 'the trash names it');
+        assert.ok(await p.evaluate(`document.querySelector('.wb-case-any').hasAttribute('data-worn')`), 'Any color wears a color not laid out');
+        await clickOn(p, trash);
+        assert.ok(await p.waitFor(`document.activeElement === ${any}`, 3000), 'the focus goes to Any color');
+        assert.ok(await p.waitFor(said('Removed #3366CC from the board\u2019s colors. The pen is back to Default.'), 3000), 'it says so');
+        assert.ok(await p.waitFor(`${kept}.color?.pen === undefined`, 3000), 'the pen is back to its own color');
+        assert.ok(await until(() => !fs.readFileSync(path.join(board, 'db/board/inks.json'), 'utf8').includes('3366cc')), 'the board no longer has it');
+
+        await p.evaluate(`${any}.focus()`);
+        await p.press('Enter');
+        const tab = `[...document.querySelectorAll('[role="dialog"] [role="tab"]')].find(t => t.textContent === 'Custom')`;
+        assert.ok(await p.waitFor(`${tab} !== undefined`, 3000), 'Any color opens');
+        await clickOn(p, tab);
+        const field = `document.querySelector('[role="dialog"] input[aria-label="Color value"]')`;
+        assert.ok(await p.waitFor(`${field} !== null`, 3000));
+        await p.evaluate(`(() => { const f = ${field}; f.focus(); f.select(); })()`);
+        await p.type('#12ab34');
+        await p.press('Enter');
+        if (await p.evaluate(`!!${field}`)) await p.press('Escape');
+        assert.ok(await p.waitFor(`!${field}`, 3000), 'the picker closes');
+        assert.ok(await until(async () => (await p.evaluate(kept)).color?.pen === '#12ab34'), 'the pen takes the color');
+        assert.deepEqual((await p.evaluate(kept)).ownInks, ['#12ab34'], 'kept among one\u2019s own colors once the picker closes');
+        assert.ok(await p.evaluate(`document.querySelector('.wb-case-any').hasAttribute('data-worn')`));
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-pens')`);
+        await p.close();
+      }
+    });
+
+    it('draws a crayon stroke with its brush, no replay recipe and no widths', async () => {
+      const p = await fresh();
+      try {
+        await takeDraw(p);
+        await pickSlot(p, 'pencil');
+        const before = strokes().length;
+        const [x, y] = await centre(p, item('s1'));
+        await drag(p, [x - 80, y - 120], [x + 80, y - 90]);
+        assert.ok(await until(() => strokes().length === before + 1), 'the stroke was saved');
+        const drawn = strokes().find(el => el.brush === 'pencil');
+        assert.ok(drawn, 'the stroke carries its brush');
+        assert.equal(drawn.width, 14);
+        assert.equal(drawn.color, 'green');
+        assert.equal(drawn.wet, undefined, 'no replay recipe');
+        assert.equal(drawn.widths, undefined, 'no widths');
+        await p.press('z', mod);
+        assert.ok(await until(() => strokes().length === before), 'one undo takes it back');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('swells a mouse line with how it moves', async () => {
+      const p = await fresh();
+      try {
+        await takeDraw(p);
+        await pickSlot(p, 'pen');
+        const before = strokes().length;
+        const [x, y] = await centre(p, item('s1'));
+        await drag(p, [x - 120, y - 150], [x + 120, y - 130], 16, 8);
+        assert.ok(await until(() => strokes().length === before + 1), 'the stroke was saved');
+        const drawn = strokes().find(el => el.widths !== undefined && el.brush === undefined);
+        assert.ok(drawn, 'the line has widths');
+        assert.equal(drawn.widths.length, drawn.points.length / 2, 'one width per point');
+        assert.ok(/[^c]/.test(drawn.widths), 'not all of it is the plain width');
+        await p.press('z', mod);
+        assert.ok(await until(() => strokes().length === before));
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('takes whole lines and the arrows it passes with the eraser, in one step', async () => {
+      const p = await fresh();
+      try {
+        await takeDraw(p);
+        await pickSlot(p, 'eraser');
+        await openOptions(p);
+        await clickOn(p, option('What it erases', 'Whole line'));
+        await p.press('Escape');
+        const [sx, sy] = await centre(p, item('s2'));
+        const line = await p.evaluate(`(l => l && [l.x1, l.y1, l.x2, l.y2])(window.__openArtifactsWhiteboard.arrowLine('a1'))`);
+        assert.ok(line, 'the arrow is drawn');
+        const [ax, ay] = await centre(p, item('n1'));
+        const [, by] = await centre(p, item('n2'));
+        await drag(p, [sx, sy - 30], [sx, sy + 30], 6);
+        assert.ok(await until(() => !stored().some(el => el.id === 's2')), 'the line is gone');
+        assert.ok(await p.waitFor(said('deleted'), 3000), 'it says what went');
+        await drag(p, [ax - 40, (ay + by) / 2], [ax + 40, (ay + by) / 2], 8);
+        assert.ok(await until(() => !stored().some(el => el.id === 'a1')), 'the arrow it passed is gone');
+        assert.ok(stored().some(el => el.id === 'n1') && stored().some(el => el.id === 'n2'), 'the notes stay');
+        await p.press('z', mod);
+        await p.press('z', mod);
+        assert.ok(await until(() => stored().some(el => el.id === 's2') && stored().some(el => el.id === 'a1')), 'two undos bring both back');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('rubs out the part of a line the eraser passes, in one step', async () => {
+      const p = await fresh();
+      try {
+        await takeDraw(p);
+        await pickSlot(p, 'eraser');
+        await openOptions(p);
+        await clickOn(p, option('What it erases', 'Rub out'));
+        await p.press('Escape');
+        const before = strokes().length;
+        const original = stored().find(el => el.id === 's1');
+        const [x, y] = await centre(p, item('s1'));
+        await drag(p, [x - 40, y - 40], [x - 40, y + 40], 8);
+        assert.ok(await until(() => strokes().length === before + 1), 'the line is cut in two');
+        assert.ok(await p.waitFor(said('Rubbed out'), 3000), 'it says so');
+        const zoomNow = await p.evaluate(zoom);
+        const cutAt = -150 - 40 / zoomNow;
+        const span = el => { const xs = el.points.filter((_, i) => i % 2 === 0).map(x => el.x + x); return [Math.min(...xs), Math.max(...xs)]; };
+        const pieces = strokes().filter(el => el.id !== 's2' && el.color === 'ink' && el.width === 6);
+        assert.equal(pieces.length, 2, 'two pieces of the line');
+        for (const piece of pieces) {
+          const [left, right] = span(piece);
+          assert.ok(right < cutAt || left > cutAt, `no piece reaches over where the eraser passed: ${left}..${right} around ${cutAt}`);
+        }
+        const [keptLeft, keptRight] = span(stored().find(el => el.id === 's1'));
+        assert.ok(keptLeft > cutAt && Math.abs(keptRight) < 0.5, `the larger piece, right of the cut, keeps the line\u2019s id: ${keptLeft}..${keptRight}`);
+        await p.press('z', mod);
+        assert.ok(await until(() => strokes().length === before && JSON.stringify(stored().find(el => el.id === 's1')?.points) === JSON.stringify(original.points)), 'one undo puts the line back');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('keeps the pen in hand and the eraser\u2019s way for the tab across a reload', async () => {
+      const p = await fresh();
+      try {
+        await takeDraw(p);
+        await pickSlot(p, 'eraser');
+        await openOptions(p);
+        await clickOn(p, option('What it erases', 'Whole line'));
+        assert.ok(await p.waitFor(`Object.keys(sessionStorage).some(k => k.startsWith('wb-pens:') && JSON.parse(sessionStorage.getItem(k)).rubs === false)`, 3000), 'the tab keeps it');
+        await pickSlot(p, 'pencil');
+        const loaded = await p.evaluate('performance.timeOrigin');
+        await p.cdp('Page.reload', {});
+        assert.ok(await p.waitFor(`performance.timeOrigin !== ${loaded} && ${item('s1')} !== null`, 10000));
+        assert.ok(await p.waitFor(`${draw}.querySelector('.wb-case-face .lucide-pencil') !== null`, 3000), 'the Draw button still shows the crayon');
+        await takeDraw(p);
+        assert.equal(await p.evaluate(`${slot('pencil')}.getAttribute('aria-pressed')`), 'true', 'the crayon is in hand again');
+        await pickSlot(p, 'eraser');
+        await openOptions(p);
+        assert.ok(await p.evaluate(`${option('What it erases', 'Whole line')}?.getAttribute('aria-checked') === 'true'`), 'the eraser still takes whole lines');
+        await clickOn(p, option('What it erases', 'Rub out'));
+        await pickSlot(p, 'pen');
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
+    });
+
+    it('does nothing on a double click while the pen is in hand', async () => {
+      const p = await fresh();
+      try {
+        await takeDraw(p);
+        await pickSlot(p, 'pen');
+        const before = stored().filter(el => el.type !== 'stroke').length;
+        const [nx, ny] = await centre(p, item('n2'));
+        const twice = async (x, y) => {
+          for (const clickCount of [1, 2]) {
+            await p.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount });
+            await p.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount });
+          }
+        };
+        await twice(nx, ny);
+        await twice(nx + 220, ny);
+        await new Promise(done => setTimeout(done, 400));
+        assert.equal(await p.evaluate(`document.querySelector('.wb-layer [contenteditable="true"], .wb-layer textarea')`), null, 'nothing is being edited');
+        assert.ok(await p.evaluate(`document.querySelector('.wb-surface').classList.contains('wb-tool-pen')`), 'the pen stays in hand');
+        assert.equal(stored().filter(el => el.type !== 'stroke').length, before, 'no text or other item was added');
         assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });

@@ -97,6 +97,12 @@
   --wb-accent-text: #184f95;
   
   --wb-port: #827dbd;
+  --wb-pen-body: #fbfaf7;
+  --wb-pen-band: #e9e6df;
+  --wb-pen-edge: rgb(30 28 24 / 0.5);
+  --wb-pen-metal: #d9d7d0;
+  --wb-pen-wood: #efd6b0;
+  --wb-pen-rubber: #f4b3ae;
   --wb-side-l: env(safe-area-inset-left, 0px);
   --wb-side-r: env(safe-area-inset-right, 0px);
 }
@@ -110,6 +116,12 @@
     --wb-select-soft: rgb(96 165 250 / 0.16);
     --wb-accent-text: #8ab4f8;
     --wb-port: #a7a2e0;
+    --wb-pen-body: #6d6b66;
+    --wb-pen-band: #5c5a55;
+    --wb-pen-edge: rgb(0 0 0 / 0.55);
+    --wb-pen-metal: #b3b1aa;
+    --wb-pen-wood: #d8bb90;
+    --wb-pen-rubber: #e59a97;
   }
 }
 
@@ -121,6 +133,12 @@
   --wb-select-soft: rgb(96 165 250 / 0.16);
   --wb-accent-text: #8ab4f8;
   --wb-port: #a7a2e0;
+  --wb-pen-body: #6d6b66;
+  --wb-pen-band: #5c5a55;
+  --wb-pen-edge: rgb(0 0 0 / 0.55);
+  --wb-pen-metal: #b3b1aa;
+  --wb-pen-wood: #d8bb90;
+  --wb-pen-rubber: #e59a97;
 }
 
 html,
@@ -324,7 +342,7 @@ body {
   cursor: text;
 }
 .wb-surface.wb-tool-pen {
-  cursor: crosshair;
+  cursor: var(--wb-nib-cursor, crosshair);
 }
 .wb-surface.wb-tool-sticker {
   cursor: crosshair;
@@ -408,6 +426,263 @@ body {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+
+/*
+ * The drawing tools' case: a well the pens stand in (they rise out of its
+ * top, clipped at its floor), and under it a lip holding the pen's options,
+ * a sliver while they are shut. Sizes are in case units (--wb-case-u), a
+ * 400th of the case's width.
+ */
+.wb-tray.wb-case {
+  --wb-case-u: calc(min(400px, 100cqw - 32px) / 400);
+  display: block;
+  padding: 0;
+  overflow: visible;
+  opacity: 0;
+  transform-origin: 50% 100%;
+  animation: none;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .wb-tray.wb-case {
+    --wb-case-u: calc(min(366px, 100cqw - 32px) / 400);
+    padding: 0;
+  }
+}
+
+/* The pens stand up to 57 units above the case: the foot keeps that room, so what sits above it clears them. */
+.wb-foot > .wb-tray.wb-case {
+  margin-top: calc(var(--wb-case-u) * 57);
+}
+
+.wb-case-box {
+  position: relative;
+  width: calc(var(--wb-case-u) * 400);
+  height: calc(var(--wb-case-u) * 30 + var(--wb-case-lip, 12px));
+  border-radius: inherit;
+}
+
+.wb-case-box[data-line='wide'] {
+  width: 28rem;
+}
+
+@media (pointer: coarse) {
+  .wb-case-box[data-line='wide'] {
+    width: 32rem;
+  }
+}
+
+.wb-case-reach {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+}
+
+.wb-case-well,
+.wb-case-stand {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--wb-case-u) * 30);
+}
+
+.wb-case-well {
+  border-radius: inherit;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  background: var(--color-chrome-hover);
+}
+
+.wb-case-stand {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-evenly;
+  padding-inline: calc(var(--wb-case-u) * 10);
+  clip-path: inset(-150px -40px 0);
+}
+
+.wb-case-box[data-line='wide'] .wb-case-stand {
+  inset-inline: calc(50% - var(--wb-case-u) * 200);
+}
+
+.wb-case-box[data-busy] .wb-case-stand {
+  pointer-events: none;
+}
+
+.wb-case-slot {
+  position: relative;
+  display: block;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wb-case-slot:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px 1px;
+  border-radius: 8px;
+  outline: 2px solid var(--color-chrome-focus, var(--wb-select));
+}
+
+.wb-case-tool {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform-origin: 50% 68%;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.14));
+  pointer-events: none;
+}
+
+.wb-case-art {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  color: var(--wb-pen-rubber);
+}
+
+.wb-case-art :is(path, rect) {
+  transition: fill 0.28s, stroke 0.28s;
+}
+
+.wb-case-shade {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--wb-case-u) * 21);
+  height: calc(var(--wb-case-u) * 9);
+  background: linear-gradient(to top, rgb(0 0 0 / 0.1), transparent);
+  pointer-events: none;
+}
+
+.wb-case-lip {
+  position: absolute;
+  inset: calc(var(--wb-case-u) * 30) 0 0;
+  overflow: hidden;
+  border-top: 0.5px solid var(--color-chrome-line);
+}
+
+.wb-case-lip[data-shut] {
+  cursor: pointer;
+}
+
+.wb-case-options {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 4px;
+  padding: 4px;
+  opacity: 0;
+  translate: 0 6px;
+  transition: opacity 0.12s, translate 0.2s;
+}
+
+.wb-case-options:not([inert]) {
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity 0.26s 0.07s, translate 0.4s cubic-bezier(0.22, 1, 0.3, 1);
+}
+
+.wb-case-options [role='radiogroup'] {
+  justify-content: center;
+}
+
+.wb-case-box[data-line] .wb-case-options > * {
+  flex: none;
+}
+
+.wb-case-options [role='radiogroup'] {
+  gap: 0;
+}
+
+.wb-case-options button {
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: 0;
+  padding: 0;
+}
+
+.wb-case-options .wb-case-split {
+  margin-inline: 4px;
+}
+
+.wb-case-box[data-line='wide'] .wb-case-options {
+  gap: 0;
+}
+
+.wb-case-box[data-line='wide'] .wb-case-inks [role='radiogroup'] {
+  min-width: 17.5rem;
+  justify-content: space-between;
+}
+
+@media (pointer: coarse) {
+  .wb-case-options button {
+    width: 2rem;
+    height: 2rem;
+  }
+  .wb-case-box[data-line='wide'] .wb-case-inks [role='radiogroup'] {
+    min-width: 20rem;
+  }
+}
+
+@container wb (max-width: 22rem) {
+  .wb-case-options {
+    gap: 0;
+  }
+  .wb-case-options button {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  .wb-case-options .wb-case-split {
+    display: none;
+  }
+}
+
+.wb-case-any {
+  display: flex;
+}
+
+.wb-case-any[data-worn] button:not(:focus-visible) {
+  background: var(--color-chrome-pressed);
+  box-shadow: inset 0 0 0 1.5px var(--wb-select);
+}
+
+.wb-case-nib {
+  display: block;
+  box-sizing: border-box;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.18);
+  transition: background-color 0.26s;
+}
+
+.wb-case-face {
+  display: inline-flex;
+  animation: wb-case-face 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+@keyframes wb-case-face {
+  from {
+    opacity: 0;
+    scale: 0.6;
+    rotate: -14deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-case :is(.wb-case-options, .wb-case-art *),
+  .wb-case-face {
+    animation: none !important;
+    transition: none !important;
   }
 }
 

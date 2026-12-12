@@ -124,8 +124,8 @@ export interface ColorPopoverProps {
   mixed?: readonly (string | null)[];
   /** "None" first: whether it is current and what picking it does. */
   none?: { on: boolean; onPick: () => void } | undefined;
-  /** A Custom page: where it starts without a shared color, and what a picked color (`#rrggbb`) does. */
-  custom?: { start: string; onPick: (hex: string) => void } | undefined;
+  /** A Custom page: where it starts without a shared color, and what a picked color (`#rrggbb`) does (`live`: as it is dragged, not only once it is let go). */
+  custom?: { start: string; onPick: (hex: string) => void; live?: boolean } | undefined;
   onPick: (name: string) => void;
   /** The trigger's glyph in place of the chip. */
   glyph?: ReactNode;
@@ -134,11 +134,17 @@ export interface ColorPopoverProps {
   /** A full-width row (in another popover) instead of a toolbar button. */
   row?: boolean;
   testid?: string;
+  /** Told when the popover opens or closes. */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** A color control: a chip that opens the color column and, when custom colors can be set, a Custom page. */
-export function ColorPopover({ label, side, rows, current, paint, code, mixed, none, custom, onPick, glyph, below, row = false, testid }: ColorPopoverProps) {
-  const [open, setOpen] = useState(false);
+export function ColorPopover({ label, side, rows, current, paint, code, mixed, none, custom, onPick, glyph, below, row = false, testid, onOpenChange }: ColorPopoverProps) {
+  const [open, setShown] = useState(false);
+  const setOpen = (next: boolean): void => {
+    setShown(next);
+    onOpenChange?.(next);
+  };
   const [page, setPage] = useState<Page>('colors');
   const names = useMemo(() => shownColorNames(rows), [rows]);
   const tabbed = custom !== undefined && rows.length > 0;
@@ -215,7 +221,10 @@ export function ColorPopover({ label, side, rows, current, paint, code, mixed, n
         format="hex"
         alpha={false}
         recent={false}
-        onChange={() => undefined}
+        onChange={(value) => {
+          const hex = custom.live === true ? hexOf(value) : undefined;
+          if (hex !== undefined && hex !== code?.toLowerCase()) custom.onPick(hex);
+        }}
         onCommit={(value) => {
           const hex = hexOf(value);
           setPage('custom');

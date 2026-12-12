@@ -10,7 +10,7 @@
  */
 
 import { create } from 'zustand';
-import type { ArrowSide, ElementId, InkColor, SnapGuide } from '@openartifactsai/whiteboard-core';
+import type { ArrowSide, ElementId, InkColor, SnapGuide, StrokeBrush } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 
 /** A transform the selection is going through. */
@@ -37,11 +37,13 @@ export interface GuideLine extends SnapGuide {
   to: number;
 }
 
-/** How the pen stroke being drawn looks. */
+/** How the pen stroke being drawn looks. A brush's stroke is drawn from its points (board units) as they grow. */
 export interface InkLook {
   color: InkColor;
   width: number;
   filled?: boolean;
+  brush?: StrokeBrush;
+  points?: readonly number[];
 }
 
 /** The interaction store's state. */

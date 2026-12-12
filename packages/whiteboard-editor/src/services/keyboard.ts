@@ -72,6 +72,7 @@ import { commentModeLeftOnPurpose, markCommentModeLeaving, useTool } from '../st
 import { hitContext } from '../tools/hit.ts';
 import { boardSnaps, createNoteAt, createShapeAt, createTableAt, createTextAt, newItemBox, placeElement } from '../tools/place.ts';
 import { snappedNoteCenter } from '../tools/snap.ts';
+import { stepPenSize } from '../tools/pen.ts';
 import { placeSticker } from '../tools/sticker.ts';
 import {
   alignSelectionTo,
@@ -272,6 +273,17 @@ export function nextInReadingOrder(order: readonly ElementId[], selected: readon
   if (positions.length === 0) return backwards ? order.at(-1) : order[0];
   const from = backwards ? Math.min(...positions) : Math.max(...positions);
   return order[from + (backwards ? -1 : 1)];
+}
+
+/**
+ * The size step a bracket typed on its own (`]` thicker, `[` thinner, the
+ * keys that bring a selection forward or back) asks of the pen in hand
+ * while single keys are on; `0` for any other key or a layer shortcut.
+ */
+export function penSizeKeyStep(event: Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>, keysOn: boolean, apple: boolean = isApplePlatform()): 1 | -1 | 0 {
+  const bare = layerOrderShortcutOf(event, keysOn, apple);
+  if (bare === undefined || layerOrderShortcutOf(event, false, apple) !== undefined) return 0;
+  return bare === 'front' ? 1 : -1;
 }
 
 /** True when a DOM node takes typing (its keys belong to the text, not the board). */
@@ -909,6 +921,12 @@ export function installKeyboard(): () => void {
       arrangeSelection(layer);
       return;
     }
+    const penStep = penSizeKeyStep(event, keysOn);
+    if (penStep !== 0 && selection.ids.length === 0 && useTool.getState().tool === 'pen' && !useTool.getState().commentMode) {
+      run();
+      if (!event.repeat) stepPenSize(penStep);
+      return;
+    }
     const zoom = zoomKeyCommand(event, keysOn, pageZooms());
     if (zoom) {
       run();
@@ -1020,14 +1038,15 @@ export function installKeyboard(): () => void {
     if (shortcut) {
       run();
       const tool = useTool.getState();
-      const same = tool.tool === shortcut.tool && (shortcut.tool !== 'shape' || shortcut.kind === undefined || shortcut.kind === tool.shapeKind);
+      const same =
+        tool.tool === shortcut.tool && (shortcut.tool !== 'shape' || shortcut.kind === undefined || shortcut.kind === tool.shapeKind) && (shortcut.pen === undefined || shortcut.pen === tool.kit.pen);
       if (same && shortcut.tool !== 'select') {
         tool.pick({ tool: 'select' });
         announce(afterMoveCanceled(toolNameMessage('Select')));
         return;
       }
       if (shortcut.tool === 'sticker') tool.armSticker(tool.sticker);
-      else tool.pick(shortcut.kind !== undefined ? { tool: shortcut.tool, kind: shortcut.kind } : { tool: shortcut.tool });
+      else tool.pick(shortcut.kind !== undefined ? { tool: shortcut.tool, kind: shortcut.kind } : shortcut.pen !== undefined ? { tool: shortcut.tool, pen: shortcut.pen } : { tool: shortcut.tool });
       announce(afterMoveCanceled(toolNameMessage(shortcut.label)));
     }
   };
