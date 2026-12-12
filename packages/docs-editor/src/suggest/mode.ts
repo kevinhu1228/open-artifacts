@@ -4,6 +4,7 @@
  * The page also keeps the suggestions it started, so their cards are the person's before the tab is read again.
  */
 import { announce } from '@openartifactsai/editor-kit';
+import type { DocState } from '@openartifactsai/docs-core';
 import { create } from 'zustand';
 import { getDocs, useDocs } from '../app/store.ts';
 
@@ -105,3 +106,10 @@ export function newSuggestionId(): string {
 
 /** Whether this page started the suggestion (its record may not name the person until the tab is read again). */
 export const startedHere = (id: string): boolean => started.has(id);
+
+/** Whether suggestion `id` is the person\u2019s own: started on this page, or theirs and not made by their agent. */
+export function mineIn(shadow: Pick<DocState, 'suggestions'>, me: string | null, id: string): boolean {
+  if (startedHere(id)) return true;
+  const info = shadow.suggestions?.[id];
+  return !!me && !!info && info.by === me && info.via !== 'agent';
+}

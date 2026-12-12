@@ -10,7 +10,7 @@
  * Every plan is worked out before anything is written, so a refusal changes nothing. What the model can't hold as a
  * suggestion yet (a list item split in two, tables, new pictures) is refused with a line to show.
  */
-import { type Block, type DocState, type Inline, type Proposal, findBlock, isText, walk } from '@openartifactsai/docs-core';
+import { type Block, type DocState, type Inline, type Proposal, findBlock, isText, suggestionAsOf, walk } from '@openartifactsai/docs-core';
 import type { Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
 import type { EditorState, Transaction } from 'prosemirror-state';
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from 'prosemirror-transform';
@@ -68,7 +68,7 @@ export interface PlanContext {
 export type Caret = { bid: string; after: string | null } | { near: number; bias: -1 | 1 } | { stay: true };
 
 export type Plan =
-  | { kind: 'write'; ops: Json[]; id: string; caret: Caret }
+  | { kind: 'write'; ops: Json[]; id: string; caret: Caret; rejected?: string[] }
   | { kind: 'move'; caret: Caret }
   | { kind: 'refuse'; why: string };
 
@@ -417,7 +417,10 @@ export function planFormat(ctx: PlanContext, ranges: ReadonlyArray<readonly [num
     }
   if (!runs.length) return refuse(REFUSALS.notYet);
   const words = runs.flatMap(({ block, first, last }) => block.inline!.slice(first, last + 1));
-  if (runs.some(({ block }) => closedBlock(ctx, block)) || foreign(ctx, words)) return refuse(REFUSALS.peer);
+  // Someone else's format suggestion on these words gives way: it is rejected in the same write, before this one.
+  const theirLook = (item: Inline) => !!item.suggest && item.suggest.op.startsWith('fmt:') && !ctx.mine(item.suggest.id);
+  const rejected = [...new Set(words.filter(theirLook).map(item => item.suggest!.id))];
+  if (runs.some(({ block }) => closedBlock(ctx, block)) || foreign(ctx, words.filter(item => !theirLook(item)))) return refuse(REFUSALS.peer);
   // The person's format change on these words, else their suggestion the words or blocks are part of (words they
   // added take the look at once), else a new one.
   const id =
@@ -425,14 +428,16 @@ export function planFormat(ctx: PlanContext, ranges: ReadonlyArray<readonly [num
     words.map(item => ownOf(ctx, item.suggest)).find(Boolean) ??
     runs.map(({ block }) => ownBlock(ctx, block)).find(Boolean) ??
     ctx.fresh();
-  const ops = runs.map(({ block, first, last }) => ({
-    op: 'format',
-    target: chars(block.inline![first]!.id, block.inline![last]!.id),
-    ...(add.length ? { add } : {}),
-    ...(remove.length ? { remove } : {}),
-    suggest: id,
-  }));
-  return { kind: 'write', ops, id, caret: { stay: true } };
+  const ops: Json[] = rejected.map(other => ({ op: 'decide', suggestId: other, verdict: 'reject', asOf: suggestionAsOf(ctx.shadow.blocks, other) }));
+  for (const { block, first, last } of runs)
+    ops.push({
+      op: 'format',
+      target: chars(block.inline![first]!.id, block.inline![last]!.id),
+      ...(add.length ? { add } : {}),
+      ...(remove.length ? { remove } : {}),
+      suggest: id,
+    });
+  return { kind: 'write', ops, id, caret: { stay: true }, ...(rejected.length ? { rejected } : {}) };
 }
 
 // ---- what the page pastes, and edits it didn't make itself ------------------------------------------------------

@@ -1125,6 +1125,495 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('a change to the text that no one typed is not saved and the text is drawn again, formatting added that way shows only here, typing still saves, and a tool that keeps rewriting a line is let through', T, async () => {
+    const root = path.join(tmpDir('docs-outside'), 'outside');
+    const source = path.join(tmpDir('docs-outside-src'), 'outside.md');
+    fs.writeFileSync(source, '# Outside\n\nWe start here.\n\n## Goals\n\n- One\n- Two\n\nThe last line.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Outside'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    const browser = await launch();
+    const inFrame = body => `(document => ${body})(document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument)`;
+    const notice = inFrame(`document.querySelector('[data-suggest-notice]')?.textContent ?? ''`);
+    const toasts = `[...document.querySelectorAll('[data-toast]')].map(item => item.textContent).join(' | ')`;
+    const quiet = () => new Promise(resolve => setTimeout(resolve, 1800));
+    // Other software changing the text in the page: the text node of a block, as an extension would.
+    const rewrite = (from, to) => page.evaluate(inFrame(`(() => {
+      const block = [...document.querySelectorAll('.doc-text p, .doc-text h1, .doc-text h2')].find(node => node.textContent === ${JSON.stringify(from)});
+      const text = block && [...block.childNodes].find(node => node.nodeType === 3);
+      if (!text) return false;
+      text.data = ${JSON.stringify(to)};
+      return true;
+    })()`));
+    const shows = text => page.waitFor(inFrame(`[...document.querySelectorAll('.doc-text p, .doc-text h1, .doc-text h2')].some(node => node.textContent === ${JSON.stringify(text)})`), 5000);
+    let page;
+    try {
+      page = await browser.load(url, { ready: textIn('The last line.'), ignore: [/\/favicon\.ico$/] });
+      await quiet();
+      assert.ok(await rewrite('One', 'Uno'), 'nothing to rewrite');
+      assert.ok(await shows('One'), 'the text was not drawn again');
+      assert.ok(await page.waitFor(`(${notice}).includes('Something on this page, such as a browser extension, changed this document. That change wasn')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      assert.ok(await page.waitFor(inFrame(`(${toasts}).includes('A change made by other software on this page was not kept')`), 5000), `no toast: ${await page.evaluate(inFrame(toasts))}`);
+      assert.match(await onDisk(), /- One\n/);
+
+      // Formatting added the same way: shown on this screen, not saved.
+      await quiet();
+      assert.ok(await page.evaluate(inFrame(`(() => {
+        const block = [...document.querySelectorAll('.doc-text p')].find(node => node.textContent === 'Two');
+        const text = block?.firstChild;
+        if (!text || text.nodeType !== 3) return false;
+        const bold = document.createElement('strong');
+        text.replaceWith(bold);
+        bold.append(text);
+        return true;
+      })()`)));
+      assert.ok(await page.waitFor(`(${notice}).includes('Something on this page added formatting. It shows only on your screen')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      assert.ok(await page.waitFor(inFrame(`[...document.querySelectorAll('.doc-text p')].some(node => node.textContent === 'Two' && !!node.querySelector('strong'))`), 5000), 'the formatting is not shown');
+      await new Promise(resolve => setTimeout(resolve, 800));
+      assert.doesNotMatch(await onDisk(), /\*\*Two\*\*/);
+
+      // The person's own typing, plain and through an input method, still saves.
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(node => node.textContent === 'We start here.')`);
+      await page.press('End');
+      await page.type(' Typed');
+      await page.typeIme(' ime');
+      assert.ok(await until(async () => (await onDisk()).includes('We start here. Typed ime'), 8000), `typing was not saved: ${await onDisk()}`);
+
+      // A tool editing another line through the page's own editing commands (an input event with no typing behind it),
+      // after the person has typed: two edits in a row are kept, the third waits, and the page says so.
+      const scriptEdit = (from, to) => page.evaluate(inFrame(`(() => {
+        const block = [...document.querySelectorAll('.doc-text h1')].find(node => node.textContent === ${JSON.stringify(from)});
+        const text = block && [...block.childNodes].find(node => node.nodeType === 3);
+        if (!text) return false;
+        // As a writing helper does: select the words, put its own in, and give the person their cursor back.
+        const selection = document.getSelection();
+        const theirs = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const done = document.execCommand('insertText', false, ${JSON.stringify(to)});
+        selection.removeAllRanges();
+        if (theirs) selection.addRange(theirs);
+        return done;
+      })()`));
+      const long = n => [
+        'Rewritten once by a helper on this page, with far more than a word or two changed in it',
+        'Another wording from the same helper, again long enough to be more than a small fix here!',
+        'Yet a third version, which the page should hold back because the helper is going too fast?',
+      ][n - 1];
+      assert.ok(await scriptEdit('Outside', long(1)));
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.ok(await scriptEdit(long(1), long(2)));
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.ok(await scriptEdit(long(2), long(3)));
+      assert.ok(await shows(long(2)), 'the third change was not drawn back');
+      assert.ok(await page.waitFor(`(${notice}).includes('A browser extension made several changes to this document in quick succession')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      assert.ok(await until(async () => (await onDisk()).includes(long(2)), 8000), `the kept changes were not saved: ${await onDisk()}`);
+      assert.ok(!(await onDisk()).includes(long(3)), 'the third change was saved');
+
+      // Two more lines changed by it: the page says a tool keeps changing the document.
+      await quiet();
+      assert.ok(await rewrite('Goals', 'Aims'));
+      assert.ok(await shows('Goals'));
+      await quiet();
+      assert.ok(await rewrite('The last line.', 'The final line.'));
+      assert.ok(await shows('The last line.'));
+      assert.ok(await page.waitFor(`(${notice}).includes('Those changes weren')`, 6000), `no sentence: ${await page.evaluate(notice)}`);
+
+      // The same line rewritten again and again: the third time the page stops fighting, and the next change is kept.
+      assert.ok(await rewrite('One', 'Uno'));
+      assert.ok(await shows('One'));
+      assert.ok(await rewrite('One', 'Uno'));
+      assert.ok(await page.waitFor(`(${notice}).includes('is changing this document. Its changes may now be saved.')`, 5000), `no sentence: ${await page.evaluate(notice)}`);
+      assert.ok(await shows('One'));
+      assert.ok(await rewrite('One', 'Uno'));
+      assert.ok(await until(async () => /- Uno\n/.test(await onDisk()), 8000), `the change let through was not saved: ${await onDisk()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a letter typed over a selection running into a suggested line replaces only the part outside it, and words typed into the agent’s suggestion that go when it is withdrawn are said to have gone', T, async () => {
+    const root = path.join(tmpDir('docs-cross'), 'cross');
+    const source = path.join(tmpDir('docs-cross-src'), 'cross.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\nThe last line.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const line = await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: 'A suggested line here.' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    const openIds = async () => {
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      return (Array.isArray(listed) ? listed : listed.suggestions ?? []).map(one => one.id ?? one.suggestId);
+    };
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const notices = async () => (await page.evaluateAll(notice)).filter(Boolean).join(' ');
+    const paragraphs = async () => (await page.evaluateAll(`[...document.querySelectorAll('.doc-text p')].map(p => p.textContent)`)).find(list => list?.length) ?? [];
+    let page;
+    try {
+      page = await browser.load(url, { ready: `[...document.querySelectorAll('.doc-text p')].some(p => p.textContent.includes('suggested'))`, ignore: [/\/favicon\.ico$/] });
+      assert.ok((await page.evaluateAll(`(() => {
+        const ps = [...document.querySelectorAll('.doc-text p')];
+        const find = word => { for (const p of ps) { const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const at = n.data.indexOf(word); if (at >= 0) return [n, at]; } } return null; };
+        const a = find('last'), b = find('suggested');
+        if (!a || !b) return null;
+        ps[0].closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(a[0], a[1] + 2, b[0], b[1] + 3);
+        return true;
+      })()`)).includes(true), 'no selection');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.type('X');
+      assert.ok(await until(async () => (await paragraphs()).includes('The laX'), 5000), `not typed over the part outside: ${JSON.stringify(await paragraphs())}`);
+      assert.ok((await paragraphs()).includes('A suggested line here.'), 'the suggested line changed');
+      assert.ok(await until(async () => /The laX/.test(await onDisk()), 8000), `not saved: ${await onDisk()}`);
+      assert.ok((await openIds()).includes(line.suggestId), 'the suggested line is no longer open');
+      assert.equal(await notices(), '');
+
+      // Letters typed into the agent's replacement go with it when the agent withdraws it, and the page says so.
+      const made = await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Friday' } }] })]);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text ins[data-suggest-id]')].some(n => n.textContent.includes('Friday'))`, 8000), 'the replacement is not shown');
+      assert.ok((await page.evaluateAll(`(() => {
+        const ins = [...document.querySelectorAll('.doc-text ins[data-suggest-id]')].find(n => n.textContent.includes('Friday'));
+        const text = ins && document.createTreeWalker(ins, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        ins.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(text, 3, text, 3);
+        return true;
+      })()`)).includes(true), 'no caret in the replacement');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.type('zz');
+      assert.ok(await until(async () => /Frizzday/.test(await onDisk()), 8000), `the letters did not join the suggestion: ${await onDisk()}`);
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      const asOf = (Array.isArray(listed) ? listed : listed.suggestions ?? []).find(one => (one.id ?? one.suggestId) === made.suggestId)?.asOf;
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'decide', suggestId: made.suggestId, verdict: 'withdraw', asOf }] })]);
+      assert.ok(await until(async () => (await notices()).includes('Text you added to someone else’s suggestion was removed with it.'), 8000), `not said: ${await notices()}`);
+      assert.doesNotMatch(await onDisk(), /zz/);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a letter typed over a selection running across a table into a suggested line goes in at the cursor, and the page says so', T, async () => {
+    const root = path.join(tmpDir('docs-cross-table'), 'cross');
+    const source = path.join(tmpDir('docs-cross-table-src'), 'cross.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\n| Day | Room |\n| --- | --- |\n| Mon | 4 |\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const line = await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'insert', target: { kind: 'root' }, source: { markdown: 'A suggested line here.' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    try {
+      const page = await browser.load(url, { ready: `[...document.querySelectorAll('.doc-text p')].some(p => p.textContent.includes('suggested'))`, ignore: [/\/favicon\.ico$/] });
+      const select = () => page.evaluateAll(`(() => {
+        const ps = [...document.querySelectorAll('.doc-text p')];
+        const find = word => { for (const p of ps) { const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const at = n.data.indexOf(word); if (at >= 0) return [n, at]; } } return null; };
+        const a = find('Monday'), b = find('suggested');
+        if (!a || !b) return null;
+        ps[0].closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(a[0], a[1] + 2, b[0], b[1] + 3);
+        return true;
+      })()`);
+      assert.ok(
+        await until(async () => {
+          if (!(await select()).includes(true)) return false;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          return (await page.evaluateAll(`String(document.getSelection())`)).some(text => text.includes('nday') && text.includes('sug'));
+        }, 8000),
+        'no selection',
+      );
+      await page.type('X');
+      assert.ok(await until(async () => /We meet on MoXnday\./.test(await onDisk()), 8000), `not typed at the cursor: ${await onDisk()}`);
+      assert.match(await onDisk(), /<table id=/);
+      assert.ok(
+        await until(async () => (await page.evaluateAll(notice)).some(text => text.startsWith('That selection crossed a pending suggestion, so it wasn’t replaced.')), 5000),
+        `not said: ${await page.evaluateAll(notice)}`,
+      );
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      assert.ok((Array.isArray(listed) ? listed : listed.suggestions ?? []).some(one => (one.id ?? one.suggestId) === line.suggestId), 'the suggested line is no longer open');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('accepting the deletion of a struck line someone wrote in since keeps the line, and the page says so', T, async () => {
+    const root = path.join(tmpDir('docs-struck-written'), 'struck');
+    const source = path.join(tmpDir('docs-struck-written-src'), 'struck.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\nThe room is booked.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    // Someone else suggested deleting the last line whole.
+    const file = fs.readdirSync(path.join(root, 'doc/tabs')).map(name => path.join(root, 'doc/tabs', name)).find(name => name.endsWith('.json'));
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const line = disk.blocks[2];
+    line.suggest = { id: 'sg_pat_del', op: 'del' };
+    for (const item of line.inline) item.suggest = { id: 'sg_pat_del', op: 'del' };
+    disk.suggestions = { sg_pat_del: { by: 'pat', at: new Date().toISOString() } };
+    fs.writeFileSync(file, JSON.stringify(disk, null, 2));
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: `document.querySelectorAll('[data-suggest-card]').length === 1`, ignore: [/\/favicon\.ico$/] });
+      // The person writes in the struck line, in Editing.
+      const caret = () => page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The room'));
+        const text = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(text, 8, text, 8);
+        return true;
+      })()`);
+      assert.ok(
+        await until(async () => {
+          if (!(await caret()).includes(true)) return false;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          return (await page.evaluateAll(`getSelection().anchorNode?.parentElement?.closest('p')?.textContent ?? ''`)).some(text => text.startsWith('The room'));
+        }, 8000),
+        'no caret in the struck line',
+      );
+      await page.type('-big');
+      const listed = async () => {
+        const read = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+        return Array.isArray(read) ? read : read.suggestions ?? [];
+      };
+      assert.ok(await until(async () => JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8')).blocks[2]).includes('-big'), 8000), 'the words were not saved');
+      await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion"]')`);
+      assert.ok(
+        await until(async () => (await page.evaluateAll(notice)).some(text => text.includes('Someone changed some crossed-out content, so it wasn’t removed. Compare it with what replaced it before you delete any.')), 8000),
+        `not said: ${await page.evaluateAll(notice)}`,
+      );
+      assert.ok(await until(async () => (await listed()).length === 0, 8000), 'the deletion is still open');
+      assert.match(await onDisk(), /The room-big is booked\./);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a Reject that reaches the doc after the agent took its suggestion back says nothing changed, and the card goes', T, async () => {
+    const root = path.join(tmpDir('docs-nothing-open'), 'nothing-open');
+    const source = path.join(tmpDir('docs-nothing-open-src'), 'nothing-open.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const made = await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const id = made.suggestId;
+    assert.ok(id, 'no suggestion was made');
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    let page;
+    try {
+      page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
+      // The page's decision is held on its way to the doc.
+      await page.evaluateAll(`(() => {
+        if (window.__holdDecide) return true;
+        const send = window.fetch.bind(window);
+        const held = [];
+        window.__holdDecide = { release: () => held.splice(0).forEach(go => go()), count: () => held.length };
+        window.fetch = (input, init) => {
+          if (init && typeof init.body === 'string' && init.body.includes('"decide"')) return new Promise(resolve => held.push(() => resolve(send(input, init))));
+          return send(input, init);
+        };
+        return true;
+      })()`);
+      await clickInEditor(page, `document.querySelector('[data-suggest-card]')`);
+      await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label="Reject suggestion"]')`);
+      assert.ok(await until(async () => (await page.evaluateAll(`window.__holdDecide?.count() ?? 0`)).some(n => n > 0), 5000), 'the decision did not go out');
+      // Meanwhile the agent takes its suggestion back.
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      const asOf = (Array.isArray(listed) ? listed : listed.suggestions ?? []).find(one => one.id === id || one.suggestId === id)?.asOf;
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'decide', suggestId: id, verdict: 'withdraw', asOf }] })]);
+      await page.evaluateAll(`window.__holdDecide?.release()`);
+      assert.ok(await page.waitFor(`(${notice}) === 'Nothing changed — that suggestion had already been accepted, rejected, withdrawn or removed. The page is refreshing it.'`, 8000), `wrong words: ${await page.evaluate(notice)}`);
+      assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]')`, 5000), 'the card stays');
+      assert.match((await ctx.cli.run(['export', root, '--tab', tab])).stdout, /We meet on Monday\./);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('bold over two of someone else’s format suggestions rejects them, says so, and Undo brings them back one at a time', T, async () => {
+    const root = path.join(tmpDir('docs-their-format'), 'their-format');
+    const source = path.join(tmpDir('docs-their-format-src'), 'their-format.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    // Someone else (not the person, not their agent) suggested italic on "meet" and code on "Monday".
+    const file = fs.readdirSync(path.join(root, 'doc/tabs')).map(name => path.join(root, 'doc/tabs', name)).find(name => name.endsWith('.json'));
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const line = disk.blocks[1];
+    const [sess, n] = line.inline[0].id.split('.');
+    const at = k => `${sess}.${Number(n) + k}`;
+    const when = new Date().toISOString();
+    line.inline = [
+      { id: at(0), text: 'We ' },
+      { id: at(3), text: 'meet', suggest: { id: 'sg_pat_one', op: 'fmt:+italic' } },
+      { id: at(7), text: ' on ' },
+      { id: at(11), text: 'Monday', suggest: { id: 'sg_pat_two', op: 'fmt:+code' } },
+      { id: at(17), text: '.' },
+    ];
+    disk.suggestions = { sg_pat_one: { by: 'pat', at: when }, sg_pat_two: { by: 'pat', at: when } };
+    fs.writeFileSync(file, JSON.stringify(disk, null, 2));
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const notices = async () => (await page.evaluateAll(notice)).filter(Boolean).join(' ');
+    const openIds = async () => {
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      return (Array.isArray(listed) ? listed : listed.suggestions ?? []).map(one => one.id ?? one.suggestId).sort();
+    };
+    let page;
+    try {
+      page = await browser.load(url, { ready: `document.querySelectorAll('[data-suggest-card]').length === 2`, ignore: [/\/favicon\.ico$/] });
+      assert.deepEqual(await openIds(), ['sg_pat_one', 'sg_pat_two']);
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      // Selected again until the selection holds: a busy page can still move the caret to a card just after.
+      const selectLine = () => page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('We meet'));
+        if (!p) return null;
+        p.closest('[contenteditable]').focus();
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        return true;
+      })()`);
+      assert.ok(
+        await until(async () => {
+          if (!(await selectLine()).includes(true)) return false;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          return (await page.evaluateAll(`String(document.getSelection())`)).includes('We meet on Monday.');
+        }, 8000),
+        'no selection',
+      );
+      await page.press('b', mod);
+      assert.ok(await until(async () => (await notices()).includes('Your formatting change rejected other people’s suggestions in the selection. Undo brings them back one at a time.'), 8000), `not said: ${await notices()}`);
+      assert.ok(await until(async () => {
+        const ids = await openIds();
+        return ids.length === 1 && !ids.includes('sg_pat_one') && !ids.includes('sg_pat_two');
+      }, 8000), `their suggestions are still open: ${await openIds()}`);
+      // Undo takes back the bold, then brings their suggestions back one at a time.
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await openIds()).length === 0, 8000), `the bold was not withdrawn: ${await openIds()}`);
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await openIds()).length === 1, 8000), `one did not come back: ${await openIds()}`);
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await openIds()).join() === 'sg_pat_one,sg_pat_two', 8000), `both did not come back: ${await openIds()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('when another page takes out part of the person’s suggested words, the page says the rest is still pending', T, async () => {
+    const root = path.join(tmpDir('docs-own-part'), 'own-part');
+    const source = path.join(tmpDir('docs-own-part-src'), 'own-part.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    try {
+      const page = await browser.load(url, { ready: textIn('The budget'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'))`);
+      await page.press('End');
+      await page.type(' Firm and final.');
+      assert.ok(await until(async () => /Firm and final/.test(await onDisk()), 8000), `not suggested: ${await onDisk()}`);
+      // Another page takes " and final" out of the words the person suggested.
+      const other = await browser.load(url, { ready: `document.querySelector('.doc-text ins[data-suggest-id]')`, ignore: [/\/favicon\.ico$/] });
+      assert.ok((await other.evaluateAll(`(() => {
+        const ins = document.querySelector('.doc-text ins[data-suggest-id]');
+        const text = ins && document.createTreeWalker(ins, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        const at = text.data.indexOf(' and final');
+        if (at < 0) return null;
+        ins.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(text, at, text, at + ' and final'.length);
+        return true;
+      })()`)).includes(true), 'no selection on the other page');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await other.press('Backspace');
+      assert.ok(await until(async () => !/and final/.test(await onDisk()) && /Firm/.test(await onDisk()), 8000), `not taken out: ${await onDisk()}`);
+      assert.ok(await until(async () => (await page.evaluateAll(notice)).some(text => text === 'Part of the document was removed, along with some of your suggested text. The rest of your suggestion is still pending.'), 8000), `not said: ${await page.evaluateAll(notice)}`);
+      assert.deepEqual((await other.evaluateAll(notice)).filter(text => text.startsWith('Part of the document')), []);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('in Suggesting, Undo does not take back the person’s suggestion once another page has added to it, and says so', T, async () => {
+    const root = path.join(tmpDir('docs-shared-undo'), 'shared');
+    const source = path.join(tmpDir('docs-shared-undo-src'), 'shared.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is $95k.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab])).stdout;
+    const open = async () => {
+      const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
+      return Array.isArray(listed) ? listed : listed.suggestions ?? [];
+    };
+    try {
+      const page = await browser.load(url, { ready: textIn('The budget'), ignore: [/\/favicon\.ico$/] });
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      await clickInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'))`);
+      await page.press('End');
+      await page.type(' Firm.');
+      assert.ok(await until(async () => /Firm/.test(await onDisk()), 8000), `not suggested: ${await onDisk()}`);
+      // Another page adds to it, in Editing.
+      const other = await browser.load(url, { ready: `document.querySelector('.doc-text ins[data-suggest-id]')`, ignore: [/\/favicon\.ico$/] });
+      assert.ok((await other.evaluateAll(`(() => {
+        const ins = document.querySelector('.doc-text ins[data-suggest-id]');
+        const text = ins && document.createTreeWalker(ins, NodeFilter.SHOW_TEXT).nextNode();
+        const at = text ? text.data.indexOf('Firm') : -1;
+        if (at < 0) return null;
+        ins.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(text, at + 4, text, at + 4);
+        return true;
+      })()`)).includes(true), 'no caret on the other page');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await other.type('ly');
+      assert.ok(await until(async () => /Firmly/.test(await onDisk()), 8000), `not added: ${await onDisk()}`);
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text ins[data-suggest-id]')].some(n => n.textContent.includes('Firmly'))`, 8000), 'the first page did not read it in');
+      await page.press('z', mod);
+      assert.ok(
+        await until(async () => (await page.evaluateAll(notice)).includes('Undo can’t take back that suggestion now: someone else has added to it. Accept or reject it on its card.'), 5000),
+        `not said: ${await page.evaluateAll(notice)}`,
+      );
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.match(await onDisk(), /Firmly/);
+      assert.equal((await open()).length, 1);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a kept crop swaps the picture for a file of just the cropped part; cropping again starts from the whole picture', T, async () => {
     const root = path.join(tmpDir('docs-crop'), 'crop');
     const source = path.join(tmpDir('docs-crop-src'), 'crop.md');
@@ -1746,8 +2235,9 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       await page.press('End');
       await page.type(' Firm.');
       assert.ok(await page.waitFor(`document.querySelectorAll('[data-suggest-card]').length === 2`, 10000), 'the typed words did not become a second suggestion');
-      // The words of one of the two selected: the menu offers them on their own.
-      assert.ok((await page.evaluateAll(`(() => {
+      // The words of one of the two selected: the menu offers them on their own. A busy page can still move the
+      // caret just after (a card coming into view), so the words are selected again until the selection holds.
+      const selectFirm = () => page.evaluateAll(`(() => {
         const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'));
         const walker = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
         for (let node = walker?.nextNode(); node; node = walker.nextNode()) {
@@ -1762,8 +2252,15 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
           return true;
         }
         return null;
-      })()`)).includes(true), 'could not select the typed words');
-      await new Promise(resolve => setTimeout(resolve, 300));
+      })()`);
+      assert.ok(
+        await until(async () => {
+          if (!(await selectFirm()).includes(true)) return false;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          return (await page.evaluateAll(`String(document.getSelection())`)).includes('Firm');
+        }, 8000),
+        'could not select the typed words',
+      );
       await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
       assert.ok(await page.waitFor(item('Accept suggestions'), 5000), 'the menu does not ask whose');
       await clickInEditor(page, item('Accept suggestions'));

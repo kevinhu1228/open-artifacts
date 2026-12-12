@@ -3,7 +3,7 @@
  * them. A decision is the page's own write through the tab's sync, so the text shows it at once.
  */
 import { announce } from '@openartifactsai/editor-kit';
-import { breaksKeptApart, leadsHeld, proposalIds, proposalParts, readSettingChanges, suggestionAsOf } from '@openartifactsai/docs-core';
+import { type Block, breaksKeptApart, leadsHeld, proposalIds, proposalParts, readSettingChanges, suggestionAsOf, walk } from '@openartifactsai/docs-core';
 import { toast } from '@openartifactsai/ui';
 import { Selection } from 'prosemirror-state';
 import { docClient } from '../app/doc-client.ts';
@@ -40,6 +40,21 @@ export const ITEM_LEAD_HELD =
 export const KEPT_APART =
   'The line break stays because another suggestion would delete one of the lines. If that deletion is rejected or withdrawn, you can join them yourself.';
 
+/** Accepting a deletion keeps struck blocks someone wrote in since. */
+export const KEPT_WRITTEN = {
+  content: 'Someone changed some crossed-out content, so it wasn\u2019t removed. Compare it with what replaced it before you delete any.',
+  row: 'Someone changed a crossed-out row, so it wasn\u2019t removed. Compare it with what replaced it before you delete either.',
+  rows: 'Someone changed some crossed-out rows, so they weren\u2019t removed. Compare them with what replaced them before you delete any.',
+} as const;
+
+/** What accepting `ids` keeps of their struck blocks because someone wrote in them, as a sentence; null for none. */
+function keptWritten(blocks: Block[], ids: readonly string[]): string | null {
+  const kept = [...walk(blocks)].map(place => place.block).filter(block => block.suggest?.op === 'del' && block.suggest.written && ids.includes(block.suggest.id));
+  if (!kept.length) return null;
+  if (!kept.every(block => block.type === 'tableRow')) return KEPT_WRITTEN.content;
+  return kept.length === 1 ? KEPT_WRITTEN.row : KEPT_WRITTEN.rows;
+}
+
 /** One card's decision says what happened to it; several say how many. */
 function decidedLine(verdict: Verdict, count: number, many: boolean): string {
   if (!many) return `Suggestion ${PAST[verdict]}`;
@@ -61,6 +76,20 @@ function neighbourOf(ids: readonly string[]): string | null {
   return order.slice(at).find(id => !gone.has(id)) ?? order.slice(0, at).reverse().find(id => !gone.has(id)) ?? null;
 }
 
+/** The suggestions a call's answer says were no longer open when the decision reached the doc. */
+function nothingOpenIn(answer: Json): string[] {
+  const found: string[] = [];
+  const read = (notices: unknown) => {
+    if (!Array.isArray(notices)) return;
+    for (const notice of notices) if (isRecord(notice) && notice.code === 'nothing_open' && typeof notice.suggestId === 'string') found.push(notice.suggestId);
+  };
+  read(answer.notices);
+  if (Array.isArray(answer.results)) for (const result of answer.results) if (isRecord(result)) read(result.notices);
+  return found;
+}
+
+export const NOTHING_OPEN = 'Nothing changed \u2014 that suggestion had already been accepted, rejected, withdrawn or removed. The page is refreshing it.';
+
 /** Accepts, rejects or withdraws suggestions of a tab; one write, so one Undo takes them all back. */
 export async function decide(tab: string, ids: readonly string[], verdict: Verdict): Promise<void> {
   if (!getDocs().writable || getSuggest().busy || !ids.length) return;
@@ -74,7 +103,9 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     const shadow = open.sync.shadow;
     const live = ids.filter(id => proposalParts(shadow.blocks, id).length > 0);
     if (!live.length) {
-      showNotice(`Nothing to ${verdict}. ${many ? 'These had' : 'This had'} already been decided.`);
+      showNotice(NOTHING_OPEN);
+      announce(NOTHING_OPEN);
+      refreshOpenSuggestions();
       return;
     }
     const held = new Set(verdict === 'accept' ? live.filter(id => leadsHeld(shadow.blocks, id).length > 0) : []);
@@ -84,28 +115,41 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
       return;
     }
     const apart = verdict === 'accept' && taken.some(id => breaksKeptApart(shadow.blocks, id).length > 0);
+    const written = verdict === 'accept' ? keptWritten(shadow.blocks, taken) : null;
     const focused = getDocs().focusedSuggestion;
     const view = currentView();
     const editSerial = view && useEditor.getState().tab === tab ? editSerialOf(view.state) : -1;
     const next = focused && taken.includes(focused) ? neighbourOf(taken) : focused;
     const crops = new Set(verdict === 'accept' ? taken.filter(id => cropsIn(proposalParts(shadow.blocks, id))) : []);
     markDecidedHere(taken);
+    // The doc answers which of them it no longer had open: someone else decided them first.
+    const unopened = new Set<string>();
+    const off = docClient().onAnswer((answered, answer) => {
+      if (answered === tab) for (const id of nothingOpenIn(answer)) if (taken.includes(id)) unopened.add(id);
+    });
     open.sync.write(taken.map(id => ({ op: 'decide', suggestId: id, verdict, asOf: suggestionAsOf(shadow.blocks, id) })));
     setSuggest({ last: { tab, ids: taken, verdict, editSerial }, hoveredCard: null, hoveredText: null });
     setDocs({ focusedSuggestion: next });
     refreshOpenSuggestions();
     const line = decidedLine(verdict, taken.length, many);
-    const said = held.size ? ITEM_LEAD_HELD : apart ? KEPT_APART : null;
+    const said = held.size ? ITEM_LEAD_HELD : [apart ? KEPT_APART : null, written].filter(Boolean).join(' ') || null;
     const told = said ? `${line}. ${said}` : line;
     showNotice(told, !said);
     announce(told);
-    await open.sync.settled();
+    await open.sync.settled().finally(off);
+    if (unopened.size === taken.length) {
+      if (getSuggest().last?.ids === taken) setSuggest({ last: null });
+      showNotice(NOTHING_OPEN);
+      announce(NOTHING_OPEN);
+      refreshOpenSuggestions();
+      return;
+    }
     // A suggestion that changed meanwhile is refused and stays open.
     const left = new Set(proposalIds(open.sync.shadow.blocks));
-    const done = taken.filter(id => !left.has(id));
+    const done = taken.filter(id => !left.has(id) && !unopened.has(id));
     void closeTalks(done, verdict);
     if (done.some(id => crops.has(id))) toast.add({ title: CROP_ACCEPTED });
-    const stillOpen = taken.length - done.length;
+    const stillOpen = taken.filter(id => left.has(id)).length;
     if (!stillOpen) return;
     if (!done.length) {
       if (getSuggest().last?.ids === taken) setSuggest({ last: null });

@@ -42,6 +42,10 @@ import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
 import { fullTableResizePlugin } from '../tables/full-resize.ts';
 import { FitTableView } from '../tables/view.ts';
 import { checkSaidPlugin } from './check-said.ts';
+import { outsideChangesPlugin } from './outside-plugin.ts';
+import { struckTypingPlugin } from '../suggest/struck-typing.ts';
+import { typedGonePlugin } from '../suggest/typed-gone.ts';
+import { typedOverPlugin } from '../suggest/typed-over-plugin.ts';
 
 const { nodes } = schema;
 
@@ -182,8 +186,12 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     plugins.unshift(columnResizing({ cellMinWidth: 48, defaultCellMinWidth: 48, View: FitTableView }));
     // Before it: a table across the page trades width between neighbouring columns instead.
     plugins.unshift(fullTableResizePlugin());
+    // A change no one typed is refused before any other plugin sees it.
+    plugins.unshift(outsideChangesPlugin());
     plugins.push(emptyLineHint('Type / for more'));
     plugins.push(captionsPlugin());
+    plugins.push(typedGonePlugin(), struckTypingPlugin());
+    plugins.unshift(typedOverPlugin());
   }
   plugins.push(tableEditing({ allowTableNodeSelection: true }));
   return plugins;

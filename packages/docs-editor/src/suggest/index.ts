@@ -3,6 +3,7 @@
  * to accept or reject (and undo), and the mode menu in the page's top right card.
  */
 import './suggest.css';
+import { announce } from '@openartifactsai/editor-kit';
 import { docClient } from '../app/doc-client.ts';
 import { fillSlot } from '../app/slots.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
@@ -18,7 +19,9 @@ import { watchFocusedCard } from './focused-card.ts';
 import { watchAgentWithdrawals } from './talks.ts';
 import { refreshOpenSuggestions, useOpenSuggestions } from './model.ts';
 import { showUi, suggestPlugins } from './plugin.ts';
-import { getSuggest, useSuggest } from './store.ts';
+import { getSuggest, showNotice, useSuggest } from './store.ts';
+import { mineIn } from './mode.ts';
+import { OWN_PART_GONE, ownAdded, partlyGone } from './own-part.ts';
 import { SuggestionColumnFeed } from './SuggestionColumnFeed.tsx';
 import { SuggestionFloat } from './SuggestionFloat.tsx';
 import { SuggestionMargin } from './SuggestionMargin.tsx';
@@ -77,6 +80,18 @@ function listen(): void {
   listening = true;
   docClient().onShadow(tab => {
     if (tab === useEditor.getState().tab) queueMicrotask(refreshOpenSuggestions);
+  });
+  // The person's own suggested words, per tab, to tell when a change from elsewhere took some of them.
+  const added = new Map<string, Map<string, Set<string>>>();
+  docClient().onShadow((tab, doc, cause) => {
+    const me = getDocs().me?.id ?? null;
+    const before = added.get(tab);
+    added.set(tab, ownAdded(doc, id => mineIn(doc, me, id)));
+    if (cause !== 'remote' || !before?.size || !getDocs().writable) return;
+    if (partlyGone(before, doc).length) {
+      showNotice(OWN_PART_GONE);
+      announce(OWN_PART_GONE);
+    }
   });
 }
 listen();

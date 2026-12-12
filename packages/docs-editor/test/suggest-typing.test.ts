@@ -288,6 +288,31 @@ describe('Suggesting mode’s edits', () => {
     await page.stop();
   });
 
+  it('formatting over someone else\u2019s format suggestions rejects them in the same write, then waits as the person\u2019s own', async () => {
+    const theirs = await doc.open('their-format');
+    const other = new Typist(theirs);
+    other.run(planFormat(other.ctx, [[other.at(1, 0), other.at(1, 'The'.length)]], [{ type: 'italic' }], []));
+    other.run(planFormat(other.ctx, [[other.at(1, 'The quick '.length), other.at(1, 'The quick fox'.length)]], [{ type: 'code' }], []));
+    await doc.settle(theirs);
+    const page = await doc.open('over-format');
+    await doc.settle(page);
+    const typist = new Typist(page);
+    const before = proposalIds(typist.shadow.blocks);
+    assert.equal(before.length, 2);
+    const plan = typist.run(planFormat(typist.ctx, [[typist.at(1, 0), typist.at(1, 'The quick fox'.length)]], [{ type: 'bold' }], []));
+    assert.ok(plan?.kind === 'write');
+    assert.deepEqual([...(plan.rejected ?? [])].sort(), [...before].sort());
+    assert.deepEqual(plan.ops.slice(0, 2).map(op => op.op), ['decide', 'decide']);
+    await doc.settle(page);
+    assert.deepEqual(proposalIds(typist.shadow.blocks), [plan.id]);
+    assert.equal(typist.shadow.blocks[1]!.inline![0]!.suggest?.op, 'fmt:+bold');
+    page.sync.write([{ op: 'decide', suggestId: plan.id, verdict: 'withdraw' }]);
+    await doc.settle(page);
+    assert.deepEqual(proposalIds(typist.shadow.blocks), []);
+    await page.stop();
+    await theirs.stop();
+  });
+
   it('formatting waits on the words as a format change of the person’s', async () => {
     const page = await doc.open('format');
     const typist = new Typist(page);

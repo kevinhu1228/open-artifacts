@@ -333,6 +333,7 @@ export function applyOps(source: DocState, ops: unknown[], session: Session, opt
   }
   const changed = results.some(result => result.changed);
   if (changed) doc.rev = source.rev + 1;
+  if (!options.suggest) markWrittenIn(source.blocks, doc.blocks);
   const erased: Record<string, SuggestionInfo> = {};
   if (!options.guards && !options.suggest) {
     const decided = new Set(results.flatMap(result => (result.decided ? [result.decided.suggestId] : [])));
@@ -2027,11 +2028,16 @@ class Writer {
     const accept = verdict === 'accept';
     const taken = beforeDecide(this.doc.blocks, id, this.doc.suggestions);
     // A block's kind is read while its words still carry the suggestion: a break holds words it did not add.
-    const marked = [...walk(this.doc.blocks)].filter(place => place.block.suggest?.id === id).map(place => ({ block: place.block, op: place.block.suggest!.op, broke: isBreak(place.block) }));
+    const marked = [...walk(this.doc.blocks)].filter(place => place.block.suggest?.id === id).map(place => ({ block: place.block, op: place.block.suggest!.op, broke: isBreak(place.block), written: !!place.block.suggest!.written }));
     const captions = accept ? keptCaptionIds(marked) : new Set<string>();
     const apart = new Set(accept ? breaksKeptApart(this.doc.blocks, id) : []);
     if (apart.size) this.notices.push({ code: 'kept_apart', suggestId: id, ids: [...apart] });
-    for (const { block } of walk(this.doc.blocks)) if (block.inline) block.inline = block.inline.filter(item => this.settleWord(item, id, accept && !captions.has(block.id)));
+    // Struck blocks someone wrote in since stay, unstruck: what was written is compared before anything goes.
+    const written = accept ? marked.filter(part => part.op === 'del' && part.written).map(part => part.block) : [];
+    if (written.length) this.notices.push({ code: 'accept_kept', suggestId: id, ids: written.map(block => block.id), rows: written.every(block => block.type === 'tableRow') ? written.length : 0 });
+    const keptWhole = new Set(written.flatMap(block => [...walk([block])].map(({ block: inner }) => inner.id)));
+    for (const { block } of walk(this.doc.blocks))
+      if (block.inline) block.inline = block.inline.filter(item => this.settleWord(item, id, accept && !captions.has(block.id) && !keptWhole.has(block.id)));
     const emptied: Block[] = [];
     const rejoin: Block[] = [];
     for (const { block, op, broke } of marked) {
@@ -2046,6 +2052,7 @@ class Writer {
         if ((op === 'wrap') !== accept && block.type !== 'listItem') this.lift(block);
         continue;
       }
+      if (accept && op === 'del' && written.includes(block)) continue;
       if (accept ? op === 'join' && !apart.has(block.id) : broke) rejoin.push(block);
       else if (accept ? op === 'del' : op === 'ins') {
         const place = findBlock(this.doc, block.id);
@@ -2141,4 +2148,25 @@ function refuseUnknownMark(spec: unknown, byAgent: boolean): void {
     throw new Refusal('bad_op', `highlight takes "color": yellow (the default), green, blue, pink, purple or grey (got ${JSON.stringify(String(asked.color))})`);
   }
   applyMark(undefined, spec, true);
+}
+
+/** What each block struck whole holds, to tell after a plain edit whether someone wrote in it. */
+function struckWords(blocks: Block[]): Map<string, string> {
+  const held = new Map<string, string>();
+  for (const { block } of walk(blocks)) {
+    if (block.suggest?.op !== 'del' || block.suggest.written) continue;
+    held.set(block.id, JSON.stringify([...walk([block])].map(({ block: inner }) => [inner.id, inner.type, inner.attrs, inner.inline])));
+  }
+  return held;
+}
+
+/** Blocks struck whole that a plain write wrote in: accepting their deletion keeps them. */
+function markWrittenIn(before: Block[], after: Block[]): void {
+  const was = struckWords(before);
+  if (!was.size) return;
+  const now = struckWords(after);
+  for (const { block } of walk(after)) {
+    const words = was.get(block.id);
+    if (words !== undefined && block.suggest?.op === 'del' && now.get(block.id) !== words) block.suggest.written = true;
+  }
 }

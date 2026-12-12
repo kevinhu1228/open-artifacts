@@ -16,8 +16,17 @@ export const FOCUSED_CARD_WORDS = {
 export const useChangedCard = create<{ id: string | null }>(() => ({ id: null }));
 
 const decidedHere = new Set<string>();
+const madeHere = new Set<string>();
 /** A decision this page made: its card closing is not news. */
-export const markDecidedHere = (ids: readonly string[]): void => ids.forEach(id => decidedHere.add(id));
+export const markDecidedHere = (ids: readonly string[]): void =>
+  ids.forEach(id => {
+    decidedHere.add(id);
+    madeHere.delete(id);
+    madeHere.add(id);
+    if (madeHere.size > 256) madeHere.delete(madeHere.values().next().value!);
+  });
+/** Whether this page decided suggestion `id`. */
+export const wasDecidedHere = (id: string): boolean => madeHere.has(id);
 
 const CARD = '[data-suggest-card]';
 const cardOf = (node: EventTarget | null): string | null => (node instanceof Element ? (node.closest(CARD)?.getAttribute('data-suggest-card') ?? null) : null);

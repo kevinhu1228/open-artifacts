@@ -284,6 +284,11 @@ export class TabSync {
     return at !== undefined && Date.now() - at <= ms;
   }
 
+  /** The session this page writes under: the ids it makes start with it. */
+  get sess(): string {
+    return this.session.sess;
+  }
+
   /** The tab as the page shows it. */
   get shadow(): DocState {
     return this.current;

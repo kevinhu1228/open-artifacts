@@ -83,6 +83,8 @@ export const textColorOf = (value: unknown): string | undefined => {
 export interface Proposal {
   id: string;
   op: 'ins' | 'del' | 'join' | 'wrap' | 'unwrap' | `fmt:${string}` | `set:${string}`;
+  /** On a block struck whole: someone wrote in it since, so accepting the deletion keeps it. */
+  written?: true;
 }
 /** An open suggestion: who laid it (the person's address) and when; `via: 'agent'` = an agent laid it. */
 export interface SuggestionInfo {
