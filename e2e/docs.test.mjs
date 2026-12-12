@@ -1276,7 +1276,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
 
   // Undo of an edit that took a suggestion's words out put them back with their suggestion marks; the doc turned the
   // whole step down (an exception on the page) and the editor kept showing a suggestion the doc did not have.
-  it('undoing an edit that took a suggestion out brings back the saved words, not the suggested ones, and says so', T, async () => {
+  it('an edit that took a suggestion out says so, and its undo brings the suggestion back, same id and who made it', T, async () => {
     const root = path.join(tmpDir('docs-took'), 'took');
     const source = path.join(tmpDir('docs-took-src'), 'took.md');
     fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n\nWe meet on Monday.\n');
@@ -1288,6 +1288,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const meet = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('We meet'))`;
     const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    const first = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions[0];
     try {
       const page = await browser.load(url, { ready: `document.querySelector('[data-suggest-card]')`, ignore: [/\/favicon\.ico$/] });
       await clickInEditor(page, meet);
@@ -1296,15 +1297,101 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       await new Promise(resolve => setTimeout(resolve, 300));
       await page.press('Backspace');
       assert.ok(await page.waitFor(`!document.querySelector('[data-suggest-card]')`, 5000), 'the suggestion is still there');
+      assert.ok(await page.waitFor(`(${notice}).includes('Your edit also removed a pending suggestion. Undoing that edit brings it back.')`, 5000), `the edit does not say it took the suggestion: ${await page.evaluateAll(notice)}`);
       assert.ok(await until(async () => !(await onDisk()).includes('We meet'), 8000), 'the edit did not reach the disk');
+      const made = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions;
+      assert.deepEqual(made, []);
       await page.press('z', mod);
-      assert.ok(await page.waitFor(`(${notice}).includes('Undo restored the saved text, but not the suggested text.')`, 5000), 'the undo does not say the suggested words stay out');
-      assert.ok(await page.waitFor(`${meet}?.textContent === 'We meet on Monday.' && !document.querySelector('.doc-text [data-suggest-id]')`, 5000), 'the editor does not show the saved words alone');
-      assert.ok(await until(async () => (await onDisk()).includes('We meet on Monday.'), 8000), `the saved words are not back on disk: ${await onDisk()}`);
-      assert.deepEqual(JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions, []);
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-suggest-card]')`, 8000), 'the suggestion\u2019s card is not back');
+      assert.ok(await until(async () => JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions.length === 1, 8000), 'the suggestion is not back on the server');
+      const back = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions[0];
+      assert.equal(back.id, first.id);
+      assert.equal(back.via, 'agent');
+      assert.equal(back.at, first.at);
+      assert.doesNotMatch((await page.evaluateAll(notice)).join(' '), /Undo restored the saved text/);
       // Redo takes the words out again, as the edit did.
       await page.press('z', { ...mod, shift: true });
       assert.ok(await until(async () => !(await onDisk()).includes('We meet'), 8000), `redo did not take the words out: ${await onDisk()}`);
+      // And undo again brings it back again.
+      await page.press('z', mod);
+      assert.ok(await until(async () => JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions[0]?.id === first.id, 8000), 'the second undo did not bring the suggestion back');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a paste over a suggestion says so and its undo brings the suggestion back; an undo that can\u2019t bring one back says it left it out', T, async () => {
+    const root = path.join(tmpDir('docs-paste-took'), 'took');
+    const source = path.join(tmpDir('docs-paste-took-src'), 'took.md');
+    fs.writeFileSync(source, '# Plan\n\nThe budget is firm.\n\nWe meet on Monday.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const line = start => `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('${start}'))`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    const suggestions = async () => JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout).suggestions;
+    const first = (await suggestions())[0];
+    const cards = `document.querySelectorAll('[data-suggest-card]').length`;
+    try {
+      const page = await browser.load(url, { ready: `document.querySelectorAll('[data-suggest-card]').length === 1`, ignore: [/\/favicon\.ico$/] });
+      // A suggested format, made in Suggesting: an edit that takes it out isn't one its undo can bring back.
+      const item = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Editing"]')`);
+      await clickInEditor(page, item('Suggesting'));
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = ${line('The budget')};
+        const text = p && document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(text, text.data.indexOf('firm'), text, text.data.indexOf('firm') + 4);
+        return true;
+      })()`)).includes(true), 'could not select firm');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('b', mod);
+      assert.ok(await page.waitFor(`${cards} === 2`, 8000), 'the bold did not become a suggestion');
+      await clickInEditor(page, `document.querySelector('[data-doc-page-card="view"] button[aria-label^="Suggesting"]')`);
+      await clickInEditor(page, item('Editing'));
+      await clickInEditor(page, line('We meet'));
+      await page.press('End');
+      await page.press('Home', { shift: true });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.ok((await page.evaluateAll(`(() => {
+        const editor = document.querySelector('.doc-text');
+        if (!editor) return null;
+        const data = new DataTransfer();
+        data.setData('text/plain', 'Later.');
+        editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        return true;
+      })()`)).includes(true), 'no editor to paste into');
+      assert.ok(await page.waitFor(`(${notice}).includes('Your paste replaced a pending suggestion. Undo to bring it back.')`, 5000), 'the paste does not say it took the suggestion');
+      assert.ok(await until(async () => (await onDisk()).includes('Later.') && !(await onDisk()).includes('We meet'), 8000), `the paste did not reach the disk: ${await onDisk()}`);
+      await page.press('z', mod);
+      assert.ok(await until(async () => (await suggestions()).some(each => each.id === first.id), 8000), 'the undo did not bring the suggestion back');
+      const back = (await suggestions()).find(each => each.id === first.id);
+      assert.equal(back.via, 'agent');
+      assert.equal(back.at, first.at);
+      assert.ok(await page.waitFor(`${cards} === 2`, 8000), 'the card is not back');
+      assert.ok(await until(async () => (await suggestions()).length === 2, 8000), 'the format suggestion did not reach the server');
+      // Taking out the suggested bold with its words: the edit promises nothing, and its undo says what it left out.
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = ${line('The budget')};
+        if (!p) return null;
+        p.closest('[contenteditable]').focus();
+        getSelection().setBaseAndExtent(p, 0, p, p.childNodes.length);
+        return true;
+      })()`)).includes(true), 'could not select the line');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await page.press('Backspace');
+      assert.ok(await until(async () => (await suggestions()).length === 1 && !(await onDisk()).includes('budget'), 8000), 'the edit did not take the format suggestion out');
+      await page.press('z', mod);
+      assert.ok(await page.waitFor(`(${notice}).includes('Undo restored the saved text, but not the suggested text.')`, 5000), `the undo does not say it left the suggestion out: ${await page.evaluateAll(notice)}`);
+      assert.ok(await until(async () => (await onDisk()).includes('The budget is firm.'), 8000), `the saved words are not back: ${await onDisk()}`);
+      assert.equal((await suggestions()).length, 1);
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();

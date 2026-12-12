@@ -85,6 +85,12 @@ export interface OpResult {
   decided?: { suggestId: string; verdict: string };
   /** An `undecide`: what came back of the decision it took back, as the page reads it. */
   undecided?: Undecided;
+  /** The page wrote back words of a suggestion its own edit took out, and that suggestion is open again. */
+  revived?: string;
+  /** The same, without a record of that suggestion here: the words it struck went in plain, the words it added not at all. */
+  notRevived?: string;
+  /** Those words it added: written for the write's other ops to name, then taken out again. */
+  leftOut?: string[];
 }
 
 export interface ApplyOptions {
@@ -103,6 +109,11 @@ export interface ApplyOptions {
    * accept or reject, instead of making it. `info` is recorded when the id is new.
    */
   suggest?: { id: string; info: SuggestionInfo };
+  /**
+   * The page's writes: suggestions the person's own edits took out whole, by id. An insert that says `bringsBack: <id>`
+   * writes back words of one, with its marks: the suggestion opens again with its record.
+   */
+  erased?: (suggestId: string) => SuggestionInfo | undefined;
   /** The page's writes: the decisions an `undecide` may take back (see decisions.ts), by suggestion id. */
   decisions?: (suggestId: string) => Decision | undefined;
   /**
@@ -248,6 +259,8 @@ export interface ApplyResult {
   changed: boolean;
   /** What each `decide` in the write changed, for an undo to take back; never part of the doc or the answer. */
   decisions: Decision[];
+  /** The page's write took these suggestions out whole (not by deciding them): their records, for its undo. */
+  erased: Record<string, SuggestionInfo>;
 }
 
 
@@ -302,6 +315,8 @@ export function applyOps(source: DocState, ops: unknown[], session: Session, opt
         return id;
       });
     }
+    const leftOut = new Set(results.flatMap(result => result.leftOut ?? []));
+    if (leftOut.size) for (const { block } of walk(doc.blocks)) if (block.inline) block.inline = block.inline.filter(item => !leftOut.has(item.id));
     if (proposed.size || options.suggest) settleProposedNotes(source.blocks, doc.blocks);
     syncSuggestions(doc, options.suggest, proposed, options.author);
     // An agent's call is judged by what it leaves, not its steps. The page's own writes come from a document its schema
@@ -318,7 +333,12 @@ export function applyOps(source: DocState, ops: unknown[], session: Session, opt
   }
   const changed = results.some(result => result.changed);
   if (changed) doc.rev = source.rev + 1;
-  return { doc, results, notices, changed, decisions };
+  const erased: Record<string, SuggestionInfo> = {};
+  if (!options.guards && !options.suggest) {
+    const decided = new Set(results.flatMap(result => (result.decided ? [result.decided.suggestId] : [])));
+    for (const [id, info] of Object.entries(source.suggestions ?? {})) if (!doc.suggestions?.[id] && !decided.has(id)) erased[id] = info;
+  }
+  return { doc, results, notices, changed, decisions, erased };
 }
 
 /**
@@ -384,6 +404,11 @@ class Writer {
   private retired: string[] = [];
   private decided: OpResult['decided'];
   private undecided: OpResult['undecided'];
+  private revived: OpResult['revived'];
+  private notRevived: OpResult['notRevived'];
+  /** The suggestion this op's words come back under (`bringsBack`), and whether they are its struck words. */
+  private bringsBack: string | null = null;
+  private struck = false;
   private pruned: Set<string>;
   private decisions: Decision[];
   private proposed: Set<string>;
@@ -421,10 +446,14 @@ class Writer {
     if (this.retired.length) result.retired = this.retired;
     if (this.decided) result.decided = this.decided;
     if (this.undecided) result.undecided = this.undecided;
+    if (this.revived) result.revived = this.revived;
+    if (this.notRevived) result.notRevived = this.notRevived;
+    if (this.notRevived && !this.struck && this.ids.minted.length) result.leftOut = this.ids.minted;
     return result;
   }
 
   private dispatch(): boolean {
+    this.bringsBack = this.broughtBack();
     // Words typed inside words a suggestion adds take its mark on the page (the mark is inclusive): they join it.
     const joined = this.joinedSuggestion();
     // In Suggesting mode the page names its suggestion on the op (`suggest: "<id>"`), never as a mark in what it writes.
@@ -447,7 +476,9 @@ class Writer {
     }
     if (joined) {
       const changed = this.plain();
-      this.tagMinted(joined);
+      if (this.notRevived) return changed;
+      if (this.struck) this.strikeMinted(joined);
+      else this.tagMinted(joined);
       return changed;
     }
     return this.plain();
@@ -473,6 +504,35 @@ class Writer {
     return id;
   }
 
+  /** `bringsBack` on a page's insert: the suggestion its words come back under. Not an agent's to say. */
+  private broughtBack(): string | null {
+    const id = this.op.bringsBack;
+    if (id === undefined) return null;
+    if (this.options.guards || this.op.op !== 'insert' || !isId(id)) throw new Refusal('bad_op', 'bringsBack is not an op field');
+    const { bringsBack: _id, ...rest } = this.op;
+    this.op = rest;
+    return id;
+  }
+
+  /** A suggestion the person's own edit took out whole is open again, with the record it had. */
+  private revive(id: string, record: SuggestionInfo): void {
+    const records = (this.doc.suggestions ??= {});
+    records[id] = structuredClone(record);
+    this.revived = id;
+  }
+
+  /** The words this op wrote are struck by suggestion `id` (its words an undo brings back). */
+  private strikeMinted(id: string): void {
+    const strike: Proposal = { id, op: 'del' };
+    const written = this.ids.minted;
+    [...walk(this.doc.blocks)]
+      .flatMap(({ block }) => block.inline ?? [])
+      .filter(item => written.includes(item.id))
+      .forEach(item => {
+        item.suggest = strike;
+      });
+  }
+
   /**
    * A page write that adds words or blocks inside an open suggestion's addition: words carry that suggestion's mark,
    * `{type: 'suggest', suggestId, op: 'ins'}`, and a block (Enter at the end of a suggested paragraph inserts the next
@@ -494,8 +554,19 @@ class Writer {
     collect(this.op.source ?? this.op.with, 0);
     if (!specs.length) return null;
     const id = specs[0]!.suggestId;
-    if (!isId(id) || specs.some(spec => spec.suggestId !== id || spec.op !== 'ins')) return null;
-    if (!proposalIds(this.doc.blocks).includes(id)) return null;
+    const op = specs[0]!.op;
+    if (!isId(id) || (op !== 'ins' && op !== 'del') || specs.some(spec => spec.suggestId !== id || spec.op !== op)) return null;
+    const open = proposalIds(this.doc.blocks).includes(id);
+    if (this.bringsBack !== id) {
+      if (op !== 'ins' || !open) return null;
+    } else {
+      // Words of a suggestion the person's own edit took out whole, written back by its undo: that suggestion again.
+      // Without its record (the server restarted) the words it struck go in plain and those it added stay out.
+      const record = this.options.erased?.(id);
+      this.struck = op === 'del';
+      if (record && (!open || this.doc.suggestions?.[id]?.at === record.at)) this.revive(id, record);
+      else if (!open || this.struck) this.notRevived = id;
+    }
     const strip = (value: unknown): unknown => {
       if (Array.isArray(value)) return value.map(strip);
       if (!isRecord(value)) return value;

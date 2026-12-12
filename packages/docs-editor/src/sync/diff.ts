@@ -8,7 +8,7 @@
  * split's tail, a join's words). Whatever the steps can't reach is written as a replacement of the top-level blocks
  * that differ.
  */
-import { type Block, type DocState, isStyleMark, Refusal, type Session, STYLE_MARKS, ancestors, applyOps, findBlock, proposalIds, walk } from '@openartifactsai/docs-core';
+import { type Block, type DocState, isStyleMark, Refusal, type Session, STYLE_MARKS, type SuggestionInfo, ancestors, applyOps, findBlock, proposalIds, walk } from '@openartifactsai/docs-core';
 import {
   type PageAttrs,
   type PageItem,
@@ -46,6 +46,21 @@ export interface PageDiff {
 
 /** The page doc and the shadow could not be made to agree. */
 export class DiffError extends Error {}
+
+type ErasedLookup = (id: string) => SuggestionInfo | undefined;
+/** While a tab's diff runs: the suggestions its person's edits took out whole (see erased.ts). */
+let erasedNow: ErasedLookup | undefined;
+
+/** Runs `diff` with that tab's erased suggestions: words written back with their marks bring them back. */
+export function withErased<T>(erased: ErasedLookup | undefined, diff: () => T): T {
+  const before = erasedNow;
+  erasedNow = erased;
+  try {
+    return diff();
+  } finally {
+    erasedNow = before;
+  }
+}
 
 const charsTarget = (from: string, to: string) => ({ kind: 'chars', range: [from, to] });
 const blocksTarget = (...ids: string[]) => ({ kind: 'blocks', ids });
@@ -172,7 +187,7 @@ class Stepper {
   // -- steps --
 
   private apply(op: Json): string[] {
-    const { doc, results } = applyOps(this.doc, [op], this.session);
+    const { doc, results } = applyOps(this.doc, [op], this.session, erasedNow ? { erased: erasedNow } : {});
     this.doc = doc;
     const minted = results[0]?.minted ?? [];
     this.ops.push(minted.length ? { ...op, ids: minted } : op);
@@ -395,12 +410,16 @@ class Stepper {
   }
 
   private insertWords(block: Block, items: PageItem[], after: string | null, before: string | null): void {
-    // Words added inside an open suggestion's addition join it; any other run goes in plain. Each run is its own insert.
+    // Words added inside an open suggestion's addition join it; words of a suggestion the person's own edit took out
+    // keep its marks (the write brings it back); any other run goes in plain. Each run is its own insert.
     const runs: PageItem[][] = [];
+    const keyOf = (item: PageItem) => (item.suggest ? `${item.suggest.id} ${item.suggest.op}` : '');
     for (const item of items) {
-      const plain = item.suggest?.op === 'ins' ? item : withoutSuggest(item);
+      const id = item.suggest?.id;
+      const keep = item.suggest?.op === 'ins' || (item.suggest?.op === 'del' && !!id && !!erasedNow?.(id));
+      const plain = keep ? item : withoutSuggest(item);
       const last = runs[runs.length - 1];
-      if (last && last[0]!.suggest?.id === plain.suggest?.id) last.push(plain);
+      if (last && keyOf(last[0]!) === keyOf(plain)) last.push(plain);
       else runs.push([plain]);
     }
     let anchor = after;
@@ -411,7 +430,9 @@ class Stepper {
         : before
           ? { target: charsTarget(before, before), side: 'before' }
           : { target: blocksTarget(block.id), side: 'start' };
-      this.apply({ op: 'insert', ...where, ids: { from: ids[0], count: ids.length }, with: { as: 'inline', from: { kind: 'inline', content: itemsToJson(run) } } });
+      const id = run[0]!.suggest?.id;
+      const back = id && erasedNow?.(id) ? { bringsBack: id } : {};
+      this.apply({ op: 'insert', ...where, ...back, ids: { from: ids[0], count: ids.length }, with: { as: 'inline', from: { kind: 'inline', content: itemsToJson(run) } } });
       anchor = ids[ids.length - 1]!;
     }
   }

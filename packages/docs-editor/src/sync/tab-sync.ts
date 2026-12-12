@@ -16,7 +16,8 @@
 import { type DocState, Refusal, type Session, applyOps, docFromDisk, type DiskDoc, splitId, walk } from '@openartifactsai/docs-core';
 import type { DocCallAnswer, DocMember, DocSuggestion, DocTabFrame, DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { Backoff, BACKOFF_BASE_MS } from './backoff.ts';
-import { type PageDiff, type TopWindow, diffPage, diffTop } from './diff.ts';
+import { type PageDiff, type TopWindow, diffPage, diffTop, withErased } from './diff.ts';
+import { erasedIn, forgetErased } from './erased.ts';
 import { type PageNode, docToPage } from './page.ts';
 import { type TabWal, browserTabWal } from './wal.ts';
 
@@ -302,12 +303,12 @@ export class TabSync {
    * an undo or redo made the change.
    */
   edit(window: TopWindow, how: { undo?: boolean } = {}): PageDiff {
-    return this.take(diffTop(this.current, window, this.session), how.undo);
+    return this.take(withErased(erasedIn(this.tab), () => diffTop(this.current, window, this.session)), how.undo);
   }
 
   /** The editor's doc as a whole (tests, and an editor that can't say what changed). */
   editPage(page: PageNode, how: { undo?: boolean } = {}): PageDiff {
-    return this.take(diffPage(this.current, page, this.session), how.undo);
+    return this.take(withErased(erasedIn(this.tab), () => diffPage(this.current, page, this.session)), how.undo);
   }
 
   /** Halted because an undo or redo couldn't be saved; {@link rescue} may restore the tab to what the page shows. */
@@ -354,7 +355,7 @@ export class TabSync {
 
   /** Ops the page writes itself (a decision on a suggestion): the editor is shown what they make. */
   write(ops: Json[]): DocState {
-    const { doc } = applyOps(this.current, ops, this.session);
+    const { doc } = applyOps(this.current, ops, this.session, { erased: erasedIn(this.tab) });
     this.current = doc;
     this.enqueue(ops);
     this.events.shadow(doc, 'local');
@@ -552,6 +553,11 @@ export class TabSync {
       if (sent.replay) this.stale = true;
       // A restored undecide changes the tab beyond this write, and the page keeps no record of its decisions.
       if ((answer.undecided as { outcome?: string } | undefined)?.outcome === 'restored') this.stale = true;
+      // Words written back to bring a suggestion back: the tab is read again, for its record (or, when the server had
+      // none and the words went in plain, for what it holds).
+      const results = Array.isArray(answer.results) ? (answer.results as Array<{ revived?: unknown; notRevived?: unknown }>) : [];
+      for (const result of results) for (const id of [result.revived, result.notRevived]) if (typeof id === 'string') forgetErased(this.tab, id);
+      if (results.some(result => typeof result.revived === 'string' || typeof result.notRevived === 'string')) this.stale = true;
       if (!sent.replay) this.events.answered?.(answer, ops);
     } else if (answer.reason === 'not_your_session' && this.transport.renew && !this.renewed) {
       // Ids already minted under the old session still land: they are taken as given.
@@ -713,7 +719,7 @@ export class TabSync {
         continue;
       }
       try {
-        next = applyOps(next, item.ops, this.session).doc;
+        next = applyOps(next, item.ops, this.session, { erased: erasedIn(this.tab) }).doc;
         kept.push(item);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;

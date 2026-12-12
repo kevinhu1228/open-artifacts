@@ -7,6 +7,7 @@ import {
   type DateStyle,
   type DocState,
   DecisionJournal,
+  ErasedJournal,
   FIRST_REV,
   Refusal,
   applyOps,
@@ -197,6 +198,8 @@ export class DocHost {
   private readonly replays = new Map<string, DocCallAnswer>();
   /** The pages' decisions on suggestions, for their undo to take back (in memory only). */
   private readonly decisions = new DecisionJournal();
+  /** Suggestions the pages' own edits took out whole, for their undo to bring back (in memory only). */
+  private readonly erased = new ErasedJournal();
   /** Who the ids in versions and suggestions are, by name. */
   readonly people: DocPeople;
 
@@ -540,6 +543,7 @@ export class DocHost {
       result = applyOps(doc, ops, session, {
         ...(typeof payload.ifRev === 'number' ? { ifRev: payload.ifRev } : {}),
         decisions: (suggestId) => this.decisions.get(tabId, suggestId),
+        erased: (suggestId) => this.erased.get(tabId, suggestId),
         // What the person suggests in Suggesting mode is recorded as theirs.
         author: viewer.id,
       });
@@ -560,6 +564,8 @@ export class DocHost {
       }
     } else this.store.saveSessions();
     for (const decision of result.decisions) this.decisions.put(tabId, { ...decision, ...(opId ? { opId } : {}) });
+    for (const [suggestId, info] of Object.entries(result.erased)) this.erased.put(tabId, suggestId, info);
+    for (const op of result.results) if (op.revived) this.erased.drop(tabId, op.revived);
     const rev = result.doc.rev;
     if (result.changed) this.announce({ tabs: [tabId] }, { by: 'person', except: client, sess: session.sess, ...(opId ? { opId } : {}) });
     const decided = result.results.find((op) => op.decided)?.decided;

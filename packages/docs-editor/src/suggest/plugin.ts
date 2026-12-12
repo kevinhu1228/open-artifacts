@@ -12,6 +12,7 @@ import { maybeDocClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { keepOthersCells } from '../tables/undo-kept.ts';
+import { erasedIn, rememberErased } from '../sync/erased.ts';
 import { editingMoveWaits } from './table-shape.ts';
 import { isSyncedTransaction } from '../editor/binding.ts';
 import { isBreakNode, schema } from '../editor/schema.ts';
@@ -38,6 +39,10 @@ interface SuggestPluginState extends SuggestUi {
 
 const SUGGEST_MARKS = new Set([schema.marks.suggestIns, schema.marks.suggestDel, schema.marks.suggestFormat, schema.marks.suggestSetting]);
 
+/** Said when an edit (or a paste) of the person's own took out whole suggestions their undo can bring back. */
+export const ERASE_TOOK = { one: 'Your edit also removed a pending suggestion. Undoing that edit brings it back.', several: 'Your edit also removed pending suggestions. Undoing that edit brings them back.' };
+export const PASTE_TOOK = { one: 'Your paste replaced a pending suggestion. Undo to bring it back.', several: 'Your paste replaced pending suggestions. Undo to bring them back.' };
+
 /** Said when an undo or redo put back words whose suggestion the doc no longer has. */
 export const UNDO_LEFT_SUGGESTED = 'Undo restored the saved text, but not the suggested text.';
 
@@ -49,7 +54,7 @@ const isHistory = (tr: Transaction): boolean => !!tr.getMeta('history$');
  * the whole step down otherwise. In what the step put back, words a suggestion added whose suggestion is gone stay out,
  * and words a suggestion struck or reformatted come back as plain text.
  */
-function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorState): Transaction | null {
+function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorState, erased: (id: string) => boolean = () => false): Transaction | null {
   const ranges: Array<[number, number]> = [];
   steps.forEach((step, at) => {
     const later = steps.slice(at + 1);
@@ -85,6 +90,8 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
     if (typeof id === 'string' && id && !((node.attrs.suggestOp === 'ins' || node.attrs.suggestOp === 'wrap') && open.has(id))) tr.setNodeMarkup(pos, undefined, { ...node.attrs, suggestId: null, suggestOp: null });
     for (const mark of node.marks) {
       if (!SUGGEST_MARKS.has(mark.type)) continue;
+      // Words of a suggestion the person's own edit took out whole keep its marks: the write brings it back.
+      if ((mark.type === schema.marks.suggestIns || mark.type === schema.marks.suggestDel) && erased(mark.attrs.suggestId)) continue;
       if (mark.type === schema.marks.suggestIns) {
         if (!open.has(mark.attrs.suggestId)) added.push([pos, pos + node.nodeSize]);
       } else tr.removeMark(pos, pos + node.nodeSize, mark);
@@ -106,6 +113,36 @@ function withoutPutBackSuggestions(steps: readonly Transaction[], state: EditorS
     tr.replaceWith(at, at + node.nodeSize, inner);
   }
   return tr.docChanged ? tr : null;
+}
+
+/** The open tab's sync, if any. */
+function openSync() {
+  const client = maybeDocClient();
+  const tab = useEditor.getState().tab;
+  return client && tab ? (client.openTabOf(tab)?.sync ?? null) : null;
+}
+
+/**
+ * Suggestions an edit of the person's own took out whole, each only words added or struck (a block or format part
+ * can't be written back): their ids. Each other kind of suggestion, and one still partly there, is left out.
+ */
+export function takenOut(before: PMNode, after: PMNode): string[] {
+  const kinds = (doc: PMNode) => {
+    const found = new Map<string, boolean>();
+    doc.descendants(node => {
+      const own = node.attrs.suggestId;
+      if (typeof own === 'string' && own) found.set(own, false);
+      for (const mark of node.marks) {
+        if (!SUGGEST_MARKS.has(mark.type) || typeof mark.attrs.suggestId !== 'string') continue;
+        const words = mark.type === schema.marks.suggestIns || mark.type === schema.marks.suggestDel;
+        found.set(mark.attrs.suggestId, (found.get(mark.attrs.suggestId) ?? true) && words);
+      }
+      return true;
+    });
+    return found;
+  };
+  const now = kinds(after);
+  return [...kinds(before)].filter(([id, words]) => words && !now.has(id)).map(([id]) => id);
 }
 
 /** Whether a block of the open tab holds words or blocks another person or the agent wrote. */
@@ -247,7 +284,24 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
       return false;
     },
     appendTransaction(transactions, before, state) {
-      if (useSuggestMode.getState().suggesting || !transactions.some(tr => tr.docChanged && isHistory(tr) && !isSyncedTransaction(tr))) return null;
+      if (useSuggestMode.getState().suggesting) return null;
+      const own = transactions.filter(tr => tr.docChanged && !isSyncedTransaction(tr));
+      const sync = openSync();
+      if (own.length && sync) {
+        // An edit or paste of the person's own (or a redo of one) took suggestions out whole: kept here for the undo;
+        // the edit says so.
+        const gone = takenOut(before.doc, state.doc).filter(id => sync.shadow.suggestions?.[id]);
+        for (const id of gone) rememberErased(sync.tab, id, sync.shadow.suggestions![id]!);
+        if (gone.length && !own.some(isHistory)) {
+          const words = own.some(tr => tr.getMeta('uiEvent') === 'paste') ? PASTE_TOOK : ERASE_TOOK;
+          const line = gone.length > 1 ? words.several : words.one;
+          queueMicrotask(() => {
+            showNotice(line);
+            announce(line);
+          });
+        }
+      }
+      if (!own.some(isHistory)) return null;
       const kept = keepOthersCells(transactions, before.doc, state, othersWroteIn);
       if (kept) {
         queueMicrotask(() => {
@@ -256,7 +310,8 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
         });
         return kept.tr;
       }
-      const tr = withoutPutBackSuggestions(transactions, state);
+      const erased = sync ? erasedIn(sync.tab) : () => undefined;
+      const tr = withoutPutBackSuggestions(transactions, state, id => !!erased(id));
       if (!tr) return null;
       queueMicrotask(() => {
         showNotice(UNDO_LEFT_SUGGESTED);
@@ -282,7 +337,18 @@ export function suggestPlugins(options: SuggestPluginOptions): Plugin[] {
       },
     },
     view() {
+      // An undo wrote back a suggestion's words to bring it back (`bringsBack`), and the server had no record of it any
+      // more: its struck words came back plain, the words it added didn't.
+      const stopHearing = maybeDocClient()?.onAnswer((_tab, answer) => {
+        const results = Array.isArray(answer.results) ? (answer.results as Array<{ notRevived?: unknown }>) : [];
+        if (!results.some(result => typeof result.notRevived === 'string')) return;
+        showNotice(UNDO_LEFT_SUGGESTED);
+        announce(UNDO_LEFT_SUGGESTED);
+      });
       return {
+        destroy() {
+          stopHearing?.();
+        },
         update(view, before) {
           const now = suggestKey.getState(view.state);
           const prior = suggestKey.getState(before);

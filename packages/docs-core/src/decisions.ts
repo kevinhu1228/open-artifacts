@@ -136,3 +136,25 @@ export class DecisionJournal {
     this.tabs.get(tabId)?.delete(suggestId);
   }
 }
+
+/** A tab's suggestions the person's own edits took out whole, by id, for their undo to bring back (see ops.ts `erased`). */
+export class ErasedJournal {
+  private tabs = new Map<string, Map<string, SuggestionInfo>>();
+  static readonly LIMIT = 64;
+
+  get(tabId: string, suggestId: string): SuggestionInfo | undefined {
+    return this.tabs.get(tabId)?.get(suggestId);
+  }
+
+  put(tabId: string, suggestId: string, info: SuggestionInfo): void {
+    let tab = this.tabs.get(tabId);
+    if (!tab) this.tabs.set(tabId, (tab = new Map()));
+    tab.delete(suggestId);
+    tab.set(suggestId, info);
+    if (tab.size > ErasedJournal.LIMIT) tab.delete(tab.keys().next().value!);
+  }
+
+  drop(tabId: string, suggestId: string): void {
+    this.tabs.get(tabId)?.delete(suggestId);
+  }
+}

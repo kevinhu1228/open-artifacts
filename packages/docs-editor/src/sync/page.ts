@@ -239,7 +239,8 @@ export function itemsToJson(items: readonly PageItem[]): PageAttrs[] {
   const out: PageAttrs[] = [];
   const markJson = (item: PageItem) => {
     const marks: PageAttrs[] = marksToPage(item.marks).map(mark => ({ ...mark }));
-    if (item.suggest?.op === 'ins') marks.push({ type: 'suggest', attrs: { suggestId: item.suggest.id, op: 'ins' } });
+    // Struck words carry their mark only where the diff kept it: words of a suggestion an undo brings back.
+    if (item.suggest?.op === 'ins' || item.suggest?.op === 'del') marks.push({ type: 'suggest', attrs: { suggestId: item.suggest.id, op: item.suggest.op } });
     return marks;
   };
   for (const item of items) {
