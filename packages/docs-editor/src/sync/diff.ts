@@ -110,23 +110,34 @@ export function diffTop(shadow: DocState, window: TopWindow, session: Session): 
   };
 }
 
-/** Where `want` is `have` with runs taken out, and nothing else changed: the runs taken out and the items kept. */
-function onlyCuts(have: readonly PageItem[], want: readonly PageItem[]): { gaps: Array<[number, number]>; kept: Array<[number, number]> } | null {
-  if (want.length >= have.length) return null;
+/** Words this many squared and over are not lined up item by item: the line is rewritten whole, as before. */
+const ALIGN_LIMIT = 4_000_000;
+
+/**
+ * The longest run of `have`'s items that `want` keeps in order, as [index in have, index in want] pairs; a word in a
+ * suggestion only lines up with the same word of the same suggestion. Null when the two are too long to line up.
+ */
+function alignItems(have: readonly PageItem[], want: readonly PageItem[]): Array<[number, number]> | null {
+  const rows = have.length;
+  const cols = want.length;
+  if ((rows + 1) * (cols + 1) > ALIGN_LIMIT) return null;
   const same = (a: PageItem, b: PageItem) => itemKey(a) === itemKey(b) && a.suggest?.id === b.suggest?.id && a.suggest?.op === b.suggest?.op;
-  const gaps: Array<[number, number]> = [];
-  const kept: Array<[number, number]> = [];
-  let next = 0;
-  for (let at = 0; at < have.length; at++) {
-    if (next < want.length && same(have[at]!, want[next]!)) {
-      kept.push([at, next++]);
-      continue;
+  const width = cols + 1;
+  const best = new Uint32Array((rows + 1) * width);
+  for (let row = rows - 1; row >= 0; row--) {
+    for (let col = cols - 1; col >= 0; col--) {
+      best[row * width + col] = same(have[row]!, want[col]!) ? best[(row + 1) * width + col + 1]! + 1 : Math.max(best[(row + 1) * width + col]!, best[row * width + col + 1]!);
     }
-    const last = gaps[gaps.length - 1];
-    if (last && last[1] === at - 1) last[1] = at;
-    else gaps.push([at, at]);
   }
-  return next === want.length ? { gaps, kept } : null;
+  const pairs: Array<[number, number]> = [];
+  let row = 0;
+  let col = 0;
+  while (row < rows && col < cols) {
+    if (same(have[row]!, want[col]!)) pairs.push([row++, col++]);
+    else if (best[(row + 1) * width + col]! >= best[row * width + col + 1]!) row++;
+    else col++;
+  }
+  return pairs;
 }
 
 function diffWhole(shadow: DocState, page: PageNode, session: Session): PageDiff {
@@ -420,12 +431,14 @@ class Stepper {
       while (tail < have.length - head && tail < want.length - head && itemKey(haveItems[have.length - 1 - tail]!) === itemKey(want[want.length - 1 - tail]!)) tail++;
       const kept: Array<[string, PageItem, PageItem]> = [];
       for (let index = 0; index < head; index++) kept.push([have[index]!.id, haveItems[index]!, want[index]!]);
-      const cuts = onlyCuts(haveItems.slice(head, have.length - tail), want.slice(head, want.length - tail));
-      if (cuts && cuts.gaps.length > 1) {
-        // Words taken out in several places (around a suggestion, say): each run goes on its own, the rest stays.
-        for (const [at, wanted] of cuts.kept) kept.push([have[head + at]!.id, haveItems[head + at]!, want[head + wanted]!]);
+      const middle = haveItems.slice(head, have.length - tail);
+      const paired = middle.some(item => item.suggest) ? alignItems(middle, want.slice(head, want.length - tail)) : null;
+      if (paired) {
+        // A suggestion sits in what changed: only the words around it are taken out and put in, run by run, so the
+        // suggestion's own words stay as they are.
+        for (const [at, wanted] of paired) kept.push([have[head + at]!.id, haveItems[head + at]!, want[head + wanted]!]);
         for (let offset = tail; offset > 0; offset--) kept.push([have[have.length - offset]!.id, haveItems[have.length - offset]!, want[want.length - offset]!]);
-        for (const [from, to] of [...cuts.gaps].reverse()) this.apply({ op: 'delete', target: charsTarget(have[head + from]!.id, have[head + to]!.id) });
+        this.rewordAround(block, head, tail, paired, want);
         this.restyle(kept);
         continue;
       }
@@ -435,6 +448,34 @@ class Stepper {
       if (added.length) this.insertWords(block, added, head > 0 ? have[head - 1]!.id : null, tail > 0 ? have[have.length - tail]!.id : null);
       this.restyle(kept);
     }
+  }
+
+  /** The words between `head` and `tail` changed around kept ones (`paired`): each run left out goes, each new run goes in. */
+  private rewordAround(block: Block, head: number, tail: number, paired: Array<[number, number]>, want: PageItem[]): void {
+    const have = block.inline!;
+    const size = have.length - tail - head;
+    const keptAt = new Set(paired.map(([at]) => at));
+    const gone: Array<[number, number]> = [];
+    for (let at = 0; at < size; at++) {
+      if (keptAt.has(at)) continue;
+      const last = gone[gone.length - 1];
+      if (last && last[1] === at - 1) last[1] = at;
+      else gone.push([at, at]);
+    }
+    const added: Array<{ items: PageItem[]; after: string | null; before: string | null }> = [];
+    let wantAt = head;
+    const fill = (until: number, after: string | null, before: string | null) => {
+      if (until > wantAt) added.push({ items: want.slice(wantAt, until), after, before });
+    };
+    let previous: string | null = head > 0 ? have[head - 1]!.id : null;
+    for (const [at, wanted] of paired) {
+      fill(head + wanted, previous, have[head + at]!.id);
+      wantAt = head + wanted + 1;
+      previous = have[head + at]!.id;
+    }
+    fill(want.length - tail, previous, tail > 0 ? have[have.length - tail]!.id : null);
+    for (const [from, to] of [...gone].reverse()) this.apply({ op: 'delete', target: charsTarget(have[head + from]!.id, have[head + to]!.id) });
+    for (const run of added) this.insertWords(block, run.items, run.after, run.before);
   }
 
   private insertWords(block: Block, items: PageItem[], after: string | null, before: string | null): void {

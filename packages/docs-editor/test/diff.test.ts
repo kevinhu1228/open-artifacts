@@ -464,3 +464,21 @@ describe('words taken out on both sides of a suggestion', () => {
     assert.ok(diff.shadow.suggestions?.sg_day, 'the suggestion is gone');
   });
 });
+
+describe('words moved within a line past a suggestion', () => {
+  it('saves without putting the line back', () => {
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    let doc = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: 'Start here. We meet on Monday at noon.' } } }], { sess: 's0', next: 1 }).doc;
+    doc = applyOps(doc, [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, with: { as: 'inline', from: { kind: 'inline', content: 'Tuesday' } }, suggest: 'sg_day' }], { sess: 's9', next: 1 }, { author: 'u9' }).doc;
+    const page = docToPage(doc) as PageNode;
+    const line = page.content![0]!;
+    const parts = line.content ?? [];
+    const plain = (text: string) => ({ type: 'text', text });
+    const held = parts.filter(child => (child.marks as Json[] | undefined)?.some(mark => String(mark.type).startsWith('suggest')));
+    // "We meet on " and " at noon." go to the start; the suggested words stay where they were.
+    const moved: PageNode = { ...line, content: [plain('We meet on  at noon.Start here. ') as PageNode, ...held] };
+    const diff = diffPage(doc, { ...page, content: [moved] }, { sess: 's1', next: 1 });
+    assert.deepEqual((docToPage(diff.shadow) as PageNode).content!.map(textOf), ['We meet on  at noon.Start here. MondayTuesday']);
+    assert.ok(diff.shadow.suggestions?.sg_day, 'the suggestion is gone');
+  });
+});

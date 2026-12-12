@@ -159,15 +159,18 @@ export function pasteRefusal(doc: PMNode, copies: readonly Copied[], plain: stri
 export type DropOutcome = { tr: Transaction; said: keyof typeof CLIPBOARD_WORDS } | { said: keyof typeof CLIPBOARD_WORDS } | null;
 
 /**
- * Dropping the selection, which holds suggested words, at `at`: a move takes the unsuggested words and leaves the rest,
- * a copy takes all but the added words. Null when nothing in it is suggested (the editor's own drop does).
+ * Dropping words dragged from the text (`dragged`, what the drag picked up) at `at`, when they hold suggested words: a
+ * move takes the unsuggested words from the selection and leaves the rest, a copy takes all but the added words. Null
+ * when nothing dragged is suggested (the editor's own drop does).
  */
-export function dropSuggested(state: EditorState, at: number, move: boolean): DropOutcome {
-  const { from, to, empty } = state.selection;
-  if (empty) return { said: 'dragGone' };
+export function dropSuggested(state: EditorState, dragged: Slice, at: number, move: boolean): DropOutcome {
   const takes = move ? MOVE_TAKES : COPY_TAKES;
-  const copy = standingWith(state.selection.content(), takes);
-  if (!copy.leftOut) return null;
+  if (!standingWith(dragged, takes).leftOut) return null;
+  const { selection } = state;
+  if (selection.empty || !(selection instanceof TextSelection)) return { said: 'dragGone' };
+  const { from, to } = selection;
+  const copy = standingWith(selection.content(), takes);
+  if (!copy.leftOut) return { said: 'dragGone' };
   if (!copy.held) return { said: move ? 'crossesPending' : 'dragCopyOnly' };
   if (move && at > from && at < to) return { said: 'dragMoveNotMade' };
   try {
@@ -223,6 +226,17 @@ export function clipboardSuggestionsPlugin(): Plugin {
     copies.push({ plain, ids: suggestionsIn(state.doc, from, to), kept: suggestionsIn(state.doc, from, to, true) });
     if (copies.length > COPIES_KEPT) copies.shift();
   };
+  /** A copy with no suggestion in it: an earlier copy of the same words no longer speaks for what is pasted. */
+  const forget = (view: EditorView, slice: Slice) => {
+    if (!copies.length) return;
+    let text: string;
+    try {
+      text = sameText(view.serializeForClipboard(slice).text);
+    } catch {
+      return;
+    }
+    for (let index = copies.length - 1; index >= 0; index--) if (sameText(copies[index]!.plain) === text) copies.splice(index, 1);
+  };
 
   return new Plugin({
     props: {
@@ -240,17 +254,23 @@ export function clipboardSuggestionsPlugin(): Plugin {
         return true;
       },
       handleDrop(view, event, _slice, moved) {
-        if (suggestingNow() || !view.dragging || !view.editable) return false;
+        // Only a drag of words from the text: a block dragged by its handle moves whole, as it did.
+        const dragging = view.dragging as { slice: Slice; node?: unknown } | null;
+        if (suggestingNow() || !dragging || dragging.node || !view.editable) return false;
         const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
         if (!at) return false;
-        const outcome = dropSuggested(view.state, at.pos, moved);
+        const outcome = dropSuggested(view.state, dragging.slice, at.pos, moved);
         if (!outcome) return false;
         event.preventDefault();
+        let said = outcome.said;
         if ('tr' in outcome) {
+          const before = view.state.doc;
           view.focus();
           view.dispatch(outcome.tr);
+          // The page put the change back (it could not be saved): nothing moved, so the sentence says so.
+          if (view.state.doc.eq(before)) said = moved ? 'dragMoveNotMade' : 'dragCopyNotMade';
         }
-        say(CLIPBOARD_WORDS[outcome.said]);
+        say(CLIPBOARD_WORDS[said]);
         return true;
       },
     },
@@ -259,7 +279,11 @@ export function clipboardSuggestionsPlugin(): Plugin {
   function copyOrCut(view: EditorView, event: ClipboardEvent, cut: boolean): boolean {
     const data = event.clipboardData;
     const { selection } = view.state;
-    if (!data || selection.empty || suggestionsIn(view.state.doc, selection.from, selection.to).size === 0) return false;
+    if (!data || selection.empty) return false;
+    if (suggestionsIn(view.state.doc, selection.from, selection.to).size === 0) {
+      forget(view, selection.content());
+      return false;
+    }
     if (cut) {
       if (!view.editable || suggestingNow()) return false;
       const made = cutSuggested(view.state);

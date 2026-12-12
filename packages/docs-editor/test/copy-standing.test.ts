@@ -52,6 +52,7 @@ describe('cutting, pasting and dragging words that hold suggestions', () => {
   const state = (from: number, to: number) => EditorState.create({ doc, selection: TextSelection.create(doc, from, to) });
   const first = (state: { doc: EditorState['doc'] }) => state.doc.child(0).textContent;
   const whole = [1, doc.child(0).nodeSize - 1] as const;
+  const sliceOf = (from: number, to: number) => doc.slice(from, to);
 
   it('a cut copies as a copy would and takes only the words outside the suggestion from the page', () => {
     const made = cutSuggested(state(...whole));
@@ -78,18 +79,19 @@ describe('cutting, pasting and dragging words that hold suggestions', () => {
 
   it('a drag moves the unsuggested words and leaves the suggested ones, and a drag copy leaves out the added words', () => {
     const end = doc.content.size - 1;
-    const moved = dropSuggested(state(...whole), end, true);
+    const moved = dropSuggested(state(...whole), sliceOf(...whole), end, true);
     assert.ok(moved && 'tr' in moved);
     assert.equal(moved.said, 'dragLeft');
     assert.equal(first(moved.tr), 'MondayTuesday');
     assert.equal(moved.tr.doc.child(1).textContent, 'The end.We meet on  at noon.');
-    const copied = dropSuggested(state(...whole), end, false);
+    const copied = dropSuggested(state(...whole), sliceOf(...whole), end, false);
     assert.ok(copied && 'tr' in copied);
     assert.equal(copied.said, 'dragCopyLeft');
     assert.equal(copied.tr.doc.child(1).textContent, 'The end.We meet on Monday at noon.');
     const onlyAdded = [1 + 'We meet on Monday'.length, 1 + 'We meet on MondayTuesday'.length] as const;
-    assert.deepEqual(dropSuggested(state(...onlyAdded), end, false), { said: 'dragCopyOnly' });
-    assert.deepEqual(dropSuggested(state(...onlyAdded), end, true), { said: 'crossesPending' });
-    assert.equal(dropSuggested(state(doc.child(0).nodeSize + 1, end), 1, true), null);
+    assert.deepEqual(dropSuggested(state(...onlyAdded), sliceOf(...onlyAdded), end, false), { said: 'dragCopyOnly' });
+    assert.deepEqual(dropSuggested(state(...onlyAdded), sliceOf(...onlyAdded), end, true), { said: 'crossesPending' });
+    assert.equal(dropSuggested(state(doc.child(0).nodeSize + 1, end), sliceOf(doc.child(0).nodeSize + 1, end), 1, true), null);
+    assert.deepEqual(dropSuggested(state(end, end), sliceOf(...whole), 1, true), { said: 'dragGone' });
   });
 });

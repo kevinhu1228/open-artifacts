@@ -1524,6 +1524,10 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text p')].some(p => p.textContent === 'MondayTuesday')`, 5000), 'the suggested words did not stay');
       assert.ok(await until(async () => !(await onDisk()).includes('The last line'), 8000), `the cut words are still saved: ${await onDisk()}`);
 
+      // A copy of the suggested line: the crossed-out word, on its own.
+      assert.ok(await select(`[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'MondayTuesday')`));
+      assert.equal((await send('copy', '', '')).text, 'Monday');
+
       // Once the suggestion the cut words were part of is taken back, pasting them is refused.
       const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
       const open = (Array.isArray(listed) ? listed : listed.suggestions ?? [])[0];
@@ -1533,6 +1537,17 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
       assert.ok(await select(`[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Monday')`, true));
       await send('paste', '', cut.text);
       assert.ok(await page.waitFor(`(${notice}).includes('a suggestion in what you copied has changed since you copied it')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+      // The word copied while it was crossed out is refused too; copied again now, it pastes.
+      const shown = `[...document.querySelectorAll('.doc-text p')].map(p => p.textContent)`;
+      assert.ok(await select(`[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Monday')`, true));
+      await send('paste', '', 'Monday');
+      await new Promise(resolve => setTimeout(resolve, 500));
+      assert.ok(!(await inEditor(page, shown)).includes('MondayMonday'), 'the word copied while crossed out was pasted');
+      assert.ok(await select(`[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Monday')`));
+      assert.equal((await send('copy', '', '')).text, 'Monday');
+      assert.ok(await select(`[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Monday')`, true));
+      await send('paste', '', 'Monday');
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('.doc-text p')].some(p => p.textContent === 'MondayMonday')`, 5000), `the copy made again did not paste: ${JSON.stringify(await inEditor(page, shown))}`);
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
