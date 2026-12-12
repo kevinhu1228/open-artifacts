@@ -10,6 +10,7 @@ import { addEditorExtension } from '../editor/DocEditor.tsx';
 import { currentView, useEditor } from '../editor/format.ts';
 import { undoDecisionByKeys } from './decide.ts';
 import { DecisionNotice } from './DecisionNotice.tsx';
+import { copyStandingPlugin } from './copy.ts';
 import { suggestingPlugin } from './in-doc.ts';
 import { SuggestModeControl } from './ModeControl.tsx';
 import { unfoldSuggestion } from './folded.ts';
@@ -26,6 +27,8 @@ export { provideSuggestionReply, type SuggestionReplyHandler, type SuggestionRep
 
 // Suggesting mode goes first: the person's edits become suggestions before any other key or input handler sees them.
 addEditorExtension({ plugins: () => [suggestingPlugin()] });
+
+addEditorExtension({ plugins: () => [copyStandingPlugin()] });
 
 addEditorExtension({ plugins: () => suggestPlugins({ undoDecision: undoDecisionByKeys }) });
 

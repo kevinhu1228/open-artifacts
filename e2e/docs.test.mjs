@@ -1322,6 +1322,73 @@ describe(`${TYPE} in Chrome: wide tables and folded sections`, { skip: skip() ||
     }
   });
 
+  it('a copy leaves out words a suggestion adds and keeps the words it crosses out, and says so; a copy of only suggested words copies nothing', T, async () => {
+    const root = path.join(tmpDir('docs-copy-standing'), 'copy');
+    const source = path.join(tmpDir('docs-copy-standing-src'), 'copy.md');
+    fs.writeFileSync(source, '# Plan\n\nWe meet on Monday.\n\nThe last line.\n');
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Plan'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, source: { text: 'Tuesday' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const notice = `document.querySelector('[data-suggest-notice]')?.textContent ?? ''`;
+    const onDisk = async () => (await ctx.cli.run(['export', root, '--tab', tab])).stdout;
+    // Selects `what` (a paragraph, or the words a suggestion adds) and copies it; gives what reached the clipboard.
+    const copy = what => page.evaluateAll(`(() => {
+      const target = ${what};
+      if (!target) return null;
+      target.closest('[contenteditable]').focus();
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return new Promise(resolve => setTimeout(() => {
+        const data = new DataTransfer();
+        const event = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true });
+        document.querySelector('.doc-text').dispatchEvent(event);
+        resolve({ refused: event.defaultPrevented, text: data.getData('text/plain'), html: data.getData('text/html') });
+      }, 300));
+    })()`).then(all => all.find(Boolean));
+    let page;
+    try {
+      page = await browser.load(url, { ready: `document.querySelectorAll('[data-suggest-card]').length === 1`, ignore: [/\/favicon\.ico$/] });
+      const line = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('We meet'))`;
+      const whole = await copy(line);
+      assert.equal(whole.text, 'We meet on Monday.');
+      assert.doesNotMatch(whole.html, /Tuesday|doc-suggest|<s>|<del/);
+      assert.ok(await page.waitFor(`(${notice}).includes('Some suggested text in what you copied was left out.')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+
+      const added = await copy(`document.querySelector('.doc-text ins.doc-suggest')`);
+      assert.equal(added.refused, true);
+      assert.equal(added.text, '');
+      assert.ok(await page.waitFor(`(${notice}).includes('Nothing was copied: what you selected can\\u2019t be copied until the suggestion is accepted.')`, 5000), `no sentence: ${await page.evaluateAll(notice)}`);
+
+      // What was copied pastes as plain words: no strike-through, no suggestion.
+      assert.ok((await page.evaluateAll(`(() => {
+        const p = [...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'The last line.');
+        if (!p) return null;
+        p.closest('[contenteditable]').focus();
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        range.collapse(false);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        return new Promise(resolve => setTimeout(() => {
+          const data = new DataTransfer();
+          data.setData('text/html', ${JSON.stringify(whole.html)});
+          data.setData('text/plain', ${JSON.stringify(whole.text)});
+          document.querySelector('.doc-text').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+          resolve(true);
+        }, 300));
+      })()`)).includes(true), 'no place to paste');
+      assert.ok(await until(async () => (await onDisk()).includes('The last line.We meet on Monday.'), 8000), `not pasted as it stands: ${await onDisk()}`);
+      assert.doesNotMatch(await onDisk(), /~~Monday~~|The last line\.We meet on ~~|Tuesday\.\n\nThe last/);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a paste over a suggestion says so and its undo brings the suggestion back; an undo that can\u2019t bring one back says it left it out', T, async () => {
     const root = path.join(tmpDir('docs-paste-took'), 'took');
     const source = path.join(tmpDir('docs-paste-took-src'), 'took.md');
