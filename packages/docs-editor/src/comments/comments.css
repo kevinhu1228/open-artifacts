@@ -25,7 +25,8 @@
   text-decoration: none !important;
 }
 
-[data-doc-capturing] table :is(.doc-selected, .ProseMirror-selectednode) {
+[data-doc-capturing] table :is(.doc-selected, .ProseMirror-selectednode),
+[data-doc-capturing] table .doc-embed[data-visual].doc-selected > .doc-visual-frame {
   outline: none !important;
   box-shadow: none !important;
 }

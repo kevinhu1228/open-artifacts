@@ -2469,6 +2469,20 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.equal(await inEditor(page, `${title}?.textContent`), 'Review hours');
       const caption = `document.querySelector('.doc-visual-caption')`;
       await clickInEditor(page, title);
+      const selectionChrome = await inEditor(page, `(() => {
+        const embed = document.querySelector('.doc-embed.doc-selected');
+        const frame = embed?.querySelector('.doc-visual-frame');
+        const handle = document.querySelector('[data-testid="resize-embed-height"]');
+        if (!embed || !frame || !handle) return null;
+        const frameBox = frame.getBoundingClientRect();
+        const handleBox = handle.getBoundingClientRect();
+        return {
+          embedOutline: getComputedStyle(embed).outlineStyle,
+          frameOutline: getComputedStyle(frame).outlineStyle,
+          handleNearFrameBottom: Math.abs((handleBox.top + handleBox.height / 2) - frameBox.bottom) <= 2,
+        };
+      })()`);
+      assert.deepEqual(selectionChrome, { embedOutline: 'none', frameOutline: 'solid', handleNearFrameBottom: true });
       const [x, y] = await pointInEditor(page, caption);
       const left = x - await inEditor(page, `${caption}.getBoundingClientRect().width`) / 2;
       const drag = (type, x) => page.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });

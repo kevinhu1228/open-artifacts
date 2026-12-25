@@ -120,6 +120,7 @@ function EmbedResizeHandles({ box, drawing, data, onResize }: {
     };
     const back = horizontal ? 'ArrowLeft' : 'ArrowUp';
     const forward = horizontal ? 'ArrowRight' : 'ArrowDown';
+    const frameHeight = drawing.frameHeight || box.height;
     return (
       <button
         type="button"
@@ -127,8 +128,8 @@ function EmbedResizeHandles({ box, drawing, data, onResize }: {
         data-testid={`resize-embed-${axis}`}
         className={`doc-embed-resize doc-embed-resize-${axis}`}
         style={horizontal
-          ? { left: box.left + box.width - 7, top: box.top + box.height / 2 - 20, height: 40 }
-          : { left: box.left + box.width / 2 - 20, top: box.top + box.height - 7, width: 40 }}
+          ? { left: box.left + box.width - 7, top: box.top + frameHeight / 2 - 20, height: 40 }
+          : { left: box.left + box.width / 2 - 20, top: box.top + frameHeight - 7, width: 40 }}
         onPointerDown={event => {
           if (event.button !== 0 || drag.current) return;
           event.preventDefault();
