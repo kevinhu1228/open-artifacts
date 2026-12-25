@@ -33,7 +33,7 @@ export { ReleaseNotesList, ChangelogFooter, ChangelogView, UpcomingNotes, Versio
 export { changelogState, closeChangelog, loadChangelog, loadUpcoming, markSeen, openChangelog, subscribeChangelog, whatsNew, type ChangelogState } from './changelog-state.ts';
 export { EMPTY_SESSIONS, EnvProvider, usePageEnv, useSessionTitle, useUpdates, type PageEnv } from './env.tsx';
 export { countByType, inRange, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, visibleArtifacts, type Filters, type ProjectChoice } from './filters.ts';
-export { en, fallbackTranslate, fill, isKey, ptBR, SETTINGS_EN, SETTINGS_PT_BR, SETTINGS_ZH, translator, zh, type Key, type SettingsKey, type Translate } from './i18n.ts';
+export { en, fallbackTranslate, fill, isKey, ko, ptBR, SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH, translator, zh, type Key, type SettingsKey, type Translate } from './i18n.ts';
 export { dragOffersLink, droppedLink, importFailure, isEditableTarget, PAGE_MOVE_TYPE, sharedLinkIn } from './import-link.ts';
 export { accessWords, artifactActs, folderAccess, folderActs, folderStatus, isTheirs, previewWords, sharingKnown, type ArtifactActs, type FolderAccess, type FolderActs, type ListedIn, type PreviewWords } from './access.ts';
 export {

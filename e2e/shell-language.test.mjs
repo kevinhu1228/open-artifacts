@@ -32,8 +32,10 @@ function freePort() {
   });
 }
 
-/** An editor's own Chinese for some English words, so the checks follow the pack's wording. */
-const chinese = (editor, key) => JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages', `${editor}-editor`, 'public', 'locales', 'zh-Hans.json'), 'utf8'))[key];
+/** An editor's own translation for some English words, so the checks follow the pack's wording. */
+const translated = (editor, pack, key) => JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages', `${editor}-editor`, 'public', 'locales', `${pack}.json`), 'utf8'))[key];
+const chinese = (editor, key) => translated(editor, 'zh-Hans', key);
+const korean = (editor, key) => translated(editor, 'ko-KR', key);
 
 /** True in the editor's frame once it has its words: its path, the language it took, and one of its buttons. */
 const EDITOR = (type, lang, label) => `location.pathname.startsWith('/${type}/') && document.documentElement.lang === '${lang}'
@@ -116,6 +118,18 @@ describe('the editors’ language', { skip: skip() }, () => {
     assert.deepEqual(sheet.problems, []);
   }));
 
+  it('opens a doc and a Sheet in Korean in a Korean browser', T, () => inBrowser('ko-KR', async open => {
+    const doc = await open(ctx.docs);
+    assert.equal(await doc.evaluate('document.documentElement.lang'), 'ko');
+    assert.ok(await doc.waitFor(EDITOR('docs', 'ko-KR', korean('docs', 'Insert')), 20000), 'the doc editor is in Korean');
+    assert.deepEqual(doc.problems, []);
+
+    const sheet = await open(ctx.sheets);
+    assert.equal(await sheet.evaluate('document.documentElement.lang'), 'ko');
+    assert.ok(await sheet.waitFor(EDITOR('sheets', 'ko-KR', korean('sheets', 'U+IiKziORG')), 20000), 'the sheet editor is in Korean');
+    assert.deepEqual(sheet.problems, []);
+  }));
+
   it('leaves a doc and a Sheet in English where they have no words for the browser’s language', T, () => inBrowser('ja-JP', async open => {
     const doc = await open(ctx.docs);
     assert.ok(await doc.waitFor(EDITOR('docs', 'en', 'Insert'), 20000), 'the doc editor is in English');
@@ -170,6 +184,17 @@ describe('the editors’ language', { skip: skip() }, () => {
       const sheet = await open(ctx.sheets);
       assert.ok(await sheet.waitFor(EDITOR('sheets', 'zh-Hans', chinese('sheets', 'U+IiKziORG')), 20000), 'the sheet editor is in Chinese');
       assert.equal(await address(sheet), 'zh-CN');
+      assert.deepEqual([...doc.problems, ...sheet.problems], []);
+    });
+    // Korean chosen in an English browser.
+    await inBrowser('en-US', async (open, home) => {
+      await choose(await home(), 'ko', 'ko');
+      const doc = await open(ctx.docs);
+      assert.ok(await doc.waitFor(EDITOR('docs', 'ko-KR', korean('docs', 'Insert')), 20000), 'the doc editor is in Korean');
+      assert.equal(await address(doc), 'ko');
+      const sheet = await open(ctx.sheets);
+      assert.ok(await sheet.waitFor(EDITOR('sheets', 'ko-KR', korean('sheets', 'U+IiKziORG')), 20000), 'the sheet editor is in Korean');
+      assert.equal(await address(sheet), 'ko');
       assert.deepEqual([...doc.problems, ...sheet.problems], []);
     });
     // English chosen in a Chinese browser, then left to the browser again.

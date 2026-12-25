@@ -238,6 +238,17 @@ describe('site library: the home page', () => {
     assert.equal(pt('delete.title', { title: 'Deck' }), 'Mover “Deck” para a lixeira?');
   });
 
+  it('uses Korean for the site, the library and settings without mixing their keys', () => {
+    const ko = siteWords('ko', (key, params) => translate('ko', key, params));
+    assert.equal(ko('title'), 'Open Artifacts');
+    assert.equal(translate('ko', 'title'), '제목');
+    assert.equal(ko('time.locale'), 'ko-KR');
+    assert.equal(ko('action.delete'), '휴지통으로 이동');
+    assert.equal(ko('folder.delete'), '삭제');
+    assert.equal(ko('settings'), '설정');
+    assert.equal(ko('delete.title', { title: 'Deck' }), '“Deck” 아티팩트를 휴지통으로 옮길까요?');
+  });
+
   it("titles the page with the site's name, the page's own without one", () => {
     const home = (key: string) => key;
     assert.equal(siteWords('en', home, 'Acme Artifacts')('title'), 'Acme Artifacts');

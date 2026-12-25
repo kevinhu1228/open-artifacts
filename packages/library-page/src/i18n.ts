@@ -3,11 +3,12 @@
  * with {@link translator}. Without a host lookup, {@link fallbackTranslate} uses English.
  */
 import { FOLDER_SHARE_EN, FOLDER_SHARE_ZH } from './folder-words.ts';
-import { GALLERY_EN, GALLERY_PT_BR, GALLERY_ZH } from './gallery/words.ts';
+import { GALLERY_EN, GALLERY_KO, GALLERY_PT_BR, GALLERY_ZH } from './gallery/words.ts';
+import koWords from './locales/ko.json' with { type: 'json' };
 import ptBRWords from './locales/pt-BR.json' with { type: 'json' };
-import { SETTINGS_EN, SETTINGS_PT_BR, SETTINGS_ZH } from './settings/words.ts';
+import { SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH } from './settings/words.ts';
 
-export { SETTINGS_EN, SETTINGS_PT_BR, SETTINGS_ZH, type SettingsKey } from './settings/words.ts';
+export { SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH, type SettingsKey } from './settings/words.ts';
 
 /** Chinese. The keys of every dictionary. */
 export const zh = {
@@ -807,6 +808,9 @@ export const en: Record<Key, string> = {
 
 /** Brazilian Portuguese. */
 export const ptBR: Record<Key, string> = { ...SETTINGS_PT_BR, ...GALLERY_PT_BR, ...ptBRWords };
+
+/** Korean. */
+export const ko: Record<Key, string> = { ...SETTINGS_KO, ...GALLERY_KO, ...koWords };
 
 /** Words with `{name}` placeholders filled. */
 export type Translate = (key: Key, params?: Record<string, string>) => string;

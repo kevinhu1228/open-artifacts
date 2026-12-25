@@ -2,6 +2,7 @@
  * The settings view's words, shared by the library page and the Shell. Hosts can also use each dictionary on its own.
  */
 
+import ko from './locales/ko.json' with { type: 'json' };
 import ptBR from './locales/pt-BR.json' with { type: 'json' };
 
 /** Chinese. Its keys are every settings word's. */
@@ -1484,3 +1485,6 @@ export const SETTINGS_EN: Record<SettingsKey, string> = {
 
 /** Brazilian Portuguese. */
 export const SETTINGS_PT_BR: Record<SettingsKey, string> = ptBR;
+
+/** Korean. */
+export const SETTINGS_KO: Record<SettingsKey, string> = ko;

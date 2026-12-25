@@ -9,7 +9,7 @@ export const LANGUAGE_ATTRIBUTE = 'data-ui-language';
 export const LANGUAGE_KEY = 'open-artifacts:language';
 
 /** The choices, in the order the settings list them. */
-export const LANGUAGES = ['en', 'zh-CN', 'pt-BR'] as const satisfies readonly UiLanguage[];
+export const LANGUAGES = ['en', 'zh-CN', 'pt-BR', 'ko'] as const satisfies readonly UiLanguage[];
 
 /** What of a window the language is read from. */
 export interface LanguageSource {

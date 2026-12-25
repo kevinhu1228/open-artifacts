@@ -1,4 +1,4 @@
-// The Chinese pack against everything the editor can say: its own messages by id, the shared controls' words and the
+// The Chinese and Korean packs against everything the editor can say: its own messages by id, the shared controls' words and the
 // function list's by their English words.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -14,6 +14,7 @@ import { functionArgumentNamesOf, setActiveSheetLocale, translateMessage } from 
 
 const here = join(import.meta.dirname, '..');
 const pack = JSON.parse(readFileSync(join(here, 'public/locales/zh-Hans.json'), 'utf8')) as Record<string, string>;
+const korean = JSON.parse(readFileSync(join(here, 'public/locales/ko-KR.json'), 'utf8')) as Record<string, string>;
 
 /** Word tables the page reads through a variable, so no call names them. */
 const WORD_TABLES = new Set(['COLOR_PICKER_WORDS', 'COLOR_FIELD_LABELS']);
@@ -89,14 +90,16 @@ const slots = (text: string): string[] => (text.match(/\{\w+\}/g) ?? []).sort();
 
 it('translates every message, shared word and function, with the same arguments', () => {
   const { messages, words } = declared();
-  assert.deepEqual(Object.keys(pack).sort(), [...new Set([...messages.keys(), ...words])].sort());
-  for (const [id, english] of messages) assert.deepEqual(argumentsOf(pack[id]!), argumentsOf(english), `${id}: ${english}`);
-  for (const word of words) assert.deepEqual(slots(pack[word]!), slots(word), word);
-  for (const [key, text] of Object.entries(pack)) assert.ok(text.trim() && !/[\uFFFD\u0000-\u0008]/.test(text), key);
+  for (const said of [pack, korean]) {
+    assert.deepEqual(Object.keys(said).sort(), [...new Set([...messages.keys(), ...words])].sort());
+    for (const [id, english] of messages) assert.deepEqual(argumentsOf(said[id]!), argumentsOf(english), `${id}: ${english}`);
+    for (const word of words) assert.deepEqual(slots(said[word]!), slots(word), word);
+    for (const [key, text] of Object.entries(said)) assert.ok(text.trim() && !/[\uFFFD\u0000-\u0008]/.test(text), key);
+  }
 });
 
-it('is picked for Simplified Chinese only', () => {
-  for (const [asked, pick] of [['zh', 'zh-Hans'], ['zh-CN', 'zh-Hans'], ['zh-SG', 'zh-Hans'], ['zh-TW', undefined], ['ja-JP', undefined], ['en-US', undefined]] as const) {
+it('is picked for Simplified Chinese and Korean only', () => {
+  for (const [asked, pick] of [['zh', 'zh-Hans'], ['zh-CN', 'zh-Hans'], ['zh-SG', 'zh-Hans'], ['ko', 'ko-KR'], ['ko-KR', 'ko-KR'], ['zh-TW', undefined], ['ja-JP', undefined], ['en-US', undefined]] as const) {
     assert.equal(matchLanguage(asked, SHEETS_LANGUAGES), pick, asked);
   }
 });
@@ -113,6 +116,20 @@ it('says its messages in Chinese once the pack is in, and in English without it'
     // `rate` is an interest rate in the financial functions, and λ in the exponential distribution.
     assert.equal(functionArgumentNamesOf('rate', 'PMT'), '利率');
     assert.equal(functionArgumentNamesOf('rate', 'EXPON.DIST'), 'λ');
+  } finally {
+    setActiveSheetLocale(null);
+  }
+});
+
+it('says its messages in Korean once the Korean pack is in', async () => {
+  const active = await dictionaryFor<string>({ search: '?lang=ko' }, async () => korean, 3000, SHEETS_LANGUAGES);
+  assert.equal(active.lang, 'ko-KR');
+  const message = { defaultMessage: 'Sheet', id: '5oHo/izHhB' };
+  setActiveSheetLocale({ tag: active.lang, translations: new Map(Object.entries(active.messages)) });
+  try {
+    assert.equal(translateMessage(message), korean['5oHo/izHhB']);
+    assert.equal(functionArgumentNamesOf('rate', 'PMT'), '이율');
+    assert.equal(functionArgumentNamesOf('rate', 'EXPON.DIST'), '발생률');
   } finally {
     setActiveSheetLocale(null);
   }

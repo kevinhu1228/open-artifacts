@@ -1,4 +1,4 @@
-// The Chinese pack against everything the editor can say: its own words and the shared controls', by their English.
+// The Chinese and Korean packs against everything the editor can say: its own words and the shared controls', by their English.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { DOCS_LANGUAGES } from '../src/i18n/locale.ts';
 
 const here = join(import.meta.dirname, '..');
 const pack = JSON.parse(readFileSync(join(here, 'public/locales/zh-Hans.json'), 'utf8')) as Record<string, string>;
+const korean = JSON.parse(readFileSync(join(here, 'public/locales/ko-KR.json'), 'utf8')) as Record<string, string>;
 
 /** The English words the editor's sources and the shared controls look up. */
 function declared(): Set<string> {
@@ -41,19 +42,24 @@ function declared(): Set<string> {
 
 it('translates every word the editor looks up, with the same numbered fields', () => {
   const words = declared();
-  assert.deepEqual(Object.keys(pack).sort(), [...words].sort());
   const slots = (text: string): string[] => (text.match(/\{\w+\}/g) ?? []).sort();
-  for (const word of words) {
-    assert.ok(pack[word]!.trim() && !/[\uFFFD\u0000-\u0008]/.test(pack[word]!), word);
-    assert.deepEqual(slots(pack[word]!), slots(word), word);
+  for (const said of [pack, korean]) {
+    assert.deepEqual(Object.keys(said).sort(), [...words].sort());
+    for (const word of words) {
+      assert.ok(said[word]!.trim() && !/[\uFFFD\u0000-\u0008]/.test(said[word]!), word);
+      assert.deepEqual(slots(said[word]!), slots(word), word);
+    }
   }
 });
 
-it('is picked for Simplified Chinese only, and keeps the reader’s own words as they are', async () => {
-  for (const [asked, pick] of [['zh', 'zh-Hans'], ['zh-CN', 'zh-Hans'], ['zh-TW', undefined], ['fr-FR', undefined], ['en-US', undefined]] as const) {
+it('is picked for Simplified Chinese and Korean only, and keeps the reader’s own words as they are', async () => {
+  for (const [asked, pick] of [['zh', 'zh-Hans'], ['zh-CN', 'zh-Hans'], ['ko', 'ko-KR'], ['zh-TW', undefined], ['fr-FR', undefined], ['en-US', undefined]] as const) {
     assert.equal(matchLanguage(asked, DOCS_LANGUAGES), pick, asked);
   }
   const active = await dictionaryFor<string>({ search: '?lang=zh-CN' }, async () => pack, 3000, DOCS_LANGUAGES);
   assert.equal(active.lang, 'zh-Hans');
   assert.ok(formatLabel(active.messages, 'Delete {1}', ['{2} $1']).includes('{2} $1'));
+  const activeKo = await dictionaryFor<string>({ search: '?lang=ko' }, async () => korean, 3000, DOCS_LANGUAGES);
+  assert.equal(activeKo.lang, 'ko-KR');
+  assert.equal(formatLabel(activeKo.messages, 'Format'), '서식');
 });

@@ -416,6 +416,8 @@ describe('gallery: tabs, search and categories', () => {
   it('lists the categories present, in the gallery’s order, an unknown one as other', () => {
     assert.deepEqual(categoriesOf(cards), ['writing', 'social', 'presentations', 'other']);
     assert.equal(categoryName('presentations', 'zh-CN'), '演示与汇报');
+    assert.equal(categoryName('presentations', 'ko'), '발표와 보고');
+    assert.equal(categoryName('presentations', 'ko-KR'), '발표와 보고');
     assert.equal(categoryName('presentations', 'en'), 'Presentations and reports');
     assert.equal(categoryName('nope', 'en'), 'nope');
   });

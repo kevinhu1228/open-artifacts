@@ -3,6 +3,7 @@
  * into the page's (`i18n.ts`). Simplified Chinese is the source of the keys; English and Brazilian Portuguese
  * (`locales/pt-BR.json`) have every one, with the same placeholders.
  */
+import ko from './locales/ko.json' with { type: 'json' };
 import ptBR from './locales/pt-BR.json' with { type: 'json' };
 
 export const GALLERY_ZH = {
@@ -521,3 +522,5 @@ export const GALLERY_EN: Record<GalleryKey, string> = {
 };
 
 export const GALLERY_PT_BR: Record<GalleryKey, string> = ptBR;
+
+export const GALLERY_KO: Record<GalleryKey, string> = ko;

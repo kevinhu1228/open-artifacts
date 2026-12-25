@@ -101,7 +101,7 @@ export function agentAccessOf(value: unknown): AgentAccess {
 }
 
 /** The languages Open Artifacts' own pages have words for: the ones a person may choose over their browser's. */
-export const UI_LANGUAGES = ['en', 'zh-CN', 'pt-BR'] as const;
+export const UI_LANGUAGES = ['en', 'zh-CN', 'pt-BR', 'ko'] as const;
 export type UiLanguage = (typeof UI_LANGUAGES)[number];
 
 export function uiLanguageOf(value: unknown): UiLanguage | undefined {

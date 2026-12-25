@@ -8,7 +8,7 @@ import { usePageEnv } from '../env.tsx';
 import { SettingsGroup, SettingsNote, SettingsRow, SettingsSelect } from './primitives.tsx';
 
 /** Each language by its own name, so that it is found whatever the page speaks now. */
-const NAMES: Record<UiLanguage, string> = { en: 'English', 'zh-CN': '简体中文', 'pt-BR': 'Português (Brasil)' };
+const NAMES: Record<UiLanguage, string> = { en: 'English', 'zh-CN': '简体中文', 'pt-BR': 'Português (Brasil)', ko: '한국어' };
 
 export function LanguageSection() {
   const { t, settings } = usePageEnv();
