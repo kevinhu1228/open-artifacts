@@ -53,7 +53,7 @@ export const START_SYSTEM_LINE = uiText('Choose a design system to add your firs
 /** The card that adds the first artboard without a design system. */
 export const PLAIN_CARD = uiText('Plain');
 
-const FACE = 'system-ui, sans-serif';
+const FACE = "'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif";
 const INK = '#141414';
 const MUTED = '#6b6b6b';
 
@@ -91,9 +91,10 @@ const setIn = (ink: string, face: string, weight: number, size: number, leading:
 
 /** The markup inside the artboard's root. */
 export function starterContent(size: StarterSize, paint: StarterPaint = PLAIN_PAINT): string {
+  const headingLeading = size.heading >= 80 ? 1.1 : 1.18;
   const parts = [
-    tag('h1', { ...setIn(paint.ink, paint.headingFace, paint.headingWeight, size.heading, 1.2), margin: 0 }, STARTER_WORDS.heading),
-    tag('div', setIn(paint.muted, paint.face, 400, size.line, 1.35), STARTER_WORDS.line),
+    tag('h1', { ...setIn(paint.ink, paint.headingFace, paint.headingWeight, size.heading, headingLeading), margin: 0, 'text-wrap': 'balance' }, STARTER_WORDS.heading),
+    tag('div', { ...setIn(paint.muted, paint.face, 400, size.line, 1.45), 'text-wrap': 'balance' }, STARTER_WORDS.line),
   ];
   if (size.button) {
     const button = size.button;
@@ -113,7 +114,20 @@ export function starterContent(size: StarterSize, paint: StarterPaint = PLAIN_PA
       ),
     );
   }
-  if (size.body !== undefined) parts.push(tag('div', { ...setIn(paint.ink, paint.face, 400, size.body, 1.6), 'margin-top': px(size.line) }, STARTER_WORDS.body));
+  if (size.body !== undefined) {
+    parts.push(
+      tag(
+        'div',
+        {
+          ...setIn(paint.ink, paint.face, 400, size.body, 1.72),
+          'max-width': '62ch',
+          'margin-top': px(size.line),
+          'text-wrap': 'pretty',
+        },
+        STARTER_WORDS.body,
+      ),
+    );
+  }
   const column: Record<string, string | number> = {
     'box-sizing': 'border-box',
     display: 'flex',
@@ -123,6 +137,8 @@ export function starterContent(size: StarterSize, paint: StarterPaint = PLAIN_PA
     height: '100%',
     padding: px(size.pad),
     'font-family': paint.face,
+    'text-autospace': 'normal',
+    'font-kerning': 'normal',
   };
   if (paint.ground) column['background-color'] = paint.ground;
   return `\n<div style="${css(column)}">\n  ${parts.join('\n  ')}\n</div>\n`;

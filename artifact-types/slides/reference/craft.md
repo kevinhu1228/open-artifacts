@@ -13,9 +13,17 @@ There is no house look beyond the default typefaces. The fonts are the faces you
   one crowded slide.
 - **128px edge margins** are the standard: `padding:128px` on the section, and pinned elements 128px
   from an edge unless you have a reason.
-- **Respect your type scale.** Four or five sizes, reused: eyebrows 24–28px (uppercase, extra letter
-  spacing, accent color) for labels; headings for statements; 40–48px for agenda-level points;
+- **Respect your type scale.** Four or five sizes, reused: eyebrows 24–28px (uppercase, `+0.06em` to `+0.08em`
+  letter spacing, accent color) for labels; headings for statements; 40–48px for agenda-level points;
   28–32px for sentences. Never under 24px.
+- **Size-tuned leading, tracking, and CJK–Latin craft.** Tune leading and tracking to size and script: large Latin
+  display headlines take tight leading (`1.05–1.15`) and subtle negative tracking (`-0.02em`), while CJK headlines need
+  slightly looser leading (`1.2–1.3`) and neutral tracking (`0` — negative tracking cramps Han glyphs). Body text
+  reads best around `1.4–1.5` in Latin and `1.55–1.65` in CJK. Keep headings noticeably closer to the content they
+  introduce than to the preceding block (proximity over decorative hairline dividers). Put `text-wrap: balance` on
+  multi-line headings and statement slides, `font-variant-numeric: lining-nums tabular-nums` on KPIs and tables, and
+  step inline code down to `0.85–0.875em` with `text-autospace: no-autospace`. Slides enable `text-autospace: normal`
+  and `font-kerning: normal` by default so mixed CJK–Latin and CJK–digit runs breathe cleanly without manual spaces.
 - **Change backgrounds on purpose.** The palette's dark color for the opening and closing slides, the
   light color for the main content, the accent for one statement slide: the single number or sentence
   people should remember. Always set `background` on every section.

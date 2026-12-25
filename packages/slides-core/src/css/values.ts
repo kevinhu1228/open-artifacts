@@ -820,10 +820,26 @@ export function formatFamilies(names: readonly string[]): string {
     .join(', ');
 }
 
+/** Platform system faces accepted as fallbacks without a `deck.json` `faces` entry. */
+const SYSTEM_FALLBACK_FACES = new Set([
+  '-apple-system',
+  'helvetica neue',
+  'helvetica',
+  'pingfang sc',
+  'hiragino sans gb',
+  'hiragino sans',
+  'songti sc',
+  'noto sans cjk sc',
+  'noto serif cjk sc',
+  'source han sans sc',
+  'source han serif sc',
+  'apple sd gothic neo',
+]);
+
 /**
  * Reads `font-family`. Families must be declared by the deck (`faces`), be a
- * basic face, come with Office, or be generic; others heal away (a warning).
- * An empty result heals to `sans-serif`.
+ * basic face, come with Office, be a known platform fallback, or be generic;
+ * others heal away (a warning). An empty result heals to `sans-serif`.
  */
 export function parseFontFamily(raw: string, declared: ReadonlySet<string>): ParseResult {
   const names = familyList(raw);
@@ -838,9 +854,7 @@ export function parseFontFamily(raw: string, declared: ReadonlySet<string>): Par
       isOfficeFont(lower) ||
       BASIC_FACES.some((face) => face.toLowerCase() === lower) ||
       (GENERIC_FAMILIES as readonly string[]).includes(lower) ||
-      lower === '-apple-system' ||
-      lower === 'helvetica neue' ||
-      lower === 'helvetica';
+      SYSTEM_FALLBACK_FACES.has(lower);
     if (known) kept.push(name);
     else dropped.push(name);
   }

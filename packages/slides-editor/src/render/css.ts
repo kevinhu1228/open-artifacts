@@ -136,12 +136,21 @@ export function slideStylesheet(): string {
 }
 let cachedSheet: { width: number; height: number; css: string } | undefined;
 
+/** Optical CJK-Latin calibration for the default slide stack (local faces only, zero network requests). */
+const SLIDE_CJK_FACES = [
+  '@font-face{font-family:"Slide CJK Sans";src:local("PingFang SC Regular"),local("PingFangSC-Regular"),local("Source Han Sans SC Regular"),local("Noto Sans CJK SC Regular"),local("Hiragino Sans GB W3"),local("Microsoft YaHei");font-weight:400;font-style:normal;size-adjust:95%;unicode-range:U+3000-303F,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF}',
+  '@font-face{font-family:"Slide CJK Sans";src:local("PingFang SC Medium"),local("PingFangSC-Medium"),local("Source Han Sans SC Medium"),local("Noto Sans CJK SC Medium"),local("Hiragino Sans GB W3"),local("Microsoft YaHei");font-weight:500;font-style:normal;size-adjust:95%;unicode-range:U+3000-303F,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF}',
+  '@font-face{font-family:"Slide CJK Sans";src:local("PingFang SC Semibold"),local("PingFangSC-Semibold"),local("Source Han Sans SC Bold"),local("Noto Sans CJK SC Bold"),local("Hiragino Sans GB W6"),local("Microsoft YaHei Bold");font-weight:600 900;font-style:normal;size-adjust:95%;unicode-range:U+3000-303F,U+3400-4DBF,U+4E00-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF}',
+].join('\n');
+
 /** The stylesheet at 16:9 (see {@link slideStylesheet}). */
 const SLIDE_STYLESHEET_BASE = `
+${SLIDE_CJK_FACES}
 ${markerCounterStyles()}
 .${SLIDE_CLASS}{position:relative;width:1920px;height:1080px;overflow:hidden;box-sizing:border-box;
   font-family:${DEFAULT_FONT_STACK};font-size:calc(32px * var(--open-artifacts-fit, 1));line-height:1.2;font-weight:400;color:#000;background:#fff;
-  -webkit-font-smoothing:antialiased;text-rendering:geometricPrecision;forced-color-adjust:none;contain:layout paint;isolation:isolate;text-align:start;flex:none}
+  -webkit-font-smoothing:antialiased;text-rendering:geometricPrecision;font-kerning:normal;text-autospace:normal;forced-color-adjust:none;contain:layout paint;isolation:isolate;text-align:start;flex:none}
+.${SLIDE_CLASS} :is(code,pre){text-autospace:no-autospace}
 .${SLIDE_CLASS}[data-spills]{overflow:visible;contain:layout}
 .${SLIDE_CLASS} [data-press-aside]{pointer-events:none!important}
 .${SLIDE_CLASS}[data-spills]>.open-artifacts-flow>[data-open-artifacts-kind="box"]:only-child{overflow:visible!important}
@@ -171,7 +180,7 @@ ${markerCounterStyles()}
 .${SLIDE_CLASS} .open-artifacts-textbox>*{flex:none}
 .${SLIDE_CLASS} .open-artifacts-textbox>*,.${SLIDE_CLASS} li>ul,.${SLIDE_CLASS} li>ol{white-space:inherit}
 .${SLIDE_CLASS} .open-artifacts-textbox ul,.${SLIDE_CLASS} .open-artifacts-textbox ol{padding-left:var(--open-artifacts-indent, 1.25em)}
-.${SLIDE_CLASS} .open-artifacts-table{border-collapse:collapse;table-layout:fixed;width:100%;font:inherit;color:inherit}
+.${SLIDE_CLASS} .open-artifacts-table{border-collapse:collapse;table-layout:fixed;width:100%;font:inherit;color:inherit;font-variant-numeric:lining-nums tabular-nums}
 .${SLIDE_CLASS} .open-artifacts-table th,.${SLIDE_CLASS} .open-artifacts-table td{border:1px solid color-mix(in srgb, currentColor 25%, transparent);padding:0.35em 0.6em;vertical-align:top;text-align:left;overflow-wrap:break-word;white-space:pre-wrap}
 .${SLIDE_CLASS} .open-artifacts-table th{font-weight:600}
 .${SLIDE_CLASS} .open-artifacts-img{position:relative;overflow:hidden;display:block;flex:none}

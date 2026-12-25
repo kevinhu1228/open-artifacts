@@ -140,8 +140,9 @@ so. (`readme.md` in any case is read as the README.)
   `; { } < > \ ( )` (no functions), balanced quotes. `type.fonts[]`: `family` a bare name (no
   quotes), `file` a path under `project/` (a bare name means `fonts/<file>`; no spaces, quotes or parentheses),
   `weight` a CSS descriptor (`"400"` or `"300 800"`, default 400), `style` normal|italic|oblique; optional
-  `features` (a `font-feature-settings` list: `"ss01" 1, "liga" 0`, a tag alone means on) and `unicodeRange`
-  (`U+0-7F, U+20AC, U+4??`), both copied into the face's `@font-face`. A bad `features` or `unicodeRange` is
+  `features` (a `font-feature-settings` list: `"ss01" 1, "liga" 0`, a tag alone means on), `unicodeRange`
+  (`U+0-7F, U+20AC, U+4??`) and `sizeAdjust` (a percentage from `50%` to `150%`, e.g. `"95%"` for optical CJK–Latin
+  calibration), each copied into the face's `@font-face`. A bad `features`, `unicodeRange` or `sizeAdjust` is
   left out with a note; the face itself stays.
 - OPTIONAL families (absent = no section), all `{note?, tokens:[{name,
   value, usage?}]}`: `shadow` — a box-shadow string (lengths,

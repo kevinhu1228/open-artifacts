@@ -7,9 +7,9 @@ export const STACK_NAMES: readonly StackName[] = ['sans', 'serif', 'mono', 'disp
 export const isStackName = (value: string): value is StackName => STACK_NAMES.some((stack) => stack === value);
 
 const SYSTEM_STACKS: Record<Exclude<StackName, 'display'>, string> = {
-  sans: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-  serif: 'ui-serif, Georgia, "Times New Roman", serif',
-  mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  sans: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
+  serif: 'ui-serif, Georgia, "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Times New Roman", serif',
+  mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace',
 };
 
 /** `kit.fonts`: one object for the whole load, so a film that kept a reference reads the stacks as filled. */

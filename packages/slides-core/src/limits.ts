@@ -237,7 +237,8 @@ export const TEXT_DEFAULTS = {
 } as const;
 
 /** The font stack text falls back to when no `font-family` is set. */
-export const DEFAULT_FONT_STACK = "system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
+export const DEFAULT_FONT_STACK =
+  "system-ui, -apple-system, 'Helvetica Neue', Arial, 'Slide CJK Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
 
 /** Grammar of slide ids, section keys and element ids. */
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

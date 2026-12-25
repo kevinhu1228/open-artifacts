@@ -129,7 +129,7 @@ export function captionLayer(lines: readonly CaptionLine[], style: string | unde
   box.className = 'film-caption';
   box.dir = 'auto';
   box.style.cssText =
-    'position:absolute;left:10%;right:10%;bottom:7%;text-align:center;text-wrap:balance;pointer-events:none;z-index:2147483647;font:600 ' +
+    'position:absolute;left:10%;right:10%;bottom:7%;text-align:center;text-wrap:balance;font-kerning:normal;text-autospace:normal;pointer-events:none;z-index:2147483647;font:600 ' +
     Math.round(shortSide * 0.042) +
     'px/1.62 ' +
     sans;

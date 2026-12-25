@@ -373,14 +373,14 @@ const NORMAL_LINE_HEIGHT = '1.2';
 /** Properties that inherit into children (the subset's inherited ones, plus a few). */
 const INHERITED = new Set([
   'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'color',
-  'text-align', 'text-transform', 'white-space', 'font-variant-numeric', 'visibility',
+  'text-align', 'text-transform', 'text-autospace', 'font-kerning', 'white-space', 'font-variant-numeric', 'visibility',
 ]);
 
 /** Declarations that draw nothing on a still slide, or are worked out here: dropped without a word. */
 const LIST_MARKER = /^list-style(?:-type|-position)?$/;
 /** What a list's items may give themselves, alike, for the list to carry. */
 const ITEM_TEXT = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing'] as const;
-const QUIET_DROP = /^(?:animation(?:-.*)?|transition(?:-.*)?|offset(?:-.*)?|will-change|box-sizing|content|counter-(?:increment|reset|set)|cursor|pointer-events|user-select|-webkit-user-select|-webkit-font-smoothing|-moz-osx-font-smoothing|text-rendering|font-kerning|font-optical-sizing|backface-visibility|transform-style|perspective|contain|isolation|scroll-.*|overscroll-.*|touch-action|caret-color|accent-color|appearance|-webkit-appearance|font-synthesis|text-size-adjust|-webkit-text-size-adjust|speak|visibility)$/;
+const QUIET_DROP = /^(?:animation(?:-.*)?|transition(?:-.*)?|offset(?:-.*)?|will-change|box-sizing|content|counter-(?:increment|reset|set)|cursor|pointer-events|user-select|-webkit-user-select|-webkit-font-smoothing|-moz-osx-font-smoothing|text-rendering|font-optical-sizing|backface-visibility|transform-style|perspective|contain|isolation|scroll-.*|overscroll-.*|touch-action|caret-color|accent-color|appearance|-webkit-appearance|font-synthesis|text-size-adjust|-webkit-text-size-adjust|speak|visibility)$/;
 
 /** One element of the virtual document the sheet is matched against. */
 class SourceElement implements MatchElement {
@@ -1371,7 +1371,8 @@ function resetValue(property: string): string {
   if (property === 'opacity' || property === 'flex-grow') return '1';
   if (property === 'flex-shrink') return '1';
   if (property === 'position') return 'static';
-  if (property === 'font-style' || property === 'font-variant-numeric' || property === 'white-space') return 'normal';
+  if (property === 'font-style' || property === 'font-variant-numeric' || property === 'white-space' || property === 'text-autospace') return 'normal';
+  if (property === 'font-kerning') return 'auto';
   if (property === 'mix-blend-mode') return 'normal';
   return 'unset';
 }

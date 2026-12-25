@@ -89,7 +89,7 @@ ${SUPPORT_SCRIPT_TAG}
 </head>
 <body>
 <x-dc>
-<helmet><style>body { margin: 0; }</style></helmet>
+<helmet><style>body { margin: 0; text-autospace: normal; font-kerning: normal; } code, pre { text-autospace: no-autospace; }</style></helmet>
 <div style="width: ${width}px; height: ${height}px; background: ${background}; position: relative; overflow: hidden;">${content}</div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='${props}'>

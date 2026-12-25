@@ -70,8 +70,13 @@ spacing is added so that lines keep their length. Exported files carry the licen
 - Quote names with spaces.
 - End every stack with a basic face, then a generic. Basic faces work on any computer: Arial, Verdana,
   Tahoma, Trebuchet MS, Georgia, Times New Roman, Courier New, Brush Script MT (also Helvetica,
-  Helvetica Neue and -apple-system). Generic families: `serif`, `sans-serif`, `monospace`, `cursive`,
-  `system-ui`. Text with no `font-family` anywhere uses the system UI font.
+  Helvetica Neue, `-apple-system`, and platform CJK fallbacks such as `PingFang SC`, `Hiragino Sans GB`,
+  `Microsoft YaHei`, `Songti SC`, `Noto Sans CJK SC`, `Noto Serif CJK SC`). Generic families: `serif`, `sans-serif`,
+  `monospace`, `cursive`, `system-ui`. Text with no `font-family` anywhere uses the system UI stack (with optical CJK
+  fallback).
+- **CJK and bilingual decks:** declare `Noto Sans SC` or `Noto Serif SC` in `faces` (with explicit weights such as
+  `wght@400;600;700` to avoid faux bold) or pair a Latin display/body face with explicit CJK fallbacks (`'Inter',
+  'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`). Prefer weight `600` for crisp CJK bolding.
 - Symbols a typeface lacks (✓ ✗ ★ ☐ and most dingbats) fall back to a system font. For a check mark,
   use `<x-icon name="Check">`; for a "no", a word or a plain −.
 

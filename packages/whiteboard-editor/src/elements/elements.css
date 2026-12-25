@@ -94,6 +94,7 @@
 
 .wb-el ol {
   list-style-type: decimal;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .wb-el code {
@@ -101,7 +102,8 @@
   border-radius: 4px;
   background: var(--wb-paper-chip, rgb(0 0 0 / 0.06));
   font-family: var(--wb-mono);
-  font-size: 0.9em;
+  font-size: 0.875em;
+  text-autospace: no-autospace;
 }
 
 .wb-text-link {
@@ -178,6 +180,7 @@
   height: 100%;
   padding: 10px 12px;
   overflow: auto;
+  text-autospace: no-autospace;
   background: var(--wbc-card);
   color: var(--wbc-fg);
   font: 12px/1.45 var(--wb-mono);
@@ -371,6 +374,11 @@
 .wb-text-huge {
   font-family: var(--wb-face-large);
   letter-spacing: -0.01em;
+}
+
+.wb-text-title.wb-text-wrap,
+.wb-text-huge.wb-text-wrap {
+  text-wrap: balance;
 }
 
 .wb-text-wrap {
@@ -1082,6 +1090,7 @@ body:has([data-wb-find]:focus-within) .wb-image[data-wb-found][style*='rotate'] 
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .wb-table th,

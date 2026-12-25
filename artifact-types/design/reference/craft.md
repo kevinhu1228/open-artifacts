@@ -178,6 +178,16 @@ don't. Inline flow is for runs of text with the occasional
 elements. And lean on modern CSS: `text-wrap: pretty`, CSS grid, and
 other advanced effects are your friends.
 
+### Typography and CJK–Latin craft
+
+Typography carries most of the hierarchy on an artboard — tune proportion, spacing and script pairing before reaching for extra borders or dividers:
+
+- **Proximity (inner tight, outer loose)**: Place headings noticeably closer to the block they introduce than to the preceding section (roughly 3–4× more space above than below), and reset top margin on the first paragraph or list right after a heading. Let whitespace, weight and contrast separate groups instead of putting hairline rules between every row.
+- **Measure and leading**: Hold running prose to `45–65ch` in Latin (`30–40ic`, roughly 640–680px at 16px, in CJK). Use `line-height: 1.55–1.65` for Latin body copy and looser `1.7–1.85` for CJK body copy (Han characters fill nearly the full em square). Widen leading slightly for wider columns; tighten slightly on narrow phone screens.
+- **Size-tuned leading and tracking**: Large display headlines take tighter leading (`1.05–1.18` Latin, `1.2–1.3` CJK) and subtle negative tracking in Latin (`-0.02em` to `-0.03em`), but keep CJK headline tracking near `0` so characters do not crowd. Tiny uppercase labels and kickers take positive tracking (`+0.05em` to `+0.08em`).
+- **Perceived size and tabular figures**: Inline `<code>` looks oversized and heavy at `1em` — step it down to `0.85em–0.875em` with `text-autospace: no-autospace`. Set `font-variant-numeric: lining-nums tabular-nums` on prices, KPI counters, dates and data tables so numerals align cleanly on the baseline.
+- **Wrapping and CJK–Latin mixed typesetting**: Put `text-wrap: balance` on headings and hero statements, and `text-wrap: pretty` on Latin body copy (keep `text-wrap: wrap` on CJK prose so lines keep an even edge). Set `text-autospace: normal` and `font-kerning: normal` on the artboard root so CJK–Latin and CJK–digit boundaries breathe automatically without manual spaces, and `hanging-punctuation: first allow-end` on CJK prose. Always pair Latin faces with explicit CJK fallbacks (`"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC"` for sans; `"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC"` for serif). When mixing a Latin web font with local CJK faces in bilingual designs, you can optically match glyph density with `@font-face` `size-adjust: 95%` (sans) or `94%` (serif) scoped to CJK `unicode-range` using separate per-weight local rules (`400`, `500`, `600 900`) to avoid faux bold, and prefer weight `600` over `700` for crisp CJK emphasis.
+
 ### Appropriate scales
 
 In generated MOCKUP content (a phone-screen artboard's buttons and

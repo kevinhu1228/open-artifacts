@@ -96,6 +96,8 @@ export const CSS_PROPERTIES = [
   'text-indent',
   'text-transform',
   'text-wrap',
+  'text-autospace',
+  'font-kerning',
   'writing-mode',
   'vertical-align',
   'white-space',
@@ -361,7 +363,7 @@ export function inheritsFace(name: string, value: string): boolean {
 }
 
 /** Text styles a chart has no use for: it lays its words out itself. */
-const NOT_ON_CHARTS: ReadonlySet<string> = new Set(['font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-wrap']);
+const NOT_ON_CHARTS: ReadonlySet<string> = new Set(['font-style', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'white-space', 'text-wrap', 'text-autospace', 'font-kerning']);
 
 const chartFont = (font: DeclResult): DeclResult => (font.ok ? { ...font, set: font.set.filter(([property]) => !NOT_ON_CHARTS.has(property)) } : font);
 
@@ -720,6 +722,12 @@ export function parseDeclaration(name: string, raw: string, ctx: StyleContext): 
     case 'text-wrap':
       if (!text) return notHere();
       return keyword(property, value, ['wrap', 'pretty', 'balance', 'nowrap']);
+    case 'text-autospace':
+      if (!(text || container || ctx.element === 'table' || (ctx.element === 'cell' && ctx.ownCells))) return notHere();
+      return keyword(property, value, ['normal', 'no-autospace']);
+    case 'font-kerning':
+      if (!(text || container || ctx.element === 'table' || (ctx.element === 'cell' && ctx.ownCells))) return notHere();
+      return keyword(property, value, ['auto', 'normal', 'none']);
     case 'writing-mode':
       if (!text) return notHere();
       return keyword(property, value, ['horizontal-tb', 'vertical-rl', 'vertical-lr']);
@@ -734,7 +742,7 @@ export function parseDeclaration(name: string, raw: string, ctx: StyleContext): 
       return parseTextDecoration(value, ctx);
     case 'font-variant-numeric':
       if (!(text || ctx.element === 'table' || (ctx.element === 'cell' && ctx.ownCells))) return notHere();
-      return keyword(property, value, ['normal', 'tabular-nums']);
+      return keyword(property, value.replace(/\s+/g, ' '), ['normal', 'tabular-nums', 'lining-nums', 'lining-nums tabular-nums', 'tabular-nums lining-nums']);
     case 'font-variant-caps':
       if (!text) return notHere();
       return keyword(property, value, ['normal', 'small-caps', 'all-small-caps']);

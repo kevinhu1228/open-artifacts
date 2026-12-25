@@ -235,7 +235,7 @@ export function standaloneCanvas(title: string, boards: readonly (ExportedBoard 
   const gallery = boards.map(b => `<section><h2>${escapeHtml(b.title)}</h2><iframe title="${escapeHtml(b.title)}" width="${b.width}" height="${b.height}" sandbox="allow-scripts allow-popups"></iframe></section>`).join('\n');
   return `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
-<style>body{background:#f5f4ef;color:#1f1e1d;font:14px/1.4 system-ui;margin:48px}main{display:flex;flex-direction:column;align-items:flex-start;gap:48px}h2{font-size:13px;font-weight:500;color:#6b6a68;margin:0 0 12px}iframe{border:0;background:white;display:block;box-shadow:0 1px 3px #0002}</style>
+<style>body{background:#f5f4ef;color:#1f1e1d;font:14px/1.5 system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;text-autospace:normal;font-kerning:normal;margin:48px}main{display:flex;flex-direction:column;align-items:flex-start;gap:48px}h2{font-size:13px;font-weight:500;color:#6b6a68;margin:0 0 12px}iframe{border:0;background:white;display:block;box-shadow:0 1px 3px #0002}</style>
 <main>${gallery}</main>
 <script>
 const runtime = ${scriptJson(inlineScript(runtime))};
@@ -271,14 +271,14 @@ export function canvasIndexHtml(title: string, boards: readonly ExportedBoard[])
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>
-  body { margin: 0; padding: 48px; font: 15px/1.5 system-ui, sans-serif; color: #1a1a1a; background: #fafafa; }
-  h1 { margin: 0 0 24px; font-size: 24px; }
-  h2 { margin: 24px 0 8px; font-size: 16px; }
+  body { margin: 0; padding: 48px; font: 15px/1.6 system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; color: #1a1a1a; background: #fafafa; text-autospace: normal; font-kerning: normal; }
+  h1 { margin: 0 0 24px; font-size: 24px; line-height: 1.2; text-wrap: balance; }
+  h2 { margin: 28px 0 8px; font-size: 16px; line-height: 1.3; text-wrap: balance; }
   ul { margin: 0; padding: 0; list-style: none; }
   li { padding: 6px 0; border-bottom: 1px solid #e5e5e5; }
   a { color: #0b57d0; text-decoration: none; }
   a:hover { text-decoration: underline; }
-  span { color: #767676; font-size: 13px; margin-left: 8px; }
+  span { color: #767676; font-size: 13px; margin-left: 8px; font-variant-numeric: lining-nums tabular-nums; }
 </style>
 </head>
 <body>

@@ -182,4 +182,20 @@ describe('type sizes and families in a slide', () => {
     assert.deepEqual(parseFontFamily('Aptos, Carlito', new Set(['carlito'])), { ok: true, value: 'Aptos, Carlito' });
     assert.equal((parseFontFamily('Nonesuch, serif', new Set()) as { value: string }).value, 'serif');
   });
+
+  it('keeps platform CJK fallback stacks and CJK-Latin typography properties', () => {
+    assert.deepEqual(parseFontFamily("Inter, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif", new Set(['inter'])), {
+      ok: true,
+      value: "Inter, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+    });
+    const { slide, diagnostics } = compileSlide(
+      '<section id="s"><p style="text-autospace:normal;font-kerning:normal;font-variant-numeric:lining-nums tabular-nums">2026年Q4</p></section>',
+      { id: 's', lints: false },
+    );
+    assert.deepEqual(diagnostics, []);
+    const style = (slide.children[0] as TextNode).style;
+    assert.equal(style['text-autospace'], 'normal');
+    assert.equal(style['font-kerning'], 'normal');
+    assert.equal(style['font-variant-numeric'], 'lining-nums tabular-nums');
+  });
 });

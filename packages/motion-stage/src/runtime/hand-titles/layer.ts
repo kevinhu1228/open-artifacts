@@ -76,7 +76,7 @@ export function titleLayer(text: string | null): TitleLayer {
     const px = title.size * Math.min(width, height);
     node.style.cssText = important(
       `${KEEP_PLAIN};position:absolute;left:0;top:0;width:max-content;max-width:${width - 2 * edge}px;font-family:${display};font-weight:700;` +
-        `line-height:1.15;text-wrap:balance;text-align:center;overflow-wrap:anywhere;font-size:${px}px`,
+        `line-height:1.15;text-wrap:balance;text-align:center;overflow-wrap:anywhere;font-kerning:normal;text-autospace:normal;font-size:${px}px`,
     );
     const ink = colorOn(node, inkOf(title)) ?? '#ffffff';
     if (title.label === true) {

@@ -153,6 +153,17 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
 - **Seed real substance:** every theme filled where it differs, the type
   scale wired to the brand's real font files, a live preview AND a
   README per component.
+- **Typography and multi-script craft (when authoring a new system):**
+  tune `lineHeight` and `letterSpacing` to each style's size — tight leading (`1.05–1.2` Latin, `1.2–1.3` CJK) and
+  subtle negative tracking (`-0.02em` to `-0.03em` Latin, neutral `0` for CJK so Han glyphs do not crowd) on display
+  styles; comfortable body leading (`1.55–1.65` Latin, `1.7–1.85` CJK); positive tracking (`+0.05em` to `+0.08em`) on
+  small uppercase labels; inline code stepped down (`0.85–0.875em` of body size). Pair Latin families in
+  `type.families` with explicit CJK fallbacks (`"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC"`
+  for sans; `"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC"` for serif) when the brand serves CJK readers, and
+  use `unicodeRange` + `sizeAdjust` (e.g. `"95%"` sans / `"94%"` serif) on `type.fonts[]` when calibrating custom
+  multi-script pairs. In the README's visual foundations, note proximity (headings closer to what they introduce than to
+  prior sections), `font-variant-numeric: lining-nums tabular-nums` for data/prices, `text-wrap: balance` on headings,
+  and `text-autospace: normal` (with `no-autospace` on code) for CJK–Latin copy.
 - **Avoid AI tropes** unless the source truly has them: bluish-purple
   gradients, emoji as decoration, rounded cards with a coloured
   left-border accent, filler stats, overused fonts (Inter, Roboto…).

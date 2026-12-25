@@ -69,7 +69,7 @@ function InlineView({ runs, from }: { runs: readonly Inline[]; from: string }): 
         );
       case 'code':
         return (
-          <code key={index} className="rounded bg-surface-2 px-1 py-px font-mono text-[0.88em] text-fg">
+          <code key={index} className="rounded bg-surface-2 px-1.5 py-px font-mono text-[0.86em] text-fg [text-autospace:no-autospace]">
             {run.text}
           </code>
         );
@@ -92,30 +92,38 @@ function InlineView({ runs, from }: { runs: readonly Inline[]; from: string }): 
   });
 }
 
-const HEADING = ['text-[26px] font-semibold tracking-tight', 'text-[20px] font-semibold', 'text-[16px] font-semibold', 'text-[14px] font-semibold', 'text-[13px] font-semibold', 'text-[12px] font-semibold uppercase tracking-wide'];
+const HEADING = [
+  'text-[26px] leading-[1.2] font-semibold tracking-[-0.02em] text-balance',
+  'text-[20px] leading-[1.28] font-semibold tracking-[-0.015em] text-balance',
+  'text-[16px] leading-[1.35] font-semibold text-balance',
+  'text-[14px] leading-[1.4] font-semibold',
+  'text-[13px] leading-[1.4] font-semibold',
+  'text-[12px] leading-[1.4] font-semibold uppercase tracking-[0.06em]',
+];
 
 function BlockView({ block, from }: { block: Block; from: string }): ReactNode {
   switch (block.kind) {
     case 'heading': {
       const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2';
+      const spacing = block.level <= 2 ? 'mt-8 mb-2.5' : 'mt-6 mb-1.5';
       return (
-        <Tag dir="auto" data-level={block.level} className={cn('mt-6 mb-2 text-fg first:mt-0', HEADING[block.level - 1])}>
+        <Tag dir="auto" data-level={block.level} className={cn(spacing, 'text-fg first:mt-0', HEADING[block.level - 1])}>
           <InlineView runs={block.children} from={from} />
         </Tag>
       );
     }
     case 'paragraph':
       return (
-        <p dir="auto" className="my-2 leading-relaxed">
+        <p dir="auto" className="my-3 leading-[1.72]">
           <InlineView runs={block.children} from={from} />
         </p>
       );
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul';
       return (
-        <Tag start={block.ordered ? block.start : undefined} className={cn('my-2 flex flex-col gap-1 pl-5', block.ordered ? 'list-decimal' : 'list-disc')}>
+        <Tag start={block.ordered ? block.start : undefined} className={cn('my-3 flex flex-col gap-1.5 pl-5', block.ordered ? 'list-decimal [font-variant-numeric:lining-nums_tabular-nums]' : 'list-disc')}>
           {block.items.map((item, index) => (
-            <li dir="auto" key={index} value={block.ordered ? item.value : undefined} className={cn("leading-relaxed", item.checked !== undefined && "list-none")}>
+            <li dir="auto" key={index} value={block.ordered ? item.value : undefined} className={cn("leading-[1.7]", item.checked !== undefined && "list-none")}>
               {item.checked !== undefined && <input type="checkbox" checked={item.checked} disabled className="mr-1.5" />}
               <InlineView runs={item.children} from={from} />
               {item.sub ? <BlockView block={item.sub} from={from} /> : null}
@@ -126,22 +134,22 @@ function BlockView({ block, from }: { block: Block; from: string }): ReactNode {
     }
     case 'quote':
       return (
-        <blockquote className="my-3 border-l-2 border-line-strong pl-3 text-fg-muted">
+        <blockquote className="my-4 border-l-2 border-line-strong pl-4 text-fg-muted">
           {block.blocks.map((inner, index) => (
             <BlockView key={index} block={inner} from={from} />
           ))}
         </blockquote>
       );
     case 'code':
-      return <pre data-lang={block.lang} className="my-3 overflow-x-auto rounded-lg bg-surface-2 p-3 font-mono text-[12px] leading-relaxed text-fg">{block.text}</pre>;
+      return <pre data-lang={block.lang} className="my-4 overflow-x-auto rounded-lg bg-surface-2 p-3.5 font-mono text-[13px] leading-[1.65] text-fg [text-autospace:no-autospace]">{block.text}</pre>;
     case 'table':
       return (
-        <div className="my-3 overflow-x-auto">
-          <table className="w-full border-collapse text-[13px]">
+        <div className="my-4 overflow-x-auto">
+          <table className="w-full border-collapse text-[13.5px] [font-variant-numeric:lining-nums_tabular-nums]">
             <thead>
               <tr>
                 {block.head.map((cell, index) => (
-                  <th dir="auto" key={index} className="border-b border-line-strong px-2 py-1.5 text-left font-semibold text-fg" style={{ textAlign: block.align[index] ?? undefined }}>
+                  <th dir="auto" key={index} className="border-b border-line-strong px-3 py-2 text-left font-semibold text-fg" style={{ textAlign: block.align[index] ?? undefined }}>
                     <InlineView runs={cell} from={from} />
                   </th>
                 ))}
@@ -151,7 +159,7 @@ function BlockView({ block, from }: { block: Block; from: string }): ReactNode {
               {block.rows.map((row, r) => (
                 <tr key={r}>
                   {row.map((cell, index) => (
-                    <td dir="auto" key={index} className="border-b border-line px-2 py-1.5 align-top" style={{ textAlign: block.align[index] ?? undefined }}>
+                    <td dir="auto" key={index} className="border-b border-line px-3 py-2 align-top" style={{ textAlign: block.align[index] ?? undefined }}>
                       <InlineView runs={cell} from={from} />
                     </td>
                   ))}
@@ -169,7 +177,7 @@ function BlockView({ block, from }: { block: Block; from: string }): ReactNode {
 /** Renders Markdown read from the file at `from` (relative images resolve from there). */
 export function MarkdownView({ source, from, className }: { source: string; from: string; className?: string }) {
   return (
-    <div className={cn('text-[14px] text-fg-muted', className)}>
+    <div className={cn('ds-prose text-[15px]', className)}>
       {parseMarkdown(source).map((block, index) => (
         <BlockView key={index} block={block} from={from} />
       ))}
@@ -626,7 +634,7 @@ function RichMarkdown({ source, from, onCommit, placeholder }: EditableMarkdownP
     </div>
     </div>}
     <div key={revision} ref={box} role="textbox" aria-label={from} aria-multiline contentEditable suppressContentEditableWarning
-      data-placeholder={placeholder} className="flow-root min-h-6 text-[14px] text-fg-muted outline-none empty:before:text-fg-subtle empty:before:content-[attr(data-placeholder)]"
+      data-placeholder={placeholder} className="ds-prose flow-root min-h-6 text-[15px] outline-none empty:before:text-fg-subtle empty:before:content-[attr(data-placeholder)]"
       onFocus={() => {
         if (focused || !box.current) return;
         base.current = source;

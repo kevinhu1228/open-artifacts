@@ -110,11 +110,13 @@ align-content: start | center | end · text (vertical alignment inside a fixed-h
 text-align: left | center | right | justify · text, box; td/th: no justify
 text-indent: LEN [hanging] [each-line] · text, td/th (with data-cells)
 writing-mode: horizontal-tb | vertical-rl | vertical-lr · text
-text-wrap: wrap | pretty · text
+text-wrap: wrap | pretty | balance | nowrap · text
+text-autospace: normal | no-autospace · text, box, table
+font-kerning: auto | normal | none · text, box, table
 text-transform: none | uppercase | lowercase | capitalize · text, box
 white-space: normal | nowrap · text; td/th: nowrap, while the table has room
 text-decoration: none | underline | line-through [solid|double|dotted|dashed|wavy] [COLOR] · text; span: underline only; a: none only (a link without its line)
-font-variant-numeric: normal | tabular-nums · text, table
+font-variant-numeric: normal | tabular-nums | lining-nums | lining-nums tabular-nums · text, table
 list-style-type: none | disc | circle | square | decimal | decimal-paren | decimal-parens | decimal-plain | lower-alpha | upper-alpha | lower-alpha-paren | lower-alpha-parens | upper-alpha-paren | upper-alpha-parens | lower-roman | upper-roman | lower-roman-paren | lower-roman-parens | upper-roman-paren | upper-roman-parens | circled-decimal | filled-circled-decimal | "TEXT" (up to 8 characters) · ul, ol, td/th (in data-cells tables)
 list-style-position: outside | inside · ul, ol
 list-style: [TYPE] [POSITION] (no image) · expands to the two, disc and outside when left out

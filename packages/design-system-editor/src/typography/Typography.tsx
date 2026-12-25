@@ -123,7 +123,7 @@ function StyleRow({ style, families, editable }: { style: NormalizedStyle; famil
             <InlineText value={`.${style.name}`} readOnly={!editable} placeholder={uiText('Style name')} className="!text-fg"
               onCommit={(next) => void changeTokens('type', [{ name: style.name, rename: tokenInputName(next) }])} />
           </span>
-          <span className="text-[11px] text-fg-subtle">
+          <span className="text-[11px] tabular-nums text-fg-subtle">
             {style.fontSize}
             {style.lineHeight ? ` / ${style.lineHeight}` : ''}
             {style.fontWeight ? ` · ${style.fontWeight}` : ''}

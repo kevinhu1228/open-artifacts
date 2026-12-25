@@ -54,6 +54,8 @@ export interface FontFace {
   features?: string;
   /** Code points the face covers: `U+0000-00FF, U+20AC`. */
   unicodeRange?: string;
+  /** Optical scaling percentage for multi-script or fallback matching (e.g. `"95%"`). */
+  sizeAdjust?: string;
 }
 
 /** A type style. */
@@ -235,6 +237,16 @@ export function unicodeRange(value: unknown): string | null {
   return read.every((item) => item !== null) ? read.join(', ') : null;
 }
 
+/** A `size-adjust` percentage (`50%`–`150%`) for optical CJK–Latin or fallback calibration. */
+export function fontSizeAdjust(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = withLeadingZero(value.trim());
+  const match = /^(\d+(?:\.\d+)?)%$/.exec(text);
+  if (!match) return null;
+  const pct = Number(match[1]);
+  return Number.isFinite(pct) && pct >= 50 && pct <= 150 ? `${match[1]}%` : null;
+}
+
 /** True when parentheses balance. */
 function balanced(text: string): boolean {
   let depth = 0;
@@ -349,6 +361,7 @@ export interface NormalizedFont {
   style: 'normal' | 'italic' | 'oblique';
   features?: string;
   unicodeRange?: string;
+  sizeAdjust?: string;
 }
 
 /** An extra family (`opacity`, `zIndex`…). */
@@ -632,6 +645,11 @@ export function normalizeTokens(input: unknown): NormalizeResult {
         if (range) face.unicodeRange = range;
         else note(`type.fonts: ${family} unicodeRange ${JSON.stringify(font.unicodeRange)} is not a list like U+0000-00FF, U+20AC; ignored.`);
       }
+      if (font.sizeAdjust !== undefined) {
+        const adjust = fontSizeAdjust(font.sizeAdjust);
+        if (adjust) face.sizeAdjust = adjust;
+        else note(`type.fonts: ${family} sizeAdjust ${JSON.stringify(font.sizeAdjust)} is not a percentage between 50% and 150%; ignored.`);
+      }
       out.fonts.push(face);
     }
     let styleCount = 0;
@@ -781,6 +799,7 @@ export function compileTokensCss(tokens: NormalizedTokens, options: CompileOptio
     const extra = [
       font.features ? ` font-feature-settings: ${font.features};` : '',
       font.unicodeRange ? ` unicode-range: ${font.unicodeRange};` : '',
+      font.sizeAdjust ? ` size-adjust: ${font.sizeAdjust};` : '',
     ].join('');
     lines.push(
       `@font-face { font-family: "${font.family}"; src: url("${url}")${format ? ` format("${format}")` : ''}; font-weight: ${font.weight}; font-style: ${font.style};${extra} font-display: swap; }`,

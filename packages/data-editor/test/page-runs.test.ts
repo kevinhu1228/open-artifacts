@@ -100,7 +100,7 @@ describe('page tokens and chart colors', () => {
   it('writes light defaults on the root and dark ones by mode or scheme', () => {
     const css = getDefaultTokenCss();
     assert.match(css, /^#dash-root\{--font-sans:Inter/);
-    assert.match(css, /--font-serif:ui-serif, Georgia, 'Times New Roman', serif/);
+    assert.match(css, /--font-serif:ui-serif, Georgia,.*'Times New Roman', serif/);
     assert.match(css, /html\[data-mode="dark"\] #dash-root\{/);
     assert.match(css, /html:not\(\[data-mode\]\) #dash-root\{/);
     assert.ok(getPageStyleCss().startsWith(css));

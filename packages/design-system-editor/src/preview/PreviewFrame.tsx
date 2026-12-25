@@ -54,7 +54,9 @@ export function previewDocument(address: string, preview: string, head: string, 
   const base = `<base href="${attr(address)}">`;
   const report = `<script>(function(){var id=${JSON.stringify(id)};function send(m){try{parent.postMessage({openArtifactsPreviewError:String(m).slice(0,600),id:id},'*')}catch(e){}}addEventListener('error',function(e){send(e.message||'Error')});addEventListener('unhandledrejection',function(e){send(e.reason&&e.reason.message||e.reason)});})();</script>`;
   // Browsers leave backgrounds off paper unless the page asks to keep its colors.
-  const reset = bare ? '' : 'html,body{margin:0}';
+  const reset = bare
+    ? ''
+    : 'html,body{margin:0}:where(html){text-autospace:normal;font-kerning:normal}:where(code,pre,kbd,samp){text-autospace:no-autospace}';
   const style = `<style>${reset}@media print{html{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style>`;
   const inject = `${base}${first}${bare ? '' : report}${PREVIEW_FOCUS_HOLD}${PREVIEW_STILL_DRAWINGS}${style}${PREVIEW_REDUCED_MOTION_CSS}${head}`;
   const body = preview.replace(/^\s*<!--\s*@dsCard[\s\S]*?-->\s*/, '');
