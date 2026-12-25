@@ -16,7 +16,7 @@
 
 import type { ShellBoot } from '@openartifactsai/protocol';
 import { viewerLanguage } from '../lib/language.ts';
-import { homeScreen } from './home-screen.ts';
+import { appManifest, homeScreen } from './home-screen.ts';
 
 /** Where the daemon (or a type server) puts the boot object. */
 export const BOOT_GLOBAL = '__OPEN_ARTIFACTS_BOOT__';
@@ -253,6 +253,7 @@ export function preboot(win: Window): void {
     arm(w);
     w.document.addEventListener('DOMContentLoaded', () => alignSpin(w.document.querySelector(`#${PREBOOT_IDS.skeleton} svg`)));
     homeScreen(w, boot);
+    appManifest(w, boot);
   } catch {
     /* the app starts without it */
   }

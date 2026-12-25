@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import type { ShareView, ShellBoot } from '@openartifactsai/protocol';
-import { HOME_SCREEN_ATTRIBUTE, homeScreen, homeScreenInvitation, homeScreenStart } from '../src/shell/home-screen.ts';
+import { appManifest, HOME_SCREEN_ATTRIBUTE, homeScreen, homeScreenInvitation, homeScreenStart } from '../src/shell/home-screen.ts';
 
 type Tag = Record<string, string> & { tag: string };
 
@@ -101,4 +101,39 @@ describe('homeScreenInvitation', () => {
 it('the page is as tall as the screen on the home screen only', () => {
   const html = readFileSync(new URL('../src/shell/index.html', import.meta.url), 'utf8');
   assert.match(html, new RegExp(`@media \\(display-mode: standalone\\) \\{\\s*:root\\[${HOME_SCREEN_ATTRIBUTE}\\] \\{\\s*height: 100vh;`));
+});
+
+describe('appManifest', () => {
+  it('links /manifest.webmanifest on top-level hosted and local Shell pages', () => {
+    for (const [href, of] of [
+      [`${SITE}/a/art_1`, boot],
+      ['http://127.0.0.1:4800/a/art_1', { id: 'art_1', type: 'slides', title: 'Deck' }],
+    ] as const) {
+      const f = fakeWindow(href);
+      homeScreen(f.win, of as ShellBoot);
+      appManifest(f.win, of as ShellBoot);
+      const link = f.added.find((t) => t.rel === 'manifest');
+      assert.deepEqual(link, { tag: 'link', rel: 'manifest', href: '/manifest.webmanifest', crossOrigin: 'use-credentials' }, href);
+    }
+  });
+
+  it('leaves #preview- pages, framed Shells and standalone type servers without /manifest.webmanifest', () => {
+    // Design #preview- keeps only its own data: manifest (#212: Safari keeps the first manifest it reads).
+    const preview = fakeWindow(`${SITE}/a/art_1#preview-phone`);
+    homeScreen(preview.win, boot);
+    appManifest(preview.win, boot);
+    assert.equal(preview.added.some((t) => t.rel === 'manifest'), false);
+    homeScreenStart(preview.win, 'Checkout', null);
+    assert.equal(preview.added.filter((t) => t.rel === 'manifest').length, 1);
+    assert.equal(preview.manifest().name, 'Checkout');
+
+    // Framed Shell (embed) and standalone type-server Shell skip /manifest.webmanifest.
+    const framed = fakeWindow(`${SITE}/a/art_1`, true);
+    appManifest(framed.win, boot);
+    assert.equal(framed.added.length, 0);
+
+    const standalone = fakeWindow('http://127.0.0.1:4810/design/tok/');
+    appManifest(standalone.win, { ...boot, cloud: undefined, typeServer: { role: 'owner' } } as unknown as ShellBoot);
+    assert.equal(standalone.added.length, 0);
+  });
 });

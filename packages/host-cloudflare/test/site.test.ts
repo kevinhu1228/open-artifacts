@@ -288,6 +288,18 @@ test("the site's name and icon on the Worker's pages: titles, the tab icon, /fav
     }
     // An artifact's own page on its content host is not the site's.
     assert.notEqual((await app.fetch('https://art-0000000000000000.example.com/favicon.ico')).status, 302);
+    // PWA manifest and Service Worker are served publicly on the app origin only, never on content hosts.
+    const manifest = await app.fetch('/manifest.webmanifest');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
+    assert.equal(manifest.headers.get('set-cookie'), null);
+    assert.equal(((await manifest.json()) as { name: string }).name, 'Acme');
+    const sw = await app.fetch('/sw.js');
+    assert.equal(sw.status, 200);
+    assert.equal(sw.headers.get('cache-control'), 'no-cache');
+    assert.equal(sw.headers.get('service-worker-allowed'), '/');
+    assert.equal((await app.fetch('https://art-0000000000000000.example.com/manifest.webmanifest')).status, 404);
+    assert.equal((await app.fetch('https://art-0000000000000000.example.com/sw.js')).status, 404);
   } finally {
     await app.close();
   }

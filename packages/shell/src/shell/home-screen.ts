@@ -43,6 +43,19 @@ export function homeScreen(win: Window, boot: ShellBoot | null | undefined): voi
 }
 
 /**
+ * Links the site-wide / Library Web App Manifest (`/manifest.webmanifest`) for every top-level Shell page that is not
+ * a `#preview-` home-screen preview (Safari keeps the first manifest it reads, so previews keep their own `data:`
+ * manifest alone) and not served by a standalone type server without an app origin.
+ */
+export function appManifest(win: Window, boot: ShellBoot | null | undefined): void {
+  const doc = win.document;
+  if (!doc?.head || typeof doc.createElement !== 'function') return;
+  if (win.parent !== win || doc.documentElement?.hasAttribute?.(HOME_SCREEN_ATTRIBUTE) || boot?.typeServer) return;
+  if (typeof doc.querySelector === 'function' && doc.querySelector('link[rel="manifest"]')) return;
+  doc.head.append(Object.assign(doc.createElement('link'), { rel: 'manifest', href: '/manifest.webmanifest', crossOrigin: 'use-credentials' }));
+}
+
+/**
  * Adds the manifest, at a page {@link homeScreen} tagged: the icon opens `invitation` (or this address, when there is
  * none) at the screen shown. Call it once. It is a `data:` address, so the addresses in it are whole ones.
  */

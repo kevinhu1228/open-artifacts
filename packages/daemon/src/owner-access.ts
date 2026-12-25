@@ -12,7 +12,7 @@ import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { createSecureContext } from 'node:tls';
-import { LIBRARY_ROUTES as R, MEDIA_LIBRARY_ROUTES, OpenArtifactsError, OWNER_SIGN_OUT_PATH, SAMPLE_LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SHARES_ROUTES, SITES_ROUTES, WEB_SHARE_ROUTES } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES as R, MEDIA_LIBRARY_ROUTES, OpenArtifactsError, OWNER_SIGN_OUT_PATH, PWA_MANIFEST_PATH, SAMPLE_LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SHARES_ROUTES, SITES_ROUTES, WEB_SHARE_ROUTES } from '@openartifactsai/protocol';
 import { artifactHostOf, typeHostOf } from '@openartifactsai/protocol/local-names';
 import { files, readJson, writeJson } from './paths.ts';
 
@@ -108,7 +108,7 @@ const browserRoutes = new Set<string>([
 
 function ownerPath(path: string): boolean {
   const prefix = '/api/open-artifacts.';
-  return path === OWNER_SIGN_OUT_PATH || path === '/' || path === '/index.html' || path === '/favicon.ico' || /^\/a\/art_[0-9a-z]+\/?$/.test(path) ||
+  return path === OWNER_SIGN_OUT_PATH || path === '/' || path === '/index.html' || path === '/favicon.ico' || path === PWA_MANIFEST_PATH || /^\/a\/art_[0-9a-z]+\/?$/.test(path) ||
     path.startsWith('/_open-artifacts/home/') || path.startsWith('/_open-artifacts/shell/') || (path.startsWith(prefix) && browserRoutes.has(path.slice(prefix.length)));
 }
 

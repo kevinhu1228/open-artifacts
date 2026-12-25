@@ -10,6 +10,7 @@ import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Toaster, TooltipProvider } from '@openartifactsai/ui';
 import { locale } from '../lib/i18n.ts';
+import { registerPwaServiceWorker } from '../lib/pwa.ts';
 import { siteName, SiteHome, SITE_CSS, startSiteLibrary } from './components/SiteHome.tsx';
 import { TypePage, TYPE_PAGE_CSS } from './components/TypePage.tsx';
 import { homeBoot, startHost } from './host.ts';
@@ -18,6 +19,7 @@ import { TOKEN_CSS } from './library/tokens.ts';
 import '../styles.css';
 
 document.documentElement.lang = locale;
+registerPwaServiceWorker();
 // The site's own name (its plugins' brand, else `OA_SITE_NAME`) in the tab's title.
 if (siteName) document.title = siteName;
 

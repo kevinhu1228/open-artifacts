@@ -103,6 +103,7 @@ export async function htmlPage(options: PageOptions): Promise<Response> {
   ].join('; ');
   const html =
     `<!doctype html><html lang="${options.lang === 'zh' ? 'zh' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6f3"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f1e1d">` +
     `<meta name="referrer" content="same-origin"><title>${escapeHtml(siteTitle(options.title, options.site?.name))}</title>` +
     (options.site?.icon ? `<link rel="icon" href="${escapeHtml(options.site.icon)}">` : '') +
     `<style>${PAGE_CSS}</style></head>` +

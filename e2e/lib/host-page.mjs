@@ -7,9 +7,9 @@ import { until } from './http.mjs';
 export const centerOf = selector =>
   `(() => { const e = ${selector}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
 
-/** Click the element `selector` finds with the real mouse, once it is there. */
+/** Click the element `selector` finds with the real mouse, once it is there and enabled. */
 export async function clickOn(page, selector, what = selector) {
-  assert.ok(await page.waitFor(selector, 15000), `nothing to click: ${what}`);
+  assert.ok(await page.waitFor(`(e => !!e && !e.disabled)(${selector})`, 15000), `nothing to click: ${what}`);
   const at = await page.evaluate(centerOf(selector));
   assert.ok(at, `nothing to click: ${what}`);
   await page.click(...at);

@@ -158,16 +158,23 @@ describe('one screen of a canvas on a phone, from a site', { skip: skip() }, () 
         assert.match(now.viewport, /viewport-fit=cover/, when);
         assert.deepEqual([now.capable, now.bar], ['yes', 'black-translucent'], when);
       };
-      const none = async (page, when) => {
+      const noPhonePreview = async (page, when, { expectAppManifest = false } = {}) => {
         const now = await told(page);
-        assert.deepEqual([now.manifest, now.capable, now.bar], [null, null, null], when);
+        assert.deepEqual([now.capable, now.bar], [null, null], when);
         assert.doesNotMatch(now.viewport, /viewport-fit/, when);
+        if (expectAppManifest) {
+          assert.deepEqual(now.errors, [], when);
+          assert.equal(now.manifest?.start_url, '/', when);
+          assert.equal(now.manifest?.display, 'standalone', when);
+        } else {
+          assert.equal(now.manifest, null, when);
+        }
         assert.deepEqual(page.problems, [], when);
         await page.close();
       };
       const nameForm = "document.querySelector('input[name=name]')";
       // The name form without a preview, then with one.
-      await none(await guest.load(ctx.links.viewer, { ready: nameForm, ignore: IGNORE }), 'the name form of the canvas');
+      await noPhonePreview(await guest.load(ctx.links.viewer, { ready: nameForm, ignore: IGNORE }), 'the name form of the canvas');
       const page = await guest.load(`${ctx.links.viewer}#preview-phone`, { ready: nameForm, ignore: IGNORE });
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       await startsAt(page, `${ctx.links.viewer}#preview-phone`, 'the name form of the preview');
@@ -178,8 +185,8 @@ describe('one screen of a canvas on a phone, from a site', { skip: skip() }, () 
       assert.ok(await page.waitFor(part('Phone.dc.html'), 30000), 'the preview');
       assert.equal(await page.evaluate('location.pathname + location.hash'), `/a/${ctx.id}#preview-phone`);
       await startsAt(page, `${ctx.links.viewer}#preview-phone`, 'the preview');
-      // The canvas itself: as it was.
-      await none(await guest.load(`${ctx.app}/a/${ctx.id}`, { ready: "document.querySelector('[data-board]')", ignore: IGNORE }), 'the canvas');
+      // The canvas itself: gets the site-wide app manifest, never the phone-preview tags or invitation start_url.
+      await noPhonePreview(await guest.load(`${ctx.app}/a/${ctx.id}`, { ready: "document.querySelector('[data-board]')", ignore: IGNORE }), 'the canvas', { expectAppManifest: true });
       assert.deepEqual(page.problems, []);
     } finally {
       await guest.close();

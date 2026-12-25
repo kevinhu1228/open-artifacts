@@ -617,6 +617,10 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * script back and asks.
      */
     const askable = session => session === top || ['page', 'iframe'].includes(kinds.get(session));
+    // A Service Worker serves every tab on its origin, not just this one: enabling Network on it reports another tab's
+    // HTTP errors into this tab's `problems` (this tab already reports its own requests on `top`), while Runtime, Log
+    // and Inspector still catch errors or crashes in the worker itself.
+    const isServiceWorker = session => kinds.get(session) === 'service_worker';
     const enable = session => Promise.all([
       // Before Runtime.enable, so the frames' contexts have it by the time CRASH_WATCH goes into them. Never in a
       // worker: a binding is a name on the global object, and a Sheet chart's worker, which clears its own global,
@@ -625,9 +629,9 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       call('Runtime.enable', {}, session),
       call('Inspector.enable', {}, session),
       call('Log.enable', {}, session),
-      call('Network.enable', {}, session),
+      ...(isServiceWorker(session) ? [] : [call('Network.enable', {}, session)]),
       call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, session),
-      ...(cache ? [] : [call('Network.setCacheDisabled', { cacheDisabled: true }, session).catch(() => {})]),
+      ...(cache || isServiceWorker(session) ? [] : [call('Network.setCacheDisabled', { cacheDisabled: true }, session).catch(() => {})]),
     ]).catch(() => {});
     const onEvent = msg => {
       const session = msg.sessionId;

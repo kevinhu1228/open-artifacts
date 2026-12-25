@@ -68,6 +68,11 @@ import {
   START_FILE_LIMITS,
   startFilePath,
   errorBody,
+  PWA_MANIFEST_PATH,
+  PWA_SW_CSP,
+  PWA_SW_PATH,
+  serviceWorkerScript,
+  webAppManifest,
   shellComputer,
   shellPath,
   taskMessage,
@@ -2250,6 +2255,38 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     if (p === '/favicon.ico') {
       req.resume();
       res.writeHead(204).end();
+      return;
+    }
+    if (p === PWA_MANIFEST_PATH) {
+      req.resume();
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }).end();
+        return;
+      }
+      const body = JSON.stringify(webAppManifest());
+      res.writeHead(200, {
+        'Content-Type': 'application/manifest+json; charset=utf-8',
+        'Cache-Control': this.ownerRequests.has(req) ? 'no-store' : 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Length': Buffer.byteLength(body),
+      }).end(req.method === 'HEAD' ? undefined : body);
+      return;
+    }
+    if (p === PWA_SW_PATH) {
+      req.resume();
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }).end();
+        return;
+      }
+      const body = serviceWorkerScript(VERSION);
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'Service-Worker-Allowed': '/',
+        'Content-Security-Policy': PWA_SW_CSP,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Length': Buffer.byteLength(body),
+      }).end(req.method === 'HEAD' ? undefined : body);
       return;
     }
     if (p === '/' || p === '/index.html') return this.homePage(req, res);

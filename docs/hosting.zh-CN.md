@@ -524,8 +524,13 @@ OA_GROUP_FOLDERS='{"plugin:teams:design":"fld_0123456789","oidc:corp:/sales":"fl
 - **名字**（插件给的品牌名优先，其次是 `OA_SITE_NAME`）：首页以它为标题；登录、关联电脑、分享、出错这些页面和类型的页面，
   在自己的标题后面加上它（“登录 · Acme Artifacts”）。作品页仍用作品的标题，没有标题的作品显示站点的名字。Shell 顶栏只显示插件给的品牌。
   两个都没设时，每个页面保留自己的标题。
-- **图片**（`OA_SITE_ICON`）：应用源上的每个页面都把它声明为标签页图标，`/favicon.ico` 重定向到它。没设时页面不声明图标，
-  `/favicon.ico` 回 404。
+- **图片**（`OA_SITE_ICON`）：应用源上的每个页面都把它声明为标签页图标（非 SVG 时同时用于 `apple-touch-icon`），`/favicon.ico`
+  重定向到它。没设时页面不声明标签页图标，`/favicon.ico` 回 404。
+- **可安装的网页应用（PWA）**：应用源公开、不带 Cookie 地提供 `/manifest.webmanifest`（带站点名称、`display: "standalone"`、内置
+  192/512 与 maskable PNG 图标，设了 SVG `OA_SITE_ICON` 时也会一并声明）以及带版本号的 `/sw.js`（`Cache-Control: no-cache`），页面同时
+  声明亮/暗 `theme-color`。在安全上下文（`https` 和 `localhost`）里，浏览器可以把站点或本机作品库安装成独立应用。Service Worker 只缓存公开的
+  带哈希 Shell/首页静态资源与内置 PWA 图标；`/api/*`、`/auth/*`、`/s/*`、`/mcp`、`/plugins/*`、事件流和跨源请求完全走网络，顶层页面导航始终先走网络，
+  断网时显示带重试和自动重连的离线提示页。站点上的 Design 手机预览（`#preview-`）继续保留自己的单画板主屏幕清单。
 
 两者都不改变作品自己在内容源上的页面。
 
