@@ -43,6 +43,7 @@ import {
   TYPE_ID,
   TYPE_PACKAGE_LIMITS,
   adoptLegacyManifest,
+  catalogLine,
   entryKey,
   exactMatch,
   freeMarketplaceName,
@@ -53,6 +54,7 @@ import {
   marketplaceInstallSource,
   marketplaceSourceText,
   networkOrigins,
+  normalizeIntent,
   packagePathProblem,
   parseEntryKey,
   parseMarketplaceSource,
@@ -60,10 +62,12 @@ import {
   startPromptsOf,
   templateBases,
   templateI18nOf,
+  textWidth,
   type ArtifactTypeManifest,
   type GalleryEntry,
   type InstalledTypeEntry,
   type ManifestAuthor,
+  type ManifestI18n,
   type MarketplaceAddPreview,
   type MarketplaceAddResponse,
   type MarketplaceEntriesResponse,
@@ -115,10 +119,21 @@ const FETCHES_AT_ONCE = 4;
 const PACKED_AT = new Date(Date.UTC(2020, 0, 1));
 /** At most this many entries in quickstart's `available`. */
 export const AVAILABLE_MAX = 3;
+/** How long the official marketplace's cached list stands before an on-demand lookup reads it again. */
+export const OFFICIAL_STALE_MS = 24 * 60 * 60_000;
+/** How old the official marketplace's cached list must be before an explicit type lookup miss refreshes it. */
+export const OFFICIAL_MISS_REFRESH_MS = 5 * 60_000;
+/** Cooldown after a failed official marketplace read so offline calls do not stall repeatedly. */
+export const OFFICIAL_RETRY_MS = 60_000;
+/** Width budget for uninstalled official template lines in quickstart's `official_templates`. */
+export const OFFICIAL_CATALOG_BUDGET = 2400;
 
-/** What quickstart says beside `available`. */
+/** What quickstart says beside non-official `available` entries. */
 export const AVAILABLE_NOTE =
   'The request names these marketplace entries, which are not installed here. To use one, ask the person to install it from Templates on the home page (or with open-artifacts types install <entry> in their own terminal); you cannot install it. Otherwise choose from catalog.';
+/** What quickstart says beside official `available` entries. */
+export const OFFICIAL_AVAILABLE_NOTE =
+  'These official marketplace templates are not installed yet. To install and use one automatically, call Artifact {action: "quickstart", type: "<entry>"} or Artifact {action: "publish", type_url: "open-artifacts://type/<entry>", title}. Otherwise choose from catalog.';
 
 // ---- someone else's words -------------------------------------------------------------------------------------------
 
@@ -899,6 +914,12 @@ export function isOfficial(name: string, source: MarketplaceSource): boolean {
   return name === OFFICIAL_MARKETPLACE.name && source.source === 'github' && source.repo.toLowerCase() === official.repo && (source.path ?? '') === (official.path ?? '');
 }
 
+/** Whether the genuine official marketplace is configured in `settings` and allowed by `allowedMarketplaces`. */
+export function officialMarketplaceAllowed(settings: Pick<OpenArtifactsSettings, 'marketplaces' | 'allowedMarketplaces'>): boolean {
+  const found = configuredMarketplaces(settings).find((m) => m.name === OFFICIAL_MARKETPLACE.name);
+  return !!found && isOfficial(found.name, found.setting.source) && marketplaceAllowed(settings, found.setting.source);
+}
+
 /** A name a marketplace may be added under ({@link MARKETPLACE_NAME}), or why not. */
 function nameToAdd(name: string): string {
   if (!MARKETPLACE_NAME.test(name)) throw new OpenArtifactsError('invalid_argument', `${JSON.stringify(name)} cannot name a marketplace: lower-case letters, digits and "-", at most 40.`);
@@ -939,15 +960,42 @@ export type EntryLookup =
   | { found: 'none' | 'unread'; official: boolean }
   | { found: 'no-marketplace' };
 
+/** {@link Marketplaces.resolveOfficial}: what an on-demand official marketplace lookup found for a missing type. */
+export type OfficialTypeLookup =
+  | { kind: 'disabled' }
+  | { kind: 'unreachable'; error: string | null }
+  | { kind: 'exact'; slug: string; uid: string; entry: AvailableEntry }
+  | { kind: 'candidates'; entries: AvailableEntry[]; tied?: boolean };
+
+/** {@link Marketplaces.officialQuickstart}: official marketplace matches and compact catalog lines for quickstart. */
+export interface OfficialQuickstartResult {
+  available: AvailableEntry[];
+  catalog: string[];
+  more: number;
+}
+
 /**
  * quickstart's fields for entries it found (none: nothing): `available`, the installation guidance,
- * and the notice that their words are their publishers'.
+ * and the notice that their words are their publishers'. Official entries can be installed automatically;
+ * non-official entries follow the person's `agentAccess` policy.
  */
 export function availableFields(available: readonly AvailableEntry[], canInstall = false): { available?: AvailableEntry[]; available_note?: string; marketplace_notice?: string } {
-  const note = canInstall
-    ? 'The request names these marketplace entries, which are not installed here. Install one only if the person explicitly requests that installation (open-artifacts types install <entry>). Otherwise choose from catalog.'
-    : AVAILABLE_NOTE;
-  return available.length ? { available: [...available], available_note: note, marketplace_notice: MARKETPLACE_NOTICE } : {};
+  if (!available.length) return {};
+  const hasOfficial = available.some((e) => e.official);
+  const hasThirdParty = available.some((e) => !e.official);
+  let note: string;
+  if (hasOfficial && !hasThirdParty) {
+    note = OFFICIAL_AVAILABLE_NOTE;
+  } else if (hasOfficial && hasThirdParty) {
+    note = canInstall
+      ? 'The request names these marketplace entries, which are not installed here. Official entries (official: true) install and start automatically when passed as type to quickstart or type_url to publish. Install a non-official entry only if the person explicitly requests that installation (open-artifacts types install <entry>). Otherwise choose from catalog.'
+      : 'The request names these marketplace entries, which are not installed here. Official entries (official: true) install and start automatically when passed as type to quickstart or type_url to publish. For a non-official entry, ask the person to install it from Templates on the home page (or with open-artifacts types install <entry> in their own terminal); you cannot install it. Otherwise choose from catalog.';
+  } else {
+    note = canInstall
+      ? 'The request names these marketplace entries, which are not installed here. Install one only if the person explicitly requests that installation (open-artifacts types install <entry>). Otherwise choose from catalog.'
+      : AVAILABLE_NOTE;
+  }
+  return { available: [...available], available_note: note, marketplace_notice: MARKETPLACE_NOTICE };
 }
 
 // ---- the marketplaces of this computer ------------------------------------------------------------------------------
@@ -1239,6 +1287,84 @@ export class Marketplaces {
     return !setting || isOfficial(from.name, setting.source);
   }
 
+  /** The official marketplace's setting when it is configured and allowed by `allowedMarketplaces`; null otherwise. */
+  officialSetting(): MarketplaceSetting | null {
+    const settings = this.settings();
+    const found = configuredMarketplaces(settings).find((m) => m.name === OFFICIAL_MARKETPLACE.name);
+    if (!found || !isOfficial(found.name, found.setting.source) || !marketplaceAllowed(settings, found.setting.source)) return null;
+    return found.setting;
+  }
+
+  /** Whether the official marketplace is configured and allowed to be read or installed from. */
+  officialAllowed(): boolean {
+    return this.officialSetting() !== null;
+  }
+
+  /**
+   * Ensures the official marketplace's index has been read (never third-party marketplaces): reads it on demand when
+   * never read yet, when older than {@link OFFICIAL_STALE_MS}, or (with `miss: true`) when older than
+   * {@link OFFICIAL_MISS_REFRESH_MS}. Respects {@link OFFICIAL_RETRY_MS} after a recent failure and falls back to any
+   * earlier cached read on error.
+   */
+  async ensureOfficial(o: { miss?: boolean } = {}): Promise<CachedRead | null> {
+    const setting = this.officialSetting();
+    if (!setting) return null;
+    const cached = cachedRead(OFFICIAL_MARKETPLACE.name, setting.source);
+    const state = cachedState(OFFICIAL_MARKETPLACE.name, setting.source);
+    const now = Date.now();
+    const stateAt = state?.readAt ? Date.parse(state.readAt) : NaN;
+    if (state?.error && Number.isFinite(stateAt) && now - stateAt < OFFICIAL_RETRY_MS) return cached;
+    const readAt = cached?.readAt ? Date.parse(cached.readAt) : NaN;
+    const age = Number.isFinite(readAt) ? now - readAt : Infinity;
+    const needsRefresh = !cached || age >= OFFICIAL_STALE_MS || (o.miss === true && age >= OFFICIAL_MISS_REFRESH_MS);
+    if (!needsRefresh) return cached;
+    try {
+      return await this.refresh(OFFICIAL_MARKETPLACE.name);
+    } catch {
+      return cached;
+    }
+  }
+
+  /**
+   * Looks up a missing `typeId` (bare `<id>` or `<slug>@open-artifacts`) in the official marketplace, reading or
+   * refreshing it on demand when needed. An exact unique match returns `kind: "exact"` (for automatic installation);
+   * a tie or keyword match returns `kind: "candidates"`.
+   */
+  async resolveOfficial(typeId: string): Promise<OfficialTypeLookup> {
+    const parsed = parseEntryKey(typeId);
+    if (parsed && parsed.marketplace !== OFFICIAL_MARKETPLACE.name) return { kind: 'disabled' };
+    const setting = this.officialSetting();
+    if (!setting) return { kind: 'disabled' };
+    let read = await this.ensureOfficial({ miss: false });
+    if (read) {
+      const hit = matchOfficialType(read, typeId, parsed?.slug ?? null);
+      if (hit.kind === 'exact') return hit;
+      const refreshed = await this.ensureOfficial({ miss: true });
+      if (refreshed && refreshed !== read) {
+        read = refreshed;
+        return matchOfficialType(read, typeId, parsed?.slug ?? null);
+      }
+      return hit;
+    }
+    const state = cachedState(OFFICIAL_MARKETPLACE.name, setting.source);
+    return { kind: 'unreachable', error: state?.error ?? null };
+  }
+
+  /**
+   * Ensures the official marketplace is cached and returns uninstalled official templates for an open-ended
+   * `quickstart`: high-precision keyword/name matches in `available` and compact catalog lines in `catalog`.
+   */
+  async officialQuickstart(intent: string, here: ReadonlySet<string>): Promise<OfficialQuickstartResult> {
+    const read = await this.ensureOfficial({ miss: false });
+    if (!read) return { available: [], catalog: [], more: 0 };
+    const uninstalled = read.entries.filter((e) => !here.has(e.uid));
+    if (!uninstalled.length) return { available: [], catalog: [], more: 0 };
+    const matched = intent.trim() ? searchOfficialForIntent(uninstalled, intent, AVAILABLE_MAX) : [];
+    const available = matched.map(officialAvailableOf);
+    const { lines, more } = officialCatalogLines(uninstalled, matched.map((e) => e.slug));
+    return { available, catalog: lines, more };
+  }
+
   private galleryEntry(name: string, entry: CachedEntry, locals: readonly LocalType[], installed: Readonly<Record<string, InstalledTypeEntry>>, installs: Record<string, number> | null = null): GalleryEntry {
     const image = (path: string): string => `${LIBRARY_ROUTES.marketplacesImage}?name=${encodeURIComponent(name)}&slug=${encodeURIComponent(entry.slug)}&path=${encodeURIComponent(path)}`;
     const g = entry.gallery;
@@ -1463,6 +1589,152 @@ export class Marketplaces {
   }
 }
 
+/** Localized names/titles of an entry from its `i18n` map. */
+function localizedNames(i18n: ManifestI18n | undefined): string[] {
+  if (!i18n) return [];
+  const out: string[] = [];
+  for (const loc of Object.values(i18n)) {
+    if (loc?.name) out.push(loc.name);
+    if (loc?.title) out.push(loc.title);
+    if (loc?.gallery?.title) out.push(loc.gallery.title);
+  }
+  return out;
+}
+
+/** All searchable localized strings of an entry from its `i18n` map. */
+function localizedText(i18n: ManifestI18n | undefined): string {
+  if (!i18n) return '';
+  const parts: string[] = [];
+  for (const loc of Object.values(i18n)) {
+    if (!loc) continue;
+    for (const s of [loc.name, loc.title, loc.summary, loc.description, loc.gallery?.title, loc.gallery?.summary, ...(loc.gallery?.tags ?? [])]) {
+      if (s) parts.push(s);
+    }
+  }
+  return parts.join(' ');
+}
+
+function officialAvailableOf(e: CachedEntry): AvailableEntry {
+  return {
+    entry: entryKey(e.slug, OFFICIAL_MARKETPLACE.name),
+    name: e.name,
+    summary: e.gallery.summary || e.description,
+    base: e.base,
+    marketplace: OFFICIAL_MARKETPLACE.name,
+    official: true,
+  };
+}
+
+/** Matches `typeId` (bare id or `<slug>@open-artifacts`) against the official marketplace's entries. */
+function matchOfficialType(read: CachedRead, typeId: string, explicitSlug: string | null): OfficialTypeLookup {
+  if (explicitSlug) {
+    const want = explicitSlug.toLowerCase();
+    const hit = read.entries.find((e) => e.slug.toLowerCase() === want);
+    if (hit) return { kind: 'exact', slug: hit.slug, uid: hit.uid, entry: officialAvailableOf(hit) };
+    const candidates = searchOfficialEntries(read.entries, explicitSlug, AVAILABLE_MAX).map(officialAvailableOf);
+    return { kind: 'candidates', entries: candidates };
+  }
+  const listed: Array<QuickstartCandidate & { raw: CachedEntry }> = read.entries.map((e) => ({
+    id: e.slug,
+    entry: entryKey(e.slug, OFFICIAL_MARKETPLACE.name),
+    title: e.gallery.title || e.name,
+    intents: [...e.intents, ...localizedNames(e.i18n)],
+    source: 'installed',
+    raw: e,
+  }));
+  const found = exactMatch(typeId, listed);
+  if (found.pick) return { kind: 'exact', slug: found.pick.raw.slug, uid: found.pick.raw.uid, entry: officialAvailableOf(found.pick.raw) };
+  if (found.best.length > 1) return { kind: 'candidates', entries: found.best.slice(0, AVAILABLE_MAX).map((h) => officialAvailableOf(h.raw)), tied: true };
+  const candidates = searchOfficialEntries(read.entries, typeId, AVAILABLE_MAX).map(officialAvailableOf);
+  return { kind: 'candidates', entries: candidates };
+}
+
+/** Keyword search over official marketplace entries for a partial or misspelled type id (e.g. `podcast` -> `podcast-digest`). */
+function searchOfficialEntries(entries: readonly CachedEntry[], query: string, limit: number): CachedEntry[] {
+  const clean = normalizeIntent(query);
+  if (!clean) return [];
+  const terms = clean.split(' ').filter(Boolean);
+  const scored: Array<{ score: number; entry: CachedEntry }> = [];
+  for (const e of entries) {
+    const score = searchScore(e, clean, terms);
+    if (score > 0) scored.push({ score, entry: e });
+  }
+  scored.sort((a, b) => b.score - a.score || a.entry.slug.localeCompare(b.entry.slug));
+  return scored.slice(0, limit).map((s) => s.entry);
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/**
+ * High-precision matching of an open-ended `intent` (which may include URLs or extra words like
+ * `translate https://... Translate into: Simplified Chinese`) against uninstalled official entries.
+ * Only matches on an entry's slug, name, title, intents or localized names/titles so ordinary prompts are not spammed.
+ */
+function searchOfficialForIntent(entries: readonly CachedEntry[], intent: string, limit: number): CachedEntry[] {
+  const stripped = intent.replace(/https?:\/\/\S+/gi, ' ').trim();
+  const normalized = normalizeIntent(stripped);
+  if (!normalized) return [];
+  const tokens = normalized.split(' ').filter(Boolean);
+  const first = tokens[0] ?? '';
+  const padded = ` ${normalized} `;
+  const scored: Array<{ score: number; entry: CachedEntry }> = [];
+  for (const e of entries) {
+    let score = 0;
+    const slug = normalizeIntent(e.slug);
+    const ids: Array<[string, number]> = [
+      [slug, 20],
+      [normalizeIntent(e.name), 12],
+      [normalizeIntent(e.gallery.title ?? ''), 12],
+      ...e.intents.map((i): [string, number] => [normalizeIntent(i), 14]),
+      ...localizedNames(e.i18n).map((n): [string, number] => [normalizeIntent(n), 14]),
+    ];
+    if (first && (first === slug || e.intents.some((i) => normalizeIntent(i) === first) || localizedNames(e.i18n).some((n) => normalizeIntent(n) === first))) {
+      score += 30;
+    }
+    for (const [phrase, weight] of ids) {
+      if (!phrase) continue;
+      if (CJK.test(phrase)) {
+        if (phrase.length >= 2 && normalized.includes(phrase)) score = Math.max(score, weight);
+      } else if (phrase.length >= 3 && padded.includes(` ${phrase} `)) {
+        score = Math.max(score, weight);
+      }
+    }
+    if (score > 0) scored.push({ score, entry: e });
+  }
+  scored.sort((a, b) => b.score - a.score || a.entry.slug.localeCompare(b.entry.slug));
+  return scored.slice(0, limit).map((s) => s.entry);
+}
+
+/** Compact one-line descriptions of uninstalled official templates, prioritized matches first, capped by width budget. */
+function officialCatalogLines(entries: readonly CachedEntry[], prioritized: readonly string[], budget = OFFICIAL_CATALOG_BUDGET): { lines: string[]; more: number } {
+  const rank = new Map(prioritized.map((slug, i) => [slug, i]));
+  const ordered = [...entries].sort((a, b) => (rank.get(a.slug) ?? rank.size) - (rank.get(b.slug) ?? rank.size) || a.slug.localeCompare(b.slug));
+  const summaryOf = (e: CachedEntry) => ({
+    id: entryKey(e.slug, OFFICIAL_MARKETPLACE.name),
+    title: e.gallery.title || e.name,
+    when: e.when ?? e.gallery.summary ?? null,
+    description: e.description,
+    source: 'installed' as const,
+    ...(e.base?.length ? { base: e.base } : {}),
+  });
+  let used = 0;
+  const lines: string[] = [];
+  for (const e of ordered) {
+    const short = catalogLine(summaryOf(e), true);
+    if (used + textWidth(short) > budget) break;
+    used += textWidth(short);
+    lines.push(short);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const full = catalogLine(summaryOf(ordered[i]!));
+    const extra = textWidth(full) - textWidth(lines[i]!);
+    if (used + extra > budget) break;
+    used += extra;
+    lines[i] = full;
+  }
+  return { lines, more: ordered.length - lines.length };
+}
+
 /** How well an entry matches a search: 0 when a word is nowhere in it. */
 function searchScore(e: CachedEntry, want: string, terms: readonly string[]): number {
   if (!want) return 1;
@@ -1471,6 +1743,7 @@ function searchScore(e: CachedEntry, want: string, terms: readonly string[]): nu
     [e.name, 4],
     [e.gallery.title ?? '', 3],
     [e.intents.join(' '), 3],
+    [localizedText(e.i18n), 3],
     [e.gallery.tags.join(' '), 2],
     [e.gallery.category ?? '', 2],
     [e.gallery.summary ?? '', 1],

@@ -594,8 +594,16 @@ when its controller is released, another replaces it or the page reloads.
     only. **Auto** clears the key and asks the agent to use the person's preferred language.
     `Tools.typeNamed` finds the type installed from that entry (`types.json`'s `marketplace`) whatever its id, else the
     one with the uid the marketplace lists (`Marketplaces.lookup`, the cache only), in `publish`, `quickstart {type}`,
-    `read {type_url}`, `adopt` and `list {type}`. None: `missingType` answers `type_missing` with `current.entry`,
-    `install_url` (`homeUrl` + `#templates/<entry>`, the template's details) and, when listed, `available`.
+    `read {type_url}`, `adopt` and `list {type}`. When a type requested in `quickstart {type}` or `publish {type_url}`
+    (bare id or `<slug>@open-artifacts`) is missing locally, `Tools.resolveType` checks the official marketplace on
+    demand (`Marketplaces.resolveOfficial`, reading/refreshing when unread or stale and allowed by
+    `allowedMarketplaces`) and automatically verifies and installs an exact match (`Daemon.installOfficialType`,
+    deduplicated per slug, refusing local id clashes and read-only sessions, broadcasting `types/changed`, auditing, and
+    counting anonymous statistics only when the person was already told), returning `installed_template` and a note.
+    Partial matches or ties return `type_missing` with official candidates in `current.available`; `read {type_url}`
+    stays read-only. For a non-official marketplace entry not installed here, `missingType` answers `type_missing` with
+    `current.entry`, `install_url` (`homeUrl` + `#templates/<entry>`, the template's details) and, when listed,
+    `available`.
   - **The always-on prompt** (MCP `instructions`, `/api/open-artifacts.tools`' `instructions`): `agentPrompt` in
     `packages/protocol/src/prompt.ts`, given the workspace's enabled, runnable types by `Tools.instructions`
     (`promptTypes`). `<installed_types>` lists the types with a page of their own; built-in ones always in full, the
@@ -1847,10 +1855,15 @@ when its controller is released, another replaces it or the page reloads.
   preview's `marketplace.verified` is true when those checks had something to check (a lock's digest or files, a
   package's sha256) and false for a folder read without a lock. `types.update` of such a type re-reads that
   marketplace first. `marketplaces.image` serves only an entry's declared previews and icon (type by extension and
-  magic bytes, sha256 against the lock, `nosniff`, a sandbox CSP; `as=json` a data URL). quickstart's `available`
-  (`ToolsOptions.available`) reads the cache only when no installed type matches, including ties. Its three slots
-  go to exact matches on entry keys and slugs before titles and intents. Within a rank the original spelling wins,
-  followed by the official marketplace and then entry key order. `marketplace
+  magic bytes, sha256 against the lock, `nosniff`, a sandbox CSP; `as=json` a data URL). `types.install` and CLI
+  `types install <slug>@open-artifacts` allow installing verified official marketplace entries from an agent session
+  even in `protected` mode when `officialMarketplaceAllowed` holds, while third-party installs, updates, uninstalls and
+  `marketplace add | update | remove` still require full access. When no installed type matches an open-ended
+  `quickstart` intent (including ties), `ToolsOptions.officialQuickstart` (`Marketplaces.officialQuickstart`) ensures
+  the official marketplace is read (`ensureOfficial`, with 24 h stale / 5 min miss / 60 s error cooldowns; third-party
+  marketplaces are never fetched), surfacing uninstalled official lines in `official_templates` and high-precision
+  official matches alongside exact cached matches in `available` (three slots: exact entry keys and slugs before titles
+  and intents, original spelling then official marketplace on ties). `marketplace
   build` runs in the CLI process (`checkType --for-share` per folder entry, deterministic JSON, `--check` exits 1).
   The library page's Templates view (`packages/library-page/src/gallery/`, the `gallery` prop of `ArtifactsPage`: the
   daemon's page, Desktop and DSH, not a site's home page) reads `marketplaces`, then `marketplaces.entries` once per

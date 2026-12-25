@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve as resolvePath, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { LIBRARY_ROUTES, MCP_PROTOCOL_VERSIONS, currentArtifactsUrl, parseEntryKey, parseGithubTypeSource, modernRequestHeaders, readSse, requestEra, withLegacyHeaderNames, type McpMessage, type ConfigScope, type ConfigSetRequest, type ConfigSetResponse, type DaemonState, type SessionRef, type StatisticsView, type ToolCallResult, type TypesFromResponse, type TypesNewResponse, type TypePackagePreview, type TypesSettingResponse, type TypesPublishResponse, type TypesUnpublishResponse } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES, MCP_PROTOCOL_VERSIONS, OFFICIAL_MARKETPLACE, currentArtifactsUrl, parseEntryKey, parseGithubTypeSource, modernRequestHeaders, readSse, requestEra, withLegacyHeaderNames, type McpMessage, type ConfigScope, type ConfigSetRequest, type ConfigSetResponse, type DaemonState, type SessionRef, type StatisticsView, type ToolCallResult, type TypesFromResponse, type TypesNewResponse, type TypePackagePreview, type TypesSettingResponse, type TypesPublishResponse, type TypesUnpublishResponse } from '@openartifactsai/protocol';
 import type { OwnerStatus } from '../owner-access.ts';
 import { agentSessionOf, dataChoice, dataLeftOut, DATA_QUESTION, personOnlyRefusal, saidYes, type AgentSession, type PersonAct, type PluginAct } from '../agent-session.ts';
 import { api, ensureDaemon, readDaemon, restartDaemon } from '../client.ts';
@@ -32,6 +32,7 @@ import { TypeRegistry } from '../types.ts';
 import { checkType, typeDirOf } from '../type-authoring.ts';
 import { installedLookup, isAddress, loadTypePackage, packType, previewText, typeSourceOf } from '../type-packages.ts';
 import { marketplaceCommand, typesSearchCommand } from '../cli-marketplace.ts';
+import { officialMarketplaceAllowed } from '../marketplaces.ts';
 import { skillCommand } from '../cli-skill.ts';
 import { installCounting, statisticsCommand, terminalNotice } from '../cli-statistics.ts';
 import { runtimeCommand } from '../cli-runtime.ts';
@@ -1047,8 +1048,8 @@ function whoHeaders(): Record<string, string> {
  * (`agent-session.ts`); `command` is what to give the person to run themselves, `plugin` the agent app's plugin an
  * `agents` command changes (Doubao Work's own agent may install or update Doubao Work's).
  */
-function personOnly(act: PersonAct, command: string, remote?: string | null, plugin?: PluginAct | null): void {
-  const refusal = personOnlyRefusal(act, AGENT, { remote: remote ?? null, settings: loadSettings(), command, plugin: plugin ?? null });
+function personOnly(act: PersonAct, command: string, remote?: string | null, plugin?: PluginAct | null, officialTemplate = false): void {
+  const refusal = personOnlyRefusal(act, AGENT, { remote: remote ?? null, settings: loadSettings(), command, plugin: plugin ?? null, officialTemplate });
   if (refusal) die(refusal);
 }
 
@@ -1413,8 +1414,9 @@ async function types(sub: string | undefined): Promise<void> {
       if (!target) die(sub === 'install' ? 'types install <file.zip|folder|https://…|owner/repo[/path][#ref]|<slug>@<marketplace>> [--as <id>] [--yes]' : 'types update <id> [--yes]');
       // `<slug>@<marketplace>`, when it is not a file here: a marketplace entry (types search lists them).
       const entry = sub === 'install' && !isAddress(target) && !existsSync(resolveFromCwd(target)) && parseEntryKey(target) ? target : null;
+      const officialTemplate = !!entry && parseEntryKey(entry)?.marketplace === OFFICIAL_MARKETPLACE.name && officialMarketplaceAllowed(loadSettings());
       const command = sub === 'install' ? `open-artifacts types install ${target}${as ? ` --as ${as}` : ''}` : `open-artifacts types update ${target}`;
-      personOnly(sub === 'install' ? 'type-install' : 'type-update', command);
+      personOnly(sub === 'install' ? 'type-install' : 'type-update', command, null, null, officialTemplate);
       let preview: TypePackagePreview;
       if (sub === 'update') preview = await daemonCall<TypePackagePreview>(LIBRARY_ROUTES.typesUpdate, { id: target });
       else if (entry) preview = await daemonCall<TypePackagePreview>(LIBRARY_ROUTES.typesPreview, { entry, ...(as ? { as } : {}) });

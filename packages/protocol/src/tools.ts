@@ -385,6 +385,16 @@ export interface QuickstartArtifact {
   default?: DesignSystemDefault;
 }
 
+/** An official marketplace template installed automatically during `quickstart` or `publish`. */
+export interface InstalledOfficialTemplate {
+  entry: string;
+  id: string;
+  name: string;
+  version: string;
+  marketplace: string;
+  official: true;
+}
+
 /**
  * What `Artifact {action: "quickstart"}` answers. `steps`, `existing`, `rules` and `replaces` come from daemons with
  * the `quickstart.steps` feature.
@@ -410,8 +420,16 @@ export interface QuickstartResult {
   catalog?: QuickstartCatalog;
   /** With {@link catalog} for choosing: how many types there are in all (the catalog counts the ones past its budget). */
   types_total?: number;
+  /** Present when an uninstalled official marketplace template was installed automatically for this call. */
+  installed_template?: InstalledOfficialTemplate;
+  /** Uninstalled templates from the official marketplace, one line each (`<slug>@open-artifacts: …`), when no installed type matched. */
+  official_templates?: string[];
+  /** Guidance on using `official_templates`. */
+  official_templates_note?: string;
   next: string;
   note: string;
+  /** Remarks about this call (for example, that an official template was installed automatically). */
+  notes?: string[];
   /** What to do from creating to handing over, written for the calling harness: who opens the page, how comments come back. */
   steps?: string;
   /** Artifacts of the same type with a similar title, in the reach of the harness's `policy.reuse`: ask before making another. */
@@ -442,14 +460,14 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     },
     type: {
       type: 'string',
-      description: 'list: only artifacts of this type (an id, or open-artifacts://type/<id>); with design-system, the default design system that applies comes first, marked default (folder, you or site). quickstart: the type already chosen (an id: one you were told, or one whose catalog line fits), to get its create call and steps.',
+      description: 'list: only artifacts of this type (an id, or open-artifacts://type/<id>); with design-system, the default design system that applies comes first, marked default (folder, you or site). quickstart: the type already chosen (an id or <slug>@<marketplace>: one you were told, or one whose catalog or official_templates line fits). If not installed locally, an exact match in the official marketplace (open-artifacts) is searched and installed automatically.',
     },
     query: { type: 'string', description: 'list: only artifacts whose title (or, for a page, its description) contains this text.' },
     limit: { type: 'integer', description: 'list: how many to return (default 50, at most 200). read (file list): how many files (default and at most 400).' },
     cursor: { type: 'string', description: 'list / read (file list): the next_cursor of the previous page.' },
     type_url: {
       type: 'string',
-      description: 'publish without url: the type to create from (open-artifacts://type/<id>, from quickstart). read without url: the type to describe.',
+      description: 'publish without url: the type to create from (open-artifacts://type/<id> or open-artifacts://type/<slug>@<marketplace>). If not installed locally, an exact match in the official marketplace (open-artifacts) is searched and installed automatically. read without url: the type to describe.',
     },
     title: { type: 'string', description: "publish without url: the new artifact's name. quickstart: the name it will have, to find similar ones." },
     folder: {
@@ -591,7 +609,7 @@ export const TOOL_SCHEMAS: Record<ToolName, ToolInputSchema> = {
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   Artifact: [
     'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. Actions:',
-    '- quickstart {intent, type?}: call first for a new artifact. With type (or an intent that names a type exactly) it returns the call that creates it, the steps for this app and similar artifacts that already exist; with any other intent it returns the catalog, one line per installed template and type: choose one and call quickstart again with its type.',
+    '- quickstart {intent, type?}: call first for a new artifact. With type (or an intent that names a type exactly) it returns the call that creates it, the steps for this app and similar artifacts that already exist — and if type is not installed locally, searches the official marketplace (open-artifacts) and installs an exact match automatically. With any other intent it returns the catalog of installed templates and types plus uninstalled official_templates: choose one and call quickstart again with its type.',
     '- list {scope: "mine" | "all" | "types" | "folders", type?, query?}: find existing artifacts (each with its library_folder when it is in one), the installed types, or the person\'s library folders.',
     "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.",
     '- move {url, library_folder, from?}: file an artifact in a library folder (fld_..., from list scope "folders"), or at the top level ("top"). Only when the person asks.',

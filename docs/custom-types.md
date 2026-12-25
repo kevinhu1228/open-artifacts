@@ -571,9 +571,13 @@ Adding a marketplace installs nothing and trusts nothing: each install still sho
 named by its index's `name`, or `--as`; a name another marketplace has is refused until you give `--as`, and
 `open-artifacts` is the official one's alone. Adding one that is added already reads it again: the same source, or the
 same GitHub repository and folder given without a branch (`openartifactsai/open-artifacts-templates` is the official
-one, added at `#main`). Agents need full access to add, remove or refresh a marketplace. Other web pages cannot do this.
-Any agent can search entries already on this computer. When a request names an entry that is not installed (its slug,
-title or one of its intents, exactly), quickstart names it in `available` from the last refresh. You can install one yourself or ask an agent with full access to do so.
+one, added at `#main`). Agents need full access to add, remove or refresh a marketplace, or to install entries from third-party marketplaces.
+Other web pages cannot do this. Any agent can search entries already on this computer, and when the official marketplace
+(`open-artifacts`) is configured and allowed by `allowedMarketplaces`, Open Artifacts reads it on demand and
+automatically installs an exact match requested by `type` or `type_url` (or `types install <slug>@open-artifacts --yes`),
+even in default `protected` mode. For an open-ended intent with no installed exact match, `quickstart` surfaces matching
+entries in `available` and compact uninstalled official entries in `official_templates` without installing anything
+until chosen; third-party entries still require the person (or an agent with full access on an explicit request) to install.
 
 How it is read:
 

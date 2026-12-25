@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { digestListing, LIBRARY_ROUTES, MARKETPLACE_NOTICE, type DaemonState, type MarketplaceLock, type ToolCallResult } from '@openartifactsai/protocol';
+import { digestListing, LIBRARY_ROUTES, MARKETPLACE_NOTICE, OFFICIAL_MARKETPLACE, type DaemonState, type MarketplaceLock, type ToolCallResult } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
 import { checkTypePackage } from '@openartifactsai/server-sdk/type-package';
@@ -1041,7 +1041,7 @@ describe('marketplaces.image', () => {
 // ---- quickstart -----------------------------------------------------------------------------------------------------
 
 describe("quickstart's available", () => {
-  test('an intent that names no installed type: the marketplace entries it names, from what was read (no network), for the person to install', async () => {
+  test('an intent that names no installed type: the marketplace entries it names, from what was read (never third-party network), for the person to install', async () => {
     const before = gh.requests.length;
     const started = await tool({ action: 'quickstart', intent: 'zebrafication' });
     assert.equal(started.recommended, null);
@@ -1049,7 +1049,10 @@ describe("quickstart's available", () => {
     assert.match(started.available_note, /ask the person to install it/);
     assert.match(started.available_note, /you cannot install it/);
     assert.equal(started.marketplace_notice, MARKETPLACE_NOTICE);
-    assert.equal(gh.requests.length, before, 'quickstart reads no marketplace');
+    // Third-party marketplaces are never fetched by quickstart; the unread official one is checked at most once (and cooled down after failure).
+    const added = gh.requests.slice(before).map((r) => r.path);
+    assert.ok(added.every((p) => p.includes('openartifactsai/open-artifacts-templates')), JSON.stringify(added));
+    const afterFirst = gh.requests.length;
     // The catalog is still there to choose from.
     assert.ok(started.catalog.types.length > 0);
     assert.match(started.available_note, /Otherwise choose from catalog/);
@@ -1057,6 +1060,7 @@ describe("quickstart's available", () => {
     assert.deepEqual((await tool({ action: 'quickstart', intent: 'zebra@baoyu' })).available?.map((e: { entry: string }) => e.entry), ['zebra@baoyu']);
     assert.equal((await tool({ action: 'quickstart', intent: 'some zebrafication for my notes' })).available, undefined);
     assert.equal((await tool({ action: 'quickstart', intent: 'stripes' })).available, undefined, 'a word of its description is not its name');
+    assert.equal(gh.requests.length, afterFirst, 'subsequent calls respect cooldown and read no marketplace');
     // An installed type the intent names: no available.
     const fits = await tool({ action: 'quickstart', intent: 'translate' });
     assert.equal(fits.recommended.id, 'translate');
@@ -1235,5 +1239,239 @@ describe("the person's to do", () => {
     const log = readFileSync(files.daemonLog(), 'utf8');
     assert.match(log, /audit: added the marketplace baoyu \(jim\/templates\/gallery#main, 2 entries, at [0-9a-f]{40}\)/);
     assert.match(log, /audit: removed the marketplace baoyu/);
+  });
+});
+
+// ---- official marketplace: automatic search and install -------------------------------------------------------------
+
+describe('official marketplace: automatic search and install', () => {
+  const OFFICIAL_TRANSLATE_UID = randomUUID();
+  const OFFICIAL_PODCAST_UID = randomUUID();
+  const OFFICIAL_CLASH_UID = randomUUID();
+  const OFFICIAL_CLI_UID = randomUUID();
+  const officialDir = join(authoring, 'official-auto');
+
+  const writeOfficialTemplate = (slug: string, uid: string, extra: Record<string, unknown> = {}): void => {
+    const dir = join(officialDir, 'types', slug);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'artifact-type.json'),
+      `${JSON.stringify(
+        {
+          slug,
+          uid,
+          name: `Official ${slug}`,
+          title: `Official ${slug}`,
+          description: `Official template ${slug}.`,
+          summary: `Official summary for ${slug}.`,
+          version: '1.0.0',
+          skill: 'SKILL.md',
+          base: 'docs',
+          intents: [slug],
+          when: `The person wants ${slug}.`,
+          ...extra,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${slug}\ndescription: Official template ${slug}.\n---\n\n# ${slug}\n\nFollow the official ${slug} rules.\n`);
+  };
+
+  const failing = async (args: Record<string, unknown>, who = caller): Promise<{ body: Record<string, any> }> => {
+    const r = await post('tools.call', { name: 'Artifact', arguments: args, caller: who });
+    assert.ok(r.body.error, JSON.stringify(r.body));
+    return { body: { ...r.body.error, ...(r.body.current ? { current: r.body.current } : {}) } };
+  };
+
+  before(async () => {
+    // Remove earlier `translate` (installed from baoyu) so official `translate` is not installed locally.
+    if (existsSync(join(installedRoot, 'translate'))) {
+      assert.equal((await post(R.typesUninstall, { id: 'translate' })).status, 200);
+    }
+    writeOfficialTemplate('translate', OFFICIAL_TRANSLATE_UID, {
+      name: 'Translate',
+      title: 'Translate',
+      summary: 'Translate an article into another language, keeping its voice.',
+      intents: ['translate', 'translation'],
+      i18n: { 'zh-CN': { name: '翻译', gallery: { title: '翻译文章', tags: ['翻译', '写作'] } } },
+    });
+    writeOfficialTemplate('podcast-digest', OFFICIAL_PODCAST_UID, {
+      name: 'Podcast digest',
+      title: 'Podcast digest',
+      summary: 'Turn a podcast transcript into highlights and chapter notes.',
+      intents: ['podcast digest'],
+    });
+    writeOfficialTemplate('clash-kit', OFFICIAL_CLASH_UID, {
+      name: 'Official clash kit',
+      title: 'Official clash kit',
+      intents: ['clash kit'],
+    });
+    writeOfficialTemplate('cli-kit', OFFICIAL_CLI_UID, {
+      name: 'Official CLI kit',
+      title: 'Official CLI kit',
+      intents: ['cli kit'],
+    });
+    writeIndex(officialDir, OFFICIAL_MARKETPLACE.name, [
+      { source: './types/translate' },
+      { source: './types/podcast-digest' },
+      { source: './types/clash-kit' },
+      { source: './types/cli-kit' },
+    ], { title: 'Open Artifacts Official' });
+    await build(officialDir);
+    gh.push('openartifactsai/open-artifacts-templates', 'main', officialDir);
+    // Wipe cached official marketplace read so tests start from a fresh unread state.
+    rmSync(join(files.marketplaces(), OFFICIAL_MARKETPLACE.name), { recursive: true, force: true });
+  });
+
+  test('unread official marketplace: quickstart with open-ended intent reads official index, lists candidates without installing', async () => {
+    const quick = await tool({
+      action: 'quickstart',
+      intent: 'translate https://claude.com/resources/articles/building-always-on-agents Translate into: Simplified Chinese',
+    });
+    assert.equal(quick.recommended, null);
+    assert.equal(existsSync(join(installedRoot, 'translate')), false, 'open-ended intent never installs by itself');
+    assert.ok(Array.isArray(quick.available) && quick.available.some((e: any) => e.entry === 'translate@open-artifacts' && e.official === true), JSON.stringify(quick));
+    assert.match(String(quick.available_note), /install and use one automatically/);
+    assert.ok(Array.isArray(quick.official_templates) && quick.official_templates.some((line: string) => line.startsWith('- translate@open-artifacts:')), JSON.stringify(quick.official_templates));
+    assert.match(String(quick.official_templates_note), /official_templates lists uninstalled templates/);
+    assert.equal(quick.marketplace_notice, MARKETPLACE_NOTICE);
+
+    // Chinese intent matches localized i18n name without installing.
+    const zh = await tool({ action: 'quickstart', intent: '帮我翻译这篇文章 https://example.com/a' });
+    assert.equal(zh.recommended, null);
+    assert.ok(Array.isArray(zh.available) && zh.available[0]?.entry === 'translate@open-artifacts', JSON.stringify(zh.available));
+  });
+
+  test('read with type_url stays read-only and points to quickstart/publish for automatic install', async () => {
+    const missing = await failing({ action: 'read', type_url: 'open-artifacts://type/translate' });
+    assert.equal(missing.body.code, 'type_missing');
+    assert.match(missing.body.fix, /quickstart.*translate@open-artifacts/);
+    assert.equal(missing.body.current.entry, 'translate@open-artifacts');
+    assert.equal(existsSync(join(installedRoot, 'translate')), false, 'read never installs');
+  });
+
+  test('quickstart with missing type auto-searches official marketplace and installs exact match even in protected mode', async () => {
+    // Wipe official cache again to prove quickstart {type} fetches official marketplace on demand when unread.
+    rmSync(join(files.marketplaces(), OFFICIAL_MARKETPLACE.name), { recursive: true, force: true });
+    assert.equal(daemon.settings.agentAccess ?? 'protected', 'protected');
+    const quick = await tool({
+      action: 'quickstart',
+      type: 'translate',
+      intent: 'https://claude.com/resources/articles/building-always-on-agents Translate into: Simplified Chinese',
+    });
+    assert.equal(quick.error, undefined, JSON.stringify(quick));
+    assert.equal(quick.recommended.id, 'translate');
+    assert.equal(quick.create.type_url, 'open-artifacts://type/translate');
+    assert.deepEqual(quick.installed_template, {
+      entry: 'translate@open-artifacts',
+      id: 'translate',
+      name: 'Translate',
+      version: '1.0.0',
+      marketplace: 'open-artifacts',
+      official: true,
+    });
+    assert.ok(Array.isArray(quick.notes) && quick.notes.some((n: string) => /Installed the official template translate@open-artifacts/.test(n)), JSON.stringify(quick.notes));
+    assert.ok(existsSync(join(installedRoot, 'translate', 'artifact-type.json')));
+    assert.equal(typesIndex().translate.marketplace.name, 'open-artifacts');
+    const log = readFileSync(files.daemonLog(), 'utf8');
+    assert.match(log, /audit: automatically installed the official template translate 1\.0\.0/);
+  });
+
+  test('partial official name returns official candidates; passing exact entry or publish auto-installs and creates artifact', async () => {
+    // Partial name `podcast` misses exact match and suggests `podcast-digest@open-artifacts`.
+    const partial = await failing({ action: 'quickstart', type: 'podcast', intent: 'https://example.com/ep1' });
+    assert.equal(partial.body.code, 'type_missing');
+    assert.match(partial.body.fix, /podcast-digest@open-artifacts/);
+    assert.equal(partial.body.current.available[0].entry, 'podcast-digest@open-artifacts');
+    assert.equal(existsSync(join(installedRoot, 'podcast-digest')), false);
+
+    // Direct `publish` with bare id or `<slug>@open-artifacts` installs and creates the artifact in one step.
+    const made = await tool({
+      action: 'publish',
+      type_url: 'open-artifacts://type/podcast-digest',
+      title: 'Episode 1 digest',
+      open: 'never',
+    });
+    assert.equal(made.error, undefined, JSON.stringify(made));
+    assert.equal(made.type_url, 'open-artifacts://type/docs');
+    assert.equal(made.template.slug, 'podcast-digest');
+    assert.equal(made.installed_template.entry, 'podcast-digest@open-artifacts');
+    assert.ok(String(made.instructions).includes('Follow the official podcast-digest rules.'));
+    assert.ok(Array.isArray(made.notes) && made.notes.some((n: string) => /Installed the official template podcast-digest@open-artifacts/.test(n)));
+    assert.ok(existsSync(join(installedRoot, 'podcast-digest', 'artifact-type.json')));
+  });
+
+  test('read-only session cannot trigger automatic official template install', async () => {
+    const ro = { harness: 'dsh', session: 'market-ro', workspace };
+    daemon.harnesses.pollAttach({ ...ro, may: { create: false } });
+    const refused = await failing({ action: 'quickstart', type: 'cli-kit' }, ro);
+    assert.equal(refused.body.code, 'type_missing');
+    assert.match(refused.body.message, /this session cannot install templates or create artifacts/);
+    assert.equal(existsSync(join(installedRoot, 'cli-kit')), false);
+  });
+
+  test('disabled installed official template is never reinstalled or bypassed', async () => {
+    assert.equal((await post(R.typesDisable, { id: 'translate' })).status, 200);
+    try {
+      const bare = await failing({ action: 'quickstart', type: 'translate' });
+      assert.equal(bare.body.code, 'unsupported');
+      assert.match(bare.body.message, /turned off in settings/);
+      const entry = await failing({ action: 'quickstart', type: 'translate@open-artifacts' });
+      assert.equal(entry.body.code, 'unsupported');
+    } finally {
+      assert.equal((await post(R.typesEnable, { id: 'translate' })).status, 200);
+    }
+  });
+
+  test('local type id clash is never overwritten: bare id uses local type, explicit @open-artifacts reports clash', async () => {
+    const own = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, 'clash-kit');
+    writeEntry(own, { slug: 'clash-kit', uid: randomUUID(), skill: skillText('clash-kit', '\nLocal custom rules.\n') });
+    try {
+      const local = await tool({ action: 'quickstart', type: 'clash-kit' });
+      assert.equal(local.recommended.id, 'clash-kit');
+      assert.equal(local.installed_template, undefined);
+      assert.equal(existsSync(join(installedRoot, 'clash-kit')), false);
+
+      const clash = await failing({ action: 'publish', type_url: 'open-artifacts://type/clash-kit@open-artifacts', title: 'Clash test' });
+      assert.equal(clash.body.code, 'type_missing');
+      assert.equal(clash.body.current.clash, true);
+      assert.match(clash.body.message, /already uses the id clash-kit/);
+      assert.match(clash.body.fix, /--as <id>/);
+      assert.equal(existsSync(join(installedRoot, 'clash-kit')), false);
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+
+  test('allowedMarketplaces blocks official auto-search and auto-install when official marketplace is disallowed', async () => {
+    const before = readFileSync(files.settings(), 'utf8');
+    try {
+      writeFileSync(files.settings(), JSON.stringify({ ...savedSettings(), allowedMarketplaces: [] }));
+      daemon.settings = loadSettings();
+      const missing = await failing({ action: 'quickstart', type: 'cli-kit' });
+      assert.equal(missing.body.code, 'type_missing');
+      assert.equal(existsSync(join(installedRoot, 'cli-kit')), false);
+    } finally {
+      writeFileSync(files.settings(), before);
+      daemon.settings = loadSettings();
+    }
+  });
+
+  test('CLI and HTTP types.install allow official marketplace entries in agent sessions, while refusing third-party packages', async () => {
+    const agentHeaders = { ...token(), 'X-Open-Artifacts-Client': 'cli', 'X-Open-Artifacts-Agent': 'claude-code%20session%20x' };
+    // Third-party entry is still refused inside an agent session.
+    const thirdPartyCli = await cli(['types', 'install', 'zebra@team', '--yes'], { CLAUDECODE: '1' });
+    assert.notEqual(thirdPartyCli.code, 0);
+    assert.match(thirdPartyCli.stderr, /the person's decision/);
+    // Bogus hash on types.install from an agent is still refused (403, no oracle).
+    const bogus = await post(R.typesInstall, { sha256: '0'.repeat(64) }, agentHeaders);
+    assert.equal(bogus.status, 403);
+    // Official marketplace entry installs cleanly via CLI inside an agent session even in protected mode.
+    const officialCli = await cli(['types', 'install', 'cli-kit@open-artifacts', '--yes'], { CLAUDECODE: '1' });
+    assert.equal(officialCli.code, 0, officialCli.stderr);
+    assert.equal(JSON.parse(officialCli.stdout).id, 'cli-kit');
+    assert.ok(existsSync(join(installedRoot, 'cli-kit', 'artifact-type.json')));
   });
 });

@@ -138,4 +138,9 @@ test('delegation is scoped and cannot grant itself', () => {
       assert.equal(allowed(act, mode), mode === 'full', act);
     }
   }
+  // Installing an official marketplace template is allowed in protected/sharing mode; updates, uninstalls and third-party installs are not.
+  assert.equal(personOnlyRefusal('type-install', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types install translate@open-artifacts', officialTemplate: true }), null);
+  assert.ok(personOnlyRefusal('type-install', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types install translate@other' }));
+  assert.ok(personOnlyRefusal('type-update', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types update translate', officialTemplate: true }));
+  assert.ok(personOnlyRefusal('type-uninstall', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types uninstall translate', officialTemplate: true }));
 });

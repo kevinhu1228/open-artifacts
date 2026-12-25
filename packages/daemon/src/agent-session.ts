@@ -248,17 +248,19 @@ export function agentMayChangePlugin(agent: AgentSession | null, plugin: PluginA
 }
 
 /**
- * The refusal for `act` inside `agent`, or `null` when it may go ahead (no agent session, the person allowed it, or
- * an `agent-plugin` act on `plugin` that {@link agentMayChangePlugin} lets that agent do). `command` is the command line
+ * The refusal for `act` inside `agent`, or `null` when it may go ahead (no agent session, the person allowed it, an
+ * `agent-plugin` act on `plugin` that {@link agentMayChangePlugin} lets that agent do, or installing an entry of the
+ * official marketplace when `officialTemplate` is true). `command` is the command line
  * to give the person, e.g. `open-artifacts publish art_x --remote work`. The last sentence is the one an agent acts on.
  */
 export function personOnlyRefusal(
   act: PersonAct,
   agent: AgentSession | null,
-  options: { remote?: string | null; settings: SharingKeys; command: string; plugin?: PluginAct | null },
+  options: { remote?: string | null; settings: SharingKeys; command: string; plugin?: PluginAct | null; officialTemplate?: boolean },
 ): string | null {
   if (!agent || agentMay(act, options.remote, options.settings)) return null;
   if (act === 'agent-plugin' && agentMayChangePlugin(agent, options.plugin)) return null;
+  if (act === 'type-install' && options.officialTemplate === true) return null;
   const text = ACT_TEXT[act];
   const scope = PERSON_ONLY.has(act) ? 'Only the person can do this.'
     : `This requires ${SHARE_ACTIONS.has(act) ? 'Allow sharing or Full access' : 'Full access'} in Settings → Access & limits → Agent permissions.`;

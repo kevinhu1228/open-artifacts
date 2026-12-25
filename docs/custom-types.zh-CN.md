@@ -487,9 +487,11 @@ open-artifacts types install memo@my-kits                     # 一个条目：�
 或者用 `--as`；名字已被别的市场占用时会被拒绝，给了 `--as` 才行；`open-artifacts` 这个名字只属于官方市场。
 再添加一个已经添加过的市场，只会重新读一遍它：来源相同，或者是同一个 GitHub 仓库和文件夹、只是没写分支
 （`openartifactsai/open-artifacts-templates` 就是官方市场，它添加时写的是 `#main`）。
-Agent 需要完整访问权限才能添加、移除或重新读取市场。其他网页不能执行这些操作。所有 Agent 都可以搜索和查看已经读到的内容。
-请求精确点到一个没安装的条目时（它的 slug、标题或 intents 里的一条），quickstart 会在 `available` 里列出它（只来自上次读到的内容，不联网）。
-你可以自己安装，也可以明确要求有完整访问权限的 Agent 代为安装。
+Agent 需要完整访问权限才能添加、移除、刷新市场，或安装第三方市场的条目。其他网页不能执行这些操作。所有 Agent 都可以搜索和查看已经读到的内容；
+当官方市场（`open-artifacts`）处于启用状态且未被 `allowedMarketplaces` 排除时，即使在默认的保护模式下，Open Artifacts 也会按需读取官方市场，
+并在通过 `type` 或 `type_url` 精确请求未安装的官方模板（或运行 `types install <slug>@open-artifacts --yes`）时自动校验并安装。
+对于未命中已安装类型的开放式意图，`quickstart` 会在 `available` 中列出匹配的条目，并在 `official_templates` 中附上未安装的官方模板简介，
+不会擅自安装，待选中后再安装；第三方市场条目仍需本人确认安装（或明确要求有完整访问权限的 Agent 安装）。
 
 怎么读取：
 

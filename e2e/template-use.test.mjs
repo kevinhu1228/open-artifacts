@@ -490,14 +490,21 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
     assert.equal(record.type, 'docs');
     assert.equal(record.template.slug, 'talk-brief');
 
-    // One not installed: the agent is told only the person installs it, with the link that opens its details.
-    const missing = await tool({ action: 'publish', type_url: 'open-artifacts://type/one-pager@open-artifacts', title: 'One page' });
-    assert.equal(missing.error?.code, 'type_missing', JSON.stringify(missing));
-    assert.match(missing.error.message, /one-pager@open-artifacts of the official marketplace is not installed on this computer\. Only the person installs templates\./);
-    const link = missing.current.install_url;
+    // A third-party template not installed: the agent is told only the person installs it, with the link that opens its details.
+    await api('types.uninstall', { id: 'memo' });
+    assert.equal(installedVersion('memo'), null);
+    const thirdPartyMissing = await tool({ action: 'publish', type_url: 'open-artifacts://type/memo@team', title: 'Team memo' });
+    assert.equal(thirdPartyMissing.error?.code, 'type_missing', JSON.stringify(thirdPartyMissing));
+    assert.match(thirdPartyMissing.error.message, /memo@team of the marketplace team is not installed on this computer\. Only the person installs templates\./);
+    assert.ok(thirdPartyMissing.current.install_url.endsWith('#templates/memo%40team'), thirdPartyMissing.current.install_url);
+    assert.equal(installedVersion('memo'), null);
+
+    // An uninstalled official template: read stays read-only and still gives the details link (used below for the UI install test).
+    const readMissing = await tool({ action: 'read', type_url: 'open-artifacts://type/one-pager@open-artifacts' });
+    assert.equal(readMissing.error?.code, 'type_missing', JSON.stringify(readMissing));
+    const link = readMissing.current.install_url;
     assert.ok(link.startsWith(ctx.daemon.origin) && link.endsWith('#templates/one-pager%40open-artifacts'), link);
-    assert.ok(missing.error.fix.includes(link));
-    assert.equal(missing.current.available[0].entry, 'one-pager@open-artifacts');
+    assert.equal(readMissing.current.available[0].entry, 'one-pager@open-artifacts');
     assert.equal(installedVersion('one-pager'), null);
 
     // The link opens its details, with the box (in the language picked last) and Install; its Use dialog
@@ -542,5 +549,14 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
     const now = await tool({ action: 'publish', type_url: 'open-artifacts://type/one-pager@open-artifacts', title: 'One page', open: 'never' });
     assert.equal(now.error, undefined, JSON.stringify(now));
     assert.equal(ctx.daemon.store.require(now.url).template.slug, 'one-pager');
+
+    // Uninstall the official template and verify an agent requesting it by bare id auto-searches, installs and uses it.
+    await api('types.uninstall', { id: 'one-pager' });
+    assert.equal(installedVersion('one-pager'), null);
+    const autoMade = await tool({ action: 'publish', type_url: 'open-artifacts://type/one-pager', title: 'Auto installed one page', open: 'never' });
+    assert.equal(autoMade.error, undefined, JSON.stringify(autoMade));
+    assert.equal(installedVersion('one-pager'), '1.0.0');
+    assert.equal(autoMade.installed_template?.entry, 'one-pager@open-artifacts');
+    assert.equal(ctx.daemon.store.require(autoMade.url).template.slug, 'one-pager');
   });
 });

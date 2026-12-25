@@ -53,7 +53,11 @@ import {
   typeReferencePath,
   typeUrl,
   parseEntryKey,
+  entryKey,
   MARKETPLACE_NOTICE,
+  OFFICIAL_MARKETPLACE,
+  BUILTIN_TYPE_IDS,
+  type InstalledOfficialTemplate,
   type ArtifactArgs,
   type ArtifactCommentsArgs,
   type ArtifactDataArgs,
@@ -115,7 +119,7 @@ import { ACTION_NAME, type TypeAction } from './servers.ts';
 import { changedFiles, sessionKeyOf, slugify, type ArtifactStore } from './store.ts';
 import { IMPORT_LINK_FIX, importLinkOf } from './import-link.ts';
 import { installedEntry, installedLookup, markerSourceOf, typeSourceOf } from './type-packages.ts';
-import { availableFields, type AvailableEntry, type EntryLookup } from './marketplaces.ts';
+import { AVAILABLE_MAX, availableFields, type AvailableEntry, type EntryLookup, type OfficialQuickstartResult, type OfficialTypeLookup } from './marketplaces.ts';
 import { chosenTemplateNote, lastUsedByType, promptTypes, quickstartCandidates } from './template-discovery.ts';
 import { AUTHORING_GUIDE_URL, authoringGuide } from './template-authoring.ts';
 import { mcpPublishCheck } from './page-mcp.ts';
@@ -546,6 +550,20 @@ export interface ToolsOptions {
    * installs it when none is. Absent: an entry names nothing.
    */
   entry?: (slug: string, marketplace: string) => EntryLookup;
+  /**
+   * Looks up a missing type in the official marketplace (`open-artifacts`), reading or refreshing it on demand when
+   * configured and allowed (`Marketplaces.resolveOfficial`).
+   */
+  resolveOfficial?: (typeId: string) => Promise<OfficialTypeLookup>;
+  /**
+   * Automatically fetches, verifies and installs an entry of the official marketplace (`<slug>@open-artifacts`).
+   */
+  installOfficial?: (slug: string, caller: SessionRef) => Promise<InstalledOfficialTemplate & { alreadyInstalled?: boolean }>;
+  /**
+   * Ensures the official marketplace is cached and returns uninstalled official templates for an open-ended
+   * `quickstart` (`Marketplaces.officialQuickstart`).
+   */
+  officialQuickstart?: (intent: string) => Promise<OfficialQuickstartResult>;
   /** Opens (resolves) the artifact's page, starting its type server when needed. */
   openPage: (record: ArtifactRecord) => Promise<unknown>;
   /** Closes the artifact in its type server and opens it again, so it reads its folder anew. */
@@ -831,6 +849,16 @@ export class Tools {
     throw new OpenArtifactsError('not_granted', `${who} may not ${MAY_WORDS[need]} here (${what}).`, { fix: MAY_FIX[need] });
   }
 
+  /** Whether `caller` is permitted to create artifacts (and thus trigger automatic official template installs). */
+  private mayCreate(caller: SessionRef): boolean {
+    const key = sessionKeyOf(caller);
+    const live = key ? this.o.harnesses().sessions.get(key) : undefined;
+    if (!live || (!live.may && !live.role)) return true;
+    const byRole = live.role ? harnessProfile(caller.harness).policy?.roles?.[live.role] : undefined;
+    const may: SessionMay = { ...(byRole ?? {}), ...(live.may ?? {}) };
+    return may.create !== false;
+  }
+
   /**
    * Runs a tool. Failures come back as `{error}`; what waited in the caller's inbox comes along as `messages`, but for
    * feedback from pages when `options.feedback` is `false` (an MCP client that takes it as events, `mcp-events.ts`).
@@ -1028,14 +1056,131 @@ export class Tools {
     return notice ? { third_party_notice: notice } : {};
   }
 
-  private quickstart(args: ArtifactArgs, caller: SessionRef): ToolCallResult {
-    const lookup = installedLookup();
+  /**
+   * Resolves `typeId` locally, or when missing (and not a non-official marketplace entry), searches the official
+   * marketplace (`open-artifacts`) and automatically installs an exact match if `autoInstall` is true and the session
+   * may create artifacts. Throws `type_missing` with official candidates or install guidance otherwise.
+   */
+  private async resolveType(
+    typeId: string,
+    caller: SessionRef,
+    fix: string,
+    o: { lookup?: typeof installedEntry; autoInstall?: boolean } = {},
+  ): Promise<{ type: ListedType; installed: InstalledOfficialTemplate | null }> {
+    const lookup = o.lookup ?? installedLookup();
+    const existing = this.typeNamed(typeId, caller.workspace, lookup);
+    if (existing) return { type: existing, installed: null };
+    const key = parseEntryKey(typeId);
+    // Explicit non-official marketplace entry, built-in id, or no official resolver configured: existing behavior.
+    if ((key && key.marketplace !== OFFICIAL_MARKETPLACE.name) || BUILTIN_TYPE_IDS.includes(typeId) || !this.o.resolveOfficial) {
+      throw this.missingType(typeId, fix);
+    }
+    const found = await this.o.resolveOfficial(typeId);
+    if (found.kind === 'disabled') throw this.missingType(typeId, fix);
+    const home = this.o.homeUrl?.();
+    const linkOf = (entry: string): string | null => (home ? `${home}#templates/${encodeURIComponent(entry)}` : null);
+    if (found.kind === 'unreachable') {
+      if (key) {
+        const link = linkOf(typeId);
+        throw new OpenArtifactsError(
+          'type_missing',
+          `The template ${typeId} of the official marketplace is not installed on this computer, and the official marketplace could not be reached${found.error ? ` (${found.error})` : ''}.`,
+          {
+            fix: `Check the internet connection and try again, or ask the person to install it from ${link ?? 'Templates on the home page'} (or run open-artifacts types install ${typeId}).`,
+            current: { entry: typeId, ...(link ? { install_url: link } : {}) },
+          },
+        );
+      }
+      throw new OpenArtifactsError('type_missing', `No type ${typeId} is installed.`, { fix });
+    }
+    if (found.kind === 'exact') {
+      // Check again by uid now that the official marketplace was read (in case it was installed under another id or disabled).
+      const byUid = this.o.types.list(caller.workspace).find((t) => t.uid === found.uid);
+      if (byUid) return { type: byUid, installed: null };
+      if (!o.autoInstall || !this.o.installOfficial) {
+        const entry = found.entry.entry;
+        throw new OpenArtifactsError('type_missing', `The official template ${entry} is not installed on this computer yet.`, {
+          fix: `Call Artifact {action: "quickstart", type: "${entry}"} or Artifact {action: "publish", type_url: "open-artifacts://type/${entry}", title} to install and use it automatically.`,
+          current: { entry, ...(linkOf(entry) ? { install_url: linkOf(entry) } : {}), available: [found.entry], marketplace_notice: MARKETPLACE_NOTICE },
+        });
+      }
+      if (!this.mayCreate(caller)) {
+        const entry = found.entry.entry;
+        const link = linkOf(entry);
+        throw new OpenArtifactsError('type_missing', `The official template ${entry} is not installed on this computer, and this session cannot install templates or create artifacts.`, {
+          fix: link ? `Give the person this link: ${link}.` : `Ask the person to install ${entry} from Templates on the home page.`,
+          current: { entry, ...(link ? { install_url: link } : {}), available: [found.entry], marketplace_notice: MARKETPLACE_NOTICE },
+        });
+      }
+      try {
+        const installed = await this.o.installOfficial(found.slug, caller);
+        const type = this.typeNamed(installed.id, caller.workspace);
+        if (!type) throw this.missingType(typeId, fix);
+        const info: InstalledOfficialTemplate | null = installed.alreadyInstalled
+          ? null
+          : { entry: installed.entry, id: installed.id, name: installed.name, version: installed.version, marketplace: installed.marketplace, official: true };
+        return { type, installed: info };
+      } catch (error) {
+        if (error instanceof OpenArtifactsError && error.code === 'conflict') {
+          const entry = found.entry.entry;
+          const link = linkOf(entry);
+          throw new OpenArtifactsError('type_missing', `The official template ${entry} could not be installed automatically because another local type already uses the id ${found.slug}.`, {
+            fix: link
+              ? `Give the person this link: ${link} (or have them run open-artifacts types install ${entry} --as <id>) so they can install it under another id.`
+              : `Ask the person to run open-artifacts types install ${entry} --as <id> so it does not clash with their local ${found.slug} type.`,
+            current: { entry, clash: true, ...(link ? { install_url: link } : {}), available: [found.entry], marketplace_notice: MARKETPLACE_NOTICE },
+          });
+        }
+        throw error;
+      }
+    }
+    // `found.kind === 'candidates'`: fuzzy official matches or an exact tie.
+    if (found.entries.length > 0) {
+      const names = found.entries.map((e) => e.entry).join(', ');
+      const first = found.entries[0]!.entry;
+      const message = key
+        ? `The official marketplace lists no template ${key.slug}.`
+        : found.tied
+          ? `No type ${typeId} is installed, and several official marketplace templates match ${typeId} equally.`
+          : `No type ${typeId} is installed.`;
+      throw new OpenArtifactsError('type_missing', message, {
+        fix: `Official marketplace has matching templates: ${names}. If one fits, pass its entry (for example ${first}) as type to quickstart or type_url to publish to install and use it automatically; otherwise ${fix}`,
+        current: { available: found.entries, marketplace_notice: MARKETPLACE_NOTICE },
+      });
+    }
+    if (key) {
+      throw new OpenArtifactsError('type_missing', `The official marketplace lists no template ${key.slug}.`, {
+        fix: 'Ask the person where the template comes from; do not pick another type unless they ask for one.',
+      });
+    }
+    // Check if a cached third-party marketplace has an exact match for a bare id.
+    const thirdParty = (this.o.available?.(typeId) ?? []).filter((e) => !e.official);
+    if (thirdParty.length) {
+      const canInstall = agentMay('type-install', null, this.o.settings());
+      const first = thirdParty[0]!.entry;
+      const link = linkOf(first);
+      throw new OpenArtifactsError('type_missing', `No type ${typeId} is installed.${canInstall ? '' : ' Only the person installs third-party templates.'}`, {
+        fix: canInstall
+          ? `Third-party marketplace lists ${thirdParty.map((e) => e.entry).join(', ')}. Install one only on an explicit request (open-artifacts types install ${first}); otherwise ${fix}`
+          : `${link ? `Give the person this link: ${link} (or they run open-artifacts types install ${first} in their own terminal).` : `Ask the person to install ${first} from Templates on the home page.`} Otherwise ${fix}`,
+        current: { available: thirdParty, ...(link ? { install_url: link } : {}), marketplace_notice: MARKETPLACE_NOTICE },
+      });
+    }
+    throw this.missingType(typeId, fix);
+  }
+
+  /** Remark added to `quickstart` and `publish` results when an official template was installed automatically. */
+  private autoInstallNote(installed: InstalledOfficialTemplate): string {
+    return `Installed the official template ${installed.entry}${installed.version ? ` (${installed.version})` : ''} automatically. Mention in one line of your reply that you installed it from the official marketplace.`;
+  }
+
+  private async quickstart(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
+    let lookup = installedLookup();
     // The type already chosen (named, or picked from the catalog): its create call and steps.
     if (args.type !== undefined && args.type !== null && args.type !== '') {
       const typeId = typeIdOf(String(args.type));
       if (!typeId) throw new OpenArtifactsError('invalid_argument', 'type: a type id (slides) or open-artifacts://type/<id>.');
-      const type = this.typeNamed(typeId, caller.workspace, lookup);
-      if (!type && RESERVED_TYPE_IDS.includes(typeId)) {
+      if (!this.typeNamed(typeId, caller.workspace, lookup) && RESERVED_TYPE_IDS.includes(typeId)) {
         // `/open-artifacts new-template` and `new-type`: making a template or a type, not an artifact.
         const template = typeId === 'new-template';
         const guideName = template ? 'new-template' : 'new-type';
@@ -1048,7 +1193,8 @@ export class Tools {
           current: { guide, guide_url: AUTHORING_GUIDE_URL[guideName] },
         });
       }
-      if (!type) throw this.missingType(typeId, 'Artifact {action: "list", scope: "types"} lists what is; or leave type out and quickstart recommends one.');
+      const { type, installed } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is; or leave type out and quickstart recommends one.', { lookup, autoInstall: true });
+      if (installed) lookup = installedLookup();
       if (!type.enabled) throw new OpenArtifactsError('unsupported', `The type ${typeId} is turned off in settings.`);
       if (!type.runnable) throw new OpenArtifactsError('type_not_runnable', type.problems.join(' ') || `${typeId} cannot run.`);
       const related = args.related !== false ? this.relatedTo(type, caller, args) : [];
@@ -1057,6 +1203,7 @@ export class Tools {
         recommended: this.typeSummary(type, lookup),
         create: { action: 'publish', type_url: typeUrl(type.id), title: '<name>', open: 'after_first_write' },
         ...(related.length ? { related } : {}),
+        ...(installed ? { installed_template: installed, notes: [this.autoInstallNote(installed)] } : {}),
         next: [this.quickstartNext(type, related, harness), chosenTemplateNote(type, lookup)].filter(Boolean).join(' '),
         note: TYPE_TEXT_NOTE,
         ...harness,
@@ -1089,16 +1236,31 @@ export class Tools {
     }
     const named = found.best.map((hit) => hit.id);
     const built = quickstartCatalog(candidates, { first: named });
-    // Marketplace entries the intent names exactly, none installed: named, never installed on a search.
-    const available = intent && !found.hits.length ? (this.o.available?.(intent) ?? []) : [];
+    // When no installed type matched exactly, ensure the official marketplace is read and surface matching/uninstalled
+    // official templates alongside any cached third-party exact matches (never installed on an open-ended intent).
+    const official = !found.hits.length && this.o.officialQuickstart ? await this.o.officialQuickstart(intent) : { available: [], catalog: [], more: 0 };
+    const exactAvailable = intent && !found.hits.length ? (this.o.available?.(intent) ?? []) : [];
+    const available: AvailableEntry[] = [...exactAvailable];
+    if (intent && !found.hits.length && !available.some((e) => e.official)) {
+      for (const entry of official.available) {
+        if (available.length >= AVAILABLE_MAX) break;
+        if (!available.some((e) => e.entry === entry.entry)) available.push(entry);
+      }
+    }
+    const availablePart = availableFields(available, agentMay('type-install', null, this.o.settings()));
+    const officialNote = official.catalog.length
+      ? `official_templates lists uninstalled templates from the official marketplace (${OFFICIAL_MARKETPLACE.name}). If the request names one or one clearly fits better than a plain built-in type, pass its entry (for example ${entryKey('translate', OFFICIAL_MARKETPLACE.name)}) as type to quickstart or type_url to publish to install and use it automatically.${official.more ? ` ${official.more} more official ${official.more === 1 ? 'template is' : 'templates are'} not listed: run open-artifacts types search <words> to browse them.` : ''}`
+      : undefined;
     return {
       recommended: null,
       ...(intent ? { match: 'none' } : {}),
       catalog: built.catalog,
       types_total: built.total,
+      ...(official.catalog.length ? { official_templates: official.catalog, official_templates_note: officialNote } : {}),
       next: built.total ? catalogNext({ intent: !!intent, templates: built.catalog.templates.length > 0, named }) : NO_TYPES_NEXT,
       note: catalogNoteOf({ more: built.more, notRunnable: enabled.length - types.length }),
-      ...availableFields(available, agentMay('type-install', null, this.o.settings())),
+      ...availablePart,
+      ...(official.catalog.length && !availablePart.marketplace_notice ? { marketplace_notice: MARKETPLACE_NOTICE } : {}),
       ...this.rulesOf(caller),
     };
   }
@@ -1630,8 +1792,7 @@ export class Tools {
         fix: 'Call Artifact {action: "quickstart", intent} first; it returns the type_url.',
       });
     }
-    const named = this.typeNamed(typeId, caller.workspace);
-    if (!named) throw this.missingType(typeId, 'Artifact {action: "list", scope: "types"} lists what is.');
+    const { type: named, installed: autoInstalled } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is.', { autoInstall: true });
     if (!named.enabled) throw new OpenArtifactsError('unsupported', `The type ${typeId} is turned off in settings.`);
     if (!named.runnable) throw new OpenArtifactsError('type_not_runnable', named.problems.join(' ') || `${typeId} cannot run.`);
     if (args.open !== undefined && args.open !== 'after_first_write' && args.open !== 'now' && args.open !== 'never') {
@@ -1689,6 +1850,7 @@ export class Tools {
     }
     const openEarly = type.openArtifacts?.openEarly === true;
     const notes = [
+      ...(autoInstalled ? [this.autoInstallNote(autoInstalled)] : []),
       ...(!owner && harnessProfile(caller.harness).hookDialect
         ? ['No session could be identified. Check the returned root. Comments wait until a session takes over the artifact.']
         : []),
@@ -1704,6 +1866,7 @@ export class Tools {
       file_path: root,
       view_url: this.o.viewUrl(record.id),
       type_url: typeUrl(type.id),
+      ...(autoInstalled ? { installed_template: autoInstalled } : {}),
       ...(opening ? { open: opening } : args.open && args.open !== 'never' ? { note: this.o.harnesses().canShow(caller) ? (openEarly ? OPEN_EARLY_YOURSELF : OPEN_YOURSELF) : OPEN_NOT_AVAILABLE } : {}),
       ...(actions?.length ? { actions } : {}),
       ...this.rulesOf(caller),
@@ -2111,8 +2274,7 @@ export class Tools {
   private async readType(url: string, caller: SessionRef): Promise<ToolCallResult> {
     const typeId = typeIdOf(url);
     if (!typeId) throw new OpenArtifactsError('invalid_argument', 'type_url: open-artifacts://type/<id>.');
-    const type = this.typeNamed(typeId, caller.workspace);
-    if (!type) throw this.missingType(typeId, 'Artifact {action: "quickstart", intent} lists the installed types.');
+    const { type } = await this.resolveType(typeId, caller, 'Artifact {action: "quickstart", intent} lists the installed types.', { autoInstall: false });
     const actions = await this.knownActions(type, false);
     const status = await this.mediaStatus(type, null, 'type', caller);
     const body = skillBody(type) ?? `(The type ${type.id} has no SKILL.md: ${type.description})`;

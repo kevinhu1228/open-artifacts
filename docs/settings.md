@@ -252,9 +252,9 @@ open-artifacts config set agentAccess protected
 
 | `agentAccess` | What you delegate on request |
 | --- | --- |
-| `protected` (default) | Agents check sharing status and open the Share panel for you. You can still allow live publishing and removal on [individual sites](sharing.md#agent-permissions). |
+| `protected` (default) | Agents check sharing status and open the Share panel for you, and can search and install templates from the official marketplace (`open-artifacts`) on request when allowed by `allowedMarketplaces`. You can still allow live publishing and removal on [individual sites](sharing.md#agent-permissions). |
 | `sharing` | Agents can also share artifacts and folders, create network invitations, change links and automatic updates, publish to connected sites, stop sharing and [send docs](#send-targets) to the services you set up. A link may give its holder access. |
-| `full` | Also lets agents use administrative CLI commands, including changing settings, managing sites, trusting projects, installing executable code and explicitly publishing live connector rows. Choose this only if you trust every connected agent. |
+| `full` | Also lets agents use administrative CLI commands, including changing settings, managing sites, trusting projects, installing third-party types and executable plugins, and explicitly publishing live connector rows. Choose this only if you trust every connected agent. |
 
 Only you can change these grants or manage HTTPS sign-ins. Project settings cannot grant access. This choice leaves
 your agent app's sandbox, site permissions and the prompts for model and connector access in place. At every level,

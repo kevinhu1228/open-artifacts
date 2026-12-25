@@ -183,6 +183,9 @@ import {
   packageFileName,
   parseGithubTypeSource,
   type GithubTypeSource,
+  entryKey,
+  OFFICIAL_MARKETPLACE,
+  type InstalledOfficialTemplate,
 } from '@openartifactsai/protocol';
 import { archiveEntries, sendArchive as sendFolderArchive, zipBytes } from '@openartifactsai/server-sdk/zip';
 import { DATA_TYPE, DataRefresher } from './data-refresh.ts';
@@ -854,6 +857,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private readonly customNudge: boolean;
   /** Short-lived cache of `nudgeReady(harness)` so listing many artifacts checks an app's hub/command at most every 2 s. */
   private readonly nudgeChecks = new Map<string, { at: number; ok: boolean }>();
+  /** In-flight automatic installs of official marketplace templates, keyed by slug. */
+  private readonly officialInstalling = new Map<string, Promise<InstalledOfficialTemplate & { alreadyInstalled?: boolean }>>();
   readonly wake: WakeRouter;
   readonly servers: TypeServers;
   readonly tools: Tools;
@@ -1328,6 +1333,10 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       available: (intent) => this.marketplaces.available(intent, new Set(this.localTypes().map((t) => t.uid).filter((u): u is string => !!u))),
       // A type_url naming a template's entry (`<slug>@<marketplace>`): the same, never the network.
       entry: (slug, marketplace) => this.marketplaces.lookup(slug, marketplace),
+      // Official marketplace on-demand lookup and automatic install for missing templates.
+      resolveOfficial: (typeId) => this.marketplaces.resolveOfficial(typeId),
+      installOfficial: (slug, caller) => this.installOfficialType(slug, caller),
+      officialQuickstart: (intent) => this.marketplaces.officialQuickstart(intent, new Set(this.localTypes().map((t) => t.uid).filter((u): u is string => !!u))),
       // The library page, or the home page when this build has none.
       homeUrl: () => `${this.origin}${existsSync(join(this.homeDir, 'library', 'index.html')) ? LIBRARY_PATH : '/'}`,
       openPage: (record) => this.openPage(record),
@@ -3080,7 +3089,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     if (sites.includes(name) && this.agentDenied(req, 'type-publish')) {
       return 'Publishing a type to a site and taking it off are for the person to decide: they run open-artifacts types publish | unpublish in their own terminal.';
     }
-    const installs: string[] = [LIBRARY_ROUTES.typesInstall, LIBRARY_ROUTES.typesUninstall, LIBRARY_ROUTES.typesUpdate];
+    // `types.install` is checked in `typesCall` once the staged package is read, because official marketplace entries
+    // may be installed by an agent session while third-party packages remain person-only unless full access is set.
+    const installs: string[] = [LIBRARY_ROUTES.typesUninstall, LIBRARY_ROUTES.typesUpdate];
     if (installs.includes(name) && this.agentDenied(req, 'type-install')) {
       return "Installing, updating and uninstalling a type are for the person to decide: they run open-artifacts types install | update | uninstall in their own terminal, or use the Types tab of the home page.";
     }
@@ -3279,6 +3290,22 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           return sendJson(res, 200, await this.stagedPreview(loaded.bytes, loaded.source, id));
         }
         const hash = String(body.sha256 ?? '');
+        if (name === R.typesInstall && this.agentDenied(req, 'type-install')) {
+          let official = false;
+          try {
+            const candidate = stagedPackage(hash);
+            official = this.marketplaces.officialInstall(candidate.marketplace) && this.marketplaces.officialAllowed();
+          } catch {
+            official = false;
+          }
+          if (!official) {
+            throw new OpenArtifactsError(
+              'not_granted',
+              "Installing, updating and uninstalling a type are for the person to decide: they run open-artifacts types install | update | uninstall in their own terminal, or use the Types tab of the home page.",
+              { status: 403 },
+            );
+          }
+        }
         const staged = stagedPackage(hash);
         const as = name === R.typesUpdate ? id : typeof body.as === 'string' && body.as ? body.as : null;
         const expectUid = name === R.typesUpdate ? updateSource(id!).uid : undefined;
@@ -3350,6 +3377,72 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
     stagePackage(got.bytes, got.source, { marketplace: got.marketplace });
     return { ...pkg.preview, marketplace: { ...got.marketplace, sourceText: got.sourceText, official: got.official, verified: got.verified } };
+  }
+
+  /**
+   * Automatically fetches, verifies and installs an entry of the official marketplace (`<slug>@open-artifacts`).
+   * Deduplicates concurrent installs of the same slug, refuses to overwrite or get shadowed by a local type of a
+   * different uid, broadcasts `types/changed`, and records the anonymous install statistic only when allowed.
+   */
+  private async installOfficialType(slug: string, caller: SessionRef): Promise<InstalledOfficialTemplate & { alreadyInstalled?: boolean }> {
+    const key = slug.toLowerCase();
+    const pending = this.officialInstalling.get(key);
+    if (pending) return pending;
+    const work = this.runInstallOfficialType(slug, caller).finally(() => this.officialInstalling.delete(key));
+    this.officialInstalling.set(key, work);
+    return work;
+  }
+
+  private async runInstallOfficialType(slug: string, caller: SessionRef): Promise<InstalledOfficialTemplate & { alreadyInstalled?: boolean }> {
+    if (!this.marketplaces.officialAllowed()) {
+      throw new OpenArtifactsError('not_granted', 'The official marketplace is not enabled or allowed on this computer.', { status: 403 });
+    }
+    const entry = entryKey(slug, OFFICIAL_MARKETPLACE.name);
+    const got = await this.marketplaces.entryPackage(entry);
+    if (!got.official) {
+      throw new OpenArtifactsError('not_granted', `${entry} is not an entry of the official marketplace.`, { status: 403 });
+    }
+    // If a type with this uid is already present locally (under another id, or disabled), reuse it without reinstalling.
+    const existingByUid = this.types.list(caller.workspace, { includeShadowed: true }).find((t) => t.uid === got.uid);
+    if (existingByUid) {
+      return {
+        entry,
+        id: existingByUid.id,
+        name: existingByUid.name,
+        version: existingByUid.version ?? '',
+        marketplace: OFFICIAL_MARKETPLACE.name,
+        official: true,
+        alreadyInstalled: true,
+      };
+    }
+    // Refuse to install if a non-installed local type (builtin, user, project, extra) already occupies this id with a different uid.
+    const clash = this.types.list(caller.workspace, { includeShadowed: true }).find((t) => t.id === got.marketplace.slug && t.uid !== got.uid);
+    if (clash) {
+      throw new OpenArtifactsError('conflict', `Another local type already uses the id ${got.marketplace.slug} (${clash.scope}).`, {
+        fix: `Install ${entry} under another id: open-artifacts types install ${entry} --as <id>.`,
+      });
+    }
+    const pkg = await readTypePackage(got.bytes, got.source, { registry: this.types, entry });
+    if (pkg.preview.uid !== got.uid) {
+      throw new OpenArtifactsError('type_mismatch', `${entry} is listed as uid ${got.uid}, but its files are another type (uid ${pkg.preview.uid}): it is not installed.`);
+    }
+    await this.servers.release(pkg.preview.id);
+    const had = Object.values(installedIndex().types).some((t) => t.uid === pkg.preview.uid);
+    const installed = await installTypePackage(pkg, { marketplace: got.marketplace });
+    this.log(`audit: automatically installed the official template ${installed.id} ${installed.version} (uid ${installed.uid}, sha256 ${installed.sha256}) from ${installed.source} at ${installed.dir}, asked by ${sessionKeyOf(caller) ?? caller.harness}`);
+    this.settings = loadSettings(this.preset);
+    this.broadcast({ type: 'types/changed' });
+    if (!had && this.marketplaces.officialInstall(got.marketplace)) {
+      this.statistics.installed(got.marketplace.slug, installed.version, undefined);
+    }
+    return {
+      entry,
+      id: installed.id,
+      name: installed.name,
+      version: installed.version,
+      marketplace: OFFICIAL_MARKETPLACE.name,
+      official: true,
+    };
   }
 
   /**

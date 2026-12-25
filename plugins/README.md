@@ -77,10 +77,9 @@ checked with `types check <id> --for-share`. `/open-artifacts new-type` asks for
 artifact types](../docs/custom-types.md)); `types from` takes a page artifact or a page saved from claude.ai (a folder
 or `.html`). `types pack` writes `<id>-<version>.zip`; `types install` takes a `.zip` (or a `.oatype` from before
 0.34), a folder, an `https://` address, a GitHub repository or folder (`<owner>/<repo>[/<path>][#<ref>]`, or its
-`github.com` address, read at its newest commit) or a site's type page. `types enable`, `types disable`, `types trust`,
-`types untrust`, `types install`, `types update`, `types uninstall`, `types publish`, `types unpublish`,
+`github.com` address, read at its newest commit) or a site's type page. `types enable`, `types disable`, `types trust`, `types untrust`, `types install` (for third-party packages, folders, GitHub repositories, non-official marketplaces or site type pages), `types update`, `types uninstall`, `types publish`, `types unpublish`,
 `publish --with-type`, `marketplace add | update | remove` and `unrestrict` (lifting the limits of a page made with someone else's template) require full access in an agent session
-(`types publish` puts a type of this computer in a site's catalog, so artifacts of it publish there; `types install
+(official marketplace templates `<slug>@open-artifacts` can be searched and installed automatically on request via `quickstart` / `publish` or `types install <slug>@open-artifacts --yes`, provided the official marketplace is configured and allowed by `allowedMarketplaces`; `types publish` puts a type of this computer in a site's catalog, so artifacts of it publish there; `types install
 https://<site>/t/<id>` installs one from its page on a site, through that site's remote when there is one;
 `marketplace add` adds a list of types someone keeps, whose entries `types search` finds and `types install
 <slug>@<marketplace>` installs: [Marketplaces](../docs/custom-types.md#marketplaces)).
@@ -120,7 +119,9 @@ its shared link live (`web_share`). For `scope_missing` reconnect the site and h
 When `Artifact {action: "quickstart", intent}` returns a catalog without a create call, pick a line and call again
 with its id as `type`. Tied exact matches appear first in their group. If `note` counts omitted types, including
 templates beside a built-in match, `Artifact {action: "list", scope: "types"}` shows the full list. Marketplace
-suggestions appear only when no installed type matches exactly, with an explicitly named entry first.
+suggestions (`available` and `official_templates`) appear only when no installed type matches exactly, with an
+explicitly named entry first; passing an uninstalled official template name or `<slug>@open-artifacts` to `quickstart`
+or `publish` searches and installs it from the official marketplace automatically.
 
 The `Artifact` tool lists folders (`list` with `scope:
 "folders"`) and files one artifact (`move {url, library_folder, from?}`) on this computer and on a site; on a site a
