@@ -16,7 +16,9 @@ There is no house look beyond the default typefaces. The fonts are the faces you
 - **Respect your type scale.** Four or five sizes, reused: eyebrows 24–28px (uppercase, `+0.06em` to `+0.08em`
   letter spacing, accent color) for labels; headings for statements; 40–48px for agenda-level points;
   28–32px for sentences. Never under 24px.
-- **Size-tuned leading, tracking, and CJK–Latin craft.** Tune leading and tracking to size and script: large Latin
+- **Size-tuned leading, tracking, and CJK–Latin craft.** When a design system is installed, its typefaces, text styles,
+  sizes, leading, tracking and README rules always take precedence over these defaults. Otherwise, tune leading and
+  tracking to size and script: large Latin
   display headlines take tight leading (`1.05–1.15`) and subtle negative tracking (`-0.02em`), while CJK headlines need
   slightly looser leading (`1.2–1.3`) and neutral tracking (`0` — negative tracking cramps Han glyphs). Body text
   reads best around `1.4–1.5` in Latin and `1.55–1.65` in CJK. Keep headings noticeably closer to the content they

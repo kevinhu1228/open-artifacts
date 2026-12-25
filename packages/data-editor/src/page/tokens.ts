@@ -130,7 +130,8 @@ export function getDefaultTokenCss(): string {
 
 /** The page's own base rules: its text, its gutter, link underlines on one-writer pages, skeletons, and the notes. */
 export const PAGE_BASE_CSS = [
-  `${DASH_ROOT_SELECTOR}{color:var(--color-fg);font-family:var(--font-sans);font-size:var(--dash-font-size-body,14px);line-height:1.45;font-kerning:normal;text-autospace:normal}`,
+  `${DASH_ROOT_SELECTOR}{color:var(--color-fg);font-family:var(--font-sans);font-size:var(--dash-font-size-body,14px);line-height:1.45}`,
+  `:where(${DASH_ROOT_SELECTOR}){font-kerning:normal;text-autospace:normal}`,
   `:where(${DASH_ROOT_SELECTOR}:not(:empty)){padding:var(--dash-gutter,clamp(var(--dash-pad-md),4%,var(--dash-pad-xl)))}`,
   `:where(${DASH_ROOT_SELECTOR} :is(h1,h2,h3,h4)){text-wrap:balance}`,
   `:where(${DASH_ROOT_SELECTOR} :is(code,pre,kbd,samp)){font-family:var(--font-mono);text-autospace:no-autospace}`,

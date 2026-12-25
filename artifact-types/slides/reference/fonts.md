@@ -74,7 +74,8 @@ spacing is added so that lines keep their length. Exported files carry the licen
   `Microsoft YaHei`, `Songti SC`, `Noto Sans CJK SC`, `Noto Serif CJK SC`). Generic families: `serif`, `sans-serif`,
   `monospace`, `cursive`, `system-ui`. Text with no `font-family` anywhere uses the system UI stack (with optical CJK
   fallback).
-- **CJK and bilingual decks:** declare `Noto Sans SC` or `Noto Serif SC` in `faces` (with explicit weights such as
+- **CJK and bilingual decks:** when a design system is installed, use its declared fonts and stacks first. Otherwise,
+  declare `Noto Sans SC` or `Noto Serif SC` in `faces` (with explicit weights such as
   `wght@400;600;700` to avoid faux bold) or pair a Latin display/body face with explicit CJK fallbacks (`'Inter',
   'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`). Prefer weight `600` for crisp CJK bolding.
 - Symbols a typeface lacks (✓ ✗ ★ ☐ and most dingbats) fall back to a system font. For a check mark,

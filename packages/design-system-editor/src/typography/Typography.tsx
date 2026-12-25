@@ -50,6 +50,7 @@ function FontFaces({ tokens, paths }: { tokens: NormalizedTokens; paths: Readonl
 /** Inline style of a sample (variables resolved: this page does not load the system's variables). */
 function sampleStyle(style: NormalizedStyle, families: Record<string, string>): CSSProperties {
   const family = style.familyKey ? families[style.familyKey] : style.family;
+  const mono = family ? /\b(?:mono|monospace|courier|consol|menlo|code)\b/i.test(family) : false;
   return {
     fontFamily: family ?? undefined,
     fontSize: style.fontSize,
@@ -59,6 +60,7 @@ function sampleStyle(style: NormalizedStyle, families: Record<string, string>): 
     fontStyle: style.fontStyle,
     textTransform: style.textTransform as CSSProperties['textTransform'],
     fontVariationSettings: style.opticalSize !== undefined ? `'opsz' ${style.opticalSize}` : undefined,
+    ...(mono ? { textAutospace: 'no-autospace' } as CSSProperties : {}),
   };
 }
 

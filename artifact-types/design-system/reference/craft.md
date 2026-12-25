@@ -153,8 +153,11 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
 - **Seed real substance:** every theme filled where it differs, the type
   scale wired to the brand's real font files, a live preview AND a
   README per component.
-- **Typography and multi-script craft (when authoring a new system):**
-  tune `lineHeight` and `letterSpacing` to each style's size — tight leading (`1.05–1.2` Latin, `1.2–1.3` CJK) and
+- **Typography and multi-script craft (from scratch or unspecified gaps only):**
+  when extracting from a real codebase, design tool or brand guide, keep the source's exact font stacks, sizes,
+  line-heights, letter-spacing and typography rules untouched — never override a real brand system with generic
+  defaults. Only when authoring a new system from scratch (or filling details the source leaves open), tune
+  `lineHeight` and `letterSpacing` to each style's size — tight leading (`1.05–1.2` Latin, `1.2–1.3` CJK) and
   subtle negative tracking (`-0.02em` to `-0.03em` Latin, neutral `0` for CJK so Han glyphs do not crowd) on display
   styles; comfortable body leading (`1.55–1.65` Latin, `1.7–1.85` CJK); positive tracking (`+0.05em` to `+0.08em`) on
   small uppercase labels; inline code stepped down (`0.85–0.875em` of body size). Pair Latin families in

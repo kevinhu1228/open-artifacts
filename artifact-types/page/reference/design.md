@@ -89,6 +89,9 @@ The values above show the shape only: choose your own for the subject.
 
 ## Type
 
+If a design system or existing project theme is in use, its font stacks, type scale, leading, tracking and typography
+rules take precedence over the defaults below.
+
 Fonts from another site may not load: a page runs on its own origin, a site that hosts it allows only that origin
 unless its operator opens the network, and the person may be offline. So choose between two things that always work:
 

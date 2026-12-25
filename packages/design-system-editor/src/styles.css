@@ -221,6 +221,8 @@ html[data-larger-text='all'] :is([role^=menuitem], [data-system-nav]) {
   font-variation-settings: inherit;
   letter-spacing: inherit;
   text-transform: inherit;
+}
+:where(.ds-type-sample) {
   text-autospace: normal;
   font-kerning: normal;
 }

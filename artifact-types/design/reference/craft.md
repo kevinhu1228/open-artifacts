@@ -180,7 +180,9 @@ other advanced effects are your friends.
 
 ### Typography and CJK–Latin craft
 
-Typography carries most of the hierarchy on an artboard — tune proportion, spacing and script pairing before reaching for extra borders or dividers:
+**A design system (or brand guideline) always takes precedence.** When a design system is installed on the canvas,
+follow its exact font stacks, type styles, sizes, line-heights, letter-spacing and README typography rules first; apply
+the defaults below only where the design system leaves them unspecified:
 
 - **Proximity (inner tight, outer loose)**: Place headings noticeably closer to the block they introduce than to the preceding section (roughly 3–4× more space above than below), and reset top margin on the first paragraph or list right after a heading. Let whitespace, weight and contrast separate groups instead of putting hairline rules between every row.
 - **Measure and leading**: Hold running prose to `45–65ch` in Latin (`30–40ic`, roughly 640–680px at 16px, in CJK). Use `line-height: 1.55–1.65` for Latin body copy and looser `1.7–1.85` for CJK body copy (Han characters fill nearly the full em square). Widen leading slightly for wider columns; tighten slightly on narrow phone screens.

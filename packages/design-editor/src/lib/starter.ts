@@ -67,6 +67,10 @@ export interface StarterPaint {
   onAccent: string;
   headingFace: string;
   headingWeight: number;
+  headingLeading?: number;
+  headingTracking?: string;
+  lineLeading?: number;
+  bodyLeading?: number;
   face: string;
 }
 
@@ -91,10 +95,16 @@ const setIn = (ink: string, face: string, weight: number, size: number, leading:
 
 /** The markup inside the artboard's root. */
 export function starterContent(size: StarterSize, paint: StarterPaint = PLAIN_PAINT): string {
-  const headingLeading = size.heading >= 80 ? 1.1 : 1.18;
+  const headingLeading = paint.headingLeading ?? (size.heading >= 80 ? 1.1 : 1.18);
+  const headingStyle: Record<string, string | number> = {
+    ...setIn(paint.ink, paint.headingFace, paint.headingWeight, size.heading, headingLeading),
+    margin: 0,
+    'text-wrap': 'balance',
+  };
+  if (paint.headingTracking) headingStyle['letter-spacing'] = paint.headingTracking;
   const parts = [
-    tag('h1', { ...setIn(paint.ink, paint.headingFace, paint.headingWeight, size.heading, headingLeading), margin: 0, 'text-wrap': 'balance' }, STARTER_WORDS.heading),
-    tag('div', { ...setIn(paint.muted, paint.face, 400, size.line, 1.45), 'text-wrap': 'balance' }, STARTER_WORDS.line),
+    tag('h1', headingStyle, STARTER_WORDS.heading),
+    tag('div', { ...setIn(paint.muted, paint.face, 400, size.line, paint.lineLeading ?? 1.45), 'text-wrap': 'balance' }, STARTER_WORDS.line),
   ];
   if (size.button) {
     const button = size.button;
@@ -119,7 +129,7 @@ export function starterContent(size: StarterSize, paint: StarterPaint = PLAIN_PA
       tag(
         'div',
         {
-          ...setIn(paint.ink, paint.face, 400, size.body, 1.72),
+          ...setIn(paint.ink, paint.face, 400, size.body, paint.bodyLeading ?? 1.72),
           'max-width': '62ch',
           'margin-top': px(size.line),
           'text-wrap': 'pretty',
@@ -167,7 +177,17 @@ export function systemPaint(style: LookStyle | null | undefined): StarterPaint |
       .sort((a, b) => a.rank - b.rank)
       .map((color) => toHex(color.value))
       .find((hex): hex is string => hex !== null && contrast(hex, accent) >= 3) ?? (contrast('#ffffff', accent) >= contrast('#141414', accent) ? '#ffffff' : '#141414');
-  const weight = style.headings[0]?.fontWeight ?? style.ladder.h1?.fontWeight;
+  const heading = style.headings[0] ?? style.ladder.h1 ?? style.ladder.display;
+  const weight = heading?.fontWeight;
+  const validLeading = (value: number | undefined): number | undefined =>
+    value !== undefined && Number.isFinite(value) && value >= 0.8 && value <= 3 ? value : undefined;
+  const headingLeading = validLeading(heading?.lineHeight);
+  const headingTracking =
+    heading && heading.fontSize > 0 && Number.isFinite(heading.letterSpacing) && heading.letterSpacing !== 0
+      ? `${Math.round((heading.letterSpacing / heading.fontSize) * 1000) / 1000}em`
+      : undefined;
+  const lineLeading = validLeading(style.ladder.lead?.lineHeight);
+  const bodyLeading = validLeading(style.ladder.body?.lineHeight);
   return {
     ground: roleColor(theme, 'background') ?? '#ffffff',
     ink: roleColor(theme, 'text') ?? PLAIN_PAINT.ink,
@@ -176,6 +196,10 @@ export function systemPaint(style: LookStyle | null | undefined): StarterPaint |
     onAccent,
     headingFace: style.families.heading?.stack || PLAIN_PAINT.headingFace,
     headingWeight: weight !== undefined && weight >= 100 && weight <= 900 ? Math.round(weight) : PLAIN_PAINT.headingWeight,
+    ...(headingLeading !== undefined ? { headingLeading } : {}),
+    ...(headingTracking !== undefined ? { headingTracking } : {}),
+    ...(lineLeading !== undefined ? { lineLeading } : {}),
+    ...(bodyLeading !== undefined ? { bodyLeading } : {}),
     face: style.families.body?.stack || PLAIN_PAINT.face,
   };
 }

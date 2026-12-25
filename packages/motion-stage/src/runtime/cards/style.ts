@@ -2,7 +2,8 @@ import { isPlainObject, type CardBook } from '@openartifactsai/motion-core';
 import { rng } from '../kit/random.ts';
 
 const sheet = `
-.look{position:absolute;inset:0;isolation:isolate;color:var(--c-ink);font-family:var(--f-body);font-size:36px;line-height:1.2;font-kerning:normal;text-autospace:normal}
+.look{position:absolute;inset:0;isolation:isolate;color:var(--c-ink);font-family:var(--f-body);font-size:36px;line-height:1.2}
+:where(.look){font-kerning:normal;text-autospace:normal}
 .look :where(*){box-sizing:border-box;margin:0}
 .look .fr,.look .fr-ground,.look .fr-over{position:absolute;inset:0;overflow:hidden}
 .look .fr{background:var(--c-bg)}
@@ -16,16 +17,18 @@ const sheet = `
 .look .fr-title .tx-head,.look .fr-end .tx-head{font-size:156px}
 .look .fr-statement .tx-head{font-size:148px}
 .look .tx-sub,.look .tx-note{font-size:48px;max-width:1330px;color:var(--c-muted);line-height:1.32}
-.look .tx-kicker,.look .tx-before,.look .tx-url{font:500 30px/1.2 var(--f-mono);letter-spacing:.055em;text-transform:uppercase;color:var(--c-a1);text-autospace:no-autospace}
+.look .tx-kicker,.look .tx-before,.look .tx-url{font:500 30px/1.2 var(--f-mono);letter-spacing:.055em;text-transform:uppercase;color:var(--c-a1)}
+:where(.look :is(.tx-kicker,.tx-before,.tx-url,.tx-address)){text-autospace:no-autospace}
 .look .fr-top{display:grid;gap:23px;flex:none}
 .look .pts{padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:35px 66px;list-style:none}
 .look .pt{display:flex;align-items:baseline;gap:26px;padding:28px 0;border-top:2px solid var(--c-line)}
-.look .pt-n{font:500 32px/1 var(--f-mono);color:var(--c-a1);font-variant-numeric:lining-nums tabular-nums}
+.look .pt-n{font:500 32px/1 var(--f-mono);color:var(--c-a1)}
+:where(.look :is(.tx-value,.tx-kpi,.pt-n)){font-variant-numeric:lining-nums tabular-nums}
 .look .pt-tx{display:grid;min-width:0;gap:11px}
 .look .tx-item{font:750 50px/1.15 var(--f-head)}
 .look .tx-itemnote,.look .tx-role{font-size:35px;color:var(--c-muted)}
 .look .st{display:flex;align-items:center;gap:56px}
-.look .tx-value{color:var(--c-a1);font-size:260px;max-width:70%;white-space:nowrap;font-variant-numeric:lining-nums tabular-nums}
+.look .tx-value{color:var(--c-a1);font-size:260px;max-width:70%;white-space:nowrap}
 .look .st-tx,.look .q-by>div{display:grid;gap:13px}
 .look .tx-label{font-weight:650;font-size:68px}
 .look .tx-quote{font-size:101px;line-height:1.14;letter-spacing:-.03em}
@@ -44,7 +47,7 @@ const sheet = `
 .look .app{height:680px;background:var(--c-surface);border:2px solid var(--c-line);border-radius:var(--window-corner,25px);overflow:hidden;box-shadow:0 35px 80px #10152426}
 .look .app-bar{height:64px;display:flex;gap:13px;align-items:center;padding:0 24px;border-bottom:2px solid var(--c-line)}
 .look .app-bar i{display:block;width:15px;height:15px;background:var(--c-line);border-radius:50%}
-.look .tx-address{font:500 20px/1 var(--f-mono);margin:auto;color:var(--c-muted);text-autospace:no-autospace}
+.look .tx-address{font:500 20px/1 var(--f-mono);margin:auto;color:var(--c-muted)}
 .look .app-body{position:relative;height:calc(100% - 64px)}
 .look .app-shot,.look .app-html{width:100%;height:100%;object-fit:cover;object-position:top left}
 .look .app-html{display:flex;font-size:24px}
@@ -56,7 +59,7 @@ const sheet = `
 .look .tx-view,.look .tx-alert,.look .tx-charttitle{font-size:28px;font-weight:700}
 .look .app-row,.look .app-metrics,.look .app-kpis,.look .app-header{display:flex;align-items:center;justify-content:space-between;gap:20px}
 .look .app-kpi,.look .app-card{position:relative;border:2px solid var(--c-line);padding:22px;flex:1;border-radius:14px}
-.look .tx-kpi{font-size:40px;font-weight:750;font-variant-numeric:lining-nums tabular-nums}
+.look .tx-kpi{font-size:40px;font-weight:750}
 .look .tx-kpilabel,.look .tx-range{font-size:20px;color:var(--c-muted)}
 .look .ch-svg{width:100%;height:100%;overflow:visible}
 .look .ch-band{fill:var(--c-a2);opacity:.22}.look .ch-line{stroke:var(--c-a1);stroke-width:5;fill:none}
@@ -113,7 +116,7 @@ const sheet = `
 .look-showcase[data-k-emphasis=chip] .hl{padding:0 .09em .02em;color:var(--c-on-a1);background:var(--c-a1);border-radius:.15em}
 .look-showcase[data-k-backdrop=color] .fr{background:var(--c-a3);color:var(--c-on-a3)}
 .look-showcase .app{box-shadow:0 32px 70px rgba(12,25,29,var(--window-shadow))}
-.look :is(:lang(zh),:lang(ja)).tx-head,.look :is(:lang(zh),:lang(ja)) .tx-head,.look :is(:lang(zh),:lang(ja)).tx-quote,.look :is(:lang(zh),:lang(ja)) .tx-quote{letter-spacing:0;line-height:1.18}
+.look :where(:lang(zh),:lang(ja)).tx-head,.look :where(:lang(zh),:lang(ja)) .tx-head,.look :where(:lang(zh),:lang(ja)).tx-quote,.look :where(:lang(zh),:lang(ja)) .tx-quote{letter-spacing:0;line-height:1.18}
 `;
 
 const property =

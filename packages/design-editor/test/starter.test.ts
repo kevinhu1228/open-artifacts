@@ -66,12 +66,12 @@ describe('a starter in a design system', () => {
       },
     ],
     styles: [],
-    headings: [{ name: 'Heading', fontSize: 48, lineHeight: 1.1, fontWeight: 700, letterSpacing: 0, italic: false }],
-    ladder: {},
+    headings: [{ name: 'Heading', fontSize: 48, lineHeight: 1.05, fontWeight: 700, letterSpacing: -0.96, italic: false }],
+    ladder: { body: { name: 'Body', fontSize: 16, lineHeight: 1.5, fontWeight: 400, letterSpacing: 0, italic: false } },
     families: { heading: { name: 'Fraunces', stack: 'Fraunces, serif' }, body: { name: 'Inter', stack: 'Inter, sans-serif' } },
   } as unknown as LookStyle;
 
-  it('takes the first theme, the heading weight and both faces; words on the accent must read there', () => {
+  it('takes the first theme, the heading weight, leading/tracking and both faces; words on the accent must read there', () => {
     const paint = systemPaint(style)!;
     assert.deepEqual(paint, {
       ground: '#fbf7f0',
@@ -81,6 +81,9 @@ describe('a starter in a design system', () => {
       onAccent: '#d8f3e6',
       headingFace: 'Fraunces, serif',
       headingWeight: 700,
+      headingLeading: 1.05,
+      headingTracking: '-0.02em',
+      bodyLeading: 1.5,
       face: 'Inter, sans-serif',
     });
     assert.equal(systemPaint(null), null);
@@ -90,7 +93,11 @@ describe('a starter in a design system', () => {
     const painted = starterContent(desktop, systemPaint(style)!);
     assert.match(painted, /background-color: #fbf7f0;/);
     const heading = /<h1 style="([^"]*)">/.exec(painted)?.[1] ?? '';
-    for (const want of ['font-family: Fraunces, serif;', 'font-weight: 700;', 'color: #1d2a3a;']) assert.ok(heading.includes(want), `${want} in ${heading}`);
+    for (const want of ['font-family: Fraunces, serif;', 'font-weight: 700;', 'line-height: 1.05;', 'letter-spacing: -0.02em;', 'color: #1d2a3a;']) {
+      assert.ok(heading.includes(want), `${want} in ${heading}`);
+    }
+    const letterPainted = starterContent(letter, systemPaint(style)!);
+    assert.match(letterPainted, /line-height: 1\.5;[^>]*>Body text goes here\./);
     assert.match(painted, /background-color: #0b6e4f; color: #d8f3e6;/);
     assert.equal(starterContent(desktop), starterContent(desktop, PLAIN_PAINT));
     assert.doesNotMatch(starterContent(desktop), /background-color: #fff/);
