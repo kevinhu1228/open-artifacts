@@ -1,13 +1,18 @@
 import { WEB_FONT_SLUGS, isWebFont, webFontBySlug } from './web-fonts.ts';
 
+/** CJK fallbacks appended to device font stacks so mixed CJK-Latin text avoids bitmap/mismatched system defaults. */
+const CJK_SANS_FALLBACK = "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
+const CJK_SERIF_FALLBACK = "'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', serif";
+const CJK_MONO_FALLBACK = "'PingFang SC', 'Microsoft YaHei', monospace";
+
 /** Fonts installed on most computers, by the key a doc stores, with the name Word and CSS know them by. */
 export const DEVICE_FONTS = {
-  arial: { name: 'Arial', stack: "Arial, 'Helvetica Neue', Helvetica, sans-serif", family: 'sans' },
-  courier: { name: 'Courier New', stack: "'Courier New', Courier, monospace", family: 'mono' },
-  georgia: { name: 'Georgia', stack: "Georgia, 'Times New Roman', serif", family: 'serif' },
-  helvetica: { name: 'Helvetica Neue', stack: "'Helvetica Neue', Helvetica, Arial, sans-serif", family: 'sans' },
-  times: { name: 'Times New Roman', stack: "'Times New Roman', Times, serif", family: 'serif' },
-  verdana: { name: 'Verdana', stack: 'Verdana, Geneva, sans-serif', family: 'sans' },
+  arial: { name: 'Arial', stack: `Arial, 'Helvetica Neue', Helvetica, ${CJK_SANS_FALLBACK}`, family: 'sans' },
+  courier: { name: 'Courier New', stack: `'Courier New', Courier, ${CJK_MONO_FALLBACK}`, family: 'mono' },
+  georgia: { name: 'Georgia', stack: `Georgia, 'Times New Roman', ${CJK_SERIF_FALLBACK}`, family: 'serif' },
+  helvetica: { name: 'Helvetica Neue', stack: `'Helvetica Neue', Helvetica, Arial, ${CJK_SANS_FALLBACK}`, family: 'sans' },
+  times: { name: 'Times New Roman', stack: `'Times New Roman', Times, ${CJK_SERIF_FALLBACK}`, family: 'serif' },
+  verdana: { name: 'Verdana', stack: `Verdana, Geneva, ${CJK_SANS_FALLBACK}`, family: 'sans' },
 } as const satisfies Record<string, { name: string; stack: string; family: FontFamilyKind }>;
 
 export type FontFamilyKind = 'serif' | 'sans' | 'mono';

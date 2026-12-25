@@ -129,6 +129,11 @@ describe('formatting in exported files', () => {
     // Headings 1 to 3 take the headings' font; 4 to 6 keep the text's.
     assert.match(html, /h1, h2, h3 \{ font-family:/);
     assert.doesNotMatch(html, /h4, h5, h6 \{ font-family:/);
+    // Mixed CJK-Latin typography enhancements in HTML/print export.
+    assert.match(html, /text-autospace: normal/);
+    assert.match(html, /text-wrap: balance/);
+    assert.match(html, /hanging-punctuation: first allow-end/);
+    assert.match(html, /font-variant-numeric: lining-nums tabular-nums/);
   });
 
   it('numbers the first selected heading level from one in both print and Word', async () => {

@@ -58,12 +58,18 @@ const PAGE_SIZE: Record<Paper, string> = { a4: 'A4', letter: 'letter' };
 const LANG: Record<DocLanguage, string> = { en: 'en', zh: 'zh-CN', ja: 'ja', ko: 'ko' };
 const RENDER_TIMEOUT_MS = 120_000;
 
-/** System faces, as the page falls back to them, with the Chinese, Japanese and Korean ones each platform has. */
+/** System faces, as the page falls back to them, with optical CJK scaling and platform CJK stacks. */
 const KIND_FACES: Record<FontFamilyKind, string> = {
-  sans: 'ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
-  serif: 'ui-serif, Georgia, "Times New Roman", Times, "Songti SC", "Noto Serif CJK SC", SimSun, serif',
-  mono: 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Courier New", "PingFang SC", "Microsoft YaHei", monospace',
+  sans: '"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, "Doc CJK Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
+  serif: '"Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, "Times New Roman", Times, "Doc CJK Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", serif',
+  mono: 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Courier New", "Doc CJK Sans", "PingFang SC", "Microsoft YaHei", monospace',
 };
+const CJK_FONT_FACES = `
+@font-face { font-family: "Doc CJK Sans"; src: local("PingFang SC Regular"), local("PingFangSC-Regular"), local("Source Han Sans SC Regular"), local("Noto Sans CJK SC Regular"), local("Hiragino Sans GB W3"), local("Microsoft YaHei"); font-weight: 400; size-adjust: 95%; unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }
+@font-face { font-family: "Doc CJK Sans"; src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("Source Han Sans SC Medium"), local("Noto Sans CJK SC Medium"), local("Hiragino Sans GB W3"), local("Microsoft YaHei"); font-weight: 500; size-adjust: 95%; unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }
+@font-face { font-family: "Doc CJK Sans"; src: local("PingFang SC Semibold"), local("PingFangSC-Semibold"), local("Source Han Sans SC Bold"), local("Noto Sans CJK SC Bold"), local("Hiragino Sans GB W6"), local("Microsoft YaHei Bold"); font-weight: 600 900; size-adjust: 95%; unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }
+@font-face { font-family: "Doc CJK Serif"; src: local("Source Han Serif SC Regular"), local("Noto Serif CJK SC Regular"), local("Songti SC Regular"), local("STSongti-SC-Regular"), local("STSong"); font-weight: 400; size-adjust: 94%; unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }
+@font-face { font-family: "Doc CJK Serif"; src: local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Source Han Serif SC Bold"), local("Noto Serif CJK SC Bold"), local("Songti SC Bold"), local("STSongti-SC-Bold"); font-weight: 500 900; size-adjust: 94%; unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF; }`;
 /** A named font is asked for by name, with its own fallbacks. */
 const faceOf = (font: DocFont): string => {
   if (isDeviceFont(font)) return DEVICE_FONTS[font].stack;
@@ -75,31 +81,49 @@ const faceOf = (font: DocFont): string => {
 function styleOf(source: ExportSource): string {
   return `
 @page { size: ${PAGE_SIZE[source.paper]}; margin: ${MARGIN_MM.y}mm ${MARGIN_MM.x}mm; }
+${CJK_FONT_FACES}
 * { box-sizing: border-box; }
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { margin: 0; background: #fff; color: #1f1e1d; font: 12pt/1.5 ${faceOf(source.fonts.text)}; overflow-wrap: break-word; }
-@media screen { body { max-width: 760px; margin: 40px auto; padding: 0 24px; } }
-h1, h2, h3, h4, h5, h6 { font-weight: 400; break-after: avoid; break-inside: avoid; }
+body { margin: 0; background: #fff; color: #1f1e1d; font: 12pt/1.6 ${faceOf(source.fonts.text)}; font-kerning: normal; text-autospace: normal; overflow-wrap: break-word; }
+@media screen { body { max-width: 720px; margin: 48px auto; padding: 0 24px; } }
+strong, b { font-weight: 600; }
+h1, h2, h3, h4, h5, h6 { font-weight: 600; text-wrap: balance; break-after: avoid; break-inside: avoid; }
 h1, h2, h3 { font-family: ${faceOf(source.fonts.headings)}; }
-h1 { font-size: 26pt; line-height: 1.2; margin: 0 0 10pt; }
-h2 { font-size: 17pt; line-height: 1.25; margin: 18pt 0 6pt; }
-h3 { font-size: 13.5pt; line-height: 1.3; margin: 14pt 0 5pt; }
-h4 { font-size: 12pt; font-weight: 600; margin: 12pt 0 4pt; }
-h5 { font-size: 11pt; font-weight: 600; margin: 10pt 0 4pt; }
-h6 { font-size: 11pt; color: #6b6a65; margin: 10pt 0 4pt; }
-p { margin: 0 0 8pt; }
-ul, ol { margin: 0 0 8pt; padding-left: 22pt; }
-li { margin: 0 0 2pt; }
-li > p { margin: 0 0 2pt; }
-li > ul, li > ol { margin: 2pt 0; }
+h1 { font-size: 24pt; line-height: 1.22; letter-spacing: -0.02em; margin: 24pt 0 12pt; }
+section > h1:first-child { margin-top: 0; margin-bottom: 14pt; }
+h2 { font-size: 16.5pt; line-height: 1.28; letter-spacing: -0.015em; margin: 26pt 0 7pt; }
+h3 { font-size: 13.5pt; line-height: 1.35; letter-spacing: -0.01em; margin: 20pt 0 5.5pt; }
+h4 { font-size: 12pt; line-height: 1.45; margin: 16pt 0 4.5pt; }
+h5 { font-size: 10.5pt; line-height: 1.45; letter-spacing: 0.01em; margin: 14pt 0 4pt; }
+h6 { font-size: 10.5pt; font-weight: 500; color: #52514e; line-height: 1.45; letter-spacing: 0.01em; margin: 14pt 0 4pt; }
+:is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre) { margin-top: 0; }
+:is(h1, h2, h3, h4, h5) + :is(h2, h3, h4, h5, h6) { margin-top: 10pt; }
+p { margin: 0 0 10pt; }
+html[lang="en"] :is(p, li, blockquote) { text-wrap: pretty; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) body { line-height: 1.8; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) section > p,
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) blockquote > p:not(:last-child) { margin-bottom: 12pt; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) :is(h1, h2, h3, h4, h5, h6) { letter-spacing: 0; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) h1 { line-height: 1.3; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) h2 { line-height: 1.38; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) h3 { line-height: 1.45; }
+html:is([lang="zh-CN"], [lang="ja"]) :is(p, li, blockquote) { hanging-punctuation: first allow-end; }
+ul, ol { margin: 0 0 10pt; padding-left: 22pt; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) section > :is(ul, ol) { margin-bottom: 12pt; }
+li { margin: 0 0 3.5pt; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) li { margin-bottom: 4.5pt; }
+li > p { margin: 0 0 3.5pt; }
+li > ul, li > ol { margin: 3pt 0; }
+ol > li::marker { font-variant-numeric: tabular-nums; }
 ol ol { list-style-type: lower-alpha; }
 ol ol ol { list-style-type: lower-roman; }
 ul.check { list-style: none; padding-left: 22pt; }
 ul.check > li { position: relative; }
 .box { position: absolute; left: -18pt; }
-blockquote { margin: 0 0 8pt; padding-left: 12pt; border-left: 2.5pt solid #d9d8d2; color: #4a4945; }
-pre { margin: 0 0 10pt; padding: 8pt 10pt; background: #f5f4f0; border-radius: 4pt; font: 9.5pt/1.45 ${KIND_FACES.mono}; white-space: pre-wrap; overflow-wrap: anywhere; }
-code { font-family: ${KIND_FACES.mono}; font-size: .88em; background: #f5f4f0; border-radius: 3pt; padding: .08em .3em; }
+blockquote { margin: 12pt 0; padding: 2pt 0 2pt 13pt; border-left: 2pt solid #d9d8d2; color: #52514e; }
+blockquote > :last-child { margin-bottom: 0; }
+pre { margin: 0 0 12pt; padding: 10pt 12pt; background: #f5f4f0; border-radius: 4.5pt; font: 10pt/1.6 ${KIND_FACES.mono}; text-autospace: no-autospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+code { font-family: ${KIND_FACES.mono}; font-size: .875em; text-autospace: no-autospace; background: #f3f1ec; border-radius: 3pt; padding: .12em .35em; }
 pre code { font: inherit; background: none; padding: 0; }
 nav.contents { margin: 0 0 10pt; }
 nav.contents div { margin: 0 0 2pt; }
@@ -108,7 +132,8 @@ nav.contents .step-2 { padding-left: 28pt; }
 nav.contents .group { font-weight: 600; }
 nav.contents a { text-decoration: none; }
 /* A collapsed border stands half outside its table: a full-width table would lose its right edge to the page margin. */
-table { width: calc(100% - 1pt); margin: 0 0 10pt .5pt; border-collapse: collapse; font-size: 10.5pt; line-height: 1.45; }
+table { width: calc(100% - 1pt); margin: 0 0 12pt .5pt; border-collapse: collapse; font-size: 10.5pt; line-height: 1.5; font-variant-numeric: lining-nums tabular-nums; }
+html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) table { line-height: 1.65; }
 table.sized { table-layout: fixed; }
 table[data-align] { width: auto; max-width: calc(100% - 1pt); }
 table[data-align="left"] { margin-inline: .5pt auto; }
@@ -118,16 +143,16 @@ table[data-borders="none"] > * > tr > :is(th, td) { border: 0; }
 table[data-borders="horizontal"] > * > tr > :is(th, td) { border-left: 0; border-right: 0; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
-th, td { padding: 5pt 7pt; border: .75pt solid #e3e2dc; vertical-align: top; text-align: left; font-weight: 400; overflow-wrap: anywhere; }
-th { background: #f5f4f0; }
+th, td { padding: 6pt 9pt; border: .75pt solid #e3e2dc; vertical-align: top; text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+th { font-weight: 500; color: #1f1e1d; background: #f5f4f0; }
 th > :last-child, td > :last-child { margin-bottom: 0; }
-hr { margin: 12pt 0; border: 0; border-top: .75pt solid #d9d8d2; }
+hr { margin: 20pt 0; border: 0; border-top: .75pt solid #d9d8d2; }
 a { color: #1a5fb4; }
 mark { color: inherit; }
 img { max-width: 100%; height: auto; }
-figure { margin: 0 0 8pt; break-inside: avoid; }
+figure { margin: 0 0 10pt; break-inside: avoid; }
 figure.visual img { width: 100%; height: var(--visual-height, auto); max-height: 225mm; object-fit: contain; vertical-align: top; }
-figure.visual figcaption { margin-top: 4pt; color: #565654; font-size: 10pt; }
+figure.visual figcaption { margin-top: 4pt; color: #565654; font-size: 10pt; line-height: 1.5; }
 .chip { padding: .1em .45em; background: #f0efea; border-radius: 3pt; font-size: .84em; }
 .heading-number { margin-inline-end: .45em; font-variant-numeric: tabular-nums; opacity: .7; }
 section + section { break-before: page; }

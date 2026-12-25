@@ -1,11 +1,93 @@
 /* The doc's text as the editor draws it. */
 
+/* Metric-matched fallback for Inter Variable to minimize layout shift if web/local faces swap. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial");
+  size-adjust: 106.92%;
+  ascent-override: 90.61%;
+  descent-override: 22.56%;
+  line-gap-override: 0%;
+}
+
+/*
+ * Optical CJK-Latin calibration: Han characters fill nearly the whole em square while Latin lowercase sits at ~54%
+ * x-height (and even less in serif). Scaling local CJK faces slightly (95% sans, 94% serif) aligns cap-height and
+ * visual density in mixed Chinese-English prose without changing the nominal font-size or loading network fonts.
+ */
+@font-face {
+  font-family: "Doc CJK Sans";
+  src: local("PingFang SC Regular"), local("PingFangSC-Regular"), local("Source Han Sans SC Regular"), local("Noto Sans CJK SC Regular"), local("Hiragino Sans GB W3"), local("Microsoft YaHei");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Sans";
+  src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("Source Han Sans SC Medium"), local("Noto Sans CJK SC Medium"), local("Hiragino Sans GB W3"), local("Microsoft YaHei");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Sans";
+  src: local("PingFang SC Semibold"), local("PingFangSC-Semibold"), local("Source Han Sans SC Bold"), local("Noto Sans CJK SC Bold"), local("Hiragino Sans GB W6"), local("Microsoft YaHei Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Serif";
+  src: local("Source Han Serif SC Regular"), local("Noto Serif CJK SC Regular"), local("Songti SC Regular"), local("STSongti-SC-Regular"), local("STSong");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Serif";
+  src: local("Source Han Serif SC Medium"), local("Noto Serif CJK SC Medium"), local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Songti SC Bold"), local("STSongti-SC-Bold");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Serif";
+  src: local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Source Han Serif SC Bold"), local("Noto Serif CJK SC Bold"), local("Songti SC Bold"), local("STSongti-SC-Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
 .doc-page {
-  --doc-serif: ui-serif, Georgia, serif;
-  --doc-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", Palatino, ui-serif, Georgia, "Doc CJK Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Times New Roman", serif;
+  --doc-sans: "Inter Variable", "Inter Fallback", "Doc CJK Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", "Doc CJK Sans", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
   --doc-text-font: var(--doc-sans);
   --doc-heading-font: var(--doc-sans);
   --doc-width: 672px;
+}
+
+.doc-page:has(.doc-text[data-cjk="ja"]) {
+  --doc-sans: "Inter Variable", "Inter Fallback", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", ui-sans-serif, system-ui, sans-serif;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Hiragino Sans", "Yu Gothic", monospace;
+}
+
+.doc-page:has(.doc-text[data-cjk="ko"]) {
+  --doc-sans: "Inter Variable", "Inter Fallback", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", ui-sans-serif, system-ui, sans-serif;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, "AppleMyungjo", "Batang", "Noto Serif CJK KR", serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace;
 }
 
 .doc-page[data-text-font="serif"] {
@@ -29,35 +111,98 @@
   color: var(--doc-text);
   font-family: var(--doc-text-font);
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
   word-wrap: break-word;
   white-space: pre-wrap;
   white-space: break-spaces;
+  font-kerning: normal;
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0;
+  text-autospace: normal;
   padding-bottom: 30vh;
   caret-color: var(--doc-text);
 }
 
+.doc-page[data-text-font="serif"] .doc-text,
+.doc-page[data-text-font="mono"] .doc-text {
+  letter-spacing: 0;
+}
+
+.doc-text strong,
+.doc-text b {
+  font-weight: 600;
+}
+
 .doc-text p {
-  margin: 0.6em 0;
+  margin: 0.8em 0;
+}
+
+/* Reduce single-word runts on Latin paragraphs without disturbing CJK grid alignment. */
+.doc-text:not([data-script="cjk"]) :is(p, li, blockquote) {
+  text-wrap: pretty;
 }
 
 /*
- * Chinese, Japanese and Korean characters fill the whole em square, so at 1.5 the lines nearly touch: a text written
- * mostly in them (script.ts) gets 1.75, a line gap of three quarters of a character. Headings keep their own.
+ * Chinese, Japanese and Korean characters fill the whole em square, so they need looser leading, neutral tracking,
+ * wider paragraph rhythm (clearly exceeding the intra-paragraph line gap), and optical punctuation hanging.
  */
 .doc-text[data-script="cjk"] {
-  line-height: 1.75;
+  line-height: 1.8;
+  letter-spacing: 0;
+}
+
+.doc-text[data-script="cjk"] > p {
+  margin: 1em 0;
+}
+
+.doc-text[data-script="cjk"] :is(p, li, blockquote) {
+  hanging-punctuation: first allow-end;
+}
+
+/* Longer lines in wide mode require slightly taller leading so the eye tracks back to the left margin cleanly. */
+.doc-page[data-width="wide"] .doc-text {
+  line-height: 1.68;
+}
+
+.doc-page[data-width="wide"] .doc-text[data-script="cjk"] {
+  line-height: 1.88;
+}
+
+/* Keep comfortable CJK leading and neutral heading tracking even when a built-in Latin-tuned theme is active. */
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] {
+  line-height: max(1.8, var(--doc-theme-body-line, 1.8));
+  letter-spacing: 0;
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] :is(h1, h2, h3, h4, h5, h6) {
+  letter-spacing: 0;
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] h1 {
+  line-height: max(1.3, var(--doc-theme-h1-line, 1.3));
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] h2 {
+  line-height: max(1.38, var(--doc-theme-h2-line, 1.38));
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] h3 {
+  line-height: max(1.45, var(--doc-theme-h3-line, 1.45));
 }
 
 /*
- * A phone's text: 17 px, the size phones set their own body text at, read closer to the eyes than a desktop's 16 px.
- * Headings are sized from it. The page's margins are in styles.css.
+ * A phone's text: 17 px, read closer to the eyes than a desktop's 16 px, with slightly tighter leading for the narrower
+ * measure. Headings are sized from it. The page's margins are in styles.css.
  */
 @media screen and (max-width: 599px) {
   .doc-text {
     font-size: 17px;
+    line-height: 1.55;
+  }
+
+  .doc-text[data-script="cjk"] {
+    line-height: 1.75;
   }
 }
 
@@ -70,35 +215,40 @@
   font-family: var(--doc-heading-font);
   color: var(--doc-text);
   position: relative;
+  text-wrap: balance;
 }
 
 .doc-text h1 {
   font-size: 2em;
-  font-weight: 400;
+  font-weight: 600;
   line-height: 1.2;
-  margin: 1.25em 0 0.25em;
+  letter-spacing: -0.025em;
+  margin: 1.75em 0 0.5em;
 }
 
 .doc-text h2 {
   font-size: 1.375em;
-  font-weight: 400;
-  line-height: 1.3;
-  margin: 1.6em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.018em;
+  margin: 1.9em 0 0.45em;
 }
 
 .doc-text h3 {
   font-size: 1.125em;
-  font-weight: 400;
+  font-weight: 600;
   line-height: 1.35;
-  margin: 1.4em 0 0.4em;
+  letter-spacing: -0.012em;
+  margin: 1.6em 0 0.38em;
 }
 
 .doc-text h4 {
   font-family: var(--doc-text-font);
   font-size: 1em;
   font-weight: 600;
-  line-height: 1.4;
-  margin: 1.3em 0 0.3em;
+  line-height: 1.45;
+  letter-spacing: -0.006em;
+  margin: 1.5em 0 0.35em;
 }
 
 .doc-text h5,
@@ -107,7 +257,8 @@
   font-size: 0.875em;
   font-weight: 600;
   line-height: 1.45;
-  margin: 1.2em 0 0.25em;
+  letter-spacing: 0.01em;
+  margin: 1.35em 0 0.3em;
 }
 
 .doc-text h6 {
@@ -115,27 +266,42 @@
   color: var(--doc-secondary);
 }
 
-.doc-page[data-heading-font="sans"] .doc-text h1 {
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.doc-page[data-heading-font="sans"] .doc-text h2 {
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.doc-page[data-heading-font="sans"] .doc-text h3 {
-  font-weight: 600;
+/* CJK headings need taller leading so two-line titles breathe, and neutral tracking so Han glyphs never crowd. */
+.doc-text[data-script="cjk"] h1 {
+  line-height: 1.3;
   letter-spacing: -0.01em;
+}
+
+.doc-text[data-script="cjk"] h2 {
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+}
+
+.doc-text[data-script="cjk"] h3 {
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+
+.doc-text[data-script="cjk"] :is(h4, h5, h6) {
+  line-height: 1.55;
+  letter-spacing: 0;
 }
 
 .doc-text > :first-child {
   margin-top: 0;
 }
 
-.doc-text > h1:first-child + * {
+.doc-text > h1:first-child {
+  margin-bottom: 0.65em;
+}
+
+/* Proximity: keep each heading visually coupled to the block it introduces instead of collapsing into paragraph margins. */
+.doc-text :is(h1, h2, h3, h4, h5, h6) + :is(p:not([data-footnote]), ul, ol, blockquote, pre) {
   margin-top: 0;
+}
+
+.doc-text :is(h1, h2, h3, h4, h5) + :is(h2, h3, h4, h5, h6) {
+  margin-top: 0.9em;
 }
 
 .doc-text a {
@@ -150,10 +316,13 @@
 
 .doc-text code {
   font-family: var(--doc-mono);
-  font-size: 0.9em;
+  font-size: 0.875em;
+  letter-spacing: 0;
+  text-autospace: no-autospace;
   background: var(--doc-code-inline-bg);
-  border-radius: 3px;
-  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  padding: 0.12em 0.36em;
+  box-decoration-break: clone;
 }
 
 .doc-text mark {
@@ -238,8 +407,13 @@
 
 .doc-text ul,
 .doc-text ol {
-  margin: 0.6em 0;
+  margin: 0.85em 0;
   padding-inline-start: 1.855em;
+}
+
+.doc-text[data-script="cjk"] > ul,
+.doc-text[data-script="cjk"] > ol {
+  margin: 1em 0;
 }
 
 .doc-text li ul,
@@ -277,8 +451,16 @@
   color: var(--doc-muted);
 }
 
+.doc-text ol > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
 .doc-text li {
-  margin: 0.25em 0;
+  margin: 0.32em 0;
+}
+
+.doc-text[data-script="cjk"] li {
+  margin: 0.38em 0;
 }
 
 .doc-text li > p {
@@ -424,7 +606,11 @@
   margin-block: 0 0.2857em;
   color: var(--doc-secondary);
   font-size: 0.875em;
-  line-height: 1.4286;
+  line-height: 1.5;
+}
+
+.doc-text[data-script="cjk"] > p[data-footnote] {
+  line-height: 1.65;
 }
 
 .doc-text > p[data-footnote][data-number]::before {
@@ -501,15 +687,28 @@
 }
 
 .doc-text blockquote {
-  margin: 0.8em 0;
-  padding: 0.1em 1em;
-  border-inline-start: 3px solid var(--doc-quote-rule);
+  margin: 1.15em 0;
+  padding: 0.15em 0 0.15em 1.15em;
+  border-inline-start: 2.5px solid var(--doc-quote-rule);
+  color: var(--doc-secondary);
+}
+
+.doc-text blockquote:not(.doc-callout) > p {
+  margin: 0.65em 0;
+}
+
+.doc-text blockquote:not(.doc-callout) > :first-child {
+  margin-top: 0;
+}
+
+.doc-text blockquote:not(.doc-callout) > :last-child {
+  margin-bottom: 0;
 }
 
 .doc-text hr {
   border: none;
   border-top: 1px solid var(--doc-rule);
-  margin: 8px 0;
+  margin: 1.75em 0;
 }
 
 .doc-text hr.ProseMirror-selectednode {
@@ -520,12 +719,14 @@
 .doc-text pre {
   font-family: var(--doc-mono);
   font-size: 0.875em;
-  line-height: 1.5;
+  line-height: 1.6;
+  letter-spacing: 0;
+  text-autospace: no-autospace;
   color: var(--doc-code-fg);
   background: var(--doc-code-block-bg);
   border-radius: 6px;
-  padding: 0.75rem 0.9rem;
-  margin: 0.6em 0;
+  padding: 0.875rem 1.05rem;
+  margin: 1.1em 0;
   white-space: pre;
   overflow-x: auto;
   tab-size: 2;
@@ -547,15 +748,20 @@
 .doc-text table {
   border-collapse: collapse;
   width: max-content;
-  font-size: 0.94em;
-  line-height: 1.45;
+  font-size: 0.9375em;
+  line-height: 1.5;
+  font-variant-numeric: lining-nums tabular-nums;
   margin: 0;
+}
+
+.doc-text[data-script="cjk"] table {
+  line-height: 1.65;
 }
 
 .doc-text td,
 .doc-text th {
   border: 1px solid var(--doc-line);
-  padding: 6px 10px;
+  padding: 7px 12px;
   vertical-align: top;
   box-sizing: border-box;
   position: relative;
@@ -564,8 +770,8 @@
 }
 
 .doc-text th {
-  font-weight: 400;
-  color: var(--doc-secondary);
+  font-weight: 500;
+  color: var(--doc-text);
   background: var(--doc-table-head);
 }
 
@@ -1486,9 +1692,14 @@ img.ProseMirror-separator {
 }
 
 .doc-text .doc-figure > :not(:first-child) {
-  margin-top: 0.4em;
+  margin-top: 0.45em;
   font-size: 0.875em;
+  line-height: 1.5;
   color: var(--doc-secondary);
+}
+
+.doc-text[data-script="cjk"] .doc-figure > :not(:first-child) {
+  line-height: 1.65;
 }
 
 .doc-page[data-device-headings] .doc-text :is(h1, h2, h3) {

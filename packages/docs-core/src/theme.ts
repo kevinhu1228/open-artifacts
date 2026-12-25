@@ -86,10 +86,10 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     colors: { text: '#1f1e1d', muted: '#6b6a65', accent: '#257de0', header: '#f3f3f3', lines: '#e4e3de', background: '#ffffff', surface: '#f7f6f3' },
     dark: { text: '#e8e7e3', muted: '#9c9a92', accent: '#6aabf1', header: '#232323', lines: '#2f2f2d', background: '#161616', surface: '#1e1e1d' },
     styles: {
-      h1: { font: 'serif', weight: 400, size: 32, line: 1.2 },
-      h2: { font: 'serif', weight: 400, size: 22, line: 1.3 },
-      h3: { font: 'serif', weight: 400, size: 18, line: 1.35 },
-      body: { font: 'sans', weight: 400, size: 16, line: 1.5 },
+      h1: { font: 'serif', weight: 600, size: 32, line: 1.2, letterSpacing: -0.02 },
+      h2: { font: 'serif', weight: 600, size: 22, line: 1.28, letterSpacing: -0.015 },
+      h3: { font: 'serif', weight: 600, size: 18, line: 1.35, letterSpacing: -0.01 },
+      body: { font: 'sans', weight: 400, size: 16, line: 1.6 },
     },
   },
   {
@@ -103,8 +103,8 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     styles: {
       h1: { font: 'dm-sans', weight: 700, size: 34, line: 1.15, letterSpacing: -0.025 },
       h2: { font: 'dm-sans', weight: 600, size: 22, line: 1.25, letterSpacing: -0.015 },
-      h3: { font: 'dm-sans', weight: 600, size: 18, line: 1.3 },
-      body: { font: 'inter', weight: 400, size: 15.5, line: 1.55 },
+      h3: { font: 'dm-sans', weight: 600, size: 18, line: 1.32, letterSpacing: -0.01 },
+      body: { font: 'inter', weight: 400, size: 15.5, line: 1.6 },
     },
   },
   {
@@ -116,10 +116,10 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     colors: { text: '#2a241f', muted: '#776d63', accent: '#c25934', header: '#f2ebe2', lines: '#e5ddd2', background: '#faf8f4', surface: '#f4efe7' },
     dark: { text: '#efe8df', muted: '#a99d91', accent: '#e58867', header: '#28231e', lines: '#39322b', background: '#1b1815', surface: '#231f1b' },
     styles: {
-      h1: { font: 'newsreader', weight: 500, size: 34, line: 1.18 },
-      h2: { font: 'newsreader', weight: 500, size: 23, line: 1.28 },
+      h1: { font: 'newsreader', weight: 500, size: 34, line: 1.18, letterSpacing: -0.015 },
+      h2: { font: 'newsreader', weight: 500, size: 23, line: 1.28, letterSpacing: -0.01 },
       h3: { font: 'newsreader', weight: 500, size: 19, line: 1.35 },
-      body: { font: 'source-sans-3', weight: 400, size: 16, line: 1.58 },
+      body: { font: 'source-sans-3', weight: 400, size: 16, line: 1.62 },
       quote: { italic: true },
     },
   },
@@ -132,10 +132,10 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     colors: { text: '#1d1d1b', muted: '#66645e', accent: '#1d4f91', header: '#f2f1ec', lines: '#dedcd4', background: '#ffffff', surface: '#f8f7f3' },
     dark: { text: '#eae8e1', muted: '#9e9b92', accent: '#7aa7e0', header: '#242420', lines: '#34332d', background: '#161614', surface: '#1e1e1b' },
     styles: {
-      h1: { font: 'libre-baskerville', weight: 700, size: 30, line: 1.25 },
+      h1: { font: 'libre-baskerville', weight: 700, size: 30, line: 1.24, letterSpacing: -0.015 },
       h2: { font: 'libre-baskerville', weight: 700, size: 20, line: 1.32 },
       h3: { font: 'libre-baskerville', weight: 400, size: 17.5, line: 1.38, italic: true },
-      body: { font: 'eb-garamond', weight: 400, size: 17.5, line: 1.6 },
+      body: { font: 'eb-garamond', weight: 400, size: 17.5, line: 1.64 },
     },
   },
   {
@@ -149,8 +149,8 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     styles: {
       h1: { font: 'playfair-display', weight: 700, size: 36, line: 1.14, letterSpacing: -0.015 },
       h2: { font: 'playfair-display', weight: 600, size: 24, line: 1.25 },
-      h3: { font: 'playfair-display', weight: 600, size: 19, line: 1.3 },
-      body: { font: 'source-serif-4', weight: 400, size: 16.5, line: 1.62 },
+      h3: { font: 'playfair-display', weight: 600, size: 19, line: 1.32 },
+      body: { font: 'source-serif-4', weight: 400, size: 16.5, line: 1.64 },
       quote: { italic: true },
     },
   },
@@ -163,10 +163,10 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     colors: { text: '#1c1c1c', muted: '#595959', accent: '#2c5282', header: '#eef2f6', lines: '#d7dee6', background: '#ffffff', surface: '#f7f9fb' },
     dark: { text: '#ececec', muted: '#a0a0a0', accent: '#7fb3e8', header: '#20262e', lines: '#313944', background: '#15181c', surface: '#1c2026' },
     styles: {
-      h1: { font: 'crimson-pro', weight: 600, size: 30, line: 1.2 },
+      h1: { font: 'crimson-pro', weight: 600, size: 30, line: 1.2, letterSpacing: -0.015 },
       h2: { font: 'crimson-pro', weight: 600, size: 21, line: 1.28 },
-      h3: { font: 'crimson-pro', weight: 600, size: 18, line: 1.32 },
-      body: { font: 'crimson-pro', weight: 400, size: 17, line: 1.55 },
+      h3: { font: 'crimson-pro', weight: 600, size: 18, line: 1.34 },
+      body: { font: 'crimson-pro', weight: 400, size: 17, line: 1.6 },
       caption: { size: 14, italic: true },
     },
   },
@@ -180,9 +180,9 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     dark: { text: '#edf2f4', muted: '#95a5a6', accent: '#2dd4bf', header: '#1b2626', lines: '#2c3a3a', background: '#12181a', surface: '#192123' },
     styles: {
       h1: { font: 'ibm-plex-sans', weight: 600, size: 31, line: 1.2, letterSpacing: -0.02 },
-      h2: { font: 'ibm-plex-sans', weight: 600, size: 21, line: 1.28, letterSpacing: -0.01 },
-      h3: { font: 'ibm-plex-sans', weight: 600, size: 17, line: 1.35 },
-      body: { font: 'ibm-plex-sans', weight: 400, size: 15.5, line: 1.52 },
+      h2: { font: 'ibm-plex-sans', weight: 600, size: 21, line: 1.28, letterSpacing: -0.012 },
+      h3: { font: 'ibm-plex-sans', weight: 600, size: 17.5, line: 1.35 },
+      body: { font: 'ibm-plex-sans', weight: 400, size: 15.5, line: 1.6 },
     },
   },
   {
@@ -197,7 +197,7 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
       h1: { font: 'space-grotesk', weight: 700, size: 32, line: 1.18, letterSpacing: -0.02 },
       h2: { font: 'space-grotesk', weight: 600, size: 22, line: 1.25, letterSpacing: -0.015 },
       h3: { font: 'space-grotesk', weight: 600, size: 18, line: 1.32 },
-      body: { font: 'ibm-plex-sans', weight: 400, size: 15.5, line: 1.55 },
+      body: { font: 'ibm-plex-sans', weight: 400, size: 15.5, line: 1.6 },
       code: { font: 'jetbrains-mono', size: 13.5 },
     },
   },
@@ -212,8 +212,8 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     styles: {
       h1: { font: 'syne', weight: 700, size: 36, line: 1.12, letterSpacing: -0.025 },
       h2: { font: 'syne', weight: 700, size: 24, line: 1.22, letterSpacing: -0.015 },
-      h3: { font: 'work-sans', weight: 700, size: 18.5, line: 1.3 },
-      body: { font: 'work-sans', weight: 400, size: 16, line: 1.54 },
+      h3: { font: 'work-sans', weight: 700, size: 18.5, line: 1.32 },
+      body: { font: 'work-sans', weight: 400, size: 16, line: 1.6 },
     },
   },
   {
@@ -225,10 +225,10 @@ export const BUILT_IN_THEMES: readonly BuiltInTheme[] = [
     colors: { text: '#222b26', muted: '#5e6e65', accent: '#2e7d5b', header: '#ebf2ee', lines: '#d8e5de', background: '#f2f7f4', surface: '#eaf2ed' },
     dark: { text: '#e7f0eb', muted: '#95a89e', accent: '#62c499', header: '#1d2722', lines: '#2c3a33', background: '#151c18', surface: '#1b241f' },
     styles: {
-      h1: { font: 'plus-jakarta-sans', weight: 600, size: 32, line: 1.22, letterSpacing: -0.015 },
-      h2: { font: 'plus-jakarta-sans', weight: 600, size: 22, line: 1.3 },
+      h1: { font: 'plus-jakarta-sans', weight: 600, size: 32, line: 1.2, letterSpacing: -0.015 },
+      h2: { font: 'plus-jakarta-sans', weight: 600, size: 22, line: 1.28, letterSpacing: -0.01 },
       h3: { font: 'plus-jakarta-sans', weight: 600, size: 18, line: 1.35 },
-      body: { font: 'nunito', weight: 400, size: 16, line: 1.6 },
+      body: { font: 'nunito', weight: 400, size: 16, line: 1.64 },
     },
   },
 ] as const;

@@ -33,7 +33,12 @@ function entry(
   italic = true,
   keywords: readonly string[] = [],
 ): WebFontEntry {
-  const generic = family === 'mono' ? 'monospace' : family === 'serif' ? 'Georgia, serif' : 'system-ui, sans-serif';
+  const generic =
+    family === 'mono'
+      ? "'PingFang SC', 'Microsoft YaHei', monospace"
+      : family === 'serif'
+        ? "Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', serif"
+        : "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif";
   return {
     slug,
     name,

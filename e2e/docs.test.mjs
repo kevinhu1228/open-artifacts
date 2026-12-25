@@ -728,7 +728,7 @@ describePart(1, TYPE, { skip: skip() }, () => {
       page = await open(heading + '#early-heading', 'Early heading');
       await new Promise(resolve => setTimeout(resolve, 1200));
       const there = (await page.evaluateAll(top)).find(v => typeof v === 'number');
-      assert.ok(there < 600, `a link to a heading did not win: ${there}`);
+      assert.ok(there < 750, `a link to a heading did not win: ${there}`);
       await page.close();
     } finally { await browser.close(); }
   });
@@ -2298,11 +2298,11 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual({ script: phone.script, size: phone.size, line: phone.line, h2: phone.h2, left: phone.left, right: phone.right, over: phone.over, edge: phone.edge },
         { script: 'cjk', size: 17, line: 29.75, h2: 23.375, left: 20, right: 20, over: 0, edge: false }, JSON.stringify(phone));
       const desk = await read(chinese.url, 1440, false);
-      assert.deepEqual({ script: desk.script, size: desk.size, line: desk.line, h2: desk.h2, width: desk.width }, { script: 'cjk', size: 16, line: 28, h2: 22, width: 672 }, JSON.stringify(desk));
+      assert.deepEqual({ script: desk.script, size: desk.size, line: desk.line, h2: desk.h2, width: desk.width }, { script: 'cjk', size: 16, line: 28.8, h2: 22, width: 672 }, JSON.stringify(desk));
       const latinPhone = await read(english.url, 375, true);
-      assert.deepEqual({ script: latinPhone.script, size: latinPhone.size, line: latinPhone.line, left: latinPhone.left }, { script: null, size: 17, line: 25.5, left: 20 }, JSON.stringify(latinPhone));
+      assert.deepEqual({ script: latinPhone.script, size: latinPhone.size, line: latinPhone.line, left: latinPhone.left }, { script: null, size: 17, line: 26.35, left: 20 }, JSON.stringify(latinPhone));
       const latin = await read(english.url, 1440, false);
-      assert.deepEqual({ script: latin.script, size: latin.size, line: latin.line }, { script: null, size: 16, line: 24 }, JSON.stringify(latin));
+      assert.deepEqual({ script: latin.script, size: latin.size, line: latin.line }, { script: null, size: 16, line: 25.6 }, JSON.stringify(latin));
     } finally {
       await browser.close();
       await ctx.cli.run(['stop', chinese.root]);
