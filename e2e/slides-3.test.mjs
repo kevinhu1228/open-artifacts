@@ -446,10 +446,11 @@ describe('slides playback and output', { skip: skipFor('slides') || browserOff |
     const blocks = await page.evaluate(`(() => {
       window.opened.resizeTo?.(1800, 900);
       const field = ${field}, around = field.getBoundingClientRect();
+      const leftEdge = around.left + field.clientLeft, rightEdge = leftEdge + field.clientWidth;
       return [...field.children].map(block => {
         const { left, right, width } = block.getBoundingClientRect();
         const style = window.opened.getComputedStyle(block);
-        return { tag: block.tagName, width, most: parseFloat(style.maxWidth), off: Math.abs(left - around.left - (around.right - right)), room: around.width };
+        return { tag: block.tagName, width, most: parseFloat(style.maxWidth), off: Math.abs((left - leftEdge) - (rightEdge - right)), room: field.clientWidth };
       });
     })()`);
     assert.ok(blocks.some(({ tag }) => tag === 'UL'), JSON.stringify(blocks));
