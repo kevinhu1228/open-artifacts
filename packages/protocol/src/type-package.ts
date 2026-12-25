@@ -204,6 +204,14 @@ export function githubTypeSourceText(source: GithubTypeSource): string {
   return `github:${source.repo}${source.path ? `/${source.path}` : ''}${source.ref ? `#${source.ref}` : ''}`;
 }
 
+/** The browsable GitHub web URL for a {@link GithubTypeSource} (`https://github.com/owner/repo[/tree/<ref>/<path>]`). */
+export function githubTypeSourceUrl(source: GithubTypeSource): string {
+  const encodePath = (p: string): string => p.split('/').map(encodeURIComponent).join('/');
+  const base = `https://github.com/${source.repo}`;
+  if (source.path) return `${base}/tree/${encodePath(source.ref || 'HEAD')}/${encodePath(source.path)}`;
+  return base;
+}
+
 /** One entry of a package, or one file found in a folder to pack: its path relative to the type folder. */
 export interface PackageEntry {
   path: string;

@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, wri
 import { createServer, request, type Server } from 'node:http';
 import { dirname, join, relative, sep } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { LIBRARY_ROUTES, githubTypeSourceText, parseGithubTypeSource, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES, githubTypeSourceText, githubTypeSourceUrl, parseGithubTypeSource, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { zipBytes, zipEntries } from '@openartifactsai/server-sdk/zip';
 import { api, readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
@@ -280,6 +280,10 @@ describe('a folder of a GitHub repository', () => {
     assert.equal(parseGithubTypeSource('./weekly'), null);
     assert.equal(parseGithubTypeSource('https://example.com/weekly.zip'), null);
     assert.equal(githubTypeSourceText({ repo: 'jim/mono', path: 'types/weekly', ref: 'v2' }), 'github:jim/mono/types/weekly#v2');
+    assert.equal(githubTypeSourceUrl({ repo: 'jim/weekly' }), 'https://github.com/jim/weekly');
+    assert.equal(githubTypeSourceUrl({ repo: 'jim/mono', path: 'types/weekly', ref: 'v2' }), 'https://github.com/jim/mono/tree/v2/types/weekly');
+    assert.equal(githubTypeSourceUrl({ repo: 'jim/mono', path: 'types/weekly' }), 'https://github.com/jim/mono/tree/HEAD/types/weekly');
+    assert.equal(githubTypeSourceUrl({ repo: 'jim/mono', path: 'types/my kit', ref: 'release/v1' }), 'https://github.com/jim/mono/tree/release/v1/types/my%20kit');
   });
 
   test('installs at its newest commit (dotfiles left out), and update reads the newer one', async () => {

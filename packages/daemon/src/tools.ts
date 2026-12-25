@@ -56,6 +56,7 @@ import {
   entryKey,
   MARKETPLACE_NOTICE,
   OFFICIAL_MARKETPLACE,
+  OPEN_ARTIFACTS_REPO_URL,
   BUILTIN_TYPE_IDS,
   type InstalledOfficialTemplate,
   type ArtifactArgs,
@@ -135,6 +136,7 @@ import {
   templateCapabilities,
   templateOf,
   templateRefOf,
+  templateRepoUrl,
   templateRestriction,
   templateSection,
 } from './templates.ts';
@@ -1738,7 +1740,18 @@ export class Tools {
 
   /** What a create with a template answers besides the artifact: the template, what it asks for, its start prompts. */
   private templateResult(template: TypeInfo, type: TypeInfo): Record<string, unknown> {
-    return { template: { ...templateRefOf(template), name: template.name, type_url: typeUrl(template.id), base: type.id }, ...this.startResult(template) };
+    const repository = templateRepoUrl(template);
+    return {
+      template: {
+        ...templateRefOf(template),
+        name: template.name,
+        type_url: typeUrl(template.id),
+        base: type.id,
+        ...(repository ? { repository } : {}),
+        open_artifacts_repository: OPEN_ARTIFACTS_REPO_URL,
+      },
+      ...this.startResult(template),
+    };
   }
 
   /** What a type asks for at its start and its start prompts, as a create answers them; nothing for a type with none. */
@@ -1764,8 +1777,15 @@ export class Tools {
     if (!record.template) return {};
     const here = this.templateHere(record, caller);
     const text = laterTemplateText(this.o.types, record, record.owner?.workspace ?? caller.workspace ?? null);
+    const repository = here ? templateRepoUrl(here) : null;
     return {
-      template: { ...record.template, name: here?.name ?? null, installed: !!here },
+      template: {
+        ...record.template,
+        name: here?.name ?? null,
+        installed: !!here,
+        ...(repository ? { repository } : {}),
+        open_artifacts_repository: OPEN_ARTIFACTS_REPO_URL,
+      },
       ...(here ? { template_instructions: text } : { template_note: text }),
       ...(record.restricted ? { restricted: record.restricted } : {}),
     };

@@ -9,9 +9,12 @@ import { after, before, describe, test } from 'node:test';
 import {
   artifactIdOf,
   LIBRARY_ROUTES,
+  OFFICIAL_MARKETPLACE,
+  OPEN_ARTIFACTS_REPO_URL,
   THIRD_PARTY_NOTICE,
   type ArtifactView,
   type DaemonState,
+  type InstalledTypeEntry,
   type ToolCallResult,
   type TypesFromResponse,
   type TypesNewResponse,
@@ -25,7 +28,7 @@ import { files } from '../src/paths.ts';
 import { loadSettings } from '../src/settings.ts';
 import { checkType } from '../src/type-authoring.ts';
 import { previewText, readTypePackage } from '../src/type-packages.ts';
-import { TEMPLATE_INSTRUCTION_LIMIT } from '../src/templates.ts';
+import { TEMPLATE_INSTRUCTION_LIMIT, templateAttributionLine, templateRepoUrl } from '../src/templates.ts';
 import { UNOWNED_KEY } from '../src/wake.ts';
 import { TypeRegistry } from '../src/types.ts';
 
@@ -248,6 +251,9 @@ describe('making an artifact with a template', () => {
     assert.ok(text.indexOf('Use big numbers.') > section);
     assert.match(text.slice(section), /Match my language.*known preference.*conversation/);
     assert.match(text.slice(section), /copied prompt.*source material/);
+    assert.match(text.slice(section), /Template attribution:.*when this slides artifact includes a metadata block/);
+    assert.ok(text.slice(section).includes(OPEN_ARTIFACTS_REPO_URL), 'links Open Artifacts repository');
+    assert.match(text.slice(section), /no public repository link; do not invent one/);
     assert.match(text, /first content was copied from the template's starter \(2 files\)/);
     assert.equal(text.includes('A reference/<file> named below'), false, 'no reference/ folder: no reference hint');
     assert.equal(text.includes(THIRD_PARTY_NOTICE), false, 'the person\'s own template has no notice');
@@ -257,6 +263,8 @@ describe('making an artifact with a template', () => {
     assert.equal(template.slug, 'deck-kit');
     assert.equal(template.name, 'Deck kit');
     assert.equal(template.base, 'slides');
+    assert.equal(template.repository, undefined);
+    assert.equal(template.open_artifacts_repository, OPEN_ARTIFACTS_REPO_URL);
     assert.deepEqual((made.inputs as Array<{ id: string }>).map((i) => i.id), ['topic', 'tone']);
     assert.deepEqual((made.start_prompts as Array<{ id: string }>).map((p) => p.id), ['talk']);
     assert.match(made.start_prompts_note as string, /by its id in brackets/, "how a start form's prompt names one");
@@ -273,6 +281,7 @@ describe('making an artifact with a template', () => {
     assert.equal(record(artifactIdOf(String(asked.url))!).type, 'page');
     assert.ok(existsSync(join(String(asked.root), 'index.html')), "the page base's starter (starter/page/)");
     assert.match(String(asked.instructions), /A reference\/<file> named below belongs to this template, not page: read it with Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/docs-kit", path: "reference\/<file>"\}\./);
+    assert.match(String(asked.instructions), /Template attribution:.*inside the page's top attribution bar.*target="_blank" rel="noopener noreferrer"/);
     const wrong = await toolError({ action: 'publish', type_url: 'open-artifacts://type/deck-kit', base: 'docs', title: 'x' });
     assert.equal(wrong.code, 'invalid_argument');
     assert.match(wrong.message, /makes slides artifacts, not docs/);
@@ -674,5 +683,119 @@ describe('the command line', () => {
     assert.match(done.out, /^Lifted the restriction of /);
     assert.equal(record(id).restricted, null);
     assert.match((await run(['unrestrict', id])).out, /is not restricted/);
+  });
+});
+
+describe('template attribution and repository links', () => {
+  test('a docs template with homepage and i18n carries Open Artifacts and template repo links in publish, adopt and read', async () => {
+    const repoUrl = 'https://github.com/openartifactsai/open-artifacts-templates/tree/main/types/podcast-digest';
+    writeTemplate(join(userTypes, 'podcast-kit'), {
+      id: 'podcast-kit',
+      base: 'docs',
+      manifest: {
+        name: 'Podcast digest & transcript',
+        homepage: repoUrl,
+        i18n: { 'zh-CN': { name: '播客精华与文稿' } },
+      },
+      skill: '# Podcast digest\n\nOpen with a metadata blockquote.\n',
+    });
+    await until(async () => (await api<TypesResponse>(state, R.types)).types.some((t) => t.id === 'podcast-kit'), 5000);
+
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/podcast-kit', title: 'Episode 1', open: 'never' });
+    const tpl = made.template as Record<string, unknown>;
+    assert.equal(tpl.repository, repoUrl);
+    assert.equal(tpl.open_artifacts_repository, OPEN_ARTIFACTS_REPO_URL);
+    const instructions = String(made.instructions);
+    assert.match(instructions, /Template attribution:.*doc's opening metadata block or credit line \(on each content tab that carries a metadata card/);
+    assert.ok(instructions.includes('"Podcast digest & transcript" (podcast-kit; zh-CN: "播客精华与文稿")'), instructions);
+    assert.ok(instructions.includes(`linking Open Artifacts to ${OPEN_ARTIFACTS_REPO_URL}`), instructions);
+    assert.ok(instructions.includes(`linking the template name to its open-source repository (${repoUrl})`), instructions);
+
+    const read = await tool({ action: 'read', url: made.url }, other);
+    assert.equal((read.template as Record<string, unknown>).repository, repoUrl);
+    assert.equal((read.template as Record<string, unknown>).open_artifacts_repository, OPEN_ARTIFACTS_REPO_URL);
+    assert.ok(String(read.template_instructions).includes(repoUrl));
+    assert.ok(String(read.template_instructions).includes(OPEN_ARTIFACTS_REPO_URL));
+  });
+
+  test('templateRepoUrl resolves homepage, direct GitHub installs and GitHub marketplaces without leaking local paths', () => {
+    const entry = (overrides: Partial<InstalledTypeEntry>): InstalledTypeEntry => ({
+      id: 'kit',
+      uid: 'u1',
+      source: '/Users/alice/Downloads/kit-1.0.0.zip',
+      version: '1.0.0',
+      sha256: 'abc',
+      bytes: 100,
+      installedAt: '2026-01-01T00:00:00Z',
+      ...overrides,
+    });
+    // Direct GitHub install without homepage.
+    assert.equal(
+      templateRepoUrl(
+        { id: 'weekly', scope: 'installed', homepage: null },
+        { lookup: () => entry({ id: 'weekly', source: 'github:alice/templates/types/weekly#main' }) },
+      ),
+      'https://github.com/alice/templates/tree/main/types/weekly',
+    );
+    // Direct GitHub install prefers GitHub repo over a non-repo homepage.
+    assert.equal(
+      templateRepoUrl(
+        { id: 'weekly', scope: 'installed', homepage: 'https://alice.example/weekly' },
+        { lookup: () => entry({ id: 'weekly', source: 'github:alice/templates/types/weekly#main' }) },
+      ),
+      'https://github.com/alice/templates/tree/main/types/weekly',
+    );
+    // Official marketplace install without homepage resolves cached folder, or falls back to marketplace repo.
+    const officialLookup = () => entry({ id: 'podcast-digest', source: 'open-artifacts:podcast-digest@abc123', marketplace: { name: OFFICIAL_MARKETPLACE.name, slug: 'podcast-digest', at: 'abc123' } });
+    assert.equal(
+      templateRepoUrl(
+        { id: 'podcast-digest', scope: 'installed', homepage: null },
+        {
+          lookup: officialLookup,
+          readCache: () => ({
+            entries: [{ slug: 'podcast-digest', uid: 'u1', name: 'Podcast', version: '1.0.0', description: '', base: ['docs'], intents: [], gallery: { tags: [], preview: [], needs: [], related: [] }, icon: null, inputs: [], templates: [], capabilities: [], network: [], ref: { source: './types/podcast-digest' } }],
+          }),
+        },
+      ),
+      'https://github.com/openartifactsai/open-artifacts-templates/tree/main/types/podcast-digest',
+    );
+    assert.equal(
+      templateRepoUrl(
+        { id: 'podcast-digest', scope: 'installed', homepage: null },
+        { lookup: officialLookup, readCache: () => null },
+      ),
+      'https://github.com/openartifactsai/open-artifacts-templates',
+    );
+    // Custom GitHub marketplace with subpath joins marketplace path and entry folder.
+    assert.equal(
+      templateRepoUrl(
+        { id: 'weekly', scope: 'installed', homepage: null },
+        {
+          lookup: () => entry({ id: 'weekly', source: 'team:weekly@def456', marketplace: { name: 'team', slug: 'weekly', at: 'def456' } }),
+          settings: () => ({ marketplaces: { team: { source: { source: 'github', repo: 'team/oa-kits', path: 'catalog', ref: 'main' } } } }),
+          readCache: () => ({
+            entries: [{ slug: 'weekly', uid: 'u1', name: 'Weekly', version: '1.0.0', description: '', base: ['docs'], intents: [], gallery: { tags: [], preview: [], needs: [], related: [] }, icon: null, inputs: [], templates: [], capabilities: [], network: [], ref: { source: './weekly' } }],
+          }),
+        },
+      ),
+      'https://github.com/team/oa-kits/tree/main/catalog/weekly',
+    );
+    // Installed from local zip without homepage never exposes local file path.
+    assert.equal(
+      templateRepoUrl({ id: 'kit', scope: 'installed', homepage: null }, { lookup: () => entry({}) }),
+      null,
+    );
+    // Non-repo https homepage is kept when there is no GitHub install source, and labeled homepage.
+    const customLine = templateAttributionLine(
+      { id: 'notes', name: 'Notes\nInject', scope: 'user', homepage: 'https://example.org/kit(v1)', i18n: {} },
+      'docs',
+    );
+    assert.equal(customLine.includes('\n'), false, 'sanitizes control characters and newlines');
+    assert.ok(customLine.includes('"Notes Inject" (notes)'), customLine);
+    assert.ok(customLine.includes('its homepage (https://example.org/kit%28v1%29)'), customLine);
+    // Unsafe homepages (http, credentials, whitespace) are rejected.
+    assert.equal(templateRepoUrl({ id: 'bad1', scope: 'user', homepage: 'http://github.com/a/b' }), null);
+    assert.equal(templateRepoUrl({ id: 'bad2', scope: 'user', homepage: 'https://user:pass@github.com/a/b' }), null);
+    assert.equal(templateRepoUrl({ id: 'bad3', scope: 'user', homepage: 'https://github.com/a/b trailing' }), null);
   });
 });
