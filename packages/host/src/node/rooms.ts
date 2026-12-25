@@ -36,10 +36,10 @@ import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { createTypeServer, folderFiles, isTypeName, readArtifactTitle, TITLE_FROM, type HostedSystemSource, type TypeApiLike, type TypeServer, type TypeServerHosting } from '@openartifactsai/type-server';
 import { AccessCache, refKey, type AccessCacheOptions, type PrincipalRef } from '../core/authz/access.ts';
 import type { Catalog } from '../core/catalog/catalog.ts';
-import { MCP_HARNESS, MCP_PRESENT_MS } from '../core/mcp/oauth.ts';
 import type { HostEvents } from '../core/events.ts';
 import { httpError } from '../core/http.ts';
-import { deliverPageWake, queueDataRefresh, requestsPresence } from '../core/link/outbox.ts';
+import { deliverPageWake, queueDataRefresh } from '../core/link/outbox.ts';
+import { DEFAULT_AGENT_NAME, ownerPresence } from '../core/link/owner-agent.ts';
 import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenClaims, signPageToken, snapshotOf, verifyPageToken } from '../core/page-token.ts';
 import type { ArtifactRole, ArtifactRow, HostConfig, Principal } from '../core/types.ts';
 import { emitEvent, type Plugins } from '../core/plugins/index.ts';
@@ -56,8 +56,7 @@ export interface LinkPresence {
   online(userId: string): boolean;
 }
 
-/** The agent name pages show when the owner has never linked one. */
-export const DEFAULT_AGENT_NAME = 'Agent';
+export { DEFAULT_AGENT_NAME };
 
 export interface RoomsOptions {
   config: HostConfig;
@@ -345,21 +344,6 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     },
   };
 
-  /** The label of the owner's most recently used agent token, else {@link DEFAULT_AGENT_NAME}. */
-  const agentNameOf = async (userId: string): Promise<string> => {
-    const tokens = (await catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
-    tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
-    return tokens[0]?.label || DEFAULT_AGENT_NAME;
-  };
-
-  /** The owner's MCP token used most recently, when within {@link MCP_PRESENT_MS} and not revoked. */
-  const recentMcpToken = async (userId: string): Promise<{ label: string } | undefined> => {
-    const since = now().getTime() - MCP_PRESENT_MS;
-    const recent = (await catalog.listAgentTokens(userId)).filter((t) => t.harness === MCP_HARNESS && t.revokedAt === null && t.usedAt !== null && Date.parse(t.usedAt) >= since);
-    recent.sort((a, b) => (b.usedAt ?? '').localeCompare(a.usedAt ?? ''));
-    return recent[0];
-  };
-
   const typeApi: TypeApiLike = {
     async wake(id, body = {}): Promise<TypeApiWakeResult> {
       const artifact = await catalog.getArtifact(id);
@@ -369,25 +353,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     async presence(id): Promise<TypeApiPresence> {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) return { presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: DEFAULT_AGENT_NAME };
-      const online = linkPresence.online(artifact.ownerUser);
-      // Where what was sent from its pages stands, by request: the pages read it by the id their send answered.
-      const standing = await requestsPresence(catalog, id);
-      if (!online) {
-        // No Link, but an MCP client in recent use: its agent reads what is sent when it next calls (an MCP tool
-        // hands wakes over), as a local ChatGPT does: there, not woken while it idles.
-        const mcp = await recentMcpToken(artifact.ownerUser);
-        if (mcp) return { presence: 'offline', canSend: true, canSendSession: true, busy: false, agentName: mcp.label || DEFAULT_AGENT_NAME, wakesIdle: false, ...standing };
-      }
-      return {
-        ...standing,
-        presence: online ? 'online' : 'offline',
-        // A wake is always kept in the outbox; it reaches the agent at once only while its Link is connected.
-        canSend: true,
-        canSendSession: online,
-        busy: false,
-        agentName: await agentNameOf(artifact.ownerUser),
-        ...(online ? {} : { wakesIdle: false }),
-      };
+      return ownerPresence(catalog, artifact, linkPresence.online(artifact.ownerUser), now());
     },
     async touch(id, { author, paths, title: reported }) {
       folders.changed(id);
@@ -419,7 +385,14 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
   });
   const internalUrl = await typeServer.listen(0, '127.0.0.1');
   // Whoever wrote it (a page, a linked computer, the site's MCP): open artifacts with a copy synced automatically follow.
-  const unfollow = events.on('artifact-touched', ({ id }) => typeServer.systemChanged(id));
+  const following = [
+    events.on('artifact-touched', ({ id }) => typeServer.systemChanged(id)),
+    // The owner's computer said something new of who has these: their open pages say so now. A computer that comes or
+    // goes names none; the pages read that on the type server's timer.
+    events.on('agent-changed', ({ artifacts }) => {
+      for (const id of artifacts ?? []) typeServer.agentChanged(id);
+    }),
+  ];
 
   const frames: FrameEngine | null = options.frames
     ? createFrameEngine({
@@ -610,7 +583,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     internal,
 
     async stop() {
-      unfollow();
+      for (const unfollow of following) unfollow();
       await frames?.stop();
       await typeServer.stop();
     },

@@ -47,7 +47,7 @@
  */
 
 import { copyShellLink, frameDenied } from './actions.ts';
-import { closeTargetMenu, onAgentTarget, targetOffer } from './agent-target.ts';
+import { closeTargetMenu, onAgentTarget, targetOffer, waitingOf } from './agent-target.ts';
 import {
   BOARD_PAGE_FRAGMENT,
   DESIGN_PLACE_FRAGMENT,
@@ -62,6 +62,7 @@ import {
 } from '@openartifactsai/protocol';
 import type {
   AgentTargetOffer,
+  AgentWaiting,
   ChromeCommand,
   ChromeExportItem,
   ChromeExportState,
@@ -275,7 +276,7 @@ function sendChromeHello(): void {
   const host = useShell.getState().host;
   const theme = host?.theme ?? embedTheme;
   const sidebar = host?.sidebar ?? null;
-  const agentTarget = agentTargetOffer();
+  const { agentTarget, agentWaiting } = agentWords();
   toPage({
     openArtifacts: 'chrome_hello',
     draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign),
@@ -283,11 +284,18 @@ function sendChromeHello(): void {
     ...(theme ? { theme } : {}),
     ...(sidebar !== null ? { sidebar } : {}),
     ...(agentTarget ? { agentTarget } : {}),
+    ...(agentWaiting ? { agentWaiting } : {}),
   });
 }
 
 /** What the page's buttons say where the person chooses which session gets their comments; not in an embed. */
 const agentTargetOffer = (): AgentTargetOffer | null => (embedRelay || onBoardCard() ? null : targetOffer(useShell.getState()));
+
+/** What `chrome_hello` says of the agent: the choice, or on a site only what comments wait for. */
+function agentWords(): { agentTarget: AgentTargetOffer | null; agentWaiting: AgentWaiting | null } {
+  const agentTarget = agentTargetOffer();
+  return { agentTarget, agentWaiting: agentTarget || embedRelay || onBoardCard() ? null : waitingOf(useShell.getState()) };
+}
 
 /** Sends a chrome message to the page. */
 export function toPage(message: ShellToPage): void {
@@ -602,7 +610,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       clipboard?.data(message.id, message.items, message.error);
       break;
     case 'agent_target':
-      onAgentTarget(message, toPage, agentTargetOffer() !== null);
+      onAgentTarget(message, toPage, agentTargetOffer() !== null, Object.values(agentWords()).some(Boolean));
       break;
     case 'files_changed_ok':
       if (filesTimer) clearTimeout(filesTimer);
@@ -926,10 +934,10 @@ export function startBridge(): () => void {
     if (state.pageReady !== previous.pageReady || pageBehindDialog(state) !== pageBehindDialog(previous)) overlays.relayout();
   });
   // Who has the artifact, for the page's button that hands it on: said again as it changes.
-  let offered = JSON.stringify(agentTargetOffer());
+  let offered = JSON.stringify(agentWords());
   const stopOffer = useShell.subscribe((state, previous) => {
     if (state.artifact === previous.artifact && state.boot === previous.boot && state.host === previous.host) return;
-    const now = JSON.stringify(agentTargetOffer());
+    const now = JSON.stringify(agentWords());
     if (now === offered) return;
     offered = now;
     sendChromeHello();

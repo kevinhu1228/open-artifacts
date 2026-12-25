@@ -228,6 +228,17 @@ export class AppLinks {
     return named ? ((await this.#offered()).find((link) => link.harness === named.harness && link.id === named.link) ?? null) : null;
   }
 
+  /**
+   * The link to open a new session with, while an app for it is here: the first of `harness`'s; with no harness, the
+   * first of an app that has Open Artifacts as far as can be told. `connected` as in {@link starters}.
+   */
+  async first(harness: string | null, connected: ReadonlySet<string> = new Set()): Promise<OfferedLink | null> {
+    const links = await this.#offered();
+    if (harness) return links.find((link) => link.harness === harness) ?? null;
+    const ready = this.#options.ready ?? hasOpenArtifacts;
+    return links.find((link) => connected.has(link.harness) || ready(link.harness) === true) ?? null;
+  }
+
   /** The longest message `link` takes, characters. */
   static maxChars(link: HarnessLink): number {
     return link.maxChars ?? HARNESS_LINK_MAX_CHARS;

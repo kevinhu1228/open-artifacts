@@ -262,7 +262,9 @@ export interface ArtifactView {
    * session's title in its app, the model it works with and its reasoning effort, as its profile's `sessionInfo` reads
    * them from the app's own records on this computer (`SessionInfo`); each left out when not known. `openable`: the
    * daemon can jump to this session (`session`) or bring its app to the front (`app`) on this computer
-   * (`artifacts.open_session`). Left out by older daemons and for remote viewers.
+   * (`artifacts.open_session`). Left out by older daemons and for remote viewers. `wakesIdle: false`: what is sent now
+   * starts no turn (nothing of the session listens, and no nudge reaches it): it goes with the next message the person
+   * writes there.
    */
   owner:
     | (SessionRef & {
@@ -276,6 +278,7 @@ export interface ArtifactView {
         effort?: string;
         working?: boolean;
         wakes?: boolean;
+        wakesIdle?: false;
         openable?: 'session' | 'app';
       })
     | null;
@@ -361,6 +364,7 @@ export interface ArtifactView {
  * What a cloud host says of the artifact owner's agent: whether what is asked from the page reaches it now.
  *
  * - `online`: a computer the owner linked (`open-artifacts remote add`) is connected now: it gets a request at once.
+ *   Whether that starts a turn is `wakesIdle` and `unowned`, when the computer said so of this artifact.
  * - `offline`: the owner linked a computer, and it is not connected: a request waits until it is.
  * - `mcp`: no computer connected, but an MCP client of the owner's used the site lately: its agent sees a request
  *   the next time it works on the artifact.
@@ -368,8 +372,19 @@ export interface ArtifactView {
  */
 export interface CloudAgentView {
   state: 'online' | 'offline' | 'mcp' | 'none';
-  /** The agent's name as the owner labelled it (a linked computer's, an MCP client's), else a generic one. */
+  /**
+   * The agent's name: what the linked computer calls the one that has this artifact, else as the owner labelled the
+   * computer or the MCP client, else a generic one.
+   */
   name: string;
+  /** `online`, and the session that has the artifact is not listening: it gets a request on its next turn. */
+  wakesIdle?: false;
+  /** `online`, and no session on that computer has the artifact: a request waits until the owner hands it to one. */
+  unowned?: true;
+  /** With `wakesIdle: false`, to the owner only: `artifacts.open_session` opens that session on their computer. */
+  opens?: true;
+  /** With `wakesIdle: false` or `unowned`, to the owner only: the app `artifacts.open_session` with `fresh` opens there. */
+  newIn?: string;
 }
 
 /**
@@ -738,9 +753,17 @@ export interface StartSessionResult {
 /**
  * `POST /api/open-artifacts.artifacts.open_session`: opens the artifact's owner session (or brings its app to the
  * front) on this computer. The person's call only, on this computer, never from inside an agent's session.
+ *
+ * On a cloud host it is the owner's call: the host asks their computer to, while it is connected and said that it can
+ * ({@link CloudAgentView} `opens`, `newIn`), and answers `opened` once it asked.
  */
 export interface OpenSessionRequest {
   id: string;
+  /**
+   * On a cloud host: not the session that has the artifact, but an app with a new one, its first message filled in for
+   * the person to send. On this computer `artifacts.start` does that.
+   */
+  fresh?: boolean;
 }
 
 /** {@link OpenSessionRequest}'s answer: how it opened (`session`: directly to that conversation; `app`: activated the app). */

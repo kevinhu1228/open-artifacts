@@ -41,6 +41,7 @@ import {
   type LinkTypeImportResult,
   type LinkTypesResult,
   type LinkTypeUnpublishResult,
+  type LinkAgentState,
   type LinkRequestState,
   type LinkWrite,
   type RemoteErrorCode,
@@ -719,6 +720,11 @@ export class LinkClient {
     await this.json<unknown>(LINK_ROUTES.requests, { method: 'POST', json: { states } });
   }
 
+  /** `link.agents`: who has these artifacts here and whether they can be woken, on a host whose `hello` says `features.agents`. */
+  async agents(agents: LinkAgentState[]): Promise<void> {
+    await this.json<unknown>(LINK_ROUTES.agents, { method: 'POST', json: { agents } });
+  }
+
   async call(id: string, action: string, args: unknown): Promise<unknown> {
     const names = namesOfHost(this.host);
     // A host from before the rename knows the reserved actions as `open-artifact.*`; a host not known yet is asked
@@ -824,6 +830,6 @@ export function parseLinkEvent(message: SseMessage): LinkEvent | null {
   if (!value || typeof value !== 'object') return null;
   const event = value as Partial<LinkEvent>;
   const id = typeof event.id === 'string' ? event.id : message.id;
-  if (!id || typeof event.artifact !== 'string' || (event.type !== 'wake' && event.type !== 'files' && event.type !== 'artifact' && event.type !== 'data-refresh')) return null;
+  if (!id || typeof event.artifact !== 'string' || (event.type !== 'wake' && event.type !== 'files' && event.type !== 'artifact' && event.type !== 'data-refresh' && event.type !== 'agent-session')) return null;
   return { ...event, id } as LinkEvent;
 }

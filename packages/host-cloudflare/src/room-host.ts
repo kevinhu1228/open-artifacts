@@ -51,15 +51,14 @@ import {
   pageOriginOf,
   pageEmbedTarget,
   httpError,
-  MCP_HARNESS,
-  MCP_PRESENT_MS,
+  DEFAULT_AGENT_NAME,
   artifactRef,
   emitEvent,
   findArtifactsFor,
   deliverPageWake,
   queueDataRefresh,
   siteMakesMedia,
-  requestsPresence,
+  ownerPresence,
   mayAsk,
   mayExport,
   refKey,
@@ -87,8 +86,7 @@ export const ACCESS_MAX_AGE_MS = 2_000;
 export const PRESENCE_MS = 3_000;
 /** How long an artifact's owner name is kept before it is read again, ms (as the Node host). */
 export const OWNER_NAME_MS = 10_000;
-/** The agent name pages show when the owner has never linked one. */
-export const DEFAULT_AGENT_NAME = 'Agent';
+export { DEFAULT_AGENT_NAME };
 /**
  * How often, at most, a room with pages connected checks on its own whether the artifact's access moved (its
  * `grants_version` or trash state), ms: on the next request or call after this long, before it is answered. The
@@ -219,17 +217,6 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     return online;
   };
 
-  const agentNameOf = async (userId: string): Promise<string> => {
-    const tokens = (await catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
-    tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
-    return tokens[0]?.label || DEFAULT_AGENT_NAME;
-  };
-  const recentMcpToken = async (userId: string): Promise<{ label: string } | undefined> => {
-    const since = now().getTime() - MCP_PRESENT_MS;
-    const recent = (await catalog.listAgentTokens(userId)).filter((t) => t.harness === MCP_HARNESS && t.revokedAt === null && t.usedAt !== null && Date.parse(t.usedAt) >= since);
-    recent.sort((a, b) => (b.usedAt ?? '').localeCompare(a.usedAt ?? ''));
-    return recent[0];
-  };
   const contentTitle = async (artifact: ArtifactRow, paths: string[]): Promise<string | undefined> => {
     const field = isTypeName(artifact.type) ? TITLE_FROM[artifact.type].split('#')[0] : artifact.type === PAGE_TYPE ? 'index.html' : undefined;
     if (field && paths.length && !paths.includes(field)) return undefined;
@@ -255,21 +242,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     async presence(id): Promise<TypeApiPresence> {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) return { presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: DEFAULT_AGENT_NAME };
-      const online = await isOnline(artifact.ownerUser, id);
-      const standing = await requestsPresence(catalog, id);
-      if (!online) {
-        const mcp = await recentMcpToken(artifact.ownerUser);
-        if (mcp) return { presence: 'offline', canSend: true, canSendSession: true, busy: false, agentName: mcp.label || DEFAULT_AGENT_NAME, wakesIdle: false, ...standing };
-      }
-      return {
-        ...standing,
-        presence: online ? 'online' : 'offline',
-        canSend: true,
-        canSendSession: online,
-        busy: false,
-        agentName: await agentNameOf(artifact.ownerUser),
-        ...(online ? {} : { wakesIdle: false }),
-      };
+      return ownerPresence(catalog, artifact, await isOnline(artifact.ownerUser, id), now());
     },
     async touch(id, { author, paths, title: reported }) {
       const artifact = await catalog.getArtifact(id);

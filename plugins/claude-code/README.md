@@ -181,8 +181,16 @@ terminal, in `claude -p`, in the IDE extensions and in a session that owns no ar
 reach Claude while it works and with your next message.
 
 **The page says which it is.** Under a comment you sent, "Waiting for the agent" means that Claude works or that the
-session's monitor or background hook listens. When nothing of the session listens (the cases above), it says "Claude gets
-this on its next turn: send it a message to start one": write anything in the session, and the comment comes with it.
+session's monitor or background hook listens. When nothing of the session listens (the cases above, and every session
+Claude Desktop closed when it quit or updated itself), it says "Claude isn’t listening now", with the ways to go on:
+
+- **Open its session** opens the session in Claude Desktop (`claude://resume`). Send any message there, such as
+  "continue", and Claude gets the comment too. A session that runs in a terminal is not opened: write to it there.
+- **Hand to another session** lists the other sessions and apps. A new one in Claude Desktop opens with the message
+  filled in; press Return and it takes the artifact over, with the comments that wait.
+
+On a site, the artifact's owner has **Open its session on your computer** and **New session in Claude Desktop** instead.
+They open on the computer that published the artifact, while it is connected.
 
 **`/goal` and apps that wait for a session to finish.** While the monitor runs, Claude Code counts it as background
 work: `/goal` keeps deferring its check, and an app that waits until no background task runs (an Orca automation, for

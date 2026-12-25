@@ -19,15 +19,15 @@
  * artifact there with what is in the box (`move`). So a request is never stuck with a session that is gone.
  */
 
-import { Copy, ImageIcon, Send, X } from 'lucide-react';
+import { Copy, ExternalLink, ImageIcon, Plus, Send, X } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { MAX_ASK_BYTES, utf8Bytes } from '@openartifactsai/protocol';
 import { Button, IconButton, isComposingKey, typeLineBreakOnAltEnter } from '@openartifactsai/ui';
 import { OwnerBadge } from '../../components/OwnerBadge.tsx';
 import { ago, copyText } from '../../lib/format.ts';
-import { cloudAskLine } from '../../lib/cloud.ts';
+import { cloudAskLine, cloudGoOn } from '../../lib/cloud.ts';
 import { t, type MessageKey } from '../../lib/i18n.ts';
-import { ask, showAsk, type SentImages } from '../actions.ts';
+import { ask, openOnComputer, showAsk, type SentImages } from '../actions.ts';
 import { askImagesHold, pasteHasWords } from '../ask-images.ts';
 import { openExternal } from '../bridge.ts';
 import { useAgentName, useCloudAgent, useOwner, useOwnerState, useRole } from '../hooks.ts';
@@ -156,6 +156,35 @@ function useStateLines(agent: string, handsOver: boolean): { state: string; note
   if (status === 'working') return { state: t('working', { agent }), note: t('ownerNote', { harness }) };
   if (owner.live || owner.wakes) return { state: t('agentIdle', { agent }), note: t('ownerNote', { harness }) };
   return { state: t('sessionOffline'), note: t('offlineNote', { agent, harness }) };
+}
+
+/** On a site, to the artifact's owner: opens the session that does not listen, or a new one, on their computer. */
+function GoOnThere() {
+  const agent = useCloudAgent();
+  const ways = cloudGoOn(agent, useRole() === 'owner');
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!agent || !ways) return null;
+  return (
+    <div data-testid="go-on-there" className="mb-3.5">
+      <div className="flex flex-wrap gap-2">
+        {ways.opens ? (
+          <Button size="sm" variant="secondary" data-go-on="session" icon={<ExternalLink className="size-3" />} onClick={() => void openOnComputer(agent.name, false).then(setFailed)}>
+            {t('goOnOpen')}
+          </Button>
+        ) : null}
+        {ways.newIn ? (
+          <Button size="sm" variant="secondary" data-go-on="fresh" icon={<Plus className="size-3" />} onClick={() => void openOnComputer(ways.newIn!, true).then(setFailed)}>
+            {t('goOnFresh', { app: ways.newIn })}
+          </Button>
+        ) : null}
+      </div>
+      {failed ? (
+        <p role="alert" className="mb-0 mt-1.5 text-xs text-danger">
+          {failed}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 /** An artifact no session owns, with nobody to hand it to now: the prompt that has a session take it over. */
@@ -345,7 +374,7 @@ function OpenAskPane({ text, setText, draft, images, clearSent }: {
             {startedHere || (note && !handedTo) ? <p className="mb-3.5 mt-0 text-xs text-fg-muted">{startedHere ? t('startedHere') : note}</p> : <div className="mb-3.5" />}
           </>
         )}
-        {cloudAgent ? null : <OwnerSessionCard />}
+        {cloudAgent ? <GoOnThere /> : <OwnerSessionCard />}
         {cloudAgent ? null : <StartRequestCard handed={!!handedTo} />}
         {assignable && choices && !handsOver && !startedHere && !boot.empty ? <TakeOverPrompt choices={choices} /> : null}
         <ol ref={log} className="m-0 flex list-none flex-col gap-2.5 p-0">

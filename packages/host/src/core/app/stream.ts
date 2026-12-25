@@ -130,11 +130,13 @@ export class LibraryFeed {
       // Where a request sent from the artifact stands on its owner's computer: the Ask pane follows its own by id.
       ctx.events.on('request-state', ({ id, request, kind, state }) => this.#offer(id, { type: 'request/state', artifactId: id, id: request, kind, state })),
       // The owner's computer came or went: their artifacts this connection knows change (their `agent`, the Ask pane's
-      // words). Said only of artifacts it may see, so nobody else learns when someone is online.
-      ctx.events.on('agent-changed', ({ userId }) => {
-        if (!known.size) return;
+      // words), or only the named ones when it said something new of who has them. Said only of artifacts it may see, so
+      // nobody else learns when someone is online.
+      ctx.events.on('agent-changed', ({ userId, artifacts }) => {
+        const ids = artifacts ? artifacts.filter((id) => known.has(id)) : [...known];
+        if (!ids.length) return;
         const work = ctx.catalog
-          .getArtifacts([...known])
+          .getArtifacts(ids)
           .then((rows) => {
             for (const [id, row] of rows) if (row.ownerUser === userId) this.#offer(id, { type: 'artifacts/changed', id });
           })

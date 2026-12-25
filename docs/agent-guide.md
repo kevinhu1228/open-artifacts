@@ -350,7 +350,8 @@ Comments sent from the page arrive prefixed with `[Artifact comment sent to agen
 An idle Claude Code session starts a turn by itself when comments arrive: in the terminal once it has used the skill (a
 monitor), in the Claude desktop app once it owns an artifact (a background hook). They go to the session that owns the
 artifact, even when another session changed it last. While neither listens for the session (an IDE extension, a session
-the app has closed), the page tells the person that you get the comment on your next turn and to send you a message.
+the app has closed), the page tells the person that you are not listening and to send you a message, and offers to open
+your session or hand the artifact to another one. A message as short as "continue" may then come with comments: handle them.
 
 In Codex, approve the plugin's hooks in `/hooks` after installation and each update. On Windows, Codex supplies
 `PLUGIN_ROOT` to the hooks automatically in both PowerShell and `cmd.exe`.

@@ -48,6 +48,8 @@ import {
   LOCAL_SITE,
   SHARE_ROLES_WIDEST_FIRST,
   OpenArtifactsError,
+  LINK_AGENT_NAME_MAX,
+  type LinkAgentState,
   LINK_STARTER_PREFIX,
   PROFILE_STARTER_PREFIX,
   SHELL_FRAME_NAME,
@@ -208,7 +210,7 @@ import { nudgeableSession, nudgeReady, nudgeSession } from './nudge.ts';
 import { antigravitySubagent, sessionModelInfo } from './session-info.ts';
 import { sessionInfoOf, startOf } from './harness-profiles.ts';
 import { profileSessionModels, profileStarterHarness, profileStarters, startProfileSession } from './session-starter.ts';
-import { AppLinks, linkMessage } from './app-links.ts';
+import { AppLinks, linkMessage, type OfferedLink } from './app-links.ts';
 import { SessionOpener } from './session-open.ts';
 import { HostStarters, hostStarterOf } from './host-starters.ts';
 import { openPageInOrca } from './orca-open.ts';
@@ -1180,6 +1182,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       stage: (id, request) => this.wake.stage(id, request),
       fromSite: (id, items, name) => this.requests.from(id, items, name),
       sentFrom: (name) => this.requests.sentFrom(name),
+      agentOf: (record) => this.agentForSite(record),
+      openAgent: (record, fresh, name) => this.openForSite(record, fresh, name),
       archive: (record) => this.archiveBytes(record),
       browse,
       log,
@@ -1985,6 +1989,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     for (const res of this.eventClients) res.write(line);
     this.harnesses?.broadcast(event);
     if (this.typeEventClients.size) this.typeEvent(event);
+    // Who has a published artifact, or whether that session works, may be another now: its site is told.
+    if (event.type === 'harness/changed' || event.type === 'artifacts/changed') this.link?.agentsChanged();
   }
 
   // ---- requests ----------------------------------------------------------------------------------------------------
@@ -2161,11 +2167,26 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     if (body.model || body.effort) {
       throw new OpenArtifactsError('invalid_argument', `${link.title} is opened by a link, which does not take a model.`, { fix: 'Leave model and effort out: the person picks them in the app.' });
     }
-    const view = this.artifactView(record, req);
-    const typed = body.text === undefined || body.text === null ? '' : askRequestText(body.text);
-    const attachments = askAttachments(record.root, body.attachments);
+    const next = await this.openWithPrompt(record, link, {
+      typed: body.text === undefined || body.text === null ? '' : askRequestText(body.text),
+      attachments: askAttachments(record.root, body.attachments),
+      release: body.release === true,
+      by: this.askedBy(req, LIBRARY_ROUTES.start),
+      req,
+    });
+    return { artifact: this.artifactView(next, req), started: false, opened: true };
+  }
+
+  /** Opens `link` with what hands `record` to a new session filled in; returns the record, which now waits for it. */
+  private async openWithPrompt(
+    record: ArtifactRecord,
+    link: OfferedLink,
+    options: { typed?: string; attachments?: ReturnType<typeof askAttachments>; release?: boolean; by: string; req?: IncomingMessage },
+  ): Promise<ArtifactRecord> {
+    const { typed = '', attachments = [], release = false, by } = options;
+    const id = `${LINK_STARTER_PREFIX}${link.harness}:${link.id}`;
+    const view = this.artifactView(record, options.req);
     const waits = !record.owner && !!waitingStartRequest(this.inbox, record.id);
-    const release = body.release === true;
     const prompt = waits ? startedTakeOverPrompt(record, view.typeTitle) : handOverPrompt(record, view.typeTitle, this.bootOf(record).empty);
     const takeOver = release ? `${prompt} ${COMMENT_FOLLOWS}` : prompt;
     const had = sessionKeyOf(record.owner);
@@ -2182,12 +2203,51 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       throw new OpenArtifactsError('unavailable', `${link.title} could not be opened.`, { fix: 'Copy the prompt from the artifact\'s page and paste it into the app.', status: 502 });
     }
     markAskAttachmentsSent(attachments);
-    this.log(`audit: opened ${link.title} (${id}) with the prompt for ${record.id} filled in, asked by ${this.askedBy(req, LIBRARY_ROUTES.start)}`);
+    this.log(`audit: opened ${link.title} (${id}) with the prompt for ${record.id} filled in, asked by ${by}`);
     // Meanwhile a session may have taken it: then nobody is waited for.
     const now = this.store.require(record.id);
     const handedTo: HandedTo = { id, title: link.title, at: new Date().toISOString() };
-    const next = release ? this.released(now, had, handedTo) : now.owner ? now : this.store.update(record.id, { handedTo: { ...handedTo, ...(now.handedTo?.from ? { from: now.handedTo.from } : {}) }, updatedAt: now.updatedAt });
-    return { artifact: this.artifactView(next, req), started: false, opened: true };
+    return release ? this.released(now, had, handedTo) : now.owner ? now : this.store.update(record.id, { handedTo: { ...handedTo, ...(now.handedTo?.from ? { from: now.handedTo.from } : {}) }, updatedAt: now.updatedAt });
+  }
+
+  /**
+   * What a published artifact's site is told of its agent (`link.agents`): its name, whether what is sent starts a turn,
+   * and, when it does not, what this computer can open for the person to go on. No more of the session than that.
+   */
+  private async agentForSite(record: ArtifactRecord): Promise<Omit<LinkAgentState, 'artifact'>> {
+    const line = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, LINK_AGENT_NAME_MAX).trim();
+    const { owner } = record;
+    const said = { name: line(this.agentNameOf(record)) || 'Agent', wakesIdle: !!owner && this.wakesOwner(owner), ...(owner ? {} : { unowned: true }) };
+    if (said.wakesIdle) return said;
+    const [opens, fresh] = await Promise.all([owner ? this.sessionOpener.warm(owner) : null, this.newSessionLink(record)]);
+    return { ...said, ...(opens === 'session' ? { opens: true } : {}), ...(fresh && line(fresh.title) ? { newIn: line(fresh.title) } : {}) };
+  }
+
+  /** The app a new session for `record` opens in when the person does not pick one: the one its session is in, else the one it was handed to. */
+  private async newSessionLink(record: ArtifactRecord): Promise<OfferedLink | null> {
+    if (record.owner) return this.appLinks.first(record.owner.harness);
+    const handed = record.handedTo?.id;
+    return (handed ? await this.appLinks.find(handed) : null) ?? this.appLinks.first(null, new Set(this.harnesses.info().sessions.map((s) => s.harness)));
+  }
+
+  /**
+   * The owner pressed a button on the artifact's page on the site `name`: opens the session that has it in its app, or
+   * an app with a new one, whose message they send there. Which app and which session is decided here, from this
+   * computer's own records and the apps' profiles; the site says only which of the two. The artifact keeps its session
+   * until the new one takes it over, which hands that one what waits.
+   */
+  private async openForSite(record: ArtifactRecord, fresh: boolean, name: string): Promise<void> {
+    const by = `the owner on the site ${name}`;
+    if (fresh) {
+      const link = await this.newSessionLink(record);
+      if (!link) throw new OpenArtifactsError('unavailable', 'no app here opens with a new session.');
+      await this.openWithPrompt(record, link, { by });
+      return;
+    }
+    if (!record.owner) throw new OpenArtifactsError('conflict', 'no session has it.');
+    const out = await this.sessionOpener.open(record.owner);
+    if (!out.opened) throw new OpenArtifactsError('unavailable', out.reason);
+    this.log(`audit: opened ${out.mode} for ${record.id} (${sessionKeyOf(record.owner) ?? record.owner.harness}), asked by ${by}`);
   }
 
   /**
@@ -2996,6 +3056,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
             ...(info.effort ? { effort: info.effort } : {}),
             working: this.harnesses.workingOn(record.owner, record.id),
             ...(wakes ? { wakes: true } : {}),
+            ...(this.wakesOwner(record.owner) ? {} : { wakesIdle: false as const }),
             ...(openable ? { openable } : {}),
           }
         : null,
@@ -4041,10 +4102,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return false;
   }
 
-  /** A session began or stopped to listen for its messages: the open pages of its artifacts say so. */
+  /** A session began or stopped to listen for its messages: the open pages of its artifacts and their Shell say so, a site's too. */
   private listeningChanged(): void {
     // Closing ends the monitors' streams after the type servers' own.
-    if (!this.closed && this.typeEventClients.size) this.typeEvent({ type: 'harness/changed' });
+    if (this.closed) return;
+    const event: LibraryEvent = { type: 'harness/changed' };
+    for (const res of this.eventClients) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    if (this.typeEventClients.size) this.typeEvent(event);
+    this.link?.agentsChanged();
   }
 
   private typeEvent(event: LibraryEvent): void {

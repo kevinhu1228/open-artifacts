@@ -26,6 +26,7 @@
   ],
   "hookDialect": "claude-code",
   "sessionInfo": "claude-code",
+  "openSession": { "url": "claude://resume?session=${session}" },
   "link": [
     {
       "id": "desktop",

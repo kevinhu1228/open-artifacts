@@ -119,6 +119,15 @@ describe('which apps are offered', () => {
     assert.equal(asked, 2);
   });
 
+  test('the first to open a new session in: the harness\'s own, else one that has Open Artifacts', async () => {
+    const links = (ready: (name: string) => boolean | null) => new AppLinks({ ...two, ready, env: {}, handled: async (schemes) => new Set(schemes.filter((s) => s !== 'claude-cli')) });
+    assert.equal((await links(() => null).first('codex'))?.title, 'Codex');
+    assert.equal(await links(() => true).first('cursor'), null, 'not another app for a session that has one');
+    assert.equal((await links((name) => name === 'codex').first(null))?.title, 'Codex');
+    assert.equal(await links(() => null).first(null), null, 'an app that may lack it is not picked for the person');
+    assert.equal((await links(() => null).first(null, new Set(['claude-code'])))?.title, 'Claude Desktop', 'but one with a session here has it');
+  });
+
   test('a slow or failing look-up leaves them out and does not hold the answer', async () => {
     let answer: (found: Set<string>) => void = () => undefined;
     const slow = new AppLinks({ ...two, env: {}, handled: () => new Promise((done) => { answer = done; }) });

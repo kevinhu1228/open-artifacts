@@ -432,6 +432,20 @@ export async function openOwnerSession(): Promise<boolean> {
   }
 }
 
+/**
+ * On a cloud host: has the owner's computer open the session of the artifact, or with `fresh` an app with a new one.
+ * Returns why it did not ask, in the person's language; `null` once it did. The computer may be another one than this.
+ */
+export async function openOnComputer(app: string, fresh: boolean): Promise<string | null> {
+  try {
+    await api.openSession(bootOf().id, fresh);
+    toast.add({ title: t('goOnOpening', { app }), description: t(fresh ? 'goOnThenReturn' : 'goOnThenSay') });
+    return null;
+  } catch (error) {
+    return t('couldNotOpenThere', { app, error: errorText(error) });
+  }
+}
+
 /** Asks the host to start a session with this prompt. */
 export function newSession(prompt: string): void {
   toHost({ openArtifacts: 'new_session', prompt, artifact: bootOf().url });

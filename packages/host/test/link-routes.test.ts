@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { LINK_API_PREFIX, type LinkArtifact, type LinkArtifactsResult, type LinkFilesResult, type LinkHello, type LinkManifest } from '@openartifactsai/protocol';
 import { archiveEntries } from '@openartifactsai/type-server';
+import { LinkDelivery } from '../src/core/link/delivery.ts';
+import { linkEventOf, queueAgentSession } from '../src/core/link/outbox.ts';
 import { b64, makeLinkHost } from './link-fixture.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -34,6 +36,7 @@ test('every Link route wants a Link token, and reaches only the token user\'s ow
     { path: url('unpublish'), method: 'POST', body: { id: mine.id } },
     { path: url('ack'), method: 'POST', body: { ids: [] } },
     { path: url('requests'), method: 'POST', body: { states: [] } },
+    { path: url('agents'), method: 'POST', body: { agents: [] } },
     { path: url('events'), method: 'GET' },
   ];
   for (const route of routes) {
@@ -405,6 +408,68 @@ test('requests: the computer reports where requests stand; only its person\'s ow
   assert.equal((await host.call('requests', token.access, {})).status, 400);
 });
 
+// 2026-12-25: a comment on a published artifact said "Waiting for the agent" for good, though the session it belongs to
+// had been closed: the site took a connected computer for a session that listens.
+test('agents: the computer says which agent has each artifact and what it can open; only its person\'s own, only news', async (t) => {
+  const host = await makeLinkHost();
+  t.after(() => host.close());
+  const { user: ada } = await host.person('Ada');
+  const { user: bob } = await host.person('Bob');
+  const token = await host.token(ada);
+  const mine = await host.artifact(ada);
+  const other = await host.artifact(ada);
+  const bobs = await host.artifact(bob);
+  assert.equal(await host.catalog.agentOf(mine.id), undefined, 'an older computer says nothing');
+
+  const asleep = { artifact: mine.id, name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' };
+  const say = (...agents: unknown[]): Promise<Response> => host.call('agents', token.access, { agents });
+  assert.equal((await say(asleep, { artifact: other.id, name: 'Codex', wakesIdle: true }, { artifact: bobs.id, name: 'Claude', wakesIdle: false })).status, 200);
+  assert.deepEqual(await host.catalog.agentOf(mine.id), { name: 'Claude', wakesIdle: false, unowned: false, opens: true, newIn: 'Claude Desktop' });
+  assert.deepEqual(await host.catalog.agentOf(other.id), { name: 'Codex', wakesIdle: true, unowned: false, opens: false, newIn: null });
+  assert.equal(await host.catalog.agentOf(bobs.id), undefined, 'another person\'s is left alone');
+  assert.deepEqual(host.heard['agent-changed'].map((e) => [e.userId, [...(e.artifacts ?? [])].sort()]), [[ada.id, [mine.id, other.id].sort()]]);
+
+  // All of them again, as after each connection: only what is new is told on.
+  assert.equal((await say({ ...asleep, wakesIdle: true, opens: undefined, newIn: undefined }, { artifact: other.id, name: 'Codex', wakesIdle: true })).status, 200);
+  assert.deepEqual(host.heard['agent-changed'].slice(1), [{ userId: ada.id, artifacts: [mine.id] }]);
+  assert.equal((await say({ ...asleep, wakesIdle: true, opens: undefined, newIn: undefined })).status, 200);
+  assert.equal(host.heard['agent-changed'].length, 2, 'nothing new, nobody told');
+
+  for (const bad of [{ artifact: 'nope' }, { name: '' }, { name: 'x'.repeat(81) }, { name: 3 }, { wakesIdle: 'no' }, { unowned: 1 }, { opens: 'yes' }, { newIn: '' }, { newIn: 'x'.repeat(81) }])
+    assert.equal((await say({ ...asleep, ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal((await host.call('agents', token.access, {})).status, 400);
+  assert.equal((await say({ ...asleep, name: ' Claude\n\u0007 Code ' })).status, 200);
+  assert.equal((await host.catalog.agentOf(mine.id))?.name, 'Claude Code', 'one plain line');
+
+  await host.catalog.deleteArtifact(mine.id);
+  assert.equal(await host.catalog.agentOf(mine.id), undefined);
+});
+
+test('agent-session: sent as an event at once, and not to a computer that comes a minute later', async (t) => {
+  const host = await makeLinkHost();
+  t.after(() => host.close());
+  const { user: ada } = await host.person('Ada');
+  const mine = await host.artifact(ada);
+  const { id, ownerUser } = { id: mine.id, ownerUser: ada.id };
+  const queue = (fresh: boolean, online = true): Promise<void> => queueAgentSession(host.catalog, { id, ownerUser }, fresh, online);
+  await assert.rejects(queue(false), { code: 'conflict' }, 'the computer never said it can');
+  await host.catalog.reportAgents(ada.id, [{ artifactId: id, name: 'Claude', wakesIdle: false, unowned: false, opens: true, newIn: null }]);
+  await assert.rejects(queue(false, false), { code: 'conflict' }, 'the computer is away');
+  await assert.rejects(queue(true), { code: 'conflict' }, 'no app opens with a new session there');
+  await queue(false);
+  const [row] = await host.catalog.listOutbox(ada.id);
+  assert.deepEqual(linkEventOf(row!), { id: String(row!.id), type: 'agent-session', artifact: id });
+
+  const sent: unknown[] = [];
+  const pump = (now: Date): Promise<void> => new LinkDelivery({ catalog: host.catalog, userId: ada.id, cursor: 0, send: (event) => !!sent.push(event.type), log: () => undefined, now: () => now }).pump();
+  const at = Date.parse(row!.createdAt);
+  await pump(new Date(at + 61_000));
+  assert.deepEqual(sent, [], 'an app does not open long after it was asked for');
+  assert.deepEqual(await host.catalog.listUnsentOutbox(ada.id, row!.id), [], 'nor is it looked at with every message from now on');
+  await pump(new Date(at + 5_000));
+  assert.deepEqual(sent, ['agent-session']);
+});
+
 test('capabilities: only on a site that runs pages (its hello says so), for the owner\'s own artifact', async (t) => {
   const set: Array<{ id: string; capabilities: Record<string, unknown>; author: string }> = [];
   const pages = {
@@ -423,7 +488,7 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const mine = await host.artifact(ada, undefined, { type: 'page' });
   const bobs = await host.artifact(bob, undefined, { type: 'page' });
   const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: unknown };
-  assert.deepEqual(hello.features, { requests: 1, pages: 1 });
+  assert.deepEqual(hello.features, { requests: 1, agents: 1, pages: 1 });
   assert.equal((await host.call('capabilities', token.access, { id: mine.id, capabilities: { db: true } })).status, 200);
   assert.deepEqual(set, [{ id: mine.id, capabilities: { db: true }, author: 'agent' }]);
   assert.equal((await host.call('capabilities', token.access, { id: bobs.id, capabilities: {} })).status, 404, 'not the token user\'s');
@@ -434,6 +499,6 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const plainToken = await plain.token(cy);
   const old = await plain.artifact(cy);
   const plainHello = (await (await plain.fetch(url('hello'), { token: plainToken.access })).json()) as { features?: unknown };
-  assert.deepEqual(plainHello.features, { requests: 1 }, 'a site without pages does not offer them');
+  assert.deepEqual(plainHello.features, { requests: 1, agents: 1 }, 'a site without pages does not offer them');
   assert.ok((await plain.call('capabilities', plainToken.access, { id: old.id, capabilities: {} })).status >= 400);
 });

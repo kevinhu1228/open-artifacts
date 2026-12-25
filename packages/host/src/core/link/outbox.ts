@@ -6,6 +6,9 @@
  * - `data-refresh` rows are written by the rooms too ({@link queueDataRefresh}): someone on a published dashboard's
  *   page asked for its live data to be run again on the owner's computer. Like a wake, the row waits until a daemon
  *   acknowledges it, so a request made while none is online is honoured once one returns.
+ * - `agent-session` rows are written by the Library ({@link queueAgentSession}): the owner asked for the artifact's
+ *   session, or a new one, to be opened on their computer. Only for a computer connected now; one that waited too long
+ *   is not sent ({@link outboxRowStale}).
  * - `files` and `artifact` rows are written here, by {@link startLinkFeed}: a person's edit through a page
  *   (`artifact-touched`) and a rename, trash or restore (`artifact-changed`) of an artifact whose owner has a Link
  *   token. Changes the Link made itself (author `agent`) are not sent back to it.
@@ -14,7 +17,7 @@
  */
 
 import {
-  DATA_REFRESH_EVENT, annotationPicturePath, isAnnotationMessageId, wakeItemsOf, wakeSourceThread,
+  AGENT_SESSION_EVENT, AGENT_SESSION_MAX_AGE_MS, DATA_REFRESH_EVENT, annotationPicturePath, isAnnotationMessageId, wakeItemsOf, wakeSourceThread,
   type ArtifactRequest, type ArtifactRole, type LinkEvent, type TypeApiPresence, type TypeApiWakeRequest, type TypeApiWakeResult,
   type WakeRequestItem, type WakeSender, type WakeSourceThread, type WakeThread,
 } from '@openartifactsai/protocol';
@@ -71,9 +74,26 @@ export function linkEventOf(row: OutboxRecord): LinkEvent | null {
       const queries = Array.isArray(payload.queries) ? payload.queries.filter((q): q is string => typeof q === 'string') : [];
       return { id, type: 'data-refresh', artifact: row.artifactId, ...(queries.length ? { queries } : {}), ...(from ? { from } : {}) };
     }
+    case AGENT_SESSION_EVENT:
+      return { id, type: 'agent-session', artifact: row.artifactId, ...(payload.fresh === true ? { fresh: true as const } : {}) };
     default:
       return null;
   }
+}
+
+/** Whether a row came too late to do: an app the owner asked to open minutes ago must not open now. */
+export const outboxRowStale = (row: Pick<OutboxRecord, 'kind' | 'createdAt'>, now: Date): boolean => row.kind === AGENT_SESSION_EVENT && now.getTime() - Date.parse(row.createdAt) > AGENT_SESSION_MAX_AGE_MS;
+
+/**
+ * Asks the owner's computer to open the session that has the artifact, or with `fresh` an app with a new one (an
+ * `agent-session` row, which `link.events` sends as {@link LinkEvent}): only what the computer said it can open, and only
+ * while it is `online`. The caller checked that the owner asks, and wakes their stream (`outbox`).
+ */
+export async function queueAgentSession(catalog: Catalog, artifact: Pick<ArtifactRow, 'id' | 'ownerUser'>, fresh: boolean, online: boolean): Promise<void> {
+  if (!online) throw httpError('conflict', 'Your computer is not connected now.', { status: 409, fix: 'Open the session on that computer.' });
+  const said = await catalog.agentOf(artifact.id);
+  if (!said || (fresh ? !said.newIn : !said.opens)) throw httpError('conflict', fresh ? 'Your computer cannot open an app with a new session.' : 'Your computer cannot open that session.', { status: 409, fix: 'Open the app on that computer.' });
+  await catalog.appendOutbox({ artifactId: artifact.id, toUser: artifact.ownerUser, kind: AGENT_SESSION_EVENT, payload: fresh ? { fresh: true } : {} });
 }
 
 /**

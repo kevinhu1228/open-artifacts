@@ -6,15 +6,19 @@
  *
  * What is chosen takes the whole artifact over, as from the Ask pane: comments wake the session that has the artifact.
  * Nothing changes hands until the comment is sent (`apply`), and a failure leaves everything where it was.
+ *
+ * A comment that no session takes up by itself says so beside it, with the ways to go on ({@link waitingOf}): the
+ * session that has the artifact but does not listen is opened in its app, where the person writes anything, or the
+ * artifact goes to another one. On a site there is no menu, but its owner has their computer open either.
  */
 
-import type { AgentTarget, AgentTargetOffer, AgentTargetResult, EmbedRect, PageToShell, SessionModelsResult, ShellToPage } from '@openartifactsai/protocol';
+import type { AgentTarget, AgentTargetOffer, AgentTargetResult, AgentWaiting, EmbedRect, PageToShell, SessionModelsResult, ShellToPage } from '@openartifactsai/protocol';
 import { create } from 'zustand';
 import { api, ApiError, errorText } from '../lib/api.ts';
-import { roleOf } from '../lib/cloud.ts';
+import { cloudGoOn, roleOf } from '../lib/cloud.ts';
 import { t } from '../lib/i18n.ts';
-import { owned } from './actions.ts';
-import { agentNameIn, keepLastModel, lastModels, modelPick, type AssignableSession, type HandOverChoices, type ModelPick, type Owner } from './model.ts';
+import { openOnComputer, openOwnerSession, owned } from './actions.ts';
+import { agentNameIn, keepLastModel, lastModels, modelPick, openableOwnerMode, type AssignableSession, type HandOverChoices, type ModelPick, type Owner } from './model.ts';
 import { snapshotOf } from './snapshot.ts';
 import { useShell, type ShellState } from './store.ts';
 
@@ -64,22 +68,46 @@ export function targetOffer(state: Pick<ShellState, 'boot' | 'artifact' | 'host'
   const { boot, artifact } = state;
   if (!boot || boot.cloud || boot.typeServer || snapshotOf(boot) || roleOf(boot) !== 'owner') return null;
   const owner = artifact?.owner ?? null;
-  const handedTo = artifact && !owner ? artifact.handedTo : undefined;
   const agent = agentNameIn(state, owner?.harnessTitle ?? owner?.harness ?? t('agent'));
+  const waiting = waitingOf(state);
   return {
     choose: t('targetChoose'),
     ...(owner ? { now: t('targetNow', { session: owner.sessionTitle ? `${agent} · ${owner.sessionTitle}` : agent }) } : {}),
-    ...(handedTo
-      ? {
-          waiting: {
-            text: t(handedTo.started ? 'targetStarting' : 'targetOpened', { app: handedTo.title }),
-            ...(handedTo.started ? {} : { again: t('targetAgain') }),
-            other: t('targetOther'),
-          },
-        }
-      : owner
-        ? {}
-        : { waiting: { text: t('targetNone'), other: t('targetFirst') } }),
+    ...(waiting ? { waiting } : {}),
+  };
+}
+
+/** What the artifact's comments wait for now, and how its owner goes on; `null` while a session takes them up by itself. */
+export function waitingOf(state: Pick<ShellState, 'boot' | 'artifact' | 'host'>): AgentWaiting | null {
+  const { boot, artifact, host } = state;
+  if (!boot || boot.typeServer || snapshotOf(boot) || roleOf(boot) !== 'owner') return null;
+  if (boot.cloud) {
+    const agent = artifact?.agent ?? boot.cloud.agent;
+    const ways = cloudGoOn(agent, true);
+    if (!agent || !ways) return null;
+    return {
+      text: agent.unowned ? t('targetNone') : t(ways.opens ? 'targetAsleepOpen' : 'targetAsleep', { agent: agent.name }),
+      ...(ways.opens ? { again: t('goOnOpen') } : {}),
+      ...(ways.newIn ? { fresh: t('goOnFresh', { app: ways.newIn }) } : {}),
+    };
+  }
+  const owner = artifact?.owner;
+  const handedTo = artifact?.handedTo;
+  if (owner) {
+    if (owner.wakesIdle !== false) return null;
+    const mode = openableOwnerMode(host, owner, false);
+    const app = owner.harnessTitle ?? owner.harness;
+    return {
+      text: t(mode ? 'targetAsleepOpen' : 'targetAsleep', { agent: agentNameIn(state, app) }),
+      ...(mode ? { again: mode === 'app' ? t('openInApp', { app }) : t('targetOpenSession') } : {}),
+      other: t('targetElse'),
+    };
+  }
+  if (!handedTo) return { text: t('targetNone'), other: t('targetFirst') };
+  return {
+    text: t(handedTo.started ? 'targetStarting' : 'targetOpened', { app: handedTo.title }),
+    ...(handedTo.started ? {} : { again: t('targetAgain') }),
+    other: t('targetOther'),
   };
 }
 
@@ -230,9 +258,22 @@ async function apply(pick: string): Promise<AgentTargetResult> {
   }
 }
 
-/** Opens the app the artifact waits for once more. */
+/** On a site: has the owner's computer open the artifact's session, or with `fresh` an app with a new one. */
+async function openThere(fresh: boolean): Promise<AgentTargetResult> {
+  const { boot, artifact } = useShell.getState();
+  const agent = artifact?.agent ?? boot?.cloud?.agent;
+  const ways = cloudGoOn(agent, !!boot && roleOf(boot) === 'owner');
+  if (!agent || !ways || !(fresh ? ways.newIn : ways.opens)) return { is: 'dismissed' };
+  const error = await openOnComputer(fresh ? ways.newIn! : agent.name, fresh);
+  return error ? { is: 'failed', error } : { is: 'applied', opened: true };
+}
+
+/** Opens the session that has the artifact, or the app it waits for once more. */
 async function again(): Promise<AgentTargetResult> {
   const { boot, artifact } = useShell.getState();
+  if (boot?.cloud) return openThere(false);
+  // Says itself what went wrong.
+  if (artifact?.owner) return (await openOwnerSession()) ? { is: 'applied', opened: true } : { is: 'dismissed' };
   const handedTo = artifact && !artifact.owner ? artifact.handedTo : undefined;
   if (!boot || !handedTo || handedTo.started) return { is: 'dismissed' };
   try {
@@ -246,16 +287,19 @@ async function again(): Promise<AgentTargetResult> {
 const side = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /**
- * An `agent_target` of the page. `offered`: this Shell told the page the person can choose; a page that asks all the
- * same hears that nothing was chosen.
+ * An `agent_target` of the page. `offered`: this Shell told the page the person can choose; `waits`: that comments wait,
+ * with the ways to go on. A page that asks all the same hears that nothing was chosen.
  */
-export function onAgentTarget(message: Extract<PageToShell, { openArtifacts: 'agent_target' }>, post: (message: ShellToPage) => void, offered: boolean): void {
+export function onAgentTarget(message: Extract<PageToShell, { openArtifacts: 'agent_target' }>, post: (message: ShellToPage) => void, offered: boolean, waits = offered): void {
   toPage = post;
   const { id, op } = message;
   if (typeof id !== 'string' || !id || id.length > 64) return;
+  if (op === 'again' || op === 'fresh') {
+    if (!waits) return answer(id, { is: 'dismissed' });
+    return void (op === 'fresh' ? openThere(true) : again()).then((result) => answer(id, result));
+  }
   if (!offered) return answer(id, { is: 'dismissed' });
   if (op === 'apply') return void apply(String(message.pick)).then((result) => answer(id, result));
-  if (op === 'again') return void again().then((result) => answer(id, result));
   if (op !== 'menu' && op !== 'models') return answer(id, { is: 'dismissed' });
   const { rect } = message;
   const pick = typeof message.pick === 'string' && picks.has(message.pick) ? message.pick : null;

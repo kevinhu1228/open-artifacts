@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it, test } from 'node:test';
 import type { AgentTarget, AgentTargetOffer, AgentTargetResult, CommentsCapability, CommentThread, ShellAgentTarget } from '@openartifactsai/runtime';
-import { agentTargetOf, applyAgentTarget, chooseAgentTarget, createComments, dropAgentTarget, followAgentTarget, queuedNote, renameMention, sentNotice, useAgentTargets, type CommentsAdapter } from '../src/index.ts';
+import { agentTargetOf, applyAgentTarget, chooseAgentTarget, createComments, dropAgentTarget, followAgentTarget, openAgentAgain, openFreshAgent, queuedNote, renameMention, sentNotice, useAgentTargets, type CommentsAdapter } from '../src/index.ts';
 
 const CODEX: AgentTarget = { pick: 'p1', kind: 'session', label: 'Fix the header', agentName: 'Codex', note: 'Codex takes the artifact.' } as AgentTarget;
 const button = { getBoundingClientRect: () => ({ x: 1, y: 2, width: 30, height: 20 }) as DOMRect };
@@ -16,12 +16,14 @@ function fakeShell(calls: string[], offer: AgentTargetOffer | null = { choose: '
   const handlers = new Set<(target: AgentTarget | null) => void>();
   const shell = {
     offer,
+    waiting: offer?.waiting ?? null,
     picks: { is: 'picked', target: CODEX } as AgentTargetResult,
     applies: { is: 'applied' } as AgentTargetResult,
     menu: async (_rect: unknown, pick?: string | null) => (calls.push(`menu ${pick ?? '-'}`), shell.picks),
     models: async () => ({ is: 'dismissed' }) as AgentTargetResult,
     apply: async (pick: string) => (calls.push(`apply ${pick}`), shell.applies),
-    again: async () => ({ is: 'applied' }) as AgentTargetResult,
+    again: async () => (calls.push('again'), { is: 'applied' }) as AgentTargetResult,
+    fresh: async () => (calls.push('fresh'), { is: 'failed', error: 'The computer is away.' }) as AgentTargetResult,
     onChange(handler: (target: AgentTarget | null) => void) {
       handlers.add(handler);
       return () => handlers.delete(handler);
@@ -91,6 +93,20 @@ describe('choosing who gets a comment', () => {
     followAgentTarget(null);
     assert.equal(await applyAgentTarget('new'), null);
     assert.deepEqual(calls, ['menu -']);
+  });
+
+  it('says how to go on where there is nobody to choose: a site, to the owner', async () => {
+    shell.offer = null;
+    shell.waiting = { text: 'Claude isn’t listening now.', again: 'Open its session' };
+    shell.changed(null);
+    const { offer, waiting } = useAgentTargets.getState();
+    assert.deepEqual([offer, waiting?.again], [null, 'Open its session']);
+    assert.equal(await openAgentAgain(), null);
+    assert.equal(await openFreshAgent(), 'The computer is away.');
+    assert.deepEqual(calls, ['again', 'fresh']);
+    shell.waiting = null;
+    shell.changed(null);
+    assert.equal(useAgentTargets.getState().waiting, null);
   });
 
   it('shows what a choice says later', async () => {

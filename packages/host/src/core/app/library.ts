@@ -1,7 +1,8 @@
 /**
  * The Library API on the host (`/api/open-artifacts.*`), as the Shell and the home page call it: the person's
  * artifacts with their role on each, rename and per-person pins, trash and restore, the archive, an uploaded
- * archive as a new artifact (decision 21), the Shell's boot, and Ask (a request into the owner's outbox).
+ * archive as a new artifact (decision 21), the Shell's boot, Ask (a request into the owner's outbox), and opening the
+ * artifact's session on its owner's computer.
  */
 
 import {
@@ -18,6 +19,8 @@ import {
   type CloudAskAnswer,
   type DesignSystemDefaultRequest,
   type DesignSystemDefaultResponse,
+  type OpenSessionRequest,
+  type OpenSessionResult,
   type UpdateArtifactRequest,
   type WakeRequestItem,
 } from '@openartifactsai/protocol';
@@ -35,6 +38,7 @@ import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { userInfo } from '../plugins/registry.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
 import { openToEveryone } from '../design-defaults.ts';
+import { queueAgentSession } from '../link/outbox.ts';
 import { artifactView, artifactViewFor, cloudAgent, designDefaultsOf, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
 
 /** Cap on a Library write's JSON body. */
@@ -154,7 +158,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
       artifactViewFor(ctx, access.artifact, access.role, personOf(principal)),
       // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id.
       mayAsk(access.role, access.artifact) ? ctx.catalog.requestsOf(id) : [],
-      cloudAgent(ctx, access.artifact.ownerUser),
+      cloudAgent(ctx, access.artifact, access.role === 'owner'),
     ]);
     const detail: ArtifactDetail = {
       // The folder's size is the platform's; the catalog does not keep it.
@@ -350,6 +354,21 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     // Kept in the outbox either way; a connected computer is told at once (the outbox event above reaches its stream).
     const online = await Promise.resolve(ctx.linkOnline?.(access.artifact.ownerUser) ?? false).catch(() => false);
     const answer: CloudAskAnswer = { via: 'link', status: online ? 'delivered' : 'inbox', id: requestItem.id };
+    return json(answer);
+  });
+
+  // The owner goes on with the artifact's session, or a new one, on their computer: it is asked to open the app. What it
+  // opens is the computer's to know; the site names neither.
+  router.post('/api/open-artifacts.artifacts.open_session', async (request, ctx) => {
+    const body = await bodyWithId<OpenSessionRequest>(request);
+    const { access, principal } = await reach(request, ctx, body.id);
+    if (access.role !== 'owner' || principal.kind !== 'user') throw refused('Only its owner opens the session of an artifact, on their computer.');
+    const fresh = body.fresh === true;
+    const owner = access.artifact.ownerUser;
+    const online = await Promise.resolve(ctx.linkOnline?.(owner) ?? false).catch(() => false);
+    await queueAgentSession(ctx.catalog, access.artifact, fresh, online);
+    ctx.events.emit('outbox', { userId: owner });
+    const answer: OpenSessionResult = { opened: true, mode: fresh ? 'app' : 'session' };
     return json(answer);
   });
 }

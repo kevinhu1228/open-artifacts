@@ -910,6 +910,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - An artifact created through the CLI's Artifact tool is answered with its local `view_url` and a note that it is being published by itself. A later `read` gives its web address on the LAN name. The token is not in the daemon's log.
 - In Chrome, the owner signs in with the printed key and opens that web address: the Shell frames the page on its `*.oa-content.lan` origin, and it draws.
 
+**A comment whose agent session was closed** (`host-agent-away.test.mjs`, Chrome only, not on Windows)
+
+- The real host and a real daemon that the owner links by approving its code in Chrome. A Claude Code session makes two whiteboards and one is published. What wakes the session is the long poll its background `Stop` hook makes (`session.idle`): the test opens it for a session that listens and closes it for one whose app quit. Claude Desktop is opened by a script of the test, which writes down the address.
+- On the site, a comment sent while nothing listens: its card says that Claude is not listening, never "Waiting for the agent". **Open its session on your computer** opens `claude://resume` with that session, **New session in Claude Desktop** opens `claude://code/new` with a message that names the board; each once.
+- The session listens again: the open page, not loaded again, drops that and says "Waiting for the agent", and the comment and the Shell name Claude rather than the computer. Closed again, the page says so again. The Ask pane has the same two buttons. A new session that adopts the board gets the comment.
+- On this computer's own page (the other board): the same words, **Open its session** opens the same address, and **Hand to another session** opens the menu, which has a new session in Claude Desktop.
+- With `OA_E2E_SHOTS=<folder>` it saves a picture of each step there.
+
 **One screen of a canvas on a phone, from a site** (`host-phone.test.mjs`, Chrome only)
 
 - The real host at `http://oa.lan:<port>` (as above, mapped for Chrome only) with one canvas whose 390 × 844 screen links to a second artboard, viewer and commenter links on; the owner signs in with the printed key.

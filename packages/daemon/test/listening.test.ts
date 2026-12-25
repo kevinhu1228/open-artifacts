@@ -69,8 +69,21 @@ test('a session with nothing that listens is not woken, but one whose turn runs 
   const ref = claude('ide-1');
   const id = owned(ref);
   assert.equal(await wakes(id), false, 'no hook of it ran since the daemon started');
+  // Its Shell is told the same, and hears of the change on the Library events.
+  const seen = () => daemon.artifactView(daemon.store.require(id)).owner?.wakesIdle;
+  assert.equal(seen(), false);
+  const shell = new AbortController();
+  const events = await fetch(`${state.url}/api/open-artifacts.events`, { signal: shell.signal });
+  const heard: string[] = [];
+  const reading = (async () => {
+    for await (const { data } of readSse(events.body!)) heard.push(data);
+  })().catch(() => undefined);
   await hook('UserPromptSubmit', ref);
   assert.equal(await wakes(id), true);
+  assert.equal(seen(), undefined);
+  await until(() => heard.some((data) => data.includes('harness/changed')), 'the Shell did not hear that it listens');
+  shell.abort();
+  await reading;
   // An IDE extension: its `Stop` hook runs, and nothing waits after it.
   await hook('Stop', ref);
   assert.equal(await wakes(id), false);

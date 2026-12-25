@@ -48,6 +48,7 @@ import {
   LINK_SHARE_SCOPE,
   type ShareRequest,
   type ShareView,
+  type LinkAgentState,
   type LinkRequestState,
   type LinkUser,
   type WakeItemIds,
@@ -135,8 +136,34 @@ const REPORT_BATCH = 200;
 const REPORTS_KEEP = 1000;
 /** How many times in a row telling a site may fail before what was kept for it is dropped. */
 const REPORT_TRIES = 8;
-/** How long a remote's answer to whether it keeps request states is trusted, ms. */
-const FOLLOWS_KEEP_MS = 10 * 60_000;
+/** How long a remote's answer to what it keeps of what this daemon says ({@link SiteKeeps}) is trusted, ms. */
+const KEEPS_MS = 10 * 60_000;
+/** How long changes of who can be woken gather before the sites are told, ms: a turn that ends often starts another. */
+const AGENTS_DELAY_MS = 400;
+/** How often it is worked out again with no change heard of, ms: a turn that was cut short runs out without a word. */
+const AGENTS_RECHECK_MS = 60_000;
+/** Most artifacts in one `link.agents` call. */
+const AGENTS_BATCH = 200;
+
+/** What a remote keeps of what this daemon says, by its `hello`: `link.requests`, `link.agents`. */
+interface SiteKeeps {
+  requests: boolean;
+  agents: boolean;
+}
+
+/** What a remote was told of who has its artifacts, and the call that says what changed since. */
+interface AgentsSaid {
+  /** The last word on each artifact the remote took ({@link agentWord}), by artifact id. */
+  said: Map<string, string>;
+  timer?: ReturnType<typeof setTimeout>;
+  /** When `timer` fires, ms since the epoch. */
+  due: number;
+  busy: boolean;
+  tries: number;
+}
+
+/** One string for a {@link LinkAgentState}, but its artifact: equal when it says the same. */
+const agentWord = (agent: Omit<LinkAgentState, 'artifact'>): string => JSON.stringify([agent.name, agent.wakesIdle, agent.unowned === true, agent.opens === true, agent.newIn ?? null]);
 
 /** The requests and threads of a wake event that carry an id, as {@link wakeItemsOf} reads them. */
 function wakeIdsOf(event: Extract<LinkEvent, { type: 'wake' }>): WakeItemIds {
@@ -366,6 +393,16 @@ export interface LinkHubOptions {
   fromSite?: (id: string, items: WakeItemIds, name: string) => void;
   /** Where everything the remote `name` sent stands now: said again when its stream connects (a restart, a site that was away). */
   sentFrom?: (name: string) => Array<{ artifactId: string } & Pick<LinkRequestState, 'id' | 'kind' | 'state'>>;
+  /**
+   * Who has a published artifact here and whether a message starts a turn there now: said to its site, whose pages
+   * cannot tell a session that listens from one that was closed. Call {@link LinkHub.agentsChanged} when it may differ.
+   */
+  agentOf?: (record: ArtifactRecord) => Promise<Omit<LinkAgentState, 'artifact'>>;
+  /**
+   * The owner asked on the site `name` for the artifact's session, or with `fresh` an app with a new one, to be opened on
+   * this computer, as {@link agentOf} said it can.
+   */
+  openAgent?: (record: ArtifactRecord, fresh: boolean, name: string) => Promise<void>;
   /** The artifact's folder as a zip, from its type server's archive. */
   archive: (record: ArtifactRecord) => Promise<Uint8Array>;
   /** Opens the sign-in page in this computer's browser; `null` never does. */
@@ -533,8 +570,10 @@ export class LinkHub {
   private readonly reportTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly reporting = new Set<string>();
   private readonly reportTries = new Map<string, number>();
-  /** Whether a remote takes `link.requests` (its `hello`), and until when that answer is kept. */
-  private readonly follows = new Map<string, { yes: boolean; until: number }>();
+  /** What a remote keeps of what this daemon says (its `hello`), and until when that answer is kept. */
+  private readonly keeps = new Map<string, SiteKeeps & { until: number }>();
+  /** Who has the published artifacts, as each connected remote was told. */
+  private readonly agents = new Map<string, AgentsSaid>();
   /** Each remote's last `link.hello` (in memory, read again when stale or after a sign-in): what it offers this token. */
   private readonly hellos = new Map<string, { hello: LinkHello; at: number }>();
   /** One `link.hello` at a time per remote. */
@@ -583,17 +622,20 @@ export class LinkHub {
     this.autos.clear();
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
     this.reportTimers.clear();
+    for (const state of this.agents.values()) clearTimeout(state.timer);
+    this.agents.clear();
   }
 
   // ---- where requests from a site stand ------------------------------------------------------------------------------
 
-  /** Whether the remote keeps where requests stand (`hello.features.requests`); asked once in ten minutes. */
-  private async followsRequests(name: string): Promise<boolean> {
-    const known = this.follows.get(name);
-    if (known && known.until > Date.now()) return known.yes;
-    const yes = (await this.client(name).hello()).features?.requests === 1;
-    this.follows.set(name, { yes, until: Date.now() + FOLLOWS_KEEP_MS });
-    return yes;
+  /** What the remote keeps of what this daemon says (`hello.features`); asked once in ten minutes. */
+  private async keepsOf(name: string): Promise<SiteKeeps> {
+    const known = this.keeps.get(name);
+    if (known && known.until > Date.now()) return known;
+    const features = (await this.client(name).hello()).features;
+    const keeps = { requests: features?.requests === 1, agents: features?.agents === 1, until: Date.now() + KEEPS_MS };
+    this.keeps.set(name, keeps);
+    return keeps;
   }
 
   /**
@@ -630,7 +672,7 @@ export class LinkHub {
     this.reporting.add(name);
     const batch = [...pending.entries()].slice(0, REPORT_BATCH);
     try {
-      if (!this.remotes.get(name) || !(await this.followsRequests(name))) {
+      if (!this.remotes.get(name) || !(await this.keepsOf(name)).requests) {
         pending.clear();
         return;
       }
@@ -653,6 +695,80 @@ export class LinkHub {
       this.reporting.delete(name);
     }
     if (pending.size) this.reportSoon(name, 0);
+  }
+
+  // ---- who gets what a site's pages send -----------------------------------------------------------------------------
+
+  /**
+   * Who has a published artifact, or whether its session can be woken, may have changed: each connected site is told
+   * of what did, soon. One that is not connected is told of everything when it is ({@link runStream}).
+   */
+  agentsChanged(): void {
+    if (!this.o.agentOf) return;
+    for (const name of this.agents.keys()) this.sayAgentsSoon(name, AGENTS_DELAY_MS);
+  }
+
+  private sayAgentsSoon(name: string, ms: number): void {
+    const state = this.agents.get(name);
+    const due = Date.now() + ms;
+    if (!state || this.closed || (state.timer && state.due <= due)) return;
+    clearTimeout(state.timer);
+    state.due = due;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      void this.sayAgents(name, state);
+    }, ms);
+    state.timer.unref?.();
+  }
+
+  /** The remote's stream connected (again): it is told of every artifact published there, whatever it heard before. */
+  private agentsConnected(name: string): AgentsSaid | null {
+    if (!this.o.agentOf || this.closed) return null;
+    clearTimeout(this.agents.get(name)?.timer);
+    const state: AgentsSaid = { said: new Map(), due: 0, busy: false, tries: 0 };
+    this.agents.set(name, state);
+    this.sayAgentsSoon(name, 0);
+    return state;
+  }
+
+  /** The stream `state` was made for ended: nothing is said until it is back, and the site shows the computer as away. */
+  private agentsGone(name: string, state: AgentsSaid): void {
+    clearTimeout(state.timer);
+    if (this.agents.get(name) === state) this.agents.delete(name);
+  }
+
+  /** Tells the remote what changed since `state.said`, one call at a time. */
+  private async sayAgents(name: string, state: AgentsSaid): Promise<void> {
+    const current = (): boolean => !this.closed && this.agents.get(name) === state;
+    if (state.busy) return this.sayAgentsSoon(name, AGENTS_DELAY_MS);
+    state.busy = true;
+    try {
+      if (!(await this.keepsOf(name)).agents) return;
+      for (;;) {
+        if (!current()) return;
+        const published = this.o.store.list().filter((record) => record.remote?.name === name);
+        const ids = new Set(published.map((record) => record.id));
+        // Unpublished: published again it is new to the site, which is told of it then.
+        for (const id of state.said.keys()) if (!ids.has(id)) state.said.delete(id);
+        const news: Array<{ agent: LinkAgentState; word: string }> = [];
+        for (const record of published) {
+          const agent = await this.o.agentOf!(record);
+          const word = agentWord(agent);
+          if (state.said.get(record.id) !== word) news.push({ agent: { artifact: record.id, ...agent }, word });
+          if (news.length === AGENTS_BATCH) break;
+        }
+        if (!news.length) return this.sayAgentsSoon(name, AGENTS_RECHECK_MS);
+        await this.client(name).agents(news.map((item) => item.agent));
+        for (const { agent, word } of news) state.said.set(agent.artifact, word);
+        state.tries = 0;
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (++state.tries === REPORT_TRIES) this.o.log(`link: ${name}: could not say which agents can be woken: ${message(error)}`);
+      this.sayAgentsSoon(name, Math.min(this.backoff(state.tries), AGENTS_RECHECK_MS));
+    } finally {
+      state.busy = false;
+    }
   }
 
   // ---- the default remote and presets --------------------------------------------------------------------------------
@@ -1404,6 +1520,9 @@ export class LinkHub {
     const next = this.o.store.update(record.id, { remote, updatedAt: record.updatedAt, ...(hostTitle && hostTitle !== record.title ? { title: hostTitle } : {}) });
     this.o.log(`link: published ${record.id} to ${name} (${remote.url})`);
     this.track(record.id);
+    // New to the site, even when it was published there a moment ago.
+    this.agents.get(name)?.said.delete(record.id);
+    this.agentsChanged();
     if (!this.streams.has(name)) this.connect(name);
     this.o.data?.published(record.id);
     return next;
@@ -2055,6 +2174,7 @@ export class LinkHub {
   private async runStream(name: string, stream: EventStream): Promise<void> {
     const signal = stream.abort.signal;
     while (!signal.aborted && !this.closed) {
+      let told: AgentsSaid | null = null;
       try {
         const client = this.client(name);
         if (!client.signedIn()) {
@@ -2066,7 +2186,8 @@ export class LinkHub {
         // A site that came back may be a newer one: what it offers is asked again. And it is told where what it sent
         // stands now: a change it could not be told of while it was away, or before this daemon restarted, is not lost
         // (the site changes nothing for a state it has already).
-        this.follows.delete(name);
+        this.keeps.delete(name);
+        told = this.agentsConnected(name);
         for (const item of this.o.sentFrom?.(name) ?? []) this.requestState(name, item.artifactId, item);
         stream.connected = true;
         stream.attempt = 0;
@@ -2089,6 +2210,8 @@ export class LinkHub {
         stream.lastCode = remoteErrorCode(error);
         this.o.log(`link: ${name}: events: ${stream.lastError}`);
         if ((error as OpenArtifactsError).code === 'unauthorized' || (error as OpenArtifactsError).code === 'not_found') break;
+      } finally {
+        if (told) this.agentsGone(name, told);
       }
       stream.connected = false;
       if (signal.aborted || this.closed) break;
@@ -2128,7 +2251,7 @@ export class LinkHub {
       }
       if (!applied && event.type === 'wake') for (const item of wakeItemsOf({ source: wakeIdsOf(event) })) this.requestState(name, event.artifact, { ...item, state: 'failed' });
     }
-    const follows = event.type === 'wake' && (await this.followsRequests(name).catch(() => false));
+    const follows = event.type === 'wake' && (await this.keepsOf(name).then((keeps) => keeps.requests, () => false));
     try {
       await this.client(name).ack([event.id], follows);
       this.remotes.patch(name, { lastEventId: event.id });
@@ -2209,6 +2332,11 @@ export class LinkHub {
         // Not awaited: the queries may take a while, and the stream's other events should not wait for them.
         const queries = Array.isArray(event.queries) ? event.queries.filter((q): q is string => typeof q === 'string' && q.length > 0).slice(0, 200) : [];
         this.o.data?.requested(record.id, queries.length ? queries : undefined);
+        return;
+      }
+      case 'agent-session': {
+        // Not awaited: an app may take seconds to open.
+        void this.o.openAgent?.(record, event.fresh === true, name).catch((error: unknown) => this.o.log(`link: ${name}: ${record.id}: could not open its session: ${message(error)}`));
         return;
       }
     }

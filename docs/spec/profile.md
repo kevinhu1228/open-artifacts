@@ -220,7 +220,11 @@ to open it from an artifact's page (the empty-artifact state, Ask pane, title me
 
 Like `link` and `start`, `openSession` is read only from a shipped profile or the person's own file; one in a profile an
 adapter reports is dropped and never used. `OPEN_ARTIFACTS_APP_LINKS=off` disables it. Shipped: `codex`
-(`codex://threads/${session}`) and `antigravity` (macOS `com.google.antigravity`).
+(`codex://threads/${session}`), `claude-code` (`claude://resume?session=${session}`, Claude Desktop) and `antigravity`
+(macOS `com.google.antigravity`).
+
+While the session does not listen, the page offers this beside a comment that waits for it. For a published artifact the
+daemon tells the site only that it can (`link.agents`), and the site's page offers it to the artifact's owner.
 
 ### `agentMedia`
 

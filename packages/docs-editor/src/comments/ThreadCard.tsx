@@ -62,15 +62,15 @@ function Quote({ thread, hold }: { thread: CommentThread; hold: Hold | undefined
 /** Where the agent is with the thread, under its messages, and the session it works in (its title, model and effort). */
 function AgentProgress({ thread }: { thread: CommentThread }): ReactNode {
   const agent = useCommentUi(state => state.agent);
-  // No session has the artifact: what it waits for, where the person can also choose who takes it.
-  const { offer } = useAgentTarget(`reply:${thread.id}`);
+  // No session takes it up by itself: what it waits for, and how the person goes on.
+  const { waiting } = useAgentTarget(`reply:${thread.id}`);
   // Sent while the agent was away and taken since: it works on it now, though the thread still says sent.
   const taken = docComments.store(state => !!agent?.busy && workingThreadOf(state.threads, agent.requests) === thread.id);
   const status = thread.status === 'open' ? thread.agent?.status : undefined;
   if (status !== 'pending' && status !== 'delivered') return null;
   const name = agentName();
   const session = agentSessionLine(agent?.session, KIT_WORDS);
-  const waits = status === 'pending' && !taken && !agent?.busy && canAskAgent() && canComment() && !!offer?.waiting;
+  const waits = status === 'pending' && !taken && !agent?.busy && canAskAgent() && canComment() && !!waiting;
   return (
     <div className="flex items-start gap-1.5 text-[12px] text-chrome-muted" role="status">
       <Initial name={name} agent size="md" />

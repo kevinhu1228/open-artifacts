@@ -146,6 +146,17 @@ it will report (`link.ack` without `follows`), and the site then drops the row: 
 site is not told when an MCP caller's turn ends, so what an MCP call took stays `taken`; such a row, and any `taken` or
 `drafted` one not heard of for two hours, is no longer listed. `done`, `stopped` and `failed` are said for ten minutes.
 
+The computer also says who has each artifact it published there, on a site whose `hello` says `features.agents`
+(`POST link.agents`, when it connects and at each change): the agent's name, whether what is sent starts a turn now
+(`wakesIdle`, [below](#hooks-and-nudges-mcp-harnesses)), and `unowned` while the artifact waits for a session to take it over.
+It never sends a session's id, title or model. So the page on the site says "Waiting for the agent" only while something
+listens, as the local page does; from a computer that says nothing (an older version) the site knows only that it is
+connected. For a session that does not listen, the computer adds what it can open there: that session (`opens`), or an
+app with a new one (`newIn`). The artifact's owner then gets a button for each on the site's page. A press goes to their
+computer as an `agent-session` event, which names the artifact and says only which of the two; the computer decides from
+its own records and profiles what opens. The person sends the message in the app themself. A press is refused while the
+computer is away, and never carried out more than a minute later.
+
 A page on the site reads the rows as `requests` in its agent status, as it does locally. The site's
 `artifacts.ask` answers with the request's `id`, its `GET /api/open-artifacts.artifact?id=` lists `requests` for those
 who may ask the agent, and its event stream sends `request/state` when the owner's computer reports a change. A staged
@@ -492,7 +503,10 @@ An app that has hooks, no adapter and no `nudge`, and whose profile leaves `wake
 only through something the session runs itself, so the daemon looks at each session (`TypeApiPresence.wakesIdle`). It is
 woken while a turn runs (which takes the messages as it ends), while its background hook waits (`session.idle`), and
 while its `open-artifacts watch`, its `mcp --channel` or its MCP events stream is open. Otherwise the artifact's page
-says that the agent gets the message on its next turn and asks the person to send it one; open pages follow each change.
+says that the agent is not listening and asks the person to send it a message; open pages follow each change. To the
+owner it also offers the ways to go on: **Open its session** (where the profile has
+[`openSession`](../spec/profile.md#opensession)), and **Hand to another session**. Whatever they write in the session
+starts a turn, which has the waiting comments.
 A monitor of your own that reads the event stream says whose it is: `GET /api/open-artifacts.events?monitor=<harness>`
 with `&session=<id>`, or, when it does not know the id, `&pids=<pid>,<pid>` (its ancestors) and `&workspace=<folder>`.
 

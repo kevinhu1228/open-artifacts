@@ -177,7 +177,9 @@ harness profile 是 daemon 在适配器开口之前（以及之外）对一个 A
 | `url` | 打开已有会话的深链接模板（最多 500 个字符），使用应用自己登记的自定义 scheme。`${session}` 恰好出现一次，由经过安全校验的会话 id（URL 编码）替换。系统或浏览器自带的 scheme 以及 Open Artifacts 自身的 scheme 都会被拒绝。本机有应用处理该 scheme 时优先使用，返回 `mode: "session"` |
 | `app.darwinBundleId` | 应用暂未提供按会话 id 跳转的深链接时，在 macOS 上用来唤起该应用的 bundle identifier（如 `com.google.antigravity`，经 Launch Services 检查后执行 `open -b`），返回 `mode: "app"` |
 
-和 `link`、`start` 一样，`openSession` 只从随附 profile 或用户自己的文件读取；适配器在 `hello` 里报告的会被丢弃，绝不使用。`OPEN_ARTIFACTS_APP_LINKS=off` 时不开放。随附：`codex`（`codex://threads/${session}`）、`antigravity`（macOS `com.google.antigravity`）。
+和 `link`、`start` 一样，`openSession` 只从随附 profile 或用户自己的文件读取；适配器在 `hello` 里报告的会被丢弃，绝不使用。`OPEN_ARTIFACTS_APP_LINKS=off` 时不开放。随附：`codex`（`codex://threads/${session}`）、`claude-code`（`claude://resume?session=${session}`，打开 Claude 桌面端）、`antigravity`（macOS `com.google.antigravity`）。
+
+会话没在听时，页面会在等它的评论旁边给出这个入口。对已发布的作品，daemon 只告诉站点「能打开」（`link.agents`），站点页面把入口给作品的所有者。
 
 ### `agentMedia`
 

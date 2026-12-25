@@ -25,7 +25,7 @@ registerHooks({
 const page = Object.assign(new EventTarget(), { location: new URL('http://127.0.0.1:4801/a/art_1') });
 Object.assign(globalThis, { window: Object.assign(page, { parent: page }), location: page.location });
 const { api, ApiError } = await import('../src/lib/api.ts');
-const { chooseTarget, closeTargetMenu, onAgentTarget, ownerKeyOf, pickedModel, targetChoices, targetOf, targetOffer, useTargetMenu } = await import('../src/shell/agent-target.ts');
+const { chooseTarget, closeTargetMenu, onAgentTarget, ownerKeyOf, pickedModel, targetChoices, targetOf, targetOffer, useTargetMenu, waitingOf } = await import('../src/shell/agent-target.ts');
 const { useShell } = await import('../src/shell/store.ts');
 
 const boot = {
@@ -63,7 +63,7 @@ const fresh: TargetChoice = { kind: 'app', id: 'app:codex-app', adapter: 'codex-
 const link: TargetChoice = { kind: 'link', id: 'app:link:paseo', adapter: 'link:paseo', harness: 'paseo', app: 'Paseo · Claude', agentName: 'Claude' };
 const models = { models: [{ id: 'gpt', label: 'GPT', efforts: [{ id: 'high', label: 'High' }], defaultEffort: 'high' }], default: { model: 'gpt', effort: 'high' } };
 
-const calls = { assign: api.assign, start: api.start, sessionModels: api.sessionModels };
+const calls = { assign: api.assign, start: api.start, sessionModels: api.sessionModels, openSession: api.openSession };
 let sent: ShellToPage[] = [];
 const post = (message: ShellToPage) => void sent.push(message);
 const answers = () => sent.flatMap((m) => (m.openArtifacts === 'agent_target_r' ? [[m.id, m.result] as [string, AgentTargetResult]] : []));
@@ -119,6 +119,36 @@ describe('what the page is offered', () => {
     assert.equal(targetOffer(useShell.getState())!.waiting!.again, undefined);
     useShell.setState({ artifact: artifact({ owner: null }) });
     assert.match(targetOffer(useShell.getState())!.waiting!.text, /No session/, 'nobody was asked yet');
+  });
+
+  it('says a session that does not listen needs a message, and opens it where its app can', () => {
+    useShell.setState({ artifact: artifact({ owner: { ...claude, wakesIdle: false } }) });
+    const asleep = targetOffer(useShell.getState())!.waiting!;
+    assert.match(asleep.text, /Claude isn’t listening now/);
+    assert.equal(asleep.again, undefined, 'nothing here opens its session');
+    assert.ok(asleep.other, 'another session can take it');
+    useShell.setState({ artifact: artifact({ owner: { ...claude, wakesIdle: false, openable: 'session' } }) });
+    assert.equal(targetOffer(useShell.getState())!.waiting!.again, 'Open its session');
+    useShell.setState({ artifact: artifact({ owner: { ...claude, wakesIdle: false, openable: 'app' } }) });
+    assert.match(targetOffer(useShell.getState())!.waiting!.again!, /Claude Code/, 'only the app: it does not promise the session');
+  });
+
+  it('on a site, says to the owner alone what their computer can open', () => {
+    const agent = { state: 'online', name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' };
+    const on = (role: string, said: Record<string, unknown> | null) => {
+      useShell.setState({ boot: { ...boot, cloud: { role, agent: said } } as unknown as ShellBoot, artifact: null });
+      return waitingOf(useShell.getState());
+    };
+    const waiting = on('owner', agent)!;
+    assert.match(waiting.text, /Claude isn’t listening now/);
+    assert.deepEqual([waiting.again, waiting.fresh, waiting.other], ['Open its session on your computer', 'New session in Claude Desktop', undefined]);
+    assert.equal(targetOffer(useShell.getState()), null, 'no choice of sessions there');
+    assert.equal(on('editor', agent), null);
+    assert.equal(on('owner', { state: 'online', name: 'Claude' }), null, 'it listens');
+    assert.equal(on('owner', { ...agent, state: 'offline' }), null, 'nothing can be opened on a computer that is away');
+    assert.equal(on('owner', { ...agent, opens: undefined, newIn: undefined }), null);
+    const handed = on('owner', { state: 'online', name: 'Claude', unowned: true, newIn: 'Claude Desktop' })!;
+    assert.deepEqual([/No session/.test(handed.text), handed.again, !!handed.fresh], [true, undefined, true]);
   });
 
   it('is nothing on a site and on an artifact a type server shows', () => {
@@ -224,6 +254,30 @@ describe('the page asks', () => {
     const second = answers().at(-1)![1];
     assert.ok(second.is === 'failed' && /may have started/.test(second.error), 'a timeout does not say that nothing happened');
     assert.equal(useShell.getState().artifact?.owner?.session, 's1');
+  });
+
+  it('opens the session that does not listen; on a site, or a new one, through the owner\'s computer', async () => {
+    const asked: unknown[][] = [];
+    api.openSession = (async (...args: unknown[]) => (asked.push(args), { opened: true, mode: 'session' })) as never;
+    const press = async (op: 'again' | 'fresh', offered: boolean, waits: boolean) => {
+      onAgentTarget({ openArtifacts: 'agent_target', id: `${op}${asked.length}`, op }, post, offered, waits);
+      await settled();
+      return answers().at(-1)![1];
+    };
+    useShell.setState({ artifact: artifact({ owner: { ...claude, wakesIdle: false, openable: 'session' } }) });
+    assert.deepEqual(await press('again', true, true), { is: 'applied', opened: true });
+    assert.deepEqual(asked, [['art_1']]);
+    const agent = { state: 'online', name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' };
+    useShell.setState({ boot: { ...boot, cloud: { role: 'owner', agent } } as unknown as ShellBoot, artifact: null });
+    assert.deepEqual(await press('again', false, true), { is: 'applied', opened: true });
+    assert.deepEqual(await press('fresh', false, true), { is: 'applied', opened: true });
+    assert.deepEqual(asked.slice(1), [['art_1', false], ['art_1', true]]);
+    assert.deepEqual(await press('again', false, false), { is: 'dismissed' }, 'a page that was told nothing opens nothing');
+    api.openSession = (async () => {
+      throw new ApiError('conflict', 'Your computer is not connected.', 409);
+    }) as never;
+    const failed = await press('fresh', false, true);
+    assert.ok(failed.is === 'failed' && /not connected/.test(failed.error));
   });
 
   it('opens the app it waits for once more, and only one a person has to send in', async () => {

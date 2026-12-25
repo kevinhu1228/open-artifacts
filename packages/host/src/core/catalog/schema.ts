@@ -510,6 +510,23 @@ export const MIGRATIONS: readonly Migration[] = [
       'CREATE INDEX default_design_systems_artifact ON default_design_systems (artifact_id)',
     ],
   },
+  {
+    version: 21,
+    name: 'artifact agents',
+    // Which agent has each artifact on its owner's computer, whether a message starts a turn in its session, and what
+    // the computer can open to go on when none does, as it last said (`link.agents`). No row: it said nothing (an older one).
+    statements: [
+      `CREATE TABLE artifact_agents (
+        artifact_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        wakes_idle INTEGER NOT NULL,
+        unowned INTEGER NOT NULL,
+        opens INTEGER NOT NULL,
+        new_in TEXT,
+        said_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

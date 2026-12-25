@@ -1,12 +1,14 @@
 /** A draft's choice of who gets it, for the button and the line under it (`agent-target.ts`). */
 
-import type { AgentTarget, AgentTargetOffer, AgentTargetResult } from '@openartifactsai/runtime';
+import type { AgentTarget, AgentTargetOffer, AgentTargetResult, AgentWaiting } from '@openartifactsai/runtime';
 import { useRef, type RefObject } from 'react';
 import { chooseAgentModel, chooseAgentTarget, renameMention, useAgentTargets } from './agent-target.ts';
 
 export interface AgentTargetControl {
   /** `null`: nothing to choose here, and no button. */
   offer: AgentTargetOffer | null;
+  /** What a comment waits for now and how the person goes on, with or without a choice here. */
+  waiting: AgentWaiting | null;
   target: AgentTarget | null;
   /** Its menu is open. */
   open: boolean;
@@ -24,11 +26,12 @@ const NONE: Pick<AgentTargetControl, 'choose' | 'chooseModel'> = {
 /** `draft`: which one ({@link useAgentTargets}); without it there is nothing to choose. */
 export function useAgentTarget(draft: string | undefined): AgentTargetControl {
   const offer = useAgentTargets((state) => (draft === undefined ? null : state.offer));
+  const waiting = useAgentTargets((state) => (draft === undefined ? null : state.waiting));
   const target = useAgentTargets((state) => (draft === undefined ? undefined : state.chosen[draft])) ?? null;
   const failed = useAgentTargets((state) => (draft === undefined ? undefined : state.failed[draft])) ?? null;
   const open = useAgentTargets((state) => draft !== undefined && state.open === draft);
-  if (draft === undefined || !offer) return { offer: null, target: null, open: false, failed: null, ...NONE };
-  return { offer, target, open, failed, choose: (button) => chooseAgentTarget(draft, button), chooseModel: (button) => chooseAgentModel(draft, button) };
+  if (draft === undefined || !offer) return { offer: null, waiting, target: null, open: false, failed: null, ...NONE };
+  return { offer, waiting, target, open, failed, choose: (button) => chooseAgentTarget(draft, button), chooseModel: (button) => chooseAgentModel(draft, button) };
 }
 
 /** A comment's box with the choice of who gets it. */

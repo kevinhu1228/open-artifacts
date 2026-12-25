@@ -30,6 +30,8 @@
  *   SiteHubOptions.notifyRoom}) so its pages hear at once; a room whose artifact closed says so (`POST
  *   /presence/forget`) and is not called again until it asks again. Which room asked about whom is in the hub's SQLite
  *   (`hub-rooms.ts`), as are the next two registries: the hub hibernates when nothing happens, and a room says these once.
+ *   The same call goes to a room when the user's computer says something new of who has its artifact (`link.agents`,
+ *   the `agent-changed` event with `artifacts`).
  *
  * - A registry of awake rooms whose roles a plugin decides (`POST /rooms/awake`, dropped by `/presence/forget`): when a
  *   plugin forgets every cached role (`ctx.host.access.invalidate()`), `POST /rooms/refresh` asks each of them, and
@@ -151,7 +153,10 @@ export interface SiteHubOptions {
   mcp?: McpConfig;
   /** Run the outbox feed of people's edits (default true). */
   linkFeed?: boolean;
-  /** Tells an artifact's room that its owner's agent came or went (the product: the room's `agent-changed` call). */
+  /**
+   * Tells an artifact's room that its owner's agent came or went, or that what its computer says of it changed (the
+   * product: the room's `agent-changed` call).
+   */
   notifyRoom?: (artifactId: string) => Promise<void>;
   /** Asks an artifact's room to drop the pages whose role moved (the product: the room's `refresh` call). */
   refreshRoom?: (artifactId: string) => Promise<unknown>;
@@ -323,6 +328,7 @@ export class SiteHub {
   emit<N extends HostEventName>(name: N, payload: HostEventMap[N]): void {
     this.#emitted++;
     this.events.emit(name, payload);
+    if (name === 'agent-changed') this.#agentsSaid(payload as HostEventMap['agent-changed']);
     if (name === 'artifact-touched') this.#systemChanged((payload as HostEventMap['artifact-touched']).id);
   }
 
@@ -378,9 +384,21 @@ export class SiteHub {
     // The Shells listening here: their owner's agent came or went (the Ask pane's words). Not counted in `emitted`
     // (the events other objects send here).
     this.events.emit('agent-changed', { userId });
+    this.#tellRooms(this.#rooms.ofUser(userId));
+  }
+
+  /** The user's computer said something new of who has these artifacts (`link.agents`): their rooms are told. */
+  #agentsSaid({ userId, artifacts }: HostEventMap['agent-changed']): void {
+    if (!artifacts?.length) return;
+    const said = new Set(artifacts);
+    this.#tellRooms(this.#rooms.ofUser(userId).filter((room) => said.has(room)));
+  }
+
+  /** Tells rooms that what they know of their owner's agent is no longer so (`agent-changed`). */
+  #tellRooms(rooms: readonly string[]): void {
     const notify = this.#options.notifyRoom;
     if (!notify) return;
-    for (const room of this.#rooms.ofUser(userId)) {
+    for (const room of rooms) {
       this.#notified++;
       notify(room).catch((error: unknown) => this.#options.log?.(`hub: telling ${room} of a presence change failed: ${error instanceof Error ? error.message : String(error)}`));
     }

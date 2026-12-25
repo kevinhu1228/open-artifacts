@@ -230,13 +230,15 @@ export interface CloudSaid {
 
 /**
  * What the Ask pane says of the owner's agent on a cloud host ({@link CloudAgentView}): whether a request reaches it
- * now, later, or waits for one to be connected. `owner`: the viewer is the owner (the words say "you").
+ * now, later, on its session's next turn, or waits for one to be connected or picked. `owner`: the viewer is the owner
+ * (the words say "you").
  */
 export function cloudAskLine(agent: CloudAgentView, owner: boolean): CloudSaid {
   const vars = { agent: agent.name };
   switch (agent.state) {
     case 'online':
-      return { key: 'askCloudOnline', vars };
+      if (agent.unowned) return { key: 'askCloudUnowned' };
+      return { key: agent.wakesIdle === false ? 'askCloudNextTurn' : 'askCloudOnline', vars };
     case 'offline':
       return { key: 'askCloudOffline', vars };
     case 'mcp':
@@ -248,19 +250,39 @@ export function cloudAskLine(agent: CloudAgentView, owner: boolean): CloudSaid {
 
 /**
  * What the Ask pane says once the host answered a request (`artifacts.ask`: `status` `delivered` when the owner's
- * computer is connected, else `inbox`), with what the pane knew of the agent for a request that waits.
+ * computer is connected, else `inbox`), with what the pane knew of the agent for a request that waits, there too: a
+ * session that does not listen has it on its next turn.
  */
 export function cloudSentLine(status: string | undefined, agent: CloudAgentView): CloudSaid {
   const vars = { agent: agent.name };
-  if (status === 'delivered') return { key: 'sentCloudDelivered', vars };
+  if (status === 'delivered') return agent.unowned ? { key: 'sentCloudUnowned' } : { key: agent.wakesIdle === false ? 'sentCloudNextTurn' : 'sentCloudDelivered', vars };
   if (agent.state === 'mcp') return { key: 'sentCloudMcp', vars };
   if (agent.state === 'offline' || agent.state === 'online') return { key: 'sentCloudOffline', vars };
   return { key: 'sentCloudNone' };
 }
 
+/** What the owner can have opened on their computer to go on, from a page on a cloud host. */
+export interface CloudGoOn {
+  /** The session that has the artifact. */
+  opens: boolean;
+  /** The app a new session opens in. */
+  newIn: string | null;
+}
+
+/**
+ * How the owner goes on with an agent that takes nothing up by itself now (its session does not listen, or none has the
+ * artifact): what their connected computer said it can open. `null` for anyone else, for an agent that does, and where
+ * the computer can open nothing.
+ */
+export function cloudGoOn(agent: CloudAgentView | null | undefined, owner: boolean): CloudGoOn | null {
+  if (!owner || agent?.state !== 'online' || !(agent.unowned || agent.wakesIdle === false)) return null;
+  const ways = { opens: agent.opens === true, newIn: agent.newIn || null };
+  return ways.opens || ways.newIn ? ways : null;
+}
+
 /** The status dot of the owner's agent on a cloud host (`working` comes from the page, as it does locally). */
 export function cloudAgentBadge(agent: CloudAgentView | null | undefined): 'idle' | 'offline' | 'none' {
-  if (!agent || agent.state === 'none') return 'none';
+  if (!agent || agent.state === 'none' || agent.unowned) return 'none';
   return agent.state === 'online' ? 'idle' : 'offline';
 }
 

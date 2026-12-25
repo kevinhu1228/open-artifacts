@@ -449,4 +449,63 @@ describe("the boot's agent", () => {
       await app.close();
     }
   });
+
+  it('says what the computer said of the session that has it, and only to its owner what can be opened there', async () => {
+    const app = await makeApp();
+    try {
+      const ada = await app.person('Ada');
+      const ed = await app.person('Ed');
+      const board = await app.artifact(ada.user, { title: 'Board' });
+      await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: ed.user.id, role: 'editor', createdBy: ada.user.id });
+      await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Laptop', harness: 'open-artifacts', scopes: ['link'], accessTtlMs: 3600_000 });
+      const seen = async (cookie: string) => {
+        const { agentName, cloud } = bootOf(await (await app.fetch(`/a/${board.id}`, { cookie })).text()) as ShellBoot;
+        const { agent } = (await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie })).json()) as { agent: unknown };
+        assert.deepEqual(agent, cloud?.agent, 'asked again, it is the same');
+        return { agentName, agent };
+      };
+      const said = (agent: { wakesIdle: boolean; unowned?: boolean; opens?: boolean }) =>
+        app.catalog.reportAgents(ada.user.id, [{ artifactId: board.id, name: 'Claude', unowned: false, opens: false, newIn: 'Claude Desktop', ...agent }]);
+      app.setLinkOnline(ada.user.id, true);
+      await said({ wakesIdle: false, opens: true });
+      assert.deepEqual(await seen(ada.cookie), { agentName: 'Claude', agent: { state: 'online', name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' } });
+      assert.deepEqual(await seen(ed.cookie), { agentName: 'Claude', agent: { state: 'online', name: 'Claude', wakesIdle: false } });
+      await said({ wakesIdle: false, unowned: true });
+      assert.deepEqual((await seen(ada.cookie)).agent, { state: 'online', name: 'Claude', unowned: true, newIn: 'Claude Desktop' });
+      await said({ wakesIdle: true });
+      assert.deepEqual((await seen(ada.cookie)).agent, { state: 'online', name: 'Claude' });
+      // Away: its last word on the session may be old.
+      await said({ wakesIdle: false, opens: true });
+      app.setLinkOnline(ada.user.id, false);
+      assert.deepEqual(await seen(ada.cookie), { agentName: 'Claude', agent: { state: 'offline', name: 'Claude' } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('has the owner\'s computer open the session, or a new one: the owner\'s call only, while it is connected', async () => {
+    const app = await makeApp();
+    try {
+      const ada = await app.person('Ada');
+      const ed = await app.person('Ed');
+      const board = await app.artifact(ada.user, { title: 'Board' });
+      await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: ed.user.id, role: 'editor', createdBy: ada.user.id });
+      const open = (cookie: string | undefined, body: Record<string, unknown> = {}) => app.fetch('/api/open-artifacts.artifacts.open_session', { ...(cookie ? { cookie } : {}), body: { id: board.id, ...body } });
+      const queued = async () => (await app.catalog.listOutbox(ada.user.id)).map((row) => [row.kind, row.payload]);
+      await app.catalog.reportAgents(ada.user.id, [{ artifactId: board.id, name: 'Claude', wakesIdle: false, unowned: false, opens: true, newIn: 'Claude Desktop' }]);
+      assert.equal((await open(ada.cookie)).status, 409, 'not connected');
+      app.setLinkOnline(ada.user.id, true);
+      assert.equal((await open(ed.cookie)).status, 403, 'an editor opens nothing on someone else\'s computer');
+      assert.ok([401, 403, 404].includes((await open(undefined)).status));
+      assert.deepEqual(await queued(), []);
+      const answer = await open(ada.cookie);
+      assert.deepEqual([answer.status, await answer.json()], [200, { opened: true, mode: 'session' }]);
+      assert.deepEqual(await (await open(ada.cookie, { fresh: true })).json(), { opened: true, mode: 'app' });
+      // An address or an app named by the page goes nowhere: the event carries only which of the two.
+      await open(ada.cookie, { url: 'evil://x', session: 'other', newIn: 'Terminal' });
+      assert.deepEqual(await queued(), [['agent-session', {}], ['agent-session', { fresh: true }], ['agent-session', {}]]);
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -493,17 +493,27 @@ export interface AgentTargetOffer {
   choose: string;
   /** Which session has the artifact now, in one line; absent when none has. */
   now?: string;
+  /** Comments wait now, and for what. */
+  waiting?: AgentWaiting;
+}
+
+/**
+ * What a comment waits for when no session takes it up by itself, and how the person goes on, in their language: the
+ * session that has the artifact is not listening, so its next turn has it, which they start there; or no session has the
+ * artifact, so it waits for the app they handed it to (opened with the message filled in, or starting a session), or for
+ * them to choose one.
+ */
+export interface AgentWaiting {
+  /** What the page says beside the comment meanwhile. */
+  text: string;
   /**
-   * No session has the artifact now, so comments wait: for the app the person handed it to (it was opened with the
-   * message filled in and waits for them to send it, or it is starting a session), or for them to choose one.
+   * Labels, each where there is that way: open the session that has the artifact, or the app it was handed to once more
+   * (`agent_target` `again`); open an app with a new session (`fresh`, on a site); choose another one (`menu`, only in
+   * {@link AgentTargetOffer.waiting}).
    */
-  waiting?: {
-    /** What the page says beside the comment meanwhile. */
-    text: string;
-    /** Labels for opening the app again (`agent_target` `again`; none where it started by itself) and for choosing another agent. */
-    again?: string;
-    other: string;
-  };
+  again?: string;
+  fresh?: string;
+  other?: string;
 }
 
 /** Who the person chose for a comment, as the page shows it. The Shell alone knows which session or app that is. */
@@ -532,7 +542,7 @@ export type AgentTargetResult =
   | { is: 'dismissed' }
   /** `apply`: the artifact is theirs, or waits for them (`opened`: once the person sends the message in the app). */
   | { is: 'applied'; opened?: true }
-  /** `apply`, `again`: it did not work, in the person's language. The artifact is where it was. */
+  /** `apply`, `again`, `fresh`: it did not work, in the person's language. The artifact is where it was. */
   | { is: 'failed'; error: string };
 
 /** Shell → page. */
@@ -545,8 +555,10 @@ export type ShellToPage =
    * has none or did not say. Sent again when that changes; the page may ask with `host_sidebar`.
    * `agentTarget`: the person can choose here which agent session gets their comments (`agent_target`); absent where
    * they cannot (a site, a shared page, a snapshot, an embed, an older Shell). Sent again when it changes.
+   * `agentWaiting`: on a site, to the artifact's owner: what their comments wait for, and how to go on on their
+   * computer, though there is no choice of sessions here. Sent again when it changes.
    */
-  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme; sidebar?: boolean; agentTarget?: AgentTargetOffer }
+  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme; sidebar?: boolean; agentTarget?: AgentTargetOffer; agentWaiting?: AgentWaiting }
   /** The answer to an `agent_target`. */
   | { openArtifacts: 'agent_target_r'; id: string; result: AgentTargetResult }
   /** The choice `target.pick` reads differently now (its app has said which models it offers). */
@@ -727,12 +739,13 @@ export type PageToShell =
    * - `models`: opens the menu of models and reasoning efforts of the choice `pick`, a new session.
    * - `apply`: hands the artifact to the choice `pick`, as the person sends the comment. Nothing changes hands before.
    *   The page sends its comment once the answer says `applied`, and keeps the draft otherwise.
-   * - `again`: opens the app the artifact waits for ({@link AgentTargetOffer.waiting}) once more.
+   * - `again`: opens the session that has the artifact, or the app it waits for once more ({@link AgentWaiting}).
+   * - `fresh`: opens an app with a new session that takes the artifact over once the person sends its first message.
    */
   | { openArtifacts: 'agent_target'; id: string; op: 'menu'; rect: EmbedRect; pick?: string }
   | { openArtifacts: 'agent_target'; id: string; op: 'models'; rect: EmbedRect; pick: string }
   | { openArtifacts: 'agent_target'; id: string; op: 'apply'; pick: string }
-  | { openArtifacts: 'agent_target'; id: string; op: 'again' }
+  | { openArtifacts: 'agent_target'; id: string; op: 'again' | 'fresh' }
   /**
    * The page's `permissions.request("sample")` (`request`: the Shell asks the person, as a call's consent dialog does,
    * without a model call) or `permissions.manage()` (`manage`: the Shell opens its AI models panel). Answered with

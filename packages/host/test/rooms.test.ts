@@ -361,6 +361,30 @@ describe('rooms', () => {
     assert.equal((await rooms.typeApi.presence(board.id)).presence, 'online');
   });
 
+  // 2026-12-25: the owner's computer was connected, but the session that had the artifact was closed.
+  it("follows what the owner's computer says of the session that has it, on open pages at once", async () => {
+    const path = `${await pathFor(board, userOf(ada), 'owner')}_api/session`;
+    const agent = async () => (json(await at(board.id, 'GET', path)) as { agent: { name: string; wakesIdle?: boolean } }).agent;
+    const said = async (state: { wakesIdle: boolean; unowned: boolean }): Promise<void> => {
+      await catalog.reportAgents(ada.id, [{ artifactId: board.id, name: 'Claude', opens: false, newIn: null, ...state }]);
+      events.emit('agent-changed', { userId: ada.id, artifacts: [board.id] });
+    };
+    try {
+      assert.equal((await agent()).wakesIdle, undefined);
+      await said({ wakesIdle: false, unowned: false });
+      const asleep = await agent();
+      assert.deepEqual([asleep.name, asleep.wakesIdle], ['Claude', false], 'not the answer kept from before');
+      await said({ wakesIdle: true, unowned: false });
+      assert.equal((await agent()).wakesIdle, undefined);
+      await said({ wakesIdle: false, unowned: true });
+      const { requests: _requests, waiting: _waiting, ...unowned } = await rooms.typeApi.presence(board.id);
+      assert.deepEqual(unowned, { presence: 'none', canSend: true, canSendSession: false, busy: false, agentName: 'Claude' });
+    } finally {
+      await catalog.driver.run('DELETE FROM artifact_agents WHERE artifact_id = ?', [board.id]);
+      events.emit('agent-changed', { userId: ada.id, artifacts: [board.id] });
+    }
+  });
+
   it("puts a wake in the owner's outbox, answered as stored for Link", async () => {
     heard.outbox = [];
     const before = (await catalog.listOutbox(ada.id)).length;

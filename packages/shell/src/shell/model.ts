@@ -229,11 +229,14 @@ export function agentNameOf(host: HostInfo | null, boot: Pick<ShellBoot, 'agentN
 
 /**
  * {@link agentNameOf} for the artifact as it is now. One that waits for an app it was handed to has no session: the
- * boot's name is then of the session it left, so it is not said.
+ * boot's name is then of the session it left, so it is not said. On a site the owner's computer may have named its agent
+ * since the page was opened (`ArtifactView.agent`): that name replaces the boot's.
  */
 export function agentNameIn(state: { host: HostInfo | null; boot: ShellBoot | null; artifact: ArtifactView | null }, fallback: string): string {
   const { host, boot, artifact } = state;
   const owner = artifact?.owner ?? null;
+  const named = boot?.cloud && artifact?.agent?.name;
+  if (named && named !== boot.cloud?.agent?.name) return named;
   return agentNameOf(host, artifact && !owner && artifact.handedTo ? null : boot, fallback, owner);
 }
 

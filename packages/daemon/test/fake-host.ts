@@ -29,7 +29,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, type WebSocketConnection } from '@openartifactsai/server-sdk/ws';
-import type { CloudMember, GeneralAccess, LinkArtifact, LinkEvent, LinkFile, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
+import type { LinkAgentState, CloudMember, GeneralAccess, LinkArtifact, LinkEvent, LinkFile, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
 import { parseTitleFrom, TITLE_FROM, valueAtPointer } from '../../type-server/src/title.ts';
 import { readZip } from '../../type-server/src/unzip.ts';
 import type { TypeName } from '../../type-server/src/types.ts';
@@ -164,6 +164,10 @@ export class FakeHost {
   follows = true;
   /** Every state a `link.requests` body carried, in order. */
   readonly requestStates: Array<{ artifact: string; id: string; kind: string; state: string }> = [];
+  /** Is told what agent has each artifact: `hello` says `features.agents`, and `link.agents` answers. */
+  agents = true;
+  /** Every `link.agents` body's agents, in order. */
+  readonly agentsSaid: LinkAgentState[][] = [];
   /** `link.requests` answers 500 this many more times. */
   failRequests = 0;
   /** The ids of the events acknowledged as followed (`follows: true`). */
@@ -655,7 +659,7 @@ export class FakeHost {
           version: '0.12.3',
           user: this.user,
           limits: { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 },
-          ...(this.pages || this.follows || this.share || this.eventSocket ? { features: { ...(this.eventSocket ? { eventSocket: 1 } : {}), ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}), ...(this.share && this.folders ? { folders: 1 } : {}) } } : {}),
+          ...(this.pages || this.follows || this.agents || this.share || this.eventSocket ? { features: { ...(this.agents ? { agents: 1 } : {}), ...(this.eventSocket ? { eventSocket: 1 } : {}), ...(this.pages ? { pages: 1 } : {}), ...(this.follows ? { requests: 1 } : {}), ...(this.share ? { share: 1 } : {}), ...(this.share && this.folders ? { folders: 1 } : {}) } } : {}),
           ...(this.helloCapabilities() ? { capabilities: this.helloCapabilities() } : {}),
           ...(this.siteName ? { site: { name: this.siteName } } : {}),
           scopes: this.scopes.get(bearer) ?? ['link'],
@@ -705,6 +709,11 @@ export class FakeHost {
           return fail(500, 'server_failed', 'The report failed.');
         }
         this.requestStates.push(...((body().states as Array<{ artifact: string; id: string; kind: string; state: string }>) ?? []));
+        return json(200, {});
+      }
+      case 'agents': {
+        if (!this.agents) return fail(404, 'not_found', `${route}: no such route`);
+        this.agentsSaid.push(body().agents as LinkAgentState[]);
         return json(200, {});
       }
       case 'capabilities': {

@@ -243,6 +243,14 @@ describe('shell model', () => {
     assert.equal(named({ owner: null, handedTo: { id: 'link:x:y', title: 'X', at: '', from: 'ada-app:1' } }), 'Agent');
   });
 
+  it('on a site, takes the name the owner’s computer gave its agent since the page was opened', () => {
+    const cloud = { agent: { state: 'online', name: 'Laptop' } };
+    const named = (artifact: object | null) => agentNameIn({ host: null, boot: { agentName: 'ChatGPT', cloud } as never, artifact: artifact as never }, 'Agent');
+    assert.equal(named(null), 'ChatGPT');
+    assert.equal(named({ owner: null, agent: { state: 'online', name: 'Laptop' } }), 'ChatGPT', 'nothing new was said');
+    assert.equal(named({ owner: null, agent: { state: 'online', name: 'Claude', wakesIdle: false } }), 'Claude');
+  });
+
   // A page opened before any session owned it was told "Agent": once one does, its app names it.
   it("names the agent by the owner session's app first, and says which session and model it is", () => {
     const owner = { harness: 'antigravity', harnessTitle: 'Antigravity', agentName: 'Antigravity', sessionTitle: 'Agent cursor', model: 'Gemini 4 Carbon', effort: 'High' } as unknown as Parameters<typeof ownerSessionOf>[0];

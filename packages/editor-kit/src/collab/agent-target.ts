@@ -3,17 +3,20 @@
  * another one, or a new one (`ShellConnection.agentTarget`). The Shell draws the menu and knows the sessions; this
  * keeps what the page shows of each choice, by the draft it was made in, and hands the artifact on when that draft is
  * sent. Without an offer from the Shell (a site, a guest, an older Shell) there is nothing to choose and comments go
- * where they always did.
+ * where they always did. What a comment waits for when no session takes it up by itself (`waiting`) can come without the
+ * choice: on a site, its owner still goes on on their own computer.
  *
  * A draft is named by the write it becomes: `new`, `reply:<thread>`, `edit:<message>`, `all` (every open comment).
  */
 
-import type { AgentTarget, AgentTargetOffer, AgentTargetResult, ShellAgentTarget, ShellConnection } from '@openartifactsai/runtime';
+import type { AgentTarget, AgentTargetOffer, AgentTargetResult, AgentWaiting, ShellAgentTarget, ShellConnection } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 
 export interface AgentTargetState {
   /** What the buttons say; `null`: the person cannot choose here. */
   offer: AgentTargetOffer | null;
+  /** What comments wait for now, and how the person goes on; `null` when they do not wait, or it is not theirs to do. */
+  waiting: AgentWaiting | null;
   chosen: Readonly<Record<string, AgentTarget>>;
   /** Why a draft's choice did not take the artifact, in the person's language. The draft is still there. */
   failed: Readonly<Record<string, string>>;
@@ -21,7 +24,7 @@ export interface AgentTargetState {
   open: string | null;
 }
 
-const EMPTY: AgentTargetState = { offer: null, chosen: {}, failed: {}, open: null };
+const EMPTY: AgentTargetState = { offer: null, waiting: null, chosen: {}, failed: {}, open: null };
 
 export const useAgentTargets = create<AgentTargetState>(() => EMPTY);
 
@@ -37,10 +40,10 @@ const without = <T>(all: Readonly<Record<string, T>>, key: string): Readonly<Rec
 export function followAgentTarget(connection: Pick<ShellConnection, 'agentTarget'> | null | undefined): () => void {
   const from = connection?.agentTarget ?? null;
   shell = from;
-  useAgentTargets.setState({ ...EMPTY, offer: from?.offer ?? null }, true);
+  useAgentTargets.setState({ ...EMPTY, offer: from?.offer ?? null, waiting: from?.waiting ?? null }, true);
   if (!from) return () => {};
   const stop = from.onChange((target) => {
-    if (!target) return useAgentTargets.setState(from.offer ? { offer: from.offer } : EMPTY);
+    if (!target) return useAgentTargets.setState(from.offer ? { offer: from.offer, waiting: from.waiting } : { ...EMPTY, waiting: from.waiting });
     // The choice reads differently now: its app has said which models it has.
     useAgentTargets.setState(({ chosen }) => ({
       chosen: Object.fromEntries(Object.entries(chosen).map(([draft, had]) => [draft, had.pick === target.pick ? target : had])),
@@ -113,15 +116,17 @@ export async function applyAgentTarget(draft: string): Promise<AppliedTarget | n
     return false;
   }
   dropAgentTarget(draft);
-  const waiting = useAgentTargets.getState().offer?.waiting?.text;
+  const waiting = useAgentTargets.getState().waiting?.text;
   return { target, ...(waiting ? { waiting } : {}) };
 }
 
-/** Opens the app the artifact waits for once more; why not, when it did not work. */
-export async function openAgentAgain(): Promise<string | null> {
-  const result = shell ? await shell.again() : null;
-  return result?.is === 'failed' ? result.error : null;
-}
+const whyNot = (result: AgentTargetResult | null): string | null => (result?.is === 'failed' ? result.error : null);
+
+/** Opens the session that has the artifact, or the app it waits for once more; why not, when it did not work. */
+export const openAgentAgain = async (): Promise<string | null> => whyNot(shell ? await shell.again() : null);
+
+/** Opens an app with a new session for the artifact; why not, when it did not work. */
+export const openFreshAgent = async (): Promise<string | null> => whyNot(shell ? await shell.fresh() : null);
 
 const NO_SPACES = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 

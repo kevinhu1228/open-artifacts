@@ -9,7 +9,7 @@
 import type { LinkEvent } from '@openartifactsai/protocol';
 import type { Catalog } from '../catalog/catalog.ts';
 import type { OutboxRecord } from '../types.ts';
-import { linkEventOf } from './outbox.ts';
+import { linkEventOf, outboxRowStale } from './outbox.ts';
 
 /** Rows read at a time. */
 const PAGE = 100;
@@ -34,6 +34,8 @@ export interface LinkDeliveryOptions {
   /** Sends one event; false when the connection is gone. */
   send(event: LinkEvent): boolean;
   log(line: string): void;
+  /** The time, to tell a row that came too late (default: the clock). */
+  now?(): Date;
   /** Asked before each run: false stops it (the connection may no longer have the person's events). */
   allowed?(): Promise<boolean>;
   /** A run is over: every row up to `cursor` was sent or was not this connection's to send. */
@@ -80,13 +82,18 @@ export class LinkDelivery {
 
   /** Sends rows in order; the cursor moves past them only when `advance`. */
   async #deliver(rows: readonly OutboxRecord[], advance: boolean): Promise<void> {
-    const { catalog, userId, send } = this.#options;
+    const { catalog, userId, send, now } = this.#options;
     const sent: number[] = [];
     for (const row of rows) {
       if (this.#closed) break;
       if (advance) this.#cursor = row.id;
       const event = linkEventOf(row);
       if (!event) continue;
+      // Done with, though nobody has it: it is not looked at again.
+      if (outboxRowStale(row, now?.() ?? new Date())) {
+        sent.push(row.id);
+        continue;
+      }
       // A wake goes to a Link or to an MCP call, never both: take it first (the same atomic claim).
       if (row.kind === 'wake' && !(await catalog.claimOutbox(row.id, userId, 'link'))) continue;
       if (send(event)) sent.push(row.id);

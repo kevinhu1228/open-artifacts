@@ -7,7 +7,7 @@ import {
   applyCloudChange,
   cloudAgentBadge,
   cloudAskLine,
-  cloudSentLine,
+  cloudGoOn, cloudSentLine,
   homeBootOf,
   isCloud,
   latestDetailReader,
@@ -247,6 +247,29 @@ describe("the Ask pane on a cloud host", () => {
     assert.equal(words(cloudSentLine('inbox', { state: 'online', name: 'MacBook' })), 'Sent. MacBook will get it when its computer is back online.');
     assert.equal(words(cloudSentLine('inbox', { state: 'mcp', name: 'Claude' })), 'Sent. Claude will see it the next time it works on the artifact.');
     assert.equal(words(cloudSentLine('inbox', { state: 'none', name: 'Agent' })), 'Sent. It waits until an agent is connected.');
+  });
+
+  // 2026-12-25: a connected computer whose session had been closed was shown as an agent that has the request now.
+  it('does not promise a session that sleeps: it says the next turn, or that no session has the artifact', () => {
+    const asleep = { state: 'online', name: 'Claude', wakesIdle: false } as const;
+    const unowned = { state: 'online', name: 'Claude', unowned: true } as const;
+    for (const lang of ['en', 'zh-CN'] as const) {
+      const now = words(cloudAskLine({ state: 'online', name: 'Claude' }, true), lang);
+      const lines = [words(cloudAskLine(asleep, true), lang), words(cloudAskLine(unowned, true), lang)];
+      const sent = [words(cloudSentLine('delivered', asleep), lang), words(cloudSentLine('delivered', unowned), lang)];
+      assert.equal(new Set([now, ...lines]).size, 3, lines.join(' | '));
+      assert.equal(new Set([words(cloudSentLine('delivered', { state: 'online', name: 'Claude' }), lang), ...sent]).size, 3, sent.join(' | '));
+    }
+  });
+
+  it('gives the owner the ways to go on that their computer said it has, while the agent sleeps', () => {
+    const asleep = { state: 'online', name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' } as const;
+    assert.deepEqual(cloudGoOn(asleep, true), { opens: true, newIn: 'Claude Desktop' });
+    assert.equal(cloudGoOn(asleep, false), null);
+    assert.equal(cloudGoOn({ ...asleep, wakesIdle: undefined }, true), null);
+    assert.equal(cloudGoOn({ ...asleep, state: 'offline' }, true), null);
+    assert.equal(cloudGoOn({ state: 'online', name: 'Claude', wakesIdle: false }, true), null, 'an older computer opens nothing');
+    assert.equal(cloudGoOn(null, true), null);
   });
 
   it('draws the dot from the agent', () => {

@@ -26,7 +26,8 @@
  * same scope, and `hello` says `features.folders`.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, HISTORY_ACTIONS, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, HISTORY_ACTIONS, LINK_AGENT_NAME_MAX, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import type { ArtifactAgent } from '../catalog/catalog.ts';
 import { fileInDefaultFolder } from '../default-filing.ts';
 import { renameArtifact } from '../titles.ts';
 import { invalidBearer, authenticate } from '../auth/session.ts';
@@ -133,6 +134,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     withAgent<C>(async (_request, ctx, agent) => {
       const features: NonNullable<LinkHello['features']> = {
         requests: 1,
+        agents: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),
@@ -444,6 +446,33 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     }),
   );
 
+  router.post(
+    route(LINK_ROUTES.agents),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await readJson<unknown>(request, LINK_JSON_BYTES);
+      if (!isRecord(body) || !Array.isArray(body.agents)) throw invalid('The body is {agents: [{artifact, name, wakesIdle, unowned?, opens?, newIn?}, …]}.');
+      if (body.agents.length > LINK_MAX_WRITES) throw httpError('too_large', `At most ${LINK_MAX_WRITES} agents per request.`);
+      // Shown on pages as they are: one line, no control characters.
+      const line = (said: unknown, field: string): string => {
+        const text = typeof said === 'string' ? said.replace(/[\p{Cc}\s]+/gu, ' ').trim() : '';
+        if (!text || text.length > LINK_AGENT_NAME_MAX) throw invalid(`${field} is 1 to ${LINK_AGENT_NAME_MAX} characters.`);
+        return text;
+      };
+      const agents: Array<ArtifactAgent & { artifactId: string }> = [];
+      for (const value of body.agents) {
+        if (!isRecord(value) || typeof value.artifact !== 'string' || !ARTIFACT_ID.test(value.artifact)) throw invalid('Each agent names its artifact by id.');
+        const name = line(value.name, 'name');
+        if (typeof value.wakesIdle !== 'boolean') throw invalid('wakesIdle is true or false.');
+        for (const field of ['unowned', 'opens'] as const) if (value[field] !== undefined && typeof value[field] !== 'boolean') throw invalid(`${field} is true or false.`);
+        agents.push({ artifactId: value.artifact, name, wakesIdle: value.wakesIdle, unowned: value.unowned === true, opens: value.opens === true, newIn: value.newIn === undefined ? null : line(value.newIn, 'newIn') });
+      }
+      // Other people's artifacts are left alone (the catalog checks the owner).
+      const artifacts = await ctx.catalog.reportAgents(agent.user.id, agents);
+      if (artifacts.length) services.events.emit('agent-changed', { userId: agent.user.id, artifacts });
+      return json({});
+    }),
+  );
+
   router.get(
     route(LINK_ROUTES.events),
     withAgent<C>(async (request, ctx, agent) => {
@@ -490,6 +519,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
             cursor,
             send: (event) => send(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`),
             log: (line) => ctx.log(line),
+            now: () => ctx.now(),
           }));
           services.presence.connected(userId);
           off = services.events.on('outbox', (payload) => {

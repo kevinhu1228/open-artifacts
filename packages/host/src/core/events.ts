@@ -25,8 +25,11 @@ export interface HostEventMap {
   'folders-changed': { id: string };
   /** A user's outbox has a new entry for their agent. */
   outbox: { userId: string };
-  /** A user's linked computer connected or went away (the first Link stream opened, or the last one closed). */
-  'agent-changed': { userId: string };
+  /**
+   * A user's linked computer connected or went away (the first Link stream opened, or the last one closed). With
+   * `artifacts`: it is connected, and said something new of who has these (`link.agents`); the others are as they were.
+   */
+  'agent-changed': { userId: string; artifacts?: string[] };
   /** The owner's computer said where a request or comment thread sent from artifact `id` stands. */
   'request-state': { id: string; request: string; kind: 'request' | 'thread'; state: RequestState };
 }

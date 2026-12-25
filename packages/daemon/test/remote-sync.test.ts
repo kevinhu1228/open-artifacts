@@ -14,9 +14,11 @@ import { after, before, test } from 'node:test';
 import { COMMENT_HEADER, DEFAULT_SETTINGS, artifactIdOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { archiveEntries, writeZip } from '../../type-server/src/archive.ts';
 import { api, readDaemon } from '../src/client.ts';
+import { AppLinks } from '../src/app-links.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { Inbox } from '../src/inbox.ts';
 import { LinkHub, type RemoteStatus } from '../src/link.ts';
+import { SessionOpener } from '../src/session-open.ts';
 import { ArtifactStore, sessionKeyOf } from '../src/store.ts';
 import type { WakeResult } from '../src/wake.ts';
 import { FakeHost, HostFailure } from './fake-host.ts';
@@ -28,6 +30,9 @@ let daemon: Daemon;
 let state: DaemonState;
 let host: FakeHost;
 let typeServer: Server;
+/** The links the daemon opened: an app of Claude Code's profile is "here", nothing really opens. */
+const openedLinks: string[] = [];
+const claudeHere = { handled: async (schemes: string[]) => new Set(schemes.filter((scheme) => scheme === 'claude')), env: {} };
 /** Actions the local type server ran. */
 const localCalls: string[] = [];
 
@@ -71,7 +76,10 @@ before(async () => {
   const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, 'card');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: 'card', description: 'The card test type.', entry: { url: `http://127.0.0.1:${port}/card/{id}`, actions: true } }));
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-'),
+    sessionOpener: new SessionOpener({ ...claudeHere, openLink: async (link) => (openedLinks.push(link), true) }),
+    appLinks: new AppLinks({ ...claudeHere, ready: () => true, open: async (link) => (openedLinks.push(link), true) }),
+  });
   state = (await readDaemon())!;
 });
 
@@ -598,6 +606,58 @@ test('a wake an editor sent names them to the agent; a malformed or item-level s
   const plain = await waitFor(() => (daemon.inbox.peek(ownerKey).length ? daemon.inbox.take(ownerKey) : null));
   assert.match(plain[0]!.text, /Owner asks/);
   assert.doesNotMatch(plain[0]!.text, /From:/);
+});
+
+// 2026-12-25: Claude Desktop updated itself and closed the session a published doc belonged to. The daemon knew that
+// nothing of it listened, but the site took the connected computer for the agent, and its page waited for good.
+test('the site is told whether the session that has an artifact listens, and opens it, or a new one, for its owner', async () => {
+  const id = await create('Watched card');
+  const claude = { harness: 'claude-code', session: 'a0e5f8de-d505-4993-ad6c-edee7f4ab8f5', workspace: caller.workspace };
+  daemon.store.update(id, { owner: claude });
+  await publish(id);
+  const said = () => host.agentsSaid.flat().filter((agent) => agent.artifact === id).at(-1);
+  const asleep = { artifact: id, name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' };
+  await waitFor(() => said()?.wakesIdle === false);
+  assert.deepEqual(said(), asleep);
+  assert.doesNotMatch(JSON.stringify(host.agentsSaid), /a0e5f8de|link-1/, 'no session id leaves this computer');
+
+  // Its background hook waits again, then goes away with the app.
+  const app = new AbortController();
+  const listening = fetch(`${state.url}/api/open-artifacts.session.idle`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
+    body: JSON.stringify({ harness: claude.harness, session: claude.session, timeoutMs: 60_000 }),
+    signal: app.signal,
+  }).catch(() => null);
+  await waitFor(() => said()?.wakesIdle === true);
+  assert.deepEqual(said(), { artifact: id, name: 'Claude', wakesIdle: true }, 'nothing to open while it listens');
+  app.abort();
+  await listening;
+  await waitFor(() => said()?.wakesIdle === false);
+
+  // A site that was away is told all of it once more.
+  host.agentsSaid.length = 0;
+  host.dropStreams();
+  await waitFor(() => said() !== undefined);
+  assert.deepEqual(said(), asleep);
+  await waitFor(() => host.streamCount === 1);
+
+  // The owner's button on the site: which session and which app is this computer's own knowledge.
+  const old = host.emit({ type: 'agent-session', artifact: id, url: 'evil://x', session: 'other' } as never);
+  await waitFor(() => host.acked.has(old.id) && openedLinks.length === 1);
+  assert.deepEqual(openedLinks, [`claude://resume?session=${claude.session}`]);
+  const fresh = host.emit({ type: 'agent-session', artifact: id, fresh: true });
+  await waitFor(() => host.acked.has(fresh.id) && openedLinks.length === 2);
+  const link = new URL(openedLinks[1]!);
+  assert.equal(`${link.protocol}//${link.host}${link.pathname}`, 'claude://code/new');
+  assert.match(link.searchParams.get('q')!, new RegExp(id), 'its message says which artifact to take over');
+  assert.deepEqual(daemon.store.require(id).owner?.session, claude.session, 'the artifact stays with its session until the new one takes it over');
+
+  // Handed on and not taken up yet: only a new session can be opened.
+  daemon.store.update(id, { owner: null });
+  daemon.broadcast({ type: 'artifacts/changed', id });
+  await waitFor(() => said()?.unowned === true);
+  assert.deepEqual({ ...said(), name: 'any' }, { artifact: id, name: 'any', wakesIdle: false, unowned: true, newIn: 'Claude Desktop' });
 });
 
 // 2026-12-03 (#120): a page on the site never learned what became of a request it sent to the owner's agent: the

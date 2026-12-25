@@ -5,7 +5,7 @@
  */
 import { MessagesSquare } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { openAgentAgain } from '../agent-target.ts';
+import { openAgentAgain, openFreshAgent } from '../agent-target.ts';
 import { useAgentTarget, type AgentTargetControl } from '../use-agent-target.tsx';
 import { Button, cn, Icon, Tooltip } from './cds.tsx';
 
@@ -106,24 +106,30 @@ export function TargetAction({ draft, className, onChoose }: { draft: string; cl
   );
 }
 
-/** Under a comment that waits for a session to have the artifact: what for, and how to go on. */
+/** Under a comment that no session takes up by itself: what it waits for, and how to go on. */
 export function TargetWaiting({ draft, onChoose }: { draft: string; onChoose(button: Element): void }): ReactNode {
-  const { offer } = useAgentTarget(draft);
+  const { waiting } = useAgentTarget(draft);
   const [failed, setFailed] = useState<string | null>(null);
-  const waiting = offer?.waiting;
   if (!waiting) return null;
   return (
     <span data-agent-target-waiting="" className="flex flex-col items-start gap-0.5">
       <span>{waiting.text}</span>
       <span className="flex flex-wrap gap-x-sm">
         {waiting.again ? (
-          <button type="button" className={LINK} onClick={() => void openAgentAgain().then(setFailed)}>
+          <button type="button" data-agent-go-on="session" className={LINK} onClick={() => void openAgentAgain().then(setFailed)}>
             {waiting.again}
           </button>
         ) : null}
-        <button type="button" className={LINK} aria-haspopup="menu" onClick={(event) => onChoose(event.currentTarget)}>
-          {waiting.other}
-        </button>
+        {waiting.fresh ? (
+          <button type="button" data-agent-go-on="fresh" className={LINK} onClick={() => void openFreshAgent().then(setFailed)}>
+            {waiting.fresh}
+          </button>
+        ) : null}
+        {waiting.other ? (
+          <button type="button" data-agent-go-on="other" className={LINK} aria-haspopup="menu" onClick={(event) => onChoose(event.currentTarget)}>
+            {waiting.other}
+          </button>
+        ) : null}
       </span>
       {failed ? (
         <span role="alert" className="text-danger">

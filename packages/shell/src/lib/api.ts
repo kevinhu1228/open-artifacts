@@ -220,7 +220,7 @@ export interface LibraryApi {
    */
   start(id: string, adapter: string, text?: string, on?: { model?: string; effort?: string; move?: boolean; release?: boolean; attachments?: string[] }): Promise<StartSessionResult>;
   /** `POST artifacts.open_session`: opens the artifact's owner session or activates its app on this computer. */
-  openSession(id: string): Promise<OpenSessionResult>;
+  openSession(id: string, fresh?: boolean): Promise<OpenSessionResult>;
   /**
    * `GET harnesses.models?adapter=`: the models a new session of that connected app can run on, with the reasoning
    * efforts each offers. None listed (also by a daemon without the route): the session starts on the app's default.
@@ -519,7 +519,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
           ...(on?.attachments?.length ? { attachments: on.attachments } : {}),
         },
       }),
-    openSession: (id) => call<OpenSessionResult>(LIBRARY_ROUTES.openSession, { body: { id } }),
+    openSession: (id, fresh) => call<OpenSessionResult>(LIBRARY_ROUTES.openSession, { body: { id, ...(fresh ? { fresh: true } : {}) } }),
     async sessionModels(adapter) {
       try {
         const out = await call<Partial<SessionModelsResult>>(LIBRARY_ROUTES.sessionModels, { query: { adapter } });

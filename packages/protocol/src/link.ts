@@ -98,6 +98,20 @@
  *   ends the correspondence; the folder and its artifacts stay in the person's library there.
  * - Every one of them needs the {@link LINK_SHARE_SCOPE} scope: putting an artifact into a shared folder changes who may
  *   open it.
+ *
+ * Who gets what is sent from a page (additive; `hello.features.agents`, route {@link LINK_ROUTES.agents}):
+ *
+ * - An open event stream says that the owner's computer is there, not that the session an artifact belongs to can be
+ *   woken: one that was closed takes a comment only once the person writes to it. The daemon therefore says, of each
+ *   artifact it published, what its agent is called and whether a message starts a turn ({@link LinkAgentState}): of
+ *   all of them each time its stream connects, then of those that change. The host's pages use the last word while the
+ *   computer is connected.
+ * - Of one that is not woken it also says how the person can go on from the page: whether the computer can open that
+ *   session in its app (`opens`), and the app it can open with a new one (`newIn`). When the owner asks for one of them on
+ *   the site, the host sends a {@link LinkAgentSessionEvent}. The computer decides what is opened, from its own profiles
+ *   of the apps: the event names no address and no session.
+ * - It carries nothing else of the session (no title, no model, no id): those stay on the owner's computer.
+ * - A host that was told nothing of an artifact (an older daemon) takes a connected computer to be one that is woken.
  */
 
 import { archiveIncludes } from './archive-paths.ts';
@@ -170,6 +184,12 @@ export const LINK_ROUTES = {
    * are left alone.
    */
   requests: 'requests',
+  /**
+   * `POST` {@link LinkAgentsReport} → `{}`: which agent gets what is sent from each artifact's pages, and whether that
+   * starts a turn in its session now. Only on a host whose `hello` says `features.agents`. Artifacts that are not the
+   * person's are left alone.
+   */
+  agents: 'agents',
   /**
    * `POST` {@link LinkCallRequest} → the action's result. Actions that need the host's own disk or Chrome (`upload`,
    * `snapshot`, `share`, Docs `duplicate` and `import`) are refused with 400 `unsupported`: run them on the working
@@ -501,8 +521,9 @@ export interface LinkHello {
    * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
    * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
    * `eventSocket: 1`: {@link LINK_ROUTES.events} also takes a WebSocket handshake (see the module comment).
+   * `agents: 1`: {@link LINK_ROUTES.agents} (whether the session of an artifact can be woken).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1; eventSocket?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**
@@ -633,7 +654,9 @@ export type LinkEvent =
    */
   | { id: string; type: 'artifact'; artifact: string; title?: string; removed?: boolean; capabilities?: Record<string, unknown> }
   /** Someone asked for the dashboard's live data to be run again on the owner's computer. */
-  | LinkDataRefreshEvent;
+  | LinkDataRefreshEvent
+  /** The owner asked for the artifact's session, or a new one, to be opened on their computer. */
+  | LinkAgentSessionEvent;
 
 /**
  * Someone asked from a page on the host for a published dashboard's live data to be refreshed: the owner's daemon runs
@@ -648,6 +671,26 @@ export interface LinkDataRefreshEvent {
   queries?: string[];
   from?: { name: string; role: ArtifactRole };
 }
+
+/**
+ * The owner pressed "Open its session" or "New session in <app>" on the artifact's page, for an agent whose computer said
+ * it can ({@link LinkAgentState} `opens`, `newIn`). The daemon opens the session that has the artifact in its app, or with
+ * `fresh` an app with a new session whose first message takes the artifact over, for the person to send. Only for a
+ * computer that is connected as they press it: one older than {@link AGENT_SESSION_MAX_AGE_MS} is not sent, so no app
+ * opens long after.
+ */
+export interface LinkAgentSessionEvent {
+  id: string;
+  type: 'agent-session';
+  artifact: string;
+  fresh?: true;
+}
+
+/** The outbox kind of a {@link LinkAgentSessionEvent}. */
+export const AGENT_SESSION_EVENT = 'agent-session';
+
+/** How long a {@link LinkAgentSessionEvent} may wait for the stream, ms. */
+export const AGENT_SESSION_MAX_AGE_MS = 60_000;
 
 /** The outbox kind of a {@link LinkDataRefreshEvent} (a host's own row kind, as `wake` is for wakes). */
 export const DATA_REFRESH_EVENT = 'data-refresh';
@@ -693,6 +736,32 @@ export interface LinkRequestState {
 /** `POST link.requests`. */
 export interface LinkRequestsReport {
   states: LinkRequestState[];
+}
+
+/** The longest {@link LinkAgentState.name} and `newIn`, characters. */
+export const LINK_AGENT_NAME_MAX = 80;
+
+/** Who gets what is sent from an artifact's pages, as the owner's computer knows it. */
+export interface LinkAgentState {
+  artifact: string;
+  /** What the agent is called (`Claude`), one line of at most {@link LINK_AGENT_NAME_MAX} characters. */
+  name: string;
+  /** Whether what is sent now starts a turn in its session, or reaches the one it runs; else it waits for the next. */
+  wakesIdle: boolean;
+  /** No session has the artifact: what is sent waits until the person hands it to one on their computer. */
+  unowned?: boolean;
+  /** Said of a session that is not woken: this computer can open it in its app ({@link LinkAgentSessionEvent}). */
+  opens?: boolean;
+  /**
+   * Said when what is sent waits: the app this computer can open with a new session for the artifact (`Claude Desktop`),
+   * one line of at most {@link LINK_AGENT_NAME_MAX} characters.
+   */
+  newIn?: string;
+}
+
+/** `POST link.agents`. */
+export interface LinkAgentsReport {
+  agents: LinkAgentState[];
 }
 
 /** `POST link.unpublish`: take the artifact off the host. */

@@ -131,6 +131,30 @@ interface RequestStateRow {
   state_at: string;
 }
 
+interface ArtifactAgentRow {
+  name: string;
+  wakes_idle: number;
+  unowned: number;
+  opens: number;
+  new_in: string | null;
+}
+
+/** Which agent has an artifact on its owner's computer ({@link Catalog.agentOf}). */
+export interface ArtifactAgent {
+  /** What the agent is called there. */
+  name: string;
+  /** Whether what is sent now starts a turn in its session (or reaches the one it runs). */
+  wakesIdle: boolean;
+  /** No session has the artifact. */
+  unowned: boolean;
+  /** The computer can open that session in its app. */
+  opens: boolean;
+  /** The app the computer can open with a new session for the artifact. */
+  newIn: string | null;
+}
+
+const toArtifactAgent = (row: ArtifactAgentRow): ArtifactAgent => ({ name: row.name, wakesIdle: Number(row.wakes_idle) === 1, unowned: Number(row.unowned) === 1, opens: Number(row.opens) === 1, newIn: row.new_in });
+
 /** Who to match grants against: a user's id, verified email and groups. */
 export interface GrantSubjectQuery {
   id: string;
@@ -1183,6 +1207,7 @@ export class Catalog {
       { sql: 'DELETE FROM mcp_event_deliveries WHERE outbox_id IN (SELECT id FROM outbox WHERE artifact_id = ?)', params: [id] },
       { sql: 'DELETE FROM outbox WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM request_states WHERE artifact_id = ?', params: [id] },
+      { sql: 'DELETE FROM artifact_agents WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM pins WHERE artifact_id = ?', params: [id] },
       { sql: 'DELETE FROM mcp_seen WHERE artifact_id = ?', params: [id] },
       { sql: 'UPDATE folders SET home_artifact = NULL, etag = etag + 1 WHERE home_artifact = ?', params: [id] },
@@ -2373,6 +2398,45 @@ export class Catalog {
       if (changes > 0) changed.push(item);
     }
     return changed;
+  }
+
+  /**
+   * The owner's computer says which agent has each artifact and whether it can be woken. Only `ownerUser`'s own
+   * artifacts change. Returns the ids of those it said something new of.
+   */
+  async reportAgents(ownerUser: string, agents: ReadonlyArray<ArtifactAgent & { artifactId: string }>): Promise<string[]> {
+    const latest = new Map(agents.map((agent) => [agent.artifactId, agent]));
+    if (latest.size === 0) return [];
+    // Read together first: a computer says all of them each time it connects, and most of the time nothing is new.
+    const rows = await this.driver.all<ArtifactAgentRow & { id: string }>(
+      `SELECT a.id, g.name, g.wakes_idle, g.unowned, g.opens, g.new_in FROM artifacts a LEFT JOIN artifact_agents g ON g.artifact_id = a.id
+       WHERE a.owner_user = ? AND a.id IN (SELECT value FROM json_each(?))`,
+      [ownerUser, JSON.stringify([...latest.keys()])],
+    );
+    const now = this.#iso();
+    const changed = rows.filter((row) => {
+      const said = latest.get(row.id)!;
+      const was = toArtifactAgent(row);
+      return was.name !== said.name || was.wakesIdle !== said.wakesIdle || was.unowned !== said.unowned || was.opens !== said.opens || was.newIn !== said.newIn;
+    });
+    if (changed.length === 0) return [];
+    await this.driver.batch(
+      changed.map(({ id }) => {
+        const said = latest.get(id)!;
+        return {
+          sql: `INSERT INTO artifact_agents (artifact_id, name, wakes_idle, unowned, opens, new_in, said_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (artifact_id) DO UPDATE SET name = excluded.name, wakes_idle = excluded.wakes_idle, unowned = excluded.unowned, opens = excluded.opens, new_in = excluded.new_in, said_at = excluded.said_at`,
+          params: [id, said.name, said.wakesIdle ? 1 : 0, said.unowned ? 1 : 0, said.opens ? 1 : 0, said.newIn, now],
+        };
+      }),
+    );
+    return changed.map((row) => row.id);
+  }
+
+  /** The agent that has the artifact on its owner's computer, as that computer last said; undefined when it never did. */
+  async agentOf(artifactId: string): Promise<ArtifactAgent | undefined> {
+    const row = await this.driver.get<ArtifactAgentRow>('SELECT name, wakes_idle, unowned, opens, new_in FROM artifact_agents WHERE artifact_id = ?', [artifactId]);
+    return row ? toArtifactAgent(row) : undefined;
   }
 
   /**

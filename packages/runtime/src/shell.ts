@@ -23,6 +23,7 @@ import {
   pinHostTheme,
   type AgentTarget,
   type AgentTargetOffer,
+  type AgentWaiting,
   type AgentTargetResult,
   type ChromeCommand,
   type ChromeDraw,
@@ -47,7 +48,7 @@ export class ShellNoAnswerError extends Error {
 }
 
 export { createAgentTarget, type AgentTargetLink, type ShellAgentTarget } from './agent-target.ts';
-export type { AgentTarget, AgentTargetOffer, AgentTargetResult, ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport, ChromeToastPlace };
+export type { AgentTarget, AgentTargetOffer, AgentTargetResult, AgentWaiting, ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport, ChromeToastPlace };
 export { CHROME_PEER_KEY, MAX_CHROME_PEERS, MAX_TOAST_PLACE };
 
 /** A connected Shell. */

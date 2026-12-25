@@ -84,11 +84,12 @@ test('validOpenSession and openSessionScheme: custom-scheme ${session} URLs and 
   assert.throws(() => addUserProfile({ name: 'bad-open', openSession: { url: 'http://evil/${session}' } }), /"openSession" is/);
 });
 
-test('shipped profiles declare openSession for Antigravity (macOS app activation) and Codex (thread deep link)', () => {
+test('shipped profiles declare openSession for Antigravity (macOS app activation), Codex and Claude Code (deep link of the session)', () => {
   process.env.OPEN_ARTIFACTS_HARNESS_PROFILES = SHIPPED;
   try {
     assert.deepEqual(openSessionOf('antigravity'), { app: { darwinBundleId: 'com.google.antigravity' } });
     assert.deepEqual(openSessionOf('codex'), { url: 'codex://threads/${session}' });
+    assert.deepEqual(openSessionOf('claude-code'), { url: 'claude://resume?session=${session}' });
   } finally {
     process.env.OPEN_ARTIFACTS_HARNESS_PROFILES = profiles;
   }

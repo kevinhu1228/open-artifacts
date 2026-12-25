@@ -59,6 +59,23 @@ describe('the choice of who gets a comment', () => {
     assert.equal(asked().length, 0);
   });
 
+  it('says what comments wait for, also where there is nobody to choose, and asks to go on', async () => {
+    const waiting = { text: 'Claude isn’t listening now.', again: 'Open its session', fresh: 'New session in Claude Desktop' };
+    fromShell({ openArtifacts: 'chrome_hello', agentWaiting: waiting });
+    assert.equal(shell.agentTarget!.offer, null);
+    assert.deepEqual(shell.agentTarget!.waiting, waiting);
+    const again = shell.agentTarget!.again();
+    void shell.agentTarget!.fresh();
+    assert.deepEqual(asked().map((message) => message.op), ['again', 'fresh']);
+    fromShell({ openArtifacts: 'agent_target_r', id: asked()[0]!.id, result: { is: 'applied', opened: true } });
+    assert.deepEqual(await again, { is: 'applied', opened: true });
+    // With a choice, what waits is part of the offer.
+    fromShell({ openArtifacts: 'chrome_hello', agentTarget: { choose: 'Choose', waiting: { text: 'No session has this.' } }, agentWaiting: waiting });
+    assert.deepEqual(shell.agentTarget!.waiting, { text: 'No session has this.' });
+    fromShell({ openArtifacts: 'chrome_hello' });
+    assert.equal(shell.agentTarget!.waiting, null);
+  });
+
   it('matches each answer to its question', async () => {
     fromShell({ openArtifacts: 'chrome_hello', agentTarget: { choose: 'Choose' } });
     const menu = shell.agentTarget!.menu(rect, 'p0');

@@ -1277,7 +1277,8 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       if (result.is !== 'dismissed') replyField.current?.focus({ preventScroll: true });
     });
   };
-  const passes = sendable && commenting && thread.status === 'open' && target.offer !== null;
+  const mine = sendable && commenting && thread.status === 'open';
+  const passes = mine && target.offer !== null;
   const editItem = (message: CommentMessage): MenuItemSpec[] =>
     comments.canEdit(message.author) ? [{ label: uiText('Edit'), icon: 'Edit', onSelect: () => setEditing({ id: message.id, send: false }) }] : [];
   const topItems: MenuItemSpec[] = [
@@ -1413,7 +1414,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
             </Comment>
           ))}
           {working ? (
-            <Comment authorName={agent.name} agent working={working} footnote={working === 'queued' ? (passes && target.offer?.waiting ? <TargetWaiting draft={`reply:${thread.id}`} onChoose={passOn} /> : queuedNote(agent, { uiText, uiFormat })) : thread.agent?.drafted ? (lang ? uiText('In the conversation, for you to send') : draftedText(agent.name).label) : uiText('Working\u2026')}>
+            <Comment authorName={agent.name} agent working={working} footnote={working === 'queued' ? (mine && target.waiting ? <TargetWaiting draft={`reply:${thread.id}`} onChoose={passOn} /> : queuedNote(agent, { uiText, uiFormat })) : thread.agent?.drafted ? (lang ? uiText('In the conversation, for you to send') : draftedText(agent.name).label) : uiText('Working\u2026')}>
               <SessionLine session={agent.session} />
             </Comment>
           ) : null}
