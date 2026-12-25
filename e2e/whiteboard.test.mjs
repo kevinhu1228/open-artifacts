@@ -360,8 +360,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const saved = () => JSON.parse(fs.readFileSync(path.join(root, 'db/elements/table1.json'))).rows.r2;
       assert.ok(await until(() => saved().c2.includes('Edited')));
       assert.equal(saved().c1, 'A');
-      await p.cdp('Page.reload', {});
-      assert.ok(await p.waitFor(`document.querySelector('${cell}')?.innerText.includes('Edited')`));
+      assert.ok(await p.reload({ ready: `document.querySelector('${cell}')?.innerText.includes('Edited')` }));
       assert.deepEqual(p.problems, []);
     } finally { await p.close(); }
   });
@@ -457,8 +456,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await clickOn(p, animate, 'Animate lines');
       assert.ok(await p.waitFor(`${animation('a1')} === 'none' && ${animation('back')} === 'none'`), 'Animate lines off stills the lines');
       assert.equal(saved().flow, true, 'the board keeps its flowing arrow');
-      await p.cdp('Page.reload', {});
-      assert.ok(await p.waitFor(`${line('a1')} && ${animation('a1')} === 'none'`), 'the line still flows after a reload, held still by the viewer\'s choice');
+      assert.ok(await p.reload({ ready: `${line('a1')} && ${animation('a1')} === 'none'` }), 'the line still flows after a reload, held still by the viewer\'s choice');
       await clickOn(p, `document.querySelector('button[aria-label^="Zoom"]')`, 'the zoom menu');
       assert.ok(await p.waitFor(animate));
       await clickOn(p, animate, 'Animate lines');
@@ -1773,8 +1771,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 740, deviceScaleFactor: 2, mobile: true });
       await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       assert.ok(await p.waitFor("matchMedia('(pointer: coarse) and (max-width:599px)').matches"));
-      await p.cdp('Page.reload', {});
-      assert.ok(await p.waitFor(ready));
+      assert.ok(await p.reload({ ready }));
       await button('Shapes');
       await button('Section');
       await tap(112, 225);
@@ -2880,8 +2877,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const open = async () => {
       const p = await browser.load(boardUrl, { ready });
       await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      await p.cdp('Page.reload', {});
-      assert.ok(await p.waitFor(ready));
+      // The items too: the tests measure them, and the tool bar is up before they are.
+      assert.ok(await p.reload({ ready: `${ready} && document.querySelector('[data-wb-id="far"]')` }), 'the board did not come back');
       assert.ok(await p.waitFor('navigator.maxTouchPoints > 0'));
       return p;
     };
@@ -5860,8 +5857,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 740, deviceScaleFactor: 2, mobile: true });
         await p.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
         assert.ok(await p.waitFor("matchMedia('(pointer: coarse) and (max-width:599px)').matches", 5000));
-        await p.cdp('Page.reload', {});
-        assert.ok(await p.waitFor(ready, 10000));
+        assert.ok(await p.reload({ ready, ms: 10000 }));
         assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="More shapes"]')`), null, 'no caret on a touch screen');
         assert.equal(await p.evaluate(`document.querySelector('${tools} button[aria-label="Section"]')`), null, 'the section moves under Shapes');
         assert.ok(await p.waitFor(`${dividers} > 0`, 3000), 'a 390px window has room for the dividers');
@@ -8727,6 +8723,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const toggle = "document.querySelector('header [data-comments-button] button[aria-pressed]')";
       const framePins = n => `!!document.querySelector('.wb-elements') && ${pins} === ${n}`;
       const openMenu = async () => {
+        // Off until the board has told the Shell that it takes comments, which it does after it draws.
+        assert.ok(await p.waitFor(`${caret}?.disabled === false`, 10000), 'the comment menu button stays off');
         await p.evaluate(`${caret}.click(); 1`);
         assert.ok(await p.waitFor(`document.querySelectorAll('[role=menuitem]').length > 0`, 3000), 'the comment menu does not open');
       };
@@ -9125,8 +9123,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       const p = await fresh();
       try {
         await p.evaluate(`localStorage.setItem('open-artifacts-whiteboard-letter-keys', '1'); localStorage.removeItem('open-artifacts-whiteboard-pens')`);
-        await p.cdp('Page.reload', {});
-        assert.ok(await p.waitFor(`${item('s1')} !== null && window.__openArtifactsWhiteboard !== undefined`, 10000));
+        assert.ok(await p.reload({ ready: `${item('s1')} !== null && window.__openArtifactsWhiteboard !== undefined`, ms: 10000 }));
         await takeDraw(p);
         const before = await p.evaluate(zoom);
         const [x, y] = await centre(p, `document.querySelector('.wb-case-box')`);

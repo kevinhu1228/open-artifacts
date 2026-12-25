@@ -996,7 +996,32 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     }
     /** The `prefers-color-scheme` the tab's pages see ('light' or 'dark'; '' for the system's). */
     const colorScheme = scheme => onTop('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
-    const page = { problems, crashedFrames, urls, evaluate, evaluateAll, evaluateFrames, crashed, waitFor, click, clickTimes, rightClick, hover, dragMouse, dragDrop, type, typeIme, press, close, cdp, cdpFrames, screenshot, colorScheme };
+    /**
+     * Reload the tab, and return once the new document is up, `ready` is truthy in the page or one of its frames, and
+     * the tab has painted it: true, or false when that takes more than `ms`. `Page.reload` alone answers while the old
+     * document is still there, which passes most checks; and Chrome drops input sent to a document it has not painted.
+     */
+    async function reload({ ready = 'true', ms = timeout } = {}) {
+      const before = await evaluate('performance.timeOrigin');
+      const until = Date.now() + ms;
+      await cdp('Page.reload', {});
+      // In the page itself: a frame has a time origin of its own. A call made while the documents change over fails.
+      while ((await evaluate('performance.timeOrigin').catch(() => before)) === before) {
+        if (Date.now() >= until) return false;
+        await sleep(25);
+      }
+      if (!(await waitFor(ready, Math.max(1, until - Date.now())))) return false;
+      // A tab left behind is not painted, and is not waited for.
+      return evaluate(`new Promise(done => {
+        const look = () => {
+          if (document.visibilityState === 'hidden') return done(true);
+          if (!performance.getEntriesByName('first-contentful-paint').length) return void setTimeout(look, 10);
+          requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+        };
+        look();
+      })`, { timeout: Math.max(1, until - Date.now()) }).catch(() => false);
+    }
+    const page = { problems, crashedFrames, urls, evaluate, evaluateAll, evaluateFrames, crashed, waitFor, reload, click, clickTimes, rightClick, hover, dragMouse, dragDrop, type, typeIme, press, close, cdp, cdpFrames, screenshot, colorScheme };
     async function close() {
       closedAt ??= Date.now();
       pagesOpen.delete(page);
