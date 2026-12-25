@@ -209,10 +209,12 @@ export async function crashes() {
 /**
  * Pooled Chrome processes for this test file (`useBrowserPool()`): keyed by `[chrome, width, height, args]`. Each
  * `launch()` call gets its own incognito `BrowserContext` (`Target.createBrowserContext`), keeping cookies, storage,
- * cache and download behavior isolated while skipping the ~1 s Chrome launch and teardown per test.
+ * cache and download behavior isolated while skipping the ~1 s Chrome launch and teardown between sequential tests.
+ * Only idle Chromes (`activeHandles === 0`) are reused so concurrent `launch()` handles (e.g. owner + guest) never
+ * fight over one Chrome process's window focus, visibility or compositor hit-testing.
  */
 const MAX_POOLED_CHROMES = 2;
-const chromePool = new Map(); // key → { raw, lastUsed }
+const chromePool = []; // { key, raw, lastUsed }
 let poolEnabled = false;
 let poolAfterRegistered = false;
 
@@ -221,6 +223,7 @@ let poolAfterRegistered = false;
  * tests finish. Call at module top-level (or once per suite).
  */
 export function useBrowserPool() {
+  if (process.env.E2E_BROWSER_POOL === '0') return;
   poolEnabled = true;
   if (!poolAfterRegistered) {
     poolAfterRegistered = true;
@@ -230,8 +233,7 @@ export function useBrowserPool() {
 
 /** Close every pooled Chrome process started in this test file. */
 export async function closeBrowserPool() {
-  const entries = [...chromePool.values()];
-  chromePool.clear();
+  const entries = chromePool.splice(0);
   await Promise.all(entries.map(({ raw }) => raw.destroy().catch(() => {})));
 }
 
@@ -460,29 +462,38 @@ async function startRawChrome({ chrome, width, height, args }) {
   };
 }
 
-/** Acquires (or starts) a pooled Chrome for `(chrome, width, height, args)`. */
+/** Evicts the oldest idle pooled Chromes beyond `limit`. */
+async function trimIdlePool(limit = MAX_POOLED_CHROMES) {
+  const idle = chromePool.filter(e => e.raw.activeHandles === 0).sort((a, b) => a.lastUsed - b.lastUsed);
+  while (idle.length > limit) {
+    const oldest = idle.shift();
+    const idx = chromePool.indexOf(oldest);
+    if (idx !== -1) chromePool.splice(idx, 1);
+    await oldest.raw.destroy().catch(() => {});
+  }
+}
+
+/** Acquires an idle pooled Chrome (or starts a fresh one) for `(chrome, width, height, args)` and marks it busy. */
 async function acquirePooledChrome({ chrome, width, height, args }) {
   const key = JSON.stringify([chrome, width, height, args]);
-  const existing = chromePool.get(key);
-  if (existing) {
-    if (existing.raw.healthy()) {
-      existing.lastUsed = Date.now();
-      return existing.raw;
+  for (let i = chromePool.length - 1; i >= 0; i--) {
+    const entry = chromePool[i];
+    if (entry.raw.activeHandles !== 0) continue;
+    if (!entry.raw.healthy()) {
+      chromePool.splice(i, 1);
+      await entry.raw.destroy().catch(() => {});
+      continue;
     }
-    chromePool.delete(key);
-    await existing.raw.destroy().catch(() => {});
-  }
-  if (chromePool.size >= MAX_POOLED_CHROMES) {
-    const idle = [...chromePool.entries()]
-      .filter(([, entry]) => entry.raw.activeHandles === 0)
-      .sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
-    if (idle) {
-      chromePool.delete(idle[0]);
-      await idle[1].raw.destroy().catch(() => {});
+    if (entry.key === key) {
+      entry.raw.activeHandles += 1;
+      entry.lastUsed = Date.now();
+      return entry.raw;
     }
   }
+  await trimIdlePool(Math.max(0, MAX_POOLED_CHROMES - 1));
   const raw = await startRawChrome({ chrome, width, height, args });
-  chromePool.set(key, { raw, lastUsed: Date.now() });
+  raw.activeHandles = 1;
+  chromePool.push({ key, raw, lastUsed: Date.now() });
   return raw;
 }
 
@@ -491,7 +502,7 @@ async function acquirePooledChrome({ chrome, width, height, args }) {
  * English (`--lang=en-US`) unless `args` names another language (`--lang=zh-CN --accept-lang=zh-CN`).
  * `initialStorage`: local storage entries for the main document, set before the app starts.
  * `callTimeout`: ms a DevTools call may wait for its answer (0: for ever).
- * `pooled`: reuse a pooled Chrome via an isolated `BrowserContext` (defaults to `useBrowserPool()` state).
+ * `pooled`: reuse an idle pooled Chrome via an isolated `BrowserContext` (defaults to `useBrowserPool()` state).
  */
 export async function launch({ chrome = findChrome(), width = 1440, height = 900, args = [], initialStorage, callTimeout = CALL_TIMEOUT_MS, pooled = poolEnabled } = {}) {
   if (!chrome) throw new Error('no Chrome found (set E2E_CHROME)');
@@ -502,11 +513,12 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       ({ browserContextId } = await raw.send('Target.createBrowserContext', { disposeOnDetach: true }, undefined, undefined, { timeout: callTimeout }));
     } catch (error) {
       // Pooled Chrome died between health check and context creation: evict and start a fresh one.
-      for (const [k, entry] of chromePool) if (entry.raw === raw) chromePool.delete(k);
+      raw.activeHandles = Math.max(0, raw.activeHandles - 1);
+      const idx = chromePool.findIndex(e => e.raw === raw);
+      if (idx !== -1) chromePool.splice(idx, 1);
       await raw.destroy().catch(() => {});
       return launch({ chrome, width, height, args, initialStorage, callTimeout, pooled });
     }
-    raw.activeHandles += 1;
   }
 
   const { listeners, pages, labels, dropSession } = raw;
@@ -1029,8 +1041,11 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     handleClosedAt = Date.now();
     if (browserContextId) {
       for (const page of [...handlePages]) await page.close().catch(() => {});
-      raw.activeHandles = Math.max(0, raw.activeHandles - 1);
       await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+      raw.activeHandles = Math.max(0, raw.activeHandles - 1);
+      const entry = chromePool.find(e => e.raw === raw);
+      if (entry) entry.lastUsed = Date.now();
+      await trimIdlePool();
       return;
     }
     await raw.destroy();

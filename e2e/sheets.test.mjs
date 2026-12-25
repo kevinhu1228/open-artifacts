@@ -375,6 +375,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await owner.waitFor("document.querySelector('[data-share-dot]')"));
       const { links } = await (await fetch(new URL('_api/frame/share', opened.url))).json();
       await owner.press('Escape');
+      assert.ok(await owner.waitFor("!document.querySelector('[data-share-pop]')", 5000), 'Share panel did not close');
       guest = await browser.load(links.editor.url, { ready: 'document.querySelector("form input[name=name]")', ignore: [/\/favicon\.ico$/] });
       await guest.evaluate(`(() => { const form = document.querySelector('form'); form.elements.name.value = 'Sheet guest'; form.submit() })()`);
       assert.ok(await guest.waitFor("document.querySelector('iframe[name=open-artifacts-shell]')"));
@@ -387,6 +388,7 @@ describe(TYPE, { skip: skip() }, () => {
         return answer.rows[1]?.[0] === 'Guest edit';
       }), 'guest edit was not saved');
       for (let i = 0; i < 64; i++) await guest.press('ArrowDown');
+      await owner.cdp('Page.bringToFront');
       await owner.press('Escape');
       await click(owner, grid);
       await owner.press('ArrowRight');

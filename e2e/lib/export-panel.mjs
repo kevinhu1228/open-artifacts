@@ -41,7 +41,7 @@ export async function openExport(page) {
     await page.waitFor(`!${inPanel('[data-share-loading]')}`, 15000);
     await press(page, step('export'), 'Export');
   }
-  assert.ok(await page.waitFor(`!!${inPanel('[data-export-row]')}`, 15000), 'the Export page lists nothing');
+  assert.ok(await page.waitFor(`!!${inPanel('[data-export-row]')}`, 15000), `the Export page lists nothing; the panel says: ${await page.evaluate(`${PANEL}?.innerText`)}`);
 }
 
 /** Goes to the page that lists the format `name`, and answers its row. */

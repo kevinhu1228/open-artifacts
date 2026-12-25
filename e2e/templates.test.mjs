@@ -165,10 +165,10 @@ describe('templates between two computers', { skip: skip() }, () => {
     const checked = await cli(ctx.a, ['types', 'check', 'deck-kit', '--for-share']);
     assert.equal(checked.code, 0, checked.stderr || checked.stdout);
     assert.equal(checked.json.ok, true, JSON.stringify(checked.json.errors));
-    // A starter the slides type's own check refuses (a script in a slide) is refused for sharing too.
+    // A starter the slides type's own check refuses (two <section> elements in one slide) is refused for sharing too.
     const slide = path.join(dir, 'starter', 'project', 'slides', 'second.html');
     const good = fs.readFileSync(slide, 'utf8');
-    fs.writeFileSync(slide, good.replace('</section>', '<script>alert(1)</script></section>'));
+    fs.writeFileSync(slide, good.replace('</section>', '</section><section id="another"></section>'));
     const refused = await cli(ctx.a, ['types', 'check', 'deck-kit', '--for-share']);
     assert.notEqual(refused.code, 0);
     assert.ok(refused.json.errors.some(e => e.code === 'template_starter_check'), JSON.stringify(refused.json.errors));
