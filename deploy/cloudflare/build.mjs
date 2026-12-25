@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
+import { cloudflareAssetHeaders } from './asset-headers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '../..');
@@ -238,23 +239,10 @@ cpSync(join(server, 'support.js'), join(assets, 'support.js'));
 cpSync(frameClient, join(dist, 'assets', info.frames.client.base), { recursive: true });
 // The home page's files; its index.html is a template the Worker serves with its boot (in `open-artifacts:build`).
 cpSync(join(daemon, 'home'), join(assets, 'home'), { recursive: true, filter: (source) => source !== join(daemon, 'home', 'index.html') });
-// Headers the platform adds to static assets (the Node host's: hashed Shell and home files cached a year, nosniff, and
-// Origin-Agent-Cluster, which every page of both origins carries, since a browser keys a cluster by the first it sees;
-// a Worker's origins are always potentially trustworthy, https or localhost under wrangler dev, so it takes effect).
-writeFileSync(
-  join(dist, 'assets', '_headers'),
-  [
-    '/_open-artifacts/*',
-    '  X-Content-Type-Options: nosniff',
-    '  Origin-Agent-Cluster: ?1',
-    '/_open-artifacts/shell/assets/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
-    '/_open-artifacts/home/assets/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
-    '/_open-artifacts/frame/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
-    '',
-  ].join('\n'),
-);
+// Headers the platform adds to static assets (the Node host's: hashed Shell, home, frame and editor files cached a
+// year, non-hashed editor files kept `no-cache`, `nosniff`, and `Origin-Agent-Cluster`, which every page of both
+// origins carries, since a browser keys a cluster by the first it sees; a Worker's origins are always potentially
+// trustworthy, https or localhost under wrangler dev, so it takes effect).
+writeFileSync(join(dist, 'assets', '_headers'), cloudflareAssetHeaders(join(assets, 'editors')));
 console.log(`build: host plugins from ${relative(here, pluginsModule) || pluginsModule}`);
 console.log(`build: sheets.wasm ${(statSync(wasm).size / 1024 / 1024).toFixed(1)} MB; ${info.types.length} types (${info.types.map((t) => t.id).join(', ')}); version ${info.version}; frame types ${info.frames.types.map((t) => t.id).join(', ')}, frame client at ${info.frames.client.base}`);

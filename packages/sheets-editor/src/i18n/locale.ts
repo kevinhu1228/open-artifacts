@@ -6,7 +6,7 @@ import { setKitLanguage } from '@openartifactsai/editor-kit/language';
 import { readEditorLanguage, setUiLanguage, uiFormat, uiLocale, uiText, type HostLanguage } from '@openartifactsai/ui/language';
 import { setActiveSheetLocale } from './messages.ts';
 
-export const SHEETS_LANGUAGES = ['zh-Hans'] as const;
+export const SHEETS_LANGUAGES = ['zh-Hans', 'ko-KR'] as const;
 
 /** Reads the pack the page's address asks for. It must end before the editor's modules make their first words. */
 export async function loadLanguage(): Promise<void> {

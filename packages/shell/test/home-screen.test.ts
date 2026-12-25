@@ -2,18 +2,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import type { ShareView, ShellBoot } from '@openartifactsai/protocol';
-import { HOME_SCREEN_ATTRIBUTE, homeScreen, homeScreenInvitation, homeScreenStart } from '../src/shell/home-screen.ts';
+import { appManifest, HOME_SCREEN_ATTRIBUTE, homeScreen, homeScreenInvitation, homeScreenStart } from '../src/shell/home-screen.ts';
 
 type Tag = Record<string, string> & { tag: string };
 
 /** A window at `href` with the head the Shell's page has, and what was added to it. */
-function fakeWindow(href: string, framed = false) {
+function fakeWindow(href: string, framed = false, vendor = 'Google Inc.') {
   const url = new URL(href);
   const viewport = { content: 'width=device-width, initial-scale=1' };
   const added: Tag[] = [];
   const attributes = new Set<string>();
   const win = {
     location: { href, origin: url.origin, pathname: url.pathname, search: url.search, hash: url.hash },
+    navigator: { vendor },
     document: {
       documentElement: { setAttribute: (name: string) => void attributes.add(name), hasAttribute: (name: string) => attributes.has(name) },
       head: { append: (tag: Tag) => void added.push(tag) },
@@ -101,4 +102,46 @@ describe('homeScreenInvitation', () => {
 it('the page is as tall as the screen on the home screen only', () => {
   const html = readFileSync(new URL('../src/shell/index.html', import.meta.url), 'utf8');
   assert.match(html, new RegExp(`@media \\(display-mode: standalone\\) \\{\\s*:root\\[${HOME_SCREEN_ATTRIBUTE}\\] \\{\\s*height: 100vh;`));
+});
+
+describe('appManifest', () => {
+  it('links /manifest.webmanifest on top-level hosted and local Shell pages', () => {
+    for (const [href, of] of [
+      [`${SITE}/a/art_1`, boot],
+      ['http://127.0.0.1:4800/a/art_1', { id: 'art_1', type: 'slides', title: 'Deck' }],
+    ] as const) {
+      const f = fakeWindow(href);
+      homeScreen(f.win, of as ShellBoot);
+      appManifest(f.win, of as ShellBoot);
+      const link = f.added.find((t) => t.rel === 'manifest');
+      assert.deepEqual(link, { tag: 'link', rel: 'manifest', href: '/manifest.webmanifest', crossOrigin: 'use-credentials' }, href);
+    }
+  });
+
+  it('is left out in WebKit, where an icon made at an artifact would open the library instead of the artifact', () => {
+    const f = fakeWindow(`${SITE}/a/art_1`, false, 'Apple Computer, Inc.');
+    homeScreen(f.win, boot);
+    appManifest(f.win, boot);
+    assert.equal(f.added.length, 0);
+  });
+
+  it('leaves #preview- pages, framed Shells and standalone type servers without /manifest.webmanifest', () => {
+    // Design #preview- keeps only its own data: manifest (#212: Safari keeps the first manifest it reads).
+    const preview = fakeWindow(`${SITE}/a/art_1#preview-phone`);
+    homeScreen(preview.win, boot);
+    appManifest(preview.win, boot);
+    assert.equal(preview.added.some((t) => t.rel === 'manifest'), false);
+    homeScreenStart(preview.win, 'Checkout', null);
+    assert.equal(preview.added.filter((t) => t.rel === 'manifest').length, 1);
+    assert.equal(preview.manifest().name, 'Checkout');
+
+    // Framed Shell (embed) and standalone type-server Shell skip /manifest.webmanifest.
+    const framed = fakeWindow(`${SITE}/a/art_1`, true);
+    appManifest(framed.win, boot);
+    assert.equal(framed.added.length, 0);
+
+    const standalone = fakeWindow('http://127.0.0.1:4810/design/tok/');
+    appManifest(standalone.win, { ...boot, cloud: undefined, typeServer: { role: 'owner' } } as unknown as ShellBoot);
+    assert.equal(standalone.added.length, 0);
+  });
 });

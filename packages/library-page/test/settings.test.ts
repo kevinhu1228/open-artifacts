@@ -9,7 +9,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SHARES_ROUTES, SITES_ROUTES } from '@openartifactsai/protocol';
 import type { PageApi } from '../src/api.ts';
-import { en, ptBR, SETTINGS_EN, SETTINGS_PT_BR, SETTINGS_ZH, zh } from '../src/i18n.ts';
+import { en, ptBR, SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH, zh } from '../src/i18n.ts';
 import { SETTINGS_ROUTES, settingsRouteOf } from '../src/library/index.ts';
 import { DEFAULT_USAGE_SORT, draftProblem, emptyDraft, limitsRequestOf, runtimeStanding, siteTypeOffer, sortUsageRows, usageCsv, type UsageRow } from '../src/settings/logic/index.ts';
 import { createPageStore, type PageHost } from '../src/store.ts';
@@ -209,7 +209,7 @@ describe('settings state in the store', () => {
 describe('settings words', () => {
   const params = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-  for (const [locale, words] of Object.entries({ 'zh-CN': SETTINGS_ZH, 'pt-BR': SETTINGS_PT_BR })) {
+  for (const [locale, words] of Object.entries({ 'zh-CN': SETTINGS_ZH, 'pt-BR': SETTINGS_PT_BR, ko: SETTINGS_KO })) {
     it(`has every settings word in ${locale} with the same placeholders as English`, () => {
       assert.deepEqual(Object.keys(words).sort(), Object.keys(SETTINGS_EN).sort());
       for (const [key, text] of Object.entries(words)) {

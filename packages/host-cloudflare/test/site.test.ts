@@ -52,6 +52,8 @@ const NODE_ONLY_PLUGIN_TESTS = [
 /** The core suites run against the Worker, and how many of their tests pass at least. */
 const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-admin-sessions': 3, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-default-folder': 2, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7, 'app-site-media': 10 };
 const CORE_CONCURRENCY = Math.min(6, Math.max(2, availableParallelism()));
+/** Side by side on a Windows CI runner a suite takes more than two minutes. */
+const CORE_TIMEOUT_MS = process.platform === 'win32' ? 360_000 : 120_000;
 
 function runCoreSuite(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -62,8 +64,8 @@ function runCoreSuite(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
     child.stderr.on('data', (chunk) => (stderr += String(chunk)));
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`timed out after 120s:\n${stdout}\n${stderr}`));
-    }, 120_000);
+      reject(new Error(`timed out after ${CORE_TIMEOUT_MS / 1000}s:\n${stdout}\n${stderr}`));
+    }, CORE_TIMEOUT_MS);
     child.once('error', (error) => {
       clearTimeout(timer);
       reject(error);
@@ -288,6 +290,18 @@ test("the site's name and icon on the Worker's pages: titles, the tab icon, /fav
     }
     // An artifact's own page on its content host is not the site's.
     assert.notEqual((await app.fetch('https://art-0000000000000000.example.com/favicon.ico')).status, 302);
+    // PWA manifest and Service Worker are served publicly on the app origin only, never on content hosts.
+    const manifest = await app.fetch('/manifest.webmanifest');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
+    assert.equal(manifest.headers.get('set-cookie'), null);
+    assert.equal(((await manifest.json()) as { name: string }).name, 'Acme');
+    const sw = await app.fetch('/sw.js');
+    assert.equal(sw.status, 200);
+    assert.equal(sw.headers.get('cache-control'), 'no-cache');
+    assert.equal(sw.headers.get('service-worker-allowed'), '/');
+    assert.equal((await app.fetch('https://art-0000000000000000.example.com/manifest.webmanifest')).status, 404);
+    assert.equal((await app.fetch('https://art-0000000000000000.example.com/sw.js')).status, 404);
   } finally {
     await app.close();
   }

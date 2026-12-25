@@ -23,6 +23,7 @@ import { createRoot } from 'react-dom/client';
 import { offerUndo } from '../../lib/trash-notice.ts';
 import { hostsForHellos } from '../../lib/host-origins.ts';
 import { libraryText, locale, t as homeWords, type MessageKey } from '../../lib/i18n.ts';
+import { registerPwaServiceWorker } from '../../lib/pwa.ts';
 import {
   adoptRuntimeStatus,
   checkForRuntimeUpdate,
@@ -43,6 +44,7 @@ import { TOKEN_CSS } from './tokens.ts';
 
 const t: Translate = (key, params) => libraryText(locale, key, params);
 document.documentElement.lang = locale;
+registerPwaServiceWorker();
 
 /** The app that frames the page, and the listeners of its changes (the theme it says). */
 let app: LibraryHostApp | null = null;

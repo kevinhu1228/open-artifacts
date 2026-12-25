@@ -169,6 +169,13 @@ describe('templates between two computers', { skip: skip() }, () => {
     const slide = path.join(dir, 'starter', 'project', 'slides', 'second.html');
     const good = fs.readFileSync(slide, 'utf8');
     fs.writeFileSync(slide, good.replace('</section>', '<img src="https://example.com/a.png" alt="A"></section>'));
+    const refusedRemote = await cli(ctx.a, ['types', 'check', 'deck-kit', '--for-share']);
+    assert.notEqual(refusedRemote.code, 0);
+    assert.ok(refusedRemote.json.errors.some e => e.code === 'template_starter_check'), JSON.stringify(refusedRemote.json.errors));
+
+    // A starter with two <section> elements in one slide is refused for sharing too.
+    fs.writeFileSync(slide, good.replace('</section>', '</section><section id="another"></section>'));
+
     const refused = await cli(ctx.a, ['types', 'check', 'deck-kit', '--for-share']);
     assert.notEqual(refused.code, 0);
     assert.ok(refused.json.errors.some(e => e.code === 'template_starter_check'), JSON.stringify(refused.json.errors));

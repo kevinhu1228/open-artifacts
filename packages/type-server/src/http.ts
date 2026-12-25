@@ -167,9 +167,9 @@ export const asInertFile = (contentType: string): Record<string, string> =>
 /** `cache-control` of a file whose name carries its content's hash: it never changes under that name. */
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-/** True for a built file named with its content hash, as Vite names them (`index-Ca_9xNA0.js`). */
+/** True for a built file named with its content hash: Vite's 8-char hash (`index-Ca_9xNA0.js`) or a 12-hex build hash (`events-worker-a5a4122597e8.js`). */
 export function isHashedName(path: string): boolean {
-  return /-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/.test(path.slice(path.lastIndexOf('/') + 1));
+  return /-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.[A-Za-z0-9]+$/.test(path.slice(path.lastIndexOf('/') + 1));
 }
 
 /** True when the request is a navigation inside a frame (`Sec-Fetch-Dest: iframe` or `frame`). */

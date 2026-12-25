@@ -693,6 +693,10 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     await mkdir(join(assets, 'shell', 'assets'), { recursive: true });
     await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'shell/assets/index-QwEr7890.js'), '/* shell */');
+    await writeFile(join(assets, 'shell/assets/events-worker-a5a4122597e8.js'), '/* worker */');
+    await mkdir(join(assets, 'shell', 'pwa'), { recursive: true });
+    await writeFile(join(assets, 'shell/pwa/apple-touch-icon.png'), 'icon');
+    await writeFile(join(assets, 'shell/assets/media-providers-c8e51b44bb11.js'), '/* media */');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     server = createTypeServer({
       assetsDir: assets,
@@ -1016,10 +1020,22 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     const old = await raw(new URL('assets/index-AbCd_123.js', design));
     assert.equal(old.status, 200);
     assert.equal(old.headers['cache-control'], 'public, max-age=31536000, immutable');
-    // The Shell's built files too.
+    // The Shell's built files too (both Vite's 8-char hashes and 12-hex worker/provider hashes).
     const shellFile = await raw(new URL('/_open-artifacts/shell/assets/index-QwEr7890.js', design));
     assert.equal(shellFile.status, 200);
     assert.equal(shellFile.headers['cache-control'], 'public, max-age=31536000, immutable');
+    for (const name of ['events-worker-a5a4122597e8.js', 'media-providers-c8e51b44bb11.js']) {
+      const hashed = await raw(new URL(`/_open-artifacts/shell/assets/${name}`, design));
+      assert.equal(hashed.status, 200, name);
+      assert.equal(hashed.headers['cache-control'], 'public, max-age=31536000, immutable', name);
+    }
+    // The icon the Shell's page declares for a phone's home screen, and nothing beside its folder.
+    const icon = await raw(new URL('/_open-artifacts/shell/pwa/apple-touch-icon.png', design));
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers['content-type'], 'image/png');
+    for (const path of ['nope.png', '..%2Findex.html', '%2E%2E%2Findex.html', '']) {
+      assert.equal((await raw(new URL(`/_open-artifacts/shell/pwa/${path}`, design))).status, 404, path);
+    }
     // What is not content-hashed is not kept.
     assert.equal((await raw(new URL('support.js', design))).headers['cache-control'], 'no-store');
   });

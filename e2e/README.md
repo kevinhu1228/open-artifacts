@@ -912,7 +912,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - The real host at `http://oa.lan:<port>` (as above, mapped for Chrome only) with one canvas whose 390 × 844 screen links to a second artboard, viewer and commenter links on; the owner signs in with the printed key.
 - The site's own Share panel at `#play-phone` (#212): with Can view, the ⋯ has a QR code of the viewer invitation at `#preview-phone`, "Scan with a phone" with no word of a network; with Can comment, the commenter invitation at `#play-phone`.
-- On the phone's home screen (#212), in a browser with no session: the name form at `#preview-phone`, and the preview after joining, have a manifest that Chrome reads under the pages' own policy (standalone, the whole site its scope, its start the viewer invitation at `#preview-phone`), `viewport-fit=cover` and the `apple-mobile-web-app-*` tags; the canvas and its name form have none. How an iPhone draws it is not tested here.
+- On the phone's home screen (#212), in a browser with no session: the name form at `#preview-phone`, and the preview after joining, have a manifest that Chrome reads under the pages' own policy (standalone, the whole site its scope, its start the viewer invitation at `#preview-phone`), `viewport-fit=cover` and the `apple-mobile-web-app-*` tags; the name form without a preview has none, and the canvas itself keeps only the site-wide app manifest (`start_url: '/'`) with no `viewport-fit=cover` or `apple-mobile-web-app-*` tags. How an iPhone draws it is not tested here.
 
 **Harness compatibility** (`harness-compat.test.mjs`; the Chrome cases are skipped, and say so, with `--no-browser`)
 
@@ -1997,3 +1997,10 @@ suite becomes a source and the first dialog has none.
 - (ii) Someone in only through a whiteboard's viewer link; the whiteboard is set to restricted while the object sleeps. The site hub's refresh queue and alarm wake the room, and that person's socket is closed (1000) within seconds; the owner's stays, and is the only one the new instance took over.
 - (iii) Two pages say where they are; the object hibernates; a third page joins and hears both states as they were said.
 - A case whose object did not hibernate in its tries skips and says so. When the room closes a hibernatable socket, the Close frame comes at once but `wrangler dev` ends the connection under it 10–13 s later, so the cases wait for the client to leave OPEN (the room acted), then for the close event's code.
+
+**PWA installability, caching and offline fallback** (`pwa.test.mjs`)
+
+- Local daemon (`127.0.0.1` behind a toggleable proxy): verifies `Page.getAppManifest` and `Page.getInstallabilityErrors` (`[]`), light/dark `theme-color` (`#f2f2f0` / `#1a1a19`), built-in `192`/`512`/`maskable`/`apple-touch-icon` PNGs, `/sw.js` activation and root scope, Cache Storage containing only `/_open-artifacts/{home,shell}/assets/*` and built-in icons (never `/api/*` or HTML), and a daemon that stops answering while the browser stays online: `#oa-offline` says that Open Artifacts is not running, does not reload while nothing answers, and opens the Library by itself once the daemon is back.
+- Self-hosted Node site (`localhost`, `OA_SITE_NAME='Acme Artifacts'`): verifies site-named manifest and zero installability errors, Shell `/a/<id>` linking `/manifest.webmanifest` and caching Shell assets, `#oa-offline` in its own words for a site that is away and for a browser without a network, each recovering by itself, and hosted Design `#preview-phone` keeping its single `data:` manifest alone.
+- A WebKit browser (`navigator.vendor` overridden) on the same site: `/a/<id>` links no manifest, so a home-screen icon opens the artifact; the home page keeps `/manifest.webmanifest`.
+- A type's own server (`cli.mjs open`, no daemon): the `apple-touch-icon` its page declares answers 200.

@@ -1328,7 +1328,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           return new Response(JSON.stringify(shares), { status: 200, headers: { 'content-type': 'application/json' } });
         };
       })()`;
-      await withDesignShell(ctx, root, "document.querySelector('header button[aria-label=\"Share\"]')", async page => {
+      await withDesignShell(ctx, root, "document.querySelector('[data-board=\"Phone.dc.html\"]')", async page => {
         const playing = `document.querySelector('[data-play-control="back"]')`;
         await page.evaluate("location.hash = '#play-phone'");
         assert.ok(await page.waitFor(playing), 'the address plays the screen');

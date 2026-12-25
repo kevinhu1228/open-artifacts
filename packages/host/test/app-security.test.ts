@@ -169,9 +169,9 @@ describe('app origin rules', () => {
     const home = await app.fetch('/', { cookie: ada.cookie });
     assert.match(home.headers.get('content-security-policy') ?? '', /frame-src 'none'/);
     assert.equal(home.headers.get('cache-control'), 'no-store');
-    // A design preview's manifest, written in the Shell, is a data: address; the home page has none.
-    assert.ok(csp.includes('; manifest-src data:;'), csp);
-    assert.doesNotMatch(home.headers.get('content-security-policy') ?? '', /manifest-src/);
+    // Both pages allow the site-wide manifest from 'self'; the Shell also allows a design preview's data: manifest.
+    assert.ok(csp.includes("; manifest-src 'self' data:;"), csp);
+    assert.match(home.headers.get('content-security-policy') ?? '', /; manifest-src 'self';/);
   });
 
   it("an artifact's own Shell asked for as an embed may be framed by the site's own pages; no other answer may", async () => {

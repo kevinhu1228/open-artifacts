@@ -2562,7 +2562,10 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await p.waitFor("document.querySelector('#wb-pic img')?.naturalWidth === 2", 5000));
       await clickOn(p, "document.querySelector('#wb-pic')", 'the picture');
       await cropFromKeys();
-      assert.match(await p.evaluate(said), /^Cropping\. Tab for the next field, .+ when done\. Escape closes the fields\.$/);
+      assert.ok(
+        await p.waitFor(`/^Cropping\\. Tab for the next field, .+ when done\\. Escape closes the fields\\.$/.test(${said} ?? '')`, 3000),
+        `crop hint was not announced: ${JSON.stringify(await p.evaluate(said))}`,
+      );
       assert.equal(await p.evaluate("document.querySelector('[data-wb-crop-toggle=\"fields\"]')?.getAttribute('aria-expanded')"), 'true');
 
       await p.type('25');
@@ -5725,7 +5728,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   describe('whiteboard polish: toolbar and pens', { skip: noBrowser }, () => {
     let board, boardUrl;
     const tools = '[aria-label="Board tools"]';
-    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')));
+    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')));
     const centre = (p, expression) => p.evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1 });
     const fresh = async () => {
@@ -5797,7 +5800,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     it('holds a note under the pointer when one is dragged off the tool bar, and hangs it from the drop', async () => {
       const p = await fresh();
       try {
-        const noteIds = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')).type === 'note').map(name => name.replace(/\.json$/, ''));
+        const noteIds = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).filter(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')).type === 'note').map(name => name.replace(/\.json$/, ''));
         const before = noteIds();
         const [bx, by] = await centre(p, `document.querySelector('${tools} button[aria-label="Note"]')`);
         const [x, y] = await centre(p, `document.querySelector('[data-testid="board-surface"]')`);
@@ -7822,7 +7825,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const tools = '[aria-label="Board tools"]';
     const tray = '.wb-tray[aria-label="Arrow"]';
     const saved = id => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', id + '.json'), 'utf8'));
-    const drawnArrows = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name !== 'bent.json' && name !== 'far.json').map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8'))).filter(el => el.type === 'arrow');
+    const drawnArrows = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.') && name !== 'bent.json' && name !== 'far.json').map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8'))).filter(el => el.type === 'arrow');
     const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
     const prefs = p => p.evaluate(`JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}')`);
     const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && buttons === 0 ? 'none' : 'left', buttons, clickCount: 1 });
@@ -9026,7 +9029,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const kept = `JSON.parse(localStorage.getItem('open-artifacts-whiteboard-pens') ?? '{}')`;
     const said = text => `(document.querySelector('.wb-announcer')?.textContent ?? '').includes(${JSON.stringify(text)})`;
     const zoom = 'window.__openArtifactsWhiteboard.state().camera.zoom';
-    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) }));
+    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) }));
     const strokes = () => stored().filter(el => el.type === 'stroke');
     const centre = (p, expression) => p.evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
@@ -9371,7 +9374,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const draw = `document.querySelector('${tools} button[aria-label="Draw"]')`;
     const slot = name => `document.querySelector('.wb-case [data-slot="${name}"]')`;
     const stroke = id => `document.querySelector('.wb-layer [data-wb-id="${id}"]')?.closest('svg')`;
-    const strokes = () => fs.readdirSync(path.join(board, 'db/elements')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) })).filter(el => el.type === 'stroke');
+    const strokes = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) })).filter(el => el.type === 'stroke');
     const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
     const frame = p => p.evaluate('new Promise(done => requestAnimationFrame(() => done(1)))');
     /** Opaque pixels of a stroke's wet painting (`null` without one). */
@@ -9661,7 +9664,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const draw = `document.querySelector('${tools} button[aria-label="Draw"]')`;
     const slot = name => `document.querySelector('.wb-case [data-slot="${name}"]')`;
     const item = id => `document.querySelector('.wb-layer [data-wb-id="${id}"]')`;
-    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) }));
+    const stored = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).map(name => ({ id: name.replace(/\.json$/, ''), ...JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')) }));
     const highlights = () => stored().filter(el => el.type === 'stroke' && el.brush === 'highlighter');
     const selection = p => p.evaluate('window.__openArtifactsWhiteboard.state().selection');
     const mouse = (p, type, x, y, buttons) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });

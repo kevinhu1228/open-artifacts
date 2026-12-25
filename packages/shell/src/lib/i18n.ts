@@ -2,8 +2,9 @@
  * The Shell and library follow the browser language, or the one the person chose, and share the settings dictionaries.
  * `t('key', { name: value })` fills `{name}` placeholders.
  */
-import { en, isKey, ptBR, SETTINGS_EN, SETTINGS_PT_BR, SETTINGS_ZH, zh } from '@openartifactsai/library-page/words';
+import { en, isKey, ko, ptBR, SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH, zh } from '@openartifactsai/library-page/words';
 import { viewerLanguage } from './language.ts';
+import shellKo from './locales/ko.json' with { type: 'json' };
 import shellPtBR from './locales/pt-BR.json' with { type: 'json' };
 
 const EN = {
@@ -2609,10 +2610,12 @@ const ZH: Partial<Record<MessageKey, string>> = {
 };
 
 const PT_BR: Record<MessageKey, string> = { ...SETTINGS_PT_BR, ...shellPtBR };
+const KO: Record<MessageKey, string> = { ...SETTINGS_KO, ...shellKo };
 const dictionaries = {
   en: { shell: EN, library: en },
   'zh-CN': { shell: ZH, library: zh },
   'pt-BR': { shell: PT_BR, library: ptBR },
+  ko: { shell: KO, library: ko },
 };
 
 /** A supported locale. */
@@ -2622,6 +2625,7 @@ export type Locale = keyof typeof dictionaries;
 export function localeOf(language: string | undefined): Locale {
   if (language && /^zh\b/i.test(language)) return 'zh-CN';
   if (language && /^pt\b/i.test(language)) return 'pt-BR';
+  if (language && /^ko\b/i.test(language)) return 'ko';
   return 'en';
 }
 

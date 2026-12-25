@@ -367,6 +367,9 @@ function listingDocument(lang: PageLanguage, input: RailInput): string {
   const tree = treeHtml(input, seen.folder.id, new Set(), true, false);
   return (
     `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f0"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1a19">` +
+    // No app manifest: it starts at `/`, which asks a guest to sign in. An icon made here opens the folder.
+    `<link rel="apple-touch-icon" sizes="180x180" href="/_open-artifacts/shell/pwa/apple-touch-icon.png">` +
     `<meta name="referrer" content="same-origin"><title>${escapeHtml(w.folder)}</title><style>${RAIL_CSS}</style></head>` +
     `<body>${railHtml(input)}<main class="oa-f-main"><h1>${escapeHtml(seen.folder.name)}</h1>` +
     (seen.folder.description ? `<p class="oa-f-desc">${escapeHtml(seen.folder.description)}</p>` : '') +

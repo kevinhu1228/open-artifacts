@@ -13,12 +13,12 @@ side panel](#in-a-side-panel).
 
 In a browser, the library, Settings and the toolbar around each artifact follow the browser language.
 Portuguese (`pt`, including `pt-BR` and `pt-PT`) uses Brazilian Portuguese, Chinese (`zh`) uses Simplified Chinese,
-and other languages use English. An editor opens in the browser's language too, when it has it: Slides, Design, Data,
+Korean (`ko`) uses Korean, and other languages use English. An editor opens in the browser's language too, when it has it: Slides, Design, Data,
 Whiteboard and Motion include Chinese, Portuguese and about thirty other languages; Design systems include Simplified
-and Traditional Chinese, Portuguese and nine others. Docs and Sheets include Simplified Chinese.
+and Traditional Chinese, Portuguese and nine others. Docs and Sheets include Simplified Chinese and Korean.
 
-To use another language than the browser's, choose it in **Settings → Language**: English, Simplified Chinese or
-Brazilian Portuguese, for the home page, the toolbar and the editors. On your computer it is also `open-artifacts config
+To use another language than the browser's, choose it in **Settings → Language**: English, Simplified Chinese,
+Brazilian Portuguese or Korean, for the home page, the toolbar and the editors. On your computer it is also `open-artifacts config
 set language zh-CN` (`config unset language` follows the browser again); on a site, the browser remembers it. To give
 one artifact's editor any language it has, add `?lang=ja-JP` to its address. Your content stays as written.
 

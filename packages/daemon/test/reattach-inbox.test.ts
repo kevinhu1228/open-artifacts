@@ -55,6 +55,8 @@ describe('a reconnect hands back what the host did not take', () => {
     await until(() => host.connected && attaches > beforeCount, 15_000);
   };
   const ask = (text: string) => api<{ via?: string }>(state, 'artifacts.ask', { id, text });
+  /** How often the kit has handed messages back. It says so once the daemon has answered, after the daemon's own log line. */
+  const handedBack = (): number => kitLog.filter((line) => /were not taken; they wait in its inbox again/.test(line)).length;
 
   before(async () => {
     const root = tempDir('open-artifacts-reattach-');
@@ -107,8 +109,8 @@ describe('a reconnect hands back what the host did not take', () => {
     assert.equal(asked.via, 'inbox', JSON.stringify(asked));
     const beforeWoken = woken.length;
     await restart();
-    await until(() => woken.length > beforeWoken && /put back in its inbox/.test(daemonLog()), 15_000);
-    assert.ok(kitLog.some((line) => /were not taken; they wait in its inbox again/.test(line)), kitLog.join('\n'));
+    await until(() => woken.length > beforeWoken && handedBack() === 1, 15_000);
+    assert.match(daemonLog(), /put back in its inbox/);
     const first = (await host.call('Artifact', { action: 'list' }, caller())) as Record<string, any>;
     assert.equal(texts(first).filter((text) => text.includes('Make the title blue')).length, 1, JSON.stringify(first.messages));
     const second = (await host.call('Artifact', { action: 'list' }, caller())) as Record<string, any>;
@@ -117,8 +119,9 @@ describe('a reconnect hands back what the host did not take', () => {
 
   it('(b) after another restart it answers a wait, and a request during the wait is taken by it', async () => {
     await ask('Shorter subtitle, please');
+    const beforeBack = handedBack();
     await restart();
-    await until(() => /put back in its inbox/.test(daemonLog()), 15_000);
+    await until(() => handedBack() > beforeBack, 15_000);
     const waited = (await host.call('ArtifactComments', { action: 'wait', timeout_ms: 5000 }, caller())) as Record<string, any>;
     assert.ok(texts(waited).some((text) => text.includes('Shorter subtitle, please')), JSON.stringify(waited));
     assert.equal(waited.timedOut, undefined);
@@ -131,8 +134,9 @@ describe('a reconnect hands back what the host did not take', () => {
 
   it('(c) put back, it is on disk: a daemon restarted before any call still has it', async () => {
     await ask('Keep this one');
+    const beforeBack = handedBack();
     await restart();
-    await until(() => (daemonLog().match(/put back in its inbox/g) ?? []).length >= 1 && woken.some((t) => t.includes('Keep this one')), 15_000);
+    await until(() => handedBack() > beforeBack && woken.some((t) => t.includes('Keep this one')), 15_000);
     await restart();
     const next = (await host.call('Artifact', { action: 'list' }, caller())) as Record<string, any>;
     assert.equal(texts(next).filter((text) => text.includes('Keep this one')).length, 1, JSON.stringify(next.messages));

@@ -31,7 +31,7 @@ import { explainAccess } from '../authz/explain.ts';
 import type { ProviderDeps } from '../auth/provider.ts';
 import { LINK_SCOPE, LINK_SHARE_SCOPE } from '../link/services.ts';
 import { assertSameOrigin, errorResponse, httpError, json, readBody, readJson, Router, sessionCookie, type BaseCtx, type Handler } from '../http.ts';
-import { answerFavicon, pageSite } from '../site-identity.ts';
+import { answerFavicon, answerManifest, answerServiceWorker, pageSite } from '../site-identity.ts';
 import type { UserRecord } from '../types.ts';
 import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
 import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
@@ -268,8 +268,8 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     }
     return withSessionCookie(withAppHeaders(await asPageWhenNavigating(request, response, pageSite(ctx)), ctx.config), request, ctx);
   });
-  // The site's discovery document and its icon are public and cookie-free: answered ahead of the app's rules and its
-  // cookie guard.
+  // The site's discovery document, icon, Web App Manifest and Service Worker are public and cookie-free: answered
+  // ahead of the app's rules and its cookie guard.
   return async (request, ctx) => {
     // `OA_AUTH=[]` and no plugin that signs anyone in: a site nobody could enter says so on every request (the Node
     // host refuses to start on it; this is where a Worker, which starts per request, reports it).
@@ -277,6 +277,11 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     if (problem) return new Response(`Open Artifacts is not configured: OA_AUTH: ${problem}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     if (isDiscoveryPath(new URL(request.url).pathname)) return answerSiteDiscovery(request, ctx.config);
     const favicon = answerFavicon(request, ctx.config);
-    return favicon ? withAppHeaders(favicon, ctx.config) : guarded(request, ctx);
+    if (favicon) return withAppHeaders(favicon, ctx.config);
+    const manifest = answerManifest(request, ctx);
+    if (manifest) return withAppHeaders(manifest, ctx.config);
+    const sw = answerServiceWorker(request, ctx.version);
+    if (sw) return withAppHeaders(sw, ctx.config);
+    return guarded(request, ctx);
   };
 }

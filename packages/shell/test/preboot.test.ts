@@ -184,6 +184,14 @@ describe('preboot', () => {
     assert.equal(f.error.button.textContent, 'Tentar de novo');
   });
 
+  it('shows a Korean retry message even before the Shell loads', () => {
+    const f = fakeWindow(pendingBoot, { language: 'ko-KR' });
+    preboot(f.win);
+    f.dispatch('error', { tagName: 'SCRIPT' });
+    assert.equal(f.error.message.textContent, '페이지를 불러오지 못했습니다.');
+    assert.equal(f.error.button.textContent, '다시 시도');
+  });
+
   it('shows the error block when the bundle or its stylesheet fails to load, and disarm undoes it', () => {
     const f = fakeWindow(pendingBoot, { language: 'zh-CN' });
     preboot(f.win);

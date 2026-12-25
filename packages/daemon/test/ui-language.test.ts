@@ -51,7 +51,7 @@ test('language: none chosen, the pages are as built', async () => {
 });
 
 test('language: a chosen one is saved and written on every page, until it is removed', async () => {
-  for (const language of ['zh-CN', 'pt-BR', 'en']) {
+  for (const language of ['zh-CN', 'pt-BR', 'ko', 'en']) {
     assert.equal((await set(language)).status, 200);
     assert.equal(saved().language, language);
     for (const html of await pages()) assert.ok(html.includes(`<html lang="en" data-ui-language="${language}">`), html);

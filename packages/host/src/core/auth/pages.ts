@@ -8,6 +8,7 @@
  * Every piece of text that reaches a page goes through {@link escapeHtml}.
  */
 
+import { isSvgIconUrl } from '@openartifactsai/protocol';
 import { base64urlEncode } from '../crypto.ts';
 
 /** `text` safe inside HTML text and quoted attribute values. */
@@ -103,8 +104,11 @@ export async function htmlPage(options: PageOptions): Promise<Response> {
   ].join('; ');
   const html =
     `<!doctype html><html lang="${options.lang === 'zh' ? 'zh' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6f3"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f1e1d">` +
     `<meta name="referrer" content="same-origin"><title>${escapeHtml(siteTitle(options.title, options.site?.name))}</title>` +
     (options.site?.icon ? `<link rel="icon" href="${escapeHtml(options.site.icon)}">` : '') +
+    // iOS draws no SVG here.
+    (options.site?.icon && !isSvgIconUrl(options.site.icon) ? `<link rel="apple-touch-icon" href="${escapeHtml(options.site.icon)}">` : '') +
     `<style>${PAGE_CSS}</style></head>` +
     `<body><main>${options.body}</main>${scripts.map((s) => `<script>${s}</script>`).join('')}</body></html>`;
   const headers = new Headers(options.headers);

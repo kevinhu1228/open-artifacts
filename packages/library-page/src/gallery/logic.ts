@@ -618,11 +618,12 @@ export function categoriesOf(cards: readonly GalleryCard[]): string[] {
   return GALLERY_CATEGORIES.map((c) => c.id).filter((id) => present.has(id));
 }
 
-/** A category's name in the page's language (Simplified Chinese for `zh*`, English otherwise). */
+/** A category's name in the page's language (Simplified Chinese for `zh*`, Korean for `ko*`, English otherwise). */
 export function categoryName(id: string, lang: string): string {
   const known = GALLERY_CATEGORIES.find((c) => c.id === id);
   if (!known) return id;
-  return lang.toLowerCase().startsWith('zh') ? known.zh : known.en;
+  const asked = lang.toLowerCase();
+  return asked.startsWith('zh') ? known.zh : /^ko\b/.test(asked) ? known.ko : known.en;
 }
 
 /**

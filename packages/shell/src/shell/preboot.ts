@@ -16,7 +16,7 @@
 
 import type { ShellBoot } from '@openartifactsai/protocol';
 import { viewerLanguage } from '../lib/language.ts';
-import { homeScreen } from './home-screen.ts';
+import { appManifest, homeScreen } from './home-screen.ts';
 
 /** Where the daemon (or a type server) puts the boot object. */
 export const BOOT_GLOBAL = '__OPEN_ARTIFACTS_BOOT__';
@@ -171,6 +171,7 @@ function isAppAsset(target: EventTarget | null): boolean {
 const ERROR_TEXT = {
   en: { message: 'This page could not load.', retry: 'Try again' },
   pt: { message: 'Não foi possível carregar esta página.', retry: 'Tentar de novo' },
+  ko: { message: '페이지를 불러오지 못했습니다.', retry: '다시 시도' },
   zh: { message: '页面没能加载。', retry: '重试' },
 };
 
@@ -181,7 +182,7 @@ function showError(win: Window): void {
   const block = doc.getElementById(PREBOOT_IDS.error);
   if (!block) return;
   const language = viewerLanguage(win);
-  const text = /^zh\b/i.test(language) ? ERROR_TEXT.zh : /^pt\b/i.test(language) ? ERROR_TEXT.pt : ERROR_TEXT.en;
+  const text = /^zh\b/i.test(language) ? ERROR_TEXT.zh : /^pt\b/i.test(language) ? ERROR_TEXT.pt : /^ko\b/i.test(language) ? ERROR_TEXT.ko : ERROR_TEXT.en;
   const message = block.querySelector('p');
   const button = block.querySelector('button');
   if (message) message.textContent = text.message;
@@ -252,6 +253,7 @@ export function preboot(win: Window): void {
     arm(w);
     w.document.addEventListener('DOMContentLoaded', () => alignSpin(w.document.querySelector(`#${PREBOOT_IDS.skeleton} svg`)));
     homeScreen(w, boot);
+    appManifest(w, boot);
   } catch {
     /* the app starts without it */
   }

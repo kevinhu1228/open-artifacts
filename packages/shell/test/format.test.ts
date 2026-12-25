@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ago, avatarColor, bytesText, copyText, fileNameOf, formatKind, initials, type TextCopier } from '../src/lib/format.ts';
 import { fill, localeOf, translate } from '../src/lib/i18n.ts';
+import shellKo from '../src/lib/locales/ko.json' with { type: 'json' };
 import shellPtBR from '../src/lib/locales/pt-BR.json' with { type: 'json' };
 
 describe('format', () => {
@@ -51,6 +52,7 @@ describe('i18n', () => {
     assert.equal(localeOf('zh-CN'), 'zh-CN');
     assert.equal(localeOf('zh-TW'), 'zh-CN');
     for (const tag of ['pt', 'pt-BR', 'PT-br', 'pt-PT']) assert.equal(localeOf(tag), 'pt-BR', tag);
+    for (const tag of ['ko', 'ko-KR']) assert.equal(localeOf(tag), 'ko', tag);
     assert.equal(localeOf('ptx'), 'en');
     assert.equal(localeOf('fr-FR'), 'en');
     assert.equal(localeOf('en-US'), 'en');
@@ -74,6 +76,15 @@ describe('i18n', () => {
       assert.ok(text.trim(), key);
       assert.deepEqual(params(text), params(translate('en', key)), key);
     }
+  });
+
+  it('keeps the English placeholders in every Korean Shell message', () => {
+    const params = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+    for (const key of Object.keys(shellKo) as (keyof typeof shellKo)[]) {
+      assert.ok(shellKo[key].trim(), key);
+      assert.deepEqual(params(translate('ko', key)), params(translate('en', key)), key);
+    }
+    assert.deepEqual(Object.keys(shellKo).sort(), Object.keys(shellPtBR).sort());
   });
 
   it('keeps the sharing scope, example host and publishing command in Portuguese', () => {

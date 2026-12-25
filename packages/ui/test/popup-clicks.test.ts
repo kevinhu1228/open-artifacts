@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { watchClosingClick } from '../src/popup-clicks.ts';
 
+/** A window's listeners as a browser keeps them: Node 24 ignores a boolean capture when removing one. */
+class Listeners extends EventTarget {
+  override removeEventListener(type: string, listener: Parameters<EventTarget['removeEventListener']>[1], options?: boolean | { capture?: boolean }): void {
+    super.removeEventListener(type, listener, typeof options === 'boolean' ? { capture: options } : options);
+  }
+}
+
 function page() {
   const observers = new Set<() => void>();
-  const view = Object.assign(new EventTarget(), {
+  const view = Object.assign(new Listeners(), {
     setTimeout: () => 1,
     clearTimeout: () => {},
     MutationObserver: class {

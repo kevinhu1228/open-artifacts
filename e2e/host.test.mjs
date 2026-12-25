@@ -71,9 +71,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** The middle of the element `selector` (an expression) finds, scrolled into view; null when there is none. */
 const centerOf = selector => `(() => { const e = ${selector}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
 
-/** Click the element `selector` finds with the real mouse, once it is there. */
+/** Click the element `selector` finds with the real mouse, once it is there and enabled. */
 async function clickOn(page, selector, what = selector) {
-  assert.ok(await page.waitFor(selector, 15000), `nothing to click: ${what}`);
+  assert.ok(await page.waitFor(`(e => !!e && !e.disabled)(${selector})`, 15000), `nothing to click: ${what}`);
   const at = await page.evaluate(centerOf(selector));
   assert.ok(at, `nothing to click: ${what}`);
   await page.click(...at);
@@ -394,7 +394,9 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
 
     // 4. Comment with "Send to <agent>" on: the comment reaches the agent's session.
     // The board offers marks in comment mode, so on the cloud page too the Shell's button reads "Comment or mark".
-    assert.ok(await page.waitFor(`${COMMENTS_BUTTON}?.getAttribute('aria-label') === 'Comment or mark'`, 15000), `the comments button: ${await page.evaluate(`${COMMENTS_BUTTON}?.getAttribute('aria-label')`)}`);
+    // Wait until it is enabled as well: when the Shell mounts quickly from the Service Worker cache, the board's
+    // initial `ready: false` report renders the button disabled until `ready: true` arrives.
+    assert.ok(await page.waitFor(`!${COMMENTS_BUTTON}?.disabled && ${COMMENTS_BUTTON}?.getAttribute('aria-label') === 'Comment or mark'`, 15000), `the comments button: ${await page.evaluate(`${COMMENTS_BUTTON}?.getAttribute('aria-label')`)}`);
     await clickOn(page, COMMENTS_BUTTON, 'Comment or mark');
     // The Shell's comments button puts the framed board in comment mode (the board places comments itself).
     assert.ok(await page.waitFor("document.querySelector('header [data-comments-button] button[aria-pressed=true]')", 15000), 'no comment mode');

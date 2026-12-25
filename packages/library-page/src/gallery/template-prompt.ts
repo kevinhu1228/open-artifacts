@@ -9,7 +9,7 @@
  * the person to install; any other by its id on this computer. Nothing is installed or sent from here.
  */
 import { entryKey, parseMarketplaceInstallSource, typeUrl } from '@openartifactsai/protocol';
-import { en, fill, ptBR, zh, type Translate } from '../i18n.ts';
+import { en, fill, ko, ptBR, zh, type Translate } from '../i18n.ts';
 import { PROMPT_LANGUAGES, type PromptLanguage } from '../languages.ts';
 import type { GalleryCard } from './logic.ts';
 
@@ -35,7 +35,7 @@ export const tileTypeUrl = (tile: { id: string; entry?: string }): string => typ
 
 /** Use the selected language for the prompt too when we have its translation. Auto leaves the choice to the agent. */
 function promptWords(t: Translate, language: PromptLanguage): Translate {
-  const words = language === 'zh-CN' ? zh : language === 'en' ? en : language === 'pt-BR' ? ptBR : null;
+  const words = language === 'zh-CN' ? zh : language === 'en' ? en : language === 'pt-BR' ? ptBR : language === 'ko' ? ko : null;
   return words ? (key, params) => fill(words[key], params) : t;
 }
 
