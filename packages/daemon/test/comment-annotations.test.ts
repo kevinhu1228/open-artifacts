@@ -78,6 +78,8 @@ describe('annotated comments reach the agent with their number, marks and pictur
 
   before(async () => {
     process.env.OPEN_ARTIFACTS_BUILTIN_TYPES = BUILTIN_TYPES;
+    // Node on Windows does not resolve `*.localhost` (browsers do): the test reaches the type server by its port there.
+    if (process.platform === 'win32') process.env.OPEN_ARTIFACTS_EDITOR_ADDRESSES = 'ports';
     process.env.OPEN_ARTIFACTS_TYPE_SERVER_HOME = tempDir('open-artifacts-annotate-servers-');
     workspace = tempDir('open-artifacts-annotate-ws-');
     const shellDir = tempDir('open-artifacts-shell-');
