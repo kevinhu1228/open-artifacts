@@ -656,8 +656,13 @@ The same name and picture mark the site's own pages in the browser, so its tabs 
   `theme-color` metadata. On secure origins (`https` and `localhost`), browsers can install the site or local Library as
   a standalone app. The Service Worker caches only public content-hashed Shell and home bundles and built-in PWA icons;
   `/api/*`, `/auth/*`, `/s/*`, `/mcp`, `/plugins/*`, event streams and cross-origin requests stay network-only, and
-  top-level page navigations always hit the network with a localized offline fallback screen when unreachable. A hosted
-  Design preview (`#preview-`) keeps its own standalone preview manifest unchanged.
+  top-level page navigations always go to the network. When that fails, a fallback page says why (the browser is
+  offline, the site does not answer or, on your own computer, Open Artifacts is not running) and opens the page again
+  by itself as soon as it can. A hosted Design preview (`#preview-`) keeps its own standalone preview manifest unchanged.
+- **Icons on an iPhone, iPad or Mac (Safari)**: an icon made from the home page opens the library, and one made from an
+  artifact's page opens that artifact. For that, an artifact's page links no manifest in Safari and other WebKit
+  browsers. A shared folder's page for people who are not signed in links none in any browser, since the app would
+  start at the sign-in page.
 
 Neither changes an artifact's own page on its content origin.
 

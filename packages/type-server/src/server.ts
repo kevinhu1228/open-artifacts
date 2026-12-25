@@ -3155,6 +3155,10 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const file = segments.slice(3).join('/');
       return serveFile(res, inside(resolve(options.assetsDir, 'shell/assets'), file), assetHeaders(file));
     }
+    // The icon the Shell's page declares for a phone's home screen.
+    if (url.pathname.startsWith('/_open-artifacts/shell/pwa/')) {
+      return serveFile(res, inside(resolve(options.assetsDir, 'shell/pwa'), segments.slice(3).join('/')));
+    }
     // An editor's built files: public code, the same for every artifact (its page links them here, `withStableAssets`).
     if (segments[0] === '_open-artifacts' && segments[1] === 'editors' && segments[3] === 'assets') {
       const type = segments[2];

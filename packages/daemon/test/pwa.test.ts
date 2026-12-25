@@ -52,6 +52,8 @@ describe('daemon PWA endpoints', () => {
     const body = await res.text();
     assert.match(body, /open-artifacts-static-/);
     assert.match(body, /\/_open-artifacts/);
+    // The page it answers with when the daemon is away speaks of this computer, not of a site or the network.
+    assert.match(body, /<h1 id=\\"t\\">Open Artifacts isn’t running/);
 
     const head = await fetch(`${origin}${PWA_SW_PATH}`, { method: 'HEAD' });
     assert.equal(head.status, 200);

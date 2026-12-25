@@ -19,7 +19,7 @@ interface FakeCache {
 }
 
 /** Runs the generated `/sw.js` inside a minimal in-memory Service Worker harness. */
-function runSw(version: string, network: (req: Request) => Promise<Response>) {
+function runSw(version: string, network: (req: Request) => Promise<Response>, broken?: 'open' | 'match' | 'put') {
   const listeners = new Map<string, Array<(event: unknown) => void>>();
   const stores = new Map<string, Map<string, Response>>();
   let skipWaitingCalls = 0;
@@ -27,14 +27,17 @@ function runSw(version: string, network: (req: Request) => Promise<Response>) {
 
   const caches = {
     async open(name: string): Promise<FakeCache> {
+      if (broken === 'open') throw new Error('Unexpected internal error.');
       let entries = stores.get(name);
       if (!entries) stores.set(name, (entries = new Map()));
       return {
         entries,
         async match(req: Request) {
+          if (broken === 'match') throw new Error('Unexpected internal error.');
           return entries!.get(req.url);
         },
         async put(req: Request, res: Response) {
+          if (broken === 'put') throw new Error('Quota exceeded.');
           entries!.set(req.url, res);
         },
       };
@@ -94,16 +97,20 @@ function runSw(version: string, network: (req: Request) => Promise<Response>) {
       destination: options.destination ?? '',
     } as unknown as Request;
     let promised: Promise<Response> | null = null;
+    const waits: Promise<unknown>[] = [];
     for (const handler of listeners.get('fetch') ?? []) {
       handler({
         request: req,
         respondWith(p: Promise<Response> | Response) {
           promised = Promise.resolve(p);
         },
+        waitUntil: (p: Promise<unknown>) => waits.push(p),
       });
     }
     if (!promised) return { intercepted: false };
-    return { intercepted: true, response: await promised };
+    const response = await promised;
+    await Promise.all(waits);
+    return { intercepted: true, response };
   }
 
   return {
@@ -113,6 +120,59 @@ function runSw(version: string, network: (req: Request) => Promise<Response>) {
     dispatchFetch,
     skipWaitingCalls: () => skipWaitingCalls,
     claimCalls: () => claimCalls,
+  };
+}
+
+/** The script of the fallback page in `/sw.js`, run in a page that is `online`, with `answers` to its questions. */
+function runOffline(options: { local?: boolean; online?: boolean; language?: string; chosen?: string; answers?: Array<number | 'fails'>; reloadedAt?: number }) {
+  const html = JSON.parse(/const OFFLINE_HTML = (".*");/.exec(serviceWorkerScript('0.36.0', { local: options.local }))![1]!) as string;
+  const nodes = new Map<string, { textContent: string; onclick?: () => void }>(['t', 'd', 'r'].map((id) => [id, { textContent: '' }]));
+  const document = { title: '', hidden: false, documentElement: { lang: 'en' }, getElementById: (id: string) => nodes.get(id), on: new Map<string, () => void>(), addEventListener: (type: string, fn: () => void) => void document.on.set(type, fn) };
+  const listeners = new Map<string, () => void>();
+  const navigator = { onLine: options.online ?? true, language: options.language ?? 'en-US' };
+  const kept = new Map<string, string>(options.reloadedAt === undefined ? [] : [['oa:offline-reload', String(options.reloadedAt)]]);
+  const answers = [...(options.answers ?? [])];
+  const asked: string[] = [];
+  const delays: number[] = [];
+  let next: (() => void) | null = null;
+  let reloads = 0;
+  new Function('document', 'window', 'navigator', 'localStorage', 'sessionStorage', 'location', 'fetch', 'setTimeout', 'clearTimeout', /<script>([\s\S]*)<\/script>/.exec(html)![1]!)(
+    document,
+    { addEventListener: (type: string, fn: () => void) => void listeners.set(type, fn) },
+    navigator,
+    { getItem: () => options.chosen ?? null },
+    { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) },
+    { reload: () => void reloads++ },
+    async (url: string, init: RequestInit) => {
+      asked.push(`${init.method} ${url}`);
+      const answer = answers.shift() ?? 'fails';
+      if (answer === 'fails') throw new TypeError('Failed to fetch');
+      return { status: answer };
+    },
+    (fn: () => void, ms: number) => (delays.push(ms), (next = fn), delays.length),
+    () => void (next = null),
+  );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    html,
+    document,
+    navigator,
+    asked,
+    delays,
+    says: () => [nodes.get('t')!.textContent, nodes.get('r')!.textContent, document.documentElement.lang],
+    reloads: () => reloads,
+    waits: () => next !== null,
+    /** The timer the page set goes off. */
+    async tick() {
+      const run = next;
+      next = null;
+      run?.();
+      await settle();
+    },
+    async event(type: string) {
+      (listeners.get(type) ?? document.on.get(type))!();
+      await settle();
+    },
   };
 }
 
@@ -247,10 +307,66 @@ describe('serviceWorkerScript', () => {
     assert.match(html, /id="oa-offline"/);
     assert.match(html, /#f2f2f0/);
     assert.match(html, /#1a1a19/);
-    assert.match(html, /addEventListener\('online'/);
-    assert.match(html, /当前处于离线状态/);
-    assert.match(html, /Você está offline/);
-    assert.match(html, /오프라인 상태입니다/);
+    // The page asks the server whether it is back, which its own policy has to allow.
+    assert.match(offline.response!.headers.get('content-security-policy') ?? '', /connect-src 'self'/);
+  });
+
+  it('takes an asset from the network when the cache cannot be opened, read or written', async () => {
+    for (const broken of ['open', 'match', 'put'] as const) {
+      const sw = runSw('0.36.0', async () => basicResponse('from the network'), broken);
+      const asset = await sw.dispatchFetch('https://artifacts.example.com/_open-artifacts/shell/assets/index-D0pklYLq.js');
+      assert.equal(asset.intercepted, true, broken);
+      assert.equal(await asset.response!.text(), 'from the network', broken);
+    }
+  });
+
+  it('the fallback page says why it is there, in the language chosen on the site, else the browser’s', async () => {
+    assert.deepEqual(runOffline({ online: false }).says(), ['You’re offline', 'Try again', 'en']);
+    assert.deepEqual(runOffline({ online: true }).says(), ['Can’t reach this site', 'Try again', 'en']);
+    // This computer's own runtime: the network has no part in it.
+    for (const online of [true, false]) assert.deepEqual(runOffline({ local: true, online }).says(), ['Open Artifacts isn’t running', 'Try again', 'en']);
+    assert.deepEqual(runOffline({ online: false, language: 'zh-Hans-CN' }).says(), ['当前没有网络', '重试', 'zh-CN']);
+    assert.deepEqual(runOffline({ local: true, language: 'zh' }).says(), ['Open Artifacts 没有在运行', '重试', 'zh-CN']);
+    assert.deepEqual(runOffline({ online: false, language: 'pt-PT' }).says(), ['Você está offline', 'Tentar de novo', 'pt-BR']);
+    assert.deepEqual(runOffline({ online: false, language: 'en-US', chosen: 'ko' }).says(), ['오프라인 상태입니다', '다시 시도', 'ko']);
+    assert.deepEqual(runOffline({ online: false, language: 'fr', chosen: 'nope' }).says(), ['You’re offline', 'Try again', 'en']);
+    // Without its script too.
+    assert.match(runOffline({ local: true }).html, /<h1 id="t">Open Artifacts isn’t running<\/h1>/);
+    assert.match(runOffline({}).html, /<h1 id="t">Can’t reach this site<\/h1>/);
+    // The network goes and comes while the page is there.
+    const page = runOffline({ online: true, answers: ['fails'] });
+    page.navigator.onLine = false;
+    await page.event('offline');
+    assert.equal(page.says()[0], 'You’re offline');
+    page.navigator.onLine = true;
+    await page.event('online');
+    assert.equal(page.says()[0], 'Can’t reach this site');
+  });
+
+  it('the fallback page opens the page again once the server answers, with no event from the browser', async () => {
+    const page = runOffline({ local: true, answers: ['fails', 'fails', 502, 200] });
+    for (let i = 0; i < 3; i++) await page.tick();
+    assert.equal(page.reloads(), 0, 'a proxy’s 502 is not the server');
+    await page.tick();
+    assert.equal(page.reloads(), 1);
+    assert.equal(page.waits(), false, 'it stops asking');
+    assert.deepEqual(new Set(page.asked), new Set([`HEAD ${PWA_SW_PATH}`]));
+    assert.deepEqual(page.delays, [1000, 2000, 3000, 3000], 'this computer is asked every 3 s');
+
+    const site = runOffline({});
+    for (let i = 0; i < 7; i++) await site.tick();
+    assert.deepEqual(site.delays, [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000], 'a site less and less often');
+    // Out of view it asks nothing, and at once when it is looked at again.
+    const asked = site.asked.length;
+    site.document.hidden = true;
+    await site.tick();
+    assert.equal(site.waits(), false);
+    site.document.hidden = false;
+    await site.event('visibilitychange');
+    assert.equal(site.asked.length, asked + 2);
+    // Back here right after it opened the page again: no quick loop of reloads.
+    assert.deepEqual(runOffline({ reloadedAt: Date.now() - 5000 }).delays, [30000]);
+    assert.deepEqual(runOffline({ reloadedAt: Date.now() - 120_000 }).delays, [1000]);
   });
 
   it('evicts old versioned caches on activate and clears all managed caches on oa:clear-caches', async () => {

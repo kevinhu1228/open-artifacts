@@ -529,8 +529,11 @@ OA_GROUP_FOLDERS='{"plugin:teams:design":"fld_0123456789","oidc:corp:/sales":"fl
 - **可安装的网页应用（PWA）**：应用源公开、不带 Cookie 地提供 `/manifest.webmanifest`（带站点名称、`display: "standalone"`、内置
   192/512 与 maskable PNG 图标，设了 SVG `OA_SITE_ICON` 时也会一并声明）以及带版本号的 `/sw.js`（`Cache-Control: no-cache`），页面同时
   声明亮/暗 `theme-color`。在安全上下文（`https` 和 `localhost`）里，浏览器可以把站点或本机作品库安装成独立应用。Service Worker 只缓存公开的
-  带哈希 Shell/首页静态资源与内置 PWA 图标；`/api/*`、`/auth/*`、`/s/*`、`/mcp`、`/plugins/*`、事件流和跨源请求完全走网络，顶层页面导航始终先走网络，
-  断网时显示带重试和自动重连的离线提示页。站点上的 Design 手机预览（`#preview-`）继续保留自己的单画板主屏幕清单。
+  带哈希 Shell/首页静态资源与内置 PWA 图标；`/api/*`、`/auth/*`、`/s/*`、`/mcp`、`/plugins/*`、事件流和跨源请求完全走网络，顶层页面导航也始终走网络。
+  网络请求失败时显示一个提示页，说明原因（浏览器没有网络、站点没有响应，或者在你自己的电脑上 Open Artifacts 没有在运行），恢复后自动重新打开原来的页面。
+  站点上的 Design 手机预览（`#preview-`）继续保留自己的单画板主屏幕清单。
+- **iPhone、iPad 和 Mac（Safari）上的图标**：从首页添加的图标打开作品库，从作品页添加的图标打开那个作品。为此，作品页在 Safari 和其他 WebKit
+  浏览器里不声明清单。分享的文件夹给未登录的人看的页面，在任何浏览器里都不声明清单，否则装好的应用会从登录页开始。
 
 两者都不改变作品自己在内容源上的页面。
 

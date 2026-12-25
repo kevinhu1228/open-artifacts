@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildPwaIcons, renderPwaIcon } from '../src/pwa-icons.ts';
+import { serviceWorkerScript } from '@openartifactsai/protocol';
+import { LANGUAGE_KEY, LANGUAGES } from '../src/lib/language.ts';
 import { shouldRegisterServiceWorker } from '../src/lib/pwa.ts';
 
 function pngDimensions(bytes: Buffer): { width: number; height: number } {
@@ -25,6 +27,12 @@ describe('PWA icons', () => {
     // Deterministic output across calls.
     assert.deepEqual(renderPwaIcon(192, 'any'), icons['pwa/icon-192.png']);
   });
+});
+
+it('the Service Worker’s fallback page reads the choice of language where the Shell keeps it, and speaks every one', () => {
+  const page = JSON.parse(/const OFFLINE_HTML = (".*");/.exec(serviceWorkerScript('1'))![1]!) as string;
+  assert.ok(page.includes(`localStorage.getItem('${LANGUAGE_KEY}')`));
+  for (const language of LANGUAGES) assert.ok(page.includes(`"${language}":{"offline":`), language);
 });
 
 describe('shouldRegisterServiceWorker', () => {

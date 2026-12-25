@@ -46,11 +46,16 @@ export function homeScreen(win: Window, boot: ShellBoot | null | undefined): voi
  * Links the site-wide / Library Web App Manifest (`/manifest.webmanifest`) for every top-level Shell page that is not
  * a `#preview-` home-screen preview (Safari keeps the first manifest it reads, so previews keep their own `data:`
  * manifest alone) and not served by a standalone type server without an app origin.
+ *
+ * Not in WebKit (Safari, and every browser on an iPhone): there Add to Home Screen and Add to Dock are how a person
+ * keeps the page in front of them, and with this manifest the icon would open the library at `/`, which asks a viewer
+ * of one artifact to sign in. Without one it opens the artifact. The library's own page has the manifest everywhere.
  */
 export function appManifest(win: Window, boot: ShellBoot | null | undefined): void {
   const doc = win.document;
   if (!doc?.head || typeof doc.createElement !== 'function') return;
   if (win.parent !== win || doc.documentElement?.hasAttribute?.(HOME_SCREEN_ATTRIBUTE) || boot?.typeServer) return;
+  if (/Apple Computer/.test(win.navigator?.vendor ?? '')) return;
   if (typeof doc.querySelector === 'function' && doc.querySelector('link[rel="manifest"]')) return;
   doc.head.append(Object.assign(doc.createElement('link'), { rel: 'manifest', href: '/manifest.webmanifest', crossOrigin: 'use-credentials' }));
 }

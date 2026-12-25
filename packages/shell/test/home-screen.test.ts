@@ -7,13 +7,14 @@ import { appManifest, HOME_SCREEN_ATTRIBUTE, homeScreen, homeScreenInvitation, h
 type Tag = Record<string, string> & { tag: string };
 
 /** A window at `href` with the head the Shell's page has, and what was added to it. */
-function fakeWindow(href: string, framed = false) {
+function fakeWindow(href: string, framed = false, vendor = 'Google Inc.') {
   const url = new URL(href);
   const viewport = { content: 'width=device-width, initial-scale=1' };
   const added: Tag[] = [];
   const attributes = new Set<string>();
   const win = {
     location: { href, origin: url.origin, pathname: url.pathname, search: url.search, hash: url.hash },
+    navigator: { vendor },
     document: {
       documentElement: { setAttribute: (name: string) => void attributes.add(name), hasAttribute: (name: string) => attributes.has(name) },
       head: { append: (tag: Tag) => void added.push(tag) },
@@ -115,6 +116,13 @@ describe('appManifest', () => {
       const link = f.added.find((t) => t.rel === 'manifest');
       assert.deepEqual(link, { tag: 'link', rel: 'manifest', href: '/manifest.webmanifest', crossOrigin: 'use-credentials' }, href);
     }
+  });
+
+  it('is left out in WebKit, where an icon made at an artifact would open the library instead of the artifact', () => {
+    const f = fakeWindow(`${SITE}/a/art_1`, false, 'Apple Computer, Inc.');
+    homeScreen(f.win, boot);
+    appManifest(f.win, boot);
+    assert.equal(f.added.length, 0);
   });
 
   it('leaves #preview- pages, framed Shells and standalone type servers without /manifest.webmanifest', () => {

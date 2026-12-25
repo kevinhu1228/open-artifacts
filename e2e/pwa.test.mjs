@@ -4,11 +4,14 @@
 //  (a) Local daemon (`http://127.0.0.1:<port>`): valid `/manifest.webmanifest` via CDP `Page.getAppManifest` and
 //      `Page.getInstallabilityErrors`, 192/512/maskable/apple-touch PNG icons load cleanly, `/sw.js` activates with
 //      root scope, Cache Storage keeps only `/_open-artifacts/{home,shell}/assets/*` and built-in icons (never `/api/*`
-//      or HTML documents), and offline navigation renders the branded `#oa-offline` screen and recovers once back
-//      online.
+//      or HTML documents), and a daemon that stopped while the browser stays online renders `#oa-offline`, which says
+//      that Open Artifacts is not running and opens the Library by itself once the daemon answers again.
 //  (b) Self-hosted Node site (`http://localhost:<port>`): site name in `/manifest.webmanifest`, installable with zero
-//      installability errors, regular Shell `/a/<id>` links `/manifest.webmanifest` and caches Shell assets, offline
-//      navigation shows `#oa-offline`, while hosted Design `#preview-` keeps its single `data:` manifest alone.
+//      installability errors, regular Shell `/a/<id>` links `/manifest.webmanifest` and caches Shell assets, a site that
+//      is away and a browser without a network each show `#oa-offline` in their own words and recover, a WebKit browser
+//      gets no manifest on `/a/<id>` (its icon opens the artifact) but keeps the home page's, and hosted Design
+//      `#preview-` keeps its single `data:` manifest alone.
+//  (c) A type's own server, with no daemon: the icon its page declares is there.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -17,6 +20,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { cli } from './lib/cli.mjs';
 import { freePort, zipFolder } from './lib/cloudflare.mjs';
 import { until } from './lib/http.mjs';
 import { startSignInProxy } from './lib/proxy.mjs';
@@ -25,6 +29,7 @@ import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 const T = { timeout: 180000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
 const HEADER_AUTH = path.join(repoRoot, 'examples', 'host-plugins', 'header-auth.mjs');
+const DESIGN_TYPE = path.join(repoRoot, 'artifact-types', 'design');
 const DESIGN_FIXTURE = path.join(repoRoot, 'e2e', 'fixtures', 'design');
 const ANN = 'ann@corp.example';
 const shots = screenshots();
@@ -46,6 +51,7 @@ function skip() {
     'dist/daemon/shell/pwa/icon-512.png',
     'dist/daemon/shell/pwa/icon-maskable-512.png',
     'dist/daemon/shell/pwa/apple-touch-icon.png',
+    'artifact-types/design/scripts/cli.mjs',
   ];
   const missing = built.filter(f => !fs.existsSync(path.join(repoRoot, f)));
   return missing.length ? `the Shell/PWA assets are not built (npm run build): no ${missing.join(', ')}` : false;
@@ -202,6 +208,12 @@ async function designWithPhoneZip(dir) {
   return zipFolder(copy);
 }
 
+const heading = page => page.evaluate("document.querySelector('#oa-offline h1')?.textContent ?? ''");
+const OFFLINE_PAGE = "Boolean(document.getElementById('oa-offline'))";
+/** Cuts or restores the browser's own network (`navigator.onLine`), which is not whether a server answers. */
+const browserOffline = (page, offline) =>
+  page.cdp('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: offline ? 0 : -1, uploadThroughput: offline ? 0 : -1 });
+
 /** Reads every URL currently cached across all Cache Storage buckets in the page. */
 async function cachedPaths(page) {
   return page.evaluate(`(async () => {
@@ -301,21 +313,22 @@ describe('PWA installability, caching and offline fallback', { skip: skip() }, (
     assert.ok(paths.some(p => p.startsWith('/_open-artifacts/home/assets/')), `expected home assets cached: ${JSON.stringify(paths)}`);
     assert.equal(paths.some(p => p === '/' || p.startsWith('/api/') || p.startsWith('/a/')), false, `dynamic paths must not be cached: ${JSON.stringify(paths)}`);
 
-    // Real network loss for both the page and its Service Worker: navigation renders the branded #oa-offline screen,
-    // and restoring connectivity + online event reloads back to the live Library.
+    // The daemon stops (it does by itself when idle) while the browser stays online, so no `online` event ever comes:
+    // the page says what is wrong, stays while nothing answers, and opens the Library once the daemon is back.
     ctx.daemonProxy.setOffline(true);
-    await page.cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
     await page.cdp('Page.reload', {});
-    assert.ok(await page.waitFor("Boolean(document.getElementById('oa-offline'))", 15000), 'offline fallback screen #oa-offline did not render for local Library');
-    const offlineHeading = await page.evaluate("document.querySelector('#oa-offline h1')?.textContent ?? ''");
-    assert.match(offlineHeading, /offline/i);
+    assert.ok(await page.waitFor(OFFLINE_PAGE, 15000), 'the fallback page #oa-offline did not render for the local Library');
+    assert.equal(await page.evaluate('navigator.onLine'), true);
+    assert.equal(await heading(page), 'Open Artifacts isn’t running');
     await snap(page, 'pwa-local-offline.png');
+    await page.evaluate('window.__oaSameDocument = 1');
+    await sleep(4000);
+    assert.equal(await page.evaluate('window.__oaSameDocument === 1'), true, 'the fallback page reloaded while the daemon was still away');
 
     ctx.daemonProxy.setOffline(false);
-    await page.cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     assert.ok(
       await page.waitFor("Boolean(document.querySelector('[data-testid=open-artifacts-page]'))", 20000),
-      'local Library did not recover automatically when connectivity returned',
+      'the local Library did not open by itself once the daemon answered again',
     );
     await page.close();
   });
@@ -357,15 +370,26 @@ describe('PWA installability, caching and offline fallback', { skip: skip() }, (
     assert.equal(buckets[cacheName].some(p => p.startsWith('/a/') || p.startsWith('/api/') || p.startsWith('/auth/')), false);
     await snap(shell, 'pwa-site-shell.png');
 
+    // The site is away, the browser is online.
     ctx.site.setOffline(true);
-    await shell.cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
     await shell.cdp('Page.reload', {});
-    assert.ok(await shell.waitFor("Boolean(document.getElementById('oa-offline'))", 15000), 'offline fallback screen #oa-offline did not render for hosted Shell');
-    await snap(shell, 'pwa-site-offline.png');
-
+    assert.ok(await shell.waitFor(OFFLINE_PAGE, 15000), 'the fallback page #oa-offline did not render for the hosted Shell');
+    assert.equal(await heading(shell), 'Can’t reach this site');
+    await snap(shell, 'pwa-site-away.png');
     ctx.site.setOffline(false);
-    await shell.cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    assert.ok(await shell.waitFor("Boolean(document.querySelector('iframe'))", 20000), 'hosted Shell did not recover automatically when connectivity returned');
+    assert.ok(await shell.waitFor("Boolean(document.querySelector('iframe'))", 20000), 'the hosted Shell did not open by itself once the site answered again');
+
+    // The browser has no network. It came back here within a minute, so it asks every 30 s: the `online` event is what
+    // opens the page in time.
+    ctx.site.setOffline(true);
+    await browserOffline(shell, true);
+    await shell.cdp('Page.reload', {});
+    assert.ok(await shell.waitFor(OFFLINE_PAGE, 15000), 'the fallback page #oa-offline did not render without a network');
+    assert.equal(await heading(shell), 'You’re offline');
+    await snap(shell, 'pwa-site-offline.png');
+    ctx.site.setOffline(false);
+    await browserOffline(shell, false);
+    assert.ok(await shell.waitFor("Boolean(document.querySelector('iframe'))", 15000), 'the hosted Shell did not open by itself once the browser was online again');
     await shell.close();
 
     // 3. Hosted Design `#preview-phone`: preserves #212 single `data:` manifest (never `/manifest.webmanifest`).
@@ -377,5 +401,37 @@ describe('PWA installability, caching and offline fallback', { skip: skip() }, (
     assert.equal(previewManifests.length, 1, `preview must emit exactly one manifest: ${JSON.stringify(previewManifests)}`);
     assert.match(previewManifests[0], /^data:application\/manifest\+json,/);
     await preview.close();
+  });
+
+  it('gives a WebKit browser no manifest on an artifact’s page, so its icon opens the artifact, and keeps the home page’s', T, async () => {
+    const beforeLoad = "Object.defineProperty(Navigator.prototype, 'vendor', { configurable: true, get: () => 'Apple Computer, Inc.' })";
+    const manifests = page => page.evaluate(`Array.from(document.querySelectorAll('link[rel="manifest"]')).map(l => l.getAttribute('href'))`);
+    const shell = await ctx.browserSite.load(`${ctx.site.app}/a/${ctx.designId}`, { ready: "Boolean(document.querySelector('iframe'))", timeout: 30000, beforeLoad });
+    assert.equal(await shell.evaluate('navigator.vendor'), 'Apple Computer, Inc.');
+    assert.deepEqual(await manifests(shell), []);
+    assert.equal(await shell.evaluate(`document.querySelectorAll('link[rel="apple-touch-icon"]').length`), 1);
+    await shell.close();
+    const home = await ctx.browserSite.load(`${ctx.site.app}/`, { ready: "Boolean(document.querySelector('[data-site-library] [data-testid=open-artifacts-page]'))", timeout: 30000, beforeLoad });
+    assert.deepEqual(await manifests(home), ['/manifest.webmanifest']);
+    await home.close();
+  });
+
+  it('serves the icon a type’s own server declares on its page', T, async () => {
+    const home = path.join(ctx.dir, 'type-server-home');
+    const root = path.join(ctx.dir, 'standalone');
+    fs.mkdirSync(home, { recursive: true });
+    fs.cpSync(DESIGN_FIXTURE, root, { recursive: true });
+    const types = cli(DESIGN_TYPE, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(home, 'state'), HOME: home, OPEN_ARTIFACTS_USER: 'E2E' });
+    try {
+      const { url } = await types.json(['open', root, '--type', 'design', '--json']);
+      const html = await (await fetch(url)).text();
+      const icon = /<link[^>]*rel="apple-touch-icon"[^>]*href="([^"]+)"/.exec(html)?.[1];
+      assert.ok(icon, 'the page declares no apple-touch-icon');
+      const res = await fetch(new URL(icon, url));
+      assert.equal(res.status, 200, icon);
+      assert.equal(res.headers.get('content-type'), 'image/png');
+    } finally {
+      await types.run(['stop']).catch(() => {});
+    }
   });
 });

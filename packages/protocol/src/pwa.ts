@@ -5,8 +5,8 @@
  * - {@link webAppManifest}: the site-wide / Library Web App Manifest at `/manifest.webmanifest`;
  * - {@link serviceWorkerScript}: the versioned Service Worker at `/sw.js`, which caches only public content-hashed
  *   Shell/home bundles and built-in PWA icons, strictly bypasses `/api/*`, `/auth/*`, `/s/*`, `/mcp`, `/plugins/*`,
- *   event streams and cross-origin requests, and serves a localized offline screen only when a top-level page
- *   navigation fails on the network;
+ *   event streams and cross-origin requests, and serves a localized fallback page, which opens the page again by itself,
+ *   only when a top-level page navigation fails on the network;
  * - {@link PWA_ICON_PATHS} and {@link PWA_THEME_COLORS}: the built-in icon addresses and light/dark theme colors
  *   matching the Shell's pre-boot palette.
  *
@@ -92,18 +92,60 @@ export function webAppManifest(options: { name?: string; shortName?: string; sit
   };
 }
 
+/** What the fallback page says, in one language: `[title, text]` for each reason, and its button. */
+interface OfflineWords {
+  /** The browser itself has no network. */
+  offline: readonly [string, string];
+  /** The network is there; the site does not answer. */
+  site: readonly [string, string];
+  /** This computer's own runtime is not running: it ends by itself after a while with no page open. */
+  local: readonly [string, string];
+  retry: string;
+}
+
+const OFFLINE_WORDS: Record<'en' | 'zh-CN' | 'pt-BR' | 'ko', OfflineWords> = {
+  en: {
+    offline: ['You’re offline', 'This page opens again by itself once you reconnect.'],
+    site: ['Can’t reach this site', 'It isn’t answering right now. This page opens again by itself as soon as it does.'],
+    local: ['Open Artifacts isn’t running', 'Start the Open Artifacts app, or ask your agent to open an artifact. This page then opens again by itself.'],
+    retry: 'Try again',
+  },
+  'zh-CN': {
+    offline: ['当前没有网络', '重新联网后，这个页面会自动打开。'],
+    site: ['连不上这个站点', '它暂时没有响应。恢复后，这个页面会自动打开。'],
+    local: ['Open Artifacts 没有在运行', '启动 Open Artifacts 应用，或者让你的 Agent 打开一个作品，这个页面就会自动打开。'],
+    retry: '重试',
+  },
+  'pt-BR': {
+    offline: ['Você está offline', 'Esta página abre de novo sozinha quando você se reconectar.'],
+    site: ['Não foi possível acessar este site', 'Ele não está respondendo agora. Esta página abre de novo sozinha assim que ele responder.'],
+    local: ['O Open Artifacts não está em execução', 'Abra o aplicativo Open Artifacts ou peça ao seu agente para abrir um artefato. Esta página então abre de novo sozinha.'],
+    retry: 'Tentar de novo',
+  },
+  ko: {
+    offline: ['오프라인 상태입니다', '다시 연결되면 이 페이지가 자동으로 열립니다.'],
+    site: ['사이트에 연결할 수 없습니다', '지금 응답하지 않습니다. 응답이 돌아오면 이 페이지가 자동으로 열립니다.'],
+    local: ['Open Artifacts가 실행 중이 아닙니다', 'Open Artifacts 앱을 실행하거나 에이전트에게 아티팩트를 열어 달라고 요청하세요. 그러면 이 페이지가 자동으로 열립니다.'],
+    retry: '다시 시도',
+  },
+};
+
 /**
- * Self-contained offline fallback page served by the Service Worker only when a top-level document navigation fails
- * due to a network error. Matches the Shell pre-boot palette and reloads automatically once connectivity returns.
+ * The self-contained page the Service Worker answers a top-level navigation with when the network fails, in the Shell's
+ * pre-boot colors. It says which of the three it is (see {@link OfflineWords}), in the language the person chose on a
+ * site (`LANGUAGE_KEY` of the Shell's `lib/language.ts`) or the browser's, and opens the page again by itself: the
+ * browser's `online` event tells of its own network only, so while the page is in view it also asks for `/sw.js`, which
+ * both servers answer without a sign-in and the worker never touches. An answer of 500 or more is a proxy's, for a
+ * server that is still away. A page that came back here within a minute of opening again asks at the slowest pace.
  */
-const OFFLINE_HTML = `<!doctype html>
+const offlineHtml = (local: boolean): string => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="${PWA_THEME_COLORS.light}">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="${PWA_THEME_COLORS.dark}">
-<title>Offline · Open Artifacts</title>
+<title>${OFFLINE_WORDS.en[local ? 'local' : 'site'][0]}</title>
 <style>
 :root{--bg:${PWA_THEME_COLORS.light};--surface:#fff;--line:rgb(0 0 0/.1);--fg:#1c1c1a;--muted:#5c5c57}
 @media (prefers-color-scheme:dark){:root{--bg:${PWA_THEME_COLORS.dark};--surface:#242423;--line:rgb(255 255 255/.1);--fg:#ededeb;--muted:#a8a8a3}}
@@ -117,17 +159,33 @@ button{margin-top:4px;font:inherit;font-weight:500;padding:7px 16px;border:1px s
 </head>
 <body>
 <main id="oa-offline" role="alert">
-<h1 id="t">You’re offline</h1>
-<p id="d">Reconnect to load live artifacts and access checks.</p>
-<button id="r" type="button">Try again</button>
+<h1 id="t">${OFFLINE_WORDS.en[local ? 'local' : 'site'][0]}</h1>
+<p id="d">${OFFLINE_WORDS.en[local ? 'local' : 'site'][1]}</p>
+<button id="r" type="button">${OFFLINE_WORDS.en.retry}</button>
 </main>
 <script>
 (function(){
-var l=(navigator.language||'en').toLowerCase();
-var w=/^zh\\b/.test(l)?{t:'当前处于离线状态',d:'重新联网后即可加载最新作品内容并验证访问权限。',r:'重试',title:'离线 · Open Artifacts'}:/^pt\\b/.test(l)?{t:'Você está offline',d:'Reconecte-se para carregar os artefatos atualizados.',r:'Tentar de novo',title:'Offline · Open Artifacts'}:/^ko\\b/.test(l)?{t:'오프라인 상태입니다',d:'다시 연결하면 최신 아티팩트와 접근 권한을 불러옵니다.',r:'다시 시도',title:'오프라인 · Open Artifacts'}:null;
-if(w){document.title=w.title;document.getElementById('t').textContent=w.t;document.getElementById('d').textContent=w.d;document.getElementById('r').textContent=w.r;}
-document.getElementById('r').onclick=function(){location.reload();};
-window.addEventListener('online',function(){location.reload();});
+var LOCAL=${local},SLOWEST=LOCAL?3000:30000,AGAIN='oa:offline-reload';
+var words=${JSON.stringify(OFFLINE_WORDS)};
+var chosen=null;try{chosen=localStorage.getItem('open-artifacts:language');}catch(e){}
+var l=(words[chosen]?chosen:navigator.language||'en').toLowerCase();
+var lang=/^zh\\b/.test(l)?'zh-CN':/^pt\\b/.test(l)?'pt-BR':/^ko\\b/.test(l)?'ko':'en';
+var el=function(id){return document.getElementById(id);};
+function say(){var why=words[lang][LOCAL?'local':navigator.onLine===false?'offline':'site'];document.title=why[0];el('t').textContent=why[0];el('d').textContent=why[1];}
+document.documentElement.lang=lang;el('r').textContent=words[lang].retry;say();
+var wait=1000,timer=0,asking=false;
+try{if(Date.now()-Number(sessionStorage.getItem(AGAIN))<60000)wait=SLOWEST;}catch(e){}
+function open(){try{sessionStorage.setItem(AGAIN,String(Date.now()));}catch(e){}location.reload();}
+function later(){clearTimeout(timer);if(!document.hidden){timer=setTimeout(ask,wait);wait=Math.min(wait*2,SLOWEST);}}
+function ask(){
+if(asking)return;asking=true;
+fetch('${PWA_SW_PATH}',{method:'HEAD',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout?AbortSignal.timeout(8000):undefined}).then(function(r){return r.status<500;},function(){return false;}).then(function(up){asking=false;if(up)open();else later();});
+}
+el('r').onclick=function(){location.reload();};
+window.addEventListener('online',function(){say();ask();});
+window.addEventListener('offline',say);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)ask();});
+later();
 })();
 </script>
 </body>
@@ -135,9 +193,10 @@ window.addEventListener('online',function(){location.reload();});
 
 /**
  * Generates `/sw.js` stamped with `version`. Changing `version` updates the script bytes so browsers install the new
- * Service Worker and evict older `open-artifacts-static-*` caches on activation.
+ * Service Worker and evict older `open-artifacts-static-*` caches on activation. `local`: the daemon's, on the person's
+ * own computer, whose fallback page says that Open Artifacts is not running rather than that a site is away.
  */
-export function serviceWorkerScript(version: string): string {
+export function serviceWorkerScript(version: string, options: { local?: boolean } = {}): string {
   const safeVersion = (version || '0').replace(/[^A-Za-z0-9._+-]/g, '_');
   return `// Open Artifacts Service Worker (${safeVersion})
 'use strict';
@@ -146,7 +205,7 @@ const CACHE_PREFIX = ${JSON.stringify(PWA_STATIC_CACHE_PREFIX)};
 const STATIC_CACHE = CACHE_PREFIX + ${JSON.stringify(safeVersion)};
 const STATIC_ASSET = /^\\/_open-artifacts\\/(?:shell|home)\\/(?:assets\\/.+|pwa\\/[^/]+\\.png)$/;
 const BYPASS_PREFIXES = ['/api/', '/auth/', '/s/', '/.well-known/', '/plugins/', '/__open-artifacts/'];
-const OFFLINE_HTML = ${JSON.stringify(OFFLINE_HTML)};
+const OFFLINE_HTML = ${JSON.stringify(offlineHtml(options.local === true))};
 
 function isBypassed(pathname) {
   if (pathname === ${JSON.stringify(PWA_SW_PATH)} || pathname === ${JSON.stringify(PWA_MANIFEST_PATH)}) return true;
@@ -167,9 +226,28 @@ function offlineResponse() {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
     },
   });
+}
+
+// Cache first. The cache is only a help: when it cannot be opened, read or written (a full or damaged disk), the file
+// comes from the network as if there were no worker.
+async function staticAsset(event) {
+  const req = event.request;
+  let cache = null;
+  try {
+    cache = await caches.open(STATIC_CACHE);
+    const hit = await cache.match(req);
+    if (hit) return hit;
+  } catch {
+    cache = null;
+  }
+  const res = await fetch(req);
+  if (cache && res.ok && res.type === 'basic' && !(res.headers.get('cache-control') || '').toLowerCase().includes('no-store')) {
+    event.waitUntil(cache.put(req, res.clone()).catch(() => {}));
+  }
+  return res;
 }
 
 self.addEventListener('install', () => {
@@ -206,20 +284,7 @@ self.addEventListener('fetch', (event) => {
   if (accept.includes('text/event-stream') || req.headers.has('range')) return;
 
   if (STATIC_ASSET.test(url.pathname)) {
-    event.respondWith(
-      caches.open(STATIC_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        if (hit) return hit;
-        const res = await fetch(req);
-        if (res && res.ok && res.type === 'basic') {
-          const cc = (res.headers.get('cache-control') || '').toLowerCase();
-          if (!cc.includes('no-store')) {
-            cache.put(req, res.clone()).catch(() => {});
-          }
-        }
-        return res;
-      }),
-    );
+    event.respondWith(staticAsset(event));
     return;
   }
 

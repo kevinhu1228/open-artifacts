@@ -2278,7 +2278,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         res.writeHead(405, { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }).end();
         return;
       }
-      const body = serviceWorkerScript(VERSION);
+      const body = serviceWorkerScript(VERSION, { local: true });
       res.writeHead(200, {
         'Content-Type': 'text/javascript; charset=utf-8',
         'Cache-Control': 'no-cache',

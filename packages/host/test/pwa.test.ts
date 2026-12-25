@@ -76,18 +76,21 @@ describe('host PWA routes and site identity', () => {
       assert.equal(swRes.headers.get('content-security-policy'), PWA_SW_CSP);
       const swBody = await swRes.text();
       assert.match(swBody, /open-artifacts-static-/);
+      assert.match(swBody, /<h1 id=\\"t\\">Can’t reach this site/);
       assert.equal(authRan, 0, 'public PWA endpoints bypass auth plugins');
 
       const signIn = await (await app.fetch('/auth/sign-in')).text();
       assert.ok(signIn.includes('<meta name="theme-color" media="(prefers-color-scheme: light)"'));
       assert.ok(signIn.includes('<meta name="theme-color" media="(prefers-color-scheme: dark)"'));
+      assert.doesNotMatch(signIn, /apple-touch-icon/, 'iOS draws no SVG icon');
     } finally {
       await app.close();
     }
   });
 
-  it('includes theme-color and manifest metadata on guest folder listing pages', async () => {
-    const app = await makeApp();
+  it('gives guest folder listing pages theme-color and a touch icon, and no manifest: it would open a sign-in page', async () => {
+    const icon = 'https://cdn.example.com/acme.png';
+    const app = await makeApp({ env: { OA_SITE_ICON: icon } });
     try {
       const ada = await app.person('Ada');
       const created = (await (await app.fetch('/api/open-artifacts.folders.create', { cookie: ada.cookie, body: { name: 'Guides' } })).json()) as { folder: { id: string } };
@@ -111,8 +114,10 @@ describe('host PWA routes and site identity', () => {
       const html = await res.text();
       assert.ok(html.includes(`<meta name="theme-color" media="(prefers-color-scheme: light)" content="${PWA_THEME_COLORS.light}">`));
       assert.ok(html.includes(`<meta name="theme-color" media="(prefers-color-scheme: dark)" content="${PWA_THEME_COLORS.dark}">`));
-      assert.ok(html.includes('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">'));
-      assert.ok(html.includes(`href="${PWA_ICON_PATHS.appleTouch}"`));
+      assert.doesNotMatch(html, /rel="manifest"/);
+      assert.ok(html.includes(`<link rel="apple-touch-icon" href="${icon}">`));
+      // The host's own small pages declare the site's picture too.
+      assert.ok((await (await app.fetch('/auth/sign-in')).text()).includes(`<link rel="apple-touch-icon" href="${icon}">`));
       assert.match(res.headers.get('content-security-policy') ?? '', /; manifest-src 'self';/);
     } finally {
       await app.close();
